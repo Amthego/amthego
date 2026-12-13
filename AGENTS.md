@@ -132,7 +132,7 @@ Limits:
 - `func` should use the object the service just checked: if it reads the
   invoice again, keep the check and the read in one transaction, or a change
   in between is not seen;
-- Python and TypeScript; not yet in Go, Java or the MCP proxy.
+- Python, TypeScript, Go, Java and the MCP proxy (below).
 
 TypeScript (2026-12-13), same hash format, so either side can be Python:
 
@@ -145,6 +145,35 @@ await guard.execute(req.headers, body, "pay_invoice", payInvoice,
 
 Resolvers may be `async`. `snapshotSha256`, `withSnapshots`,
 `verifySnapshots` are exported; `run(..., { args, resolvers })` checks too.
+
+Go and Java (2026-12-13), same hashes:
+
+```go
+args, _ := amthe.WithSnapshots(map[string]any{"invoice_id": "F-12"}, resolvers)   // agent
+err := guard.Run(tok, "pay_invoice", pay,
+    amthe.CheckOptions{Args: args, HasArgs: true, Resolvers: resolvers})              // service
+```
+
+```java
+Map<String, Object> args = Snapshot.with(Map.of("invoice_id", "F-12"), resolvers);
+guard.run(tok, "pay_invoice", pay, new Guard.Call().args(args).resolvers(resolvers));
+```
+
+The MCP proxy (2026-12-13), with a read tool of the same MCP server:
+
+```yaml
+tools:
+  pay_invoice:
+    $resolve: {invoice_id: {tool: get_invoice, arg: id}}
+```
+
+The proxy calls `get_invoice(id=...)` itself, binds the hash of its result
+to the token, calls it again after the authorization, just before
+forwarding, and refuses `snapshot_changed:invoice_id` if the result
+differs. An error from the read tool refuses (`snapshot_unavailable`). Its
+own reads are never sent to the client, and they do not go through Amthe:
+use a read-only tool. The window it closes is the authorization round trip
+(a slow server, a policy check).
 
 A tool in the same process (`Connector.guarded`, 2026-12-13):
 
@@ -165,9 +194,12 @@ Live tests: `test_an_invoice_changed_after_authorization_is_not_paid` and
 `test_the_snapshot_cannot_be_skipped_or_forged` in
 `sdk/python/test_signed_call_live.py`,
 `test_guarded_resolve_pays_only_the_invoice_that_was_authorized` in
-`sdk/python/test_connect_live.py`; without a server:
-`sdk/python/test_guard_snapshot.py` and `sdk/typescript/test/snapshot.test.ts`
-(same hashes as Python).
+`sdk/python/test_connect_live.py`,
+`test_resolve_pays_only_the_invoice_that_was_authorized` in
+`sdk/python/test_mcp_proxy_live.py`; without a server:
+`sdk/python/test_guard_snapshot.py`, `sdk/typescript/test/snapshot.test.ts`,
+`sdk/go/snapshot_test.go`, `sdk/java/.../SnapshotTest.java` (same hashes
+as Python).
 
 ## Writing your own client or server — the frozen spec
 
@@ -2714,6 +2746,20 @@ bot.authorize("pay", amount=500, request_id="pay-1182")   # after an ok receipt:
   already produced (`token_status` answers `revoked`).
 - Live test: `sdk/python/test_execution_receipts_live.py` (a retried refund
   through the gate never reaches the database twice).
+- **A retry after a timeout** (question from Plane-Astronomer1376 on Reddit,
+  2026-12-13): the tool refunded, the answer was lost, the agent retries.
+  Use the business key as the `request_id`
+  (`authorize("refund_order", ..., request_id="refund-order-42")`), so it
+  is the idempotency key, as with payment APIs:
+  - the same token again: `already_used` at the guard, nothing runs twice;
+  - a new token for the same `request_id`: refused once the executor
+    reported (`already_executed` after `ok`, `execution_unknown` after
+    `unknown`);
+  - the one window the server cannot see: the tool did the work and died
+    before reporting anything. Close it in the tool: store the `request_id`
+    in the same transaction as the refund, and on a retry return the stored
+    result instead of refunding again. Amthego guarantees one token, one
+    attempt; exactly once on the far side still needs the tool's own key.
 
 **OAuth, both ways.**
 - `agent.authorize_oauth("refund_order", "https://billing.example/api",

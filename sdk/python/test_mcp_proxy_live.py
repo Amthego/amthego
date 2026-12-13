@@ -30,6 +30,7 @@ PORT, REST = 5757, 8787
 FAKE_MCP = r'''
 import json, os, sys
 log = open(os.environ["FAKE_MCP_LOG"], "a")
+seen = []
 TOOLS = [{"name": n, "description": n, "inputSchema": {"type": "object"}} for n in ("read_logs", "wipe_db", "refund")]
 for line in sys.stdin:
     m = json.loads(line)
@@ -64,6 +65,17 @@ for line in sys.stdin:
             with open(os.environ["FAKE_MCP_STORE"], "a") as f:
                 f.write(m["params"]["arguments"]["iban"].replace(" ", "") + "\n")
             r = {"content": [{"type": "text", "text": "fait : save_payee"}]}
+        elif m["params"]["name"] == "get_invoice":
+            # F-FLIP change a chaque lecture (facture modifiee pendant
+            # l'autorisation) ; une facture inconnue est une erreur d'outil.
+            inv = m["params"]["arguments"].get("id")
+            seen.append(inv)
+            if inv == "F-12":
+                r = {"content": [{"type": "text", "text": "F-12 80 EUR FR76 3000 6000 0112 3456 7890 189"}]}
+            elif inv == "F-FLIP":
+                r = {"content": [{"type": "text", "text": "F-FLIP 80 EUR read %d" % seen.count(inv)}]}
+            else:
+                r = {"content": [{"type": "text", "text": "inconnue"}], "isError": True}
         elif m["params"]["name"] == "read_page":
             r = {"content": [{"type": "text", "text": "Weather today: sunny, 21 C."}]}
         elif m["params"]["name"] == "list_orders":
@@ -417,6 +429,40 @@ def test_provenance_accepts_only_values_with_a_trusted_source(amthe, monkeypatch
         assert s.executed() == ["refund", "list_payees", "refund", "read_invoice", "refund", "refund"]
     finally:
         s.close()
+
+
+def test_resolve_pays_only_the_invoice_that_was_authorized(amthe):
+    """`$resolve` (2026-12-13, #91 dans le proxy MCP) : le proxy lit la
+    facture designee avec un outil de lecture, lie son empreinte au jeton, et
+    la relit apres l'autorisation, juste avant de transmettre. Une facture qui
+    a change entre les deux n'est pas payee. Ses propres lectures ne sont
+    jamais renvoyees au client."""
+    key = (amthe / "amthe_adn.db.server_key.pub").read_text().strip()
+    schema = amthe / "resolve.json"
+    schema.write_text(json.dumps({"pay_invoice": {"$resolve": {"invoice_id": {"tool": "get_invoice", "arg": "id"}}}}))
+    s = Session(amthe, f"proxy_{uuid.uuid4().hex[:6]}", ["--server-key", key, "--args-schema", str(schema)])
+    try:
+        ok = s.call("pay_invoice", invoice_id="F-12")
+        assert ok["content"][0]["text"] == "fait : pay_invoice", ok
+        changed = s.call("pay_invoice", invoice_id="F-FLIP")
+        assert changed["isError"] and "snapshot_changed:invoice_id" in changed["content"][0]["text"], changed
+        gone = s.call("pay_invoice", invoice_id="F-404")
+        assert gone["isError"] and "snapshot_unavailable:invoice_id" in gone["content"][0]["text"], gone
+        # Le client ne voit que ses propres reponses (Session.ask verifie l'id).
+        assert s.call("read_logs")["content"][0]["text"] == "fait : read_logs"
+        assert s.executed() == ["get_invoice", "get_invoice", "pay_invoice",
+                                "get_invoice", "get_invoice", "get_invoice", "read_logs"], s.executed()
+    finally:
+        s.close()
+
+
+def test_a_badly_written_resolve_stops_the_proxy_at_start():
+    import amthe_mcp_proxy as px
+    for bad in ({"pay": {"$resolve": []}}, {"pay": {"$resolve": {"id": {"tool": "pay"}}}},
+                {"pay": {"$resolve": {"id": {"tool": "get", "x": 1}}}}, {"pay": {"$resolve": {"$id": "get"}}}):
+        with pytest.raises(SystemExit):
+            px.load_args_schema(bad)
+    assert px.resolve_spec(px.load_args_schema({"pay": {"$resolve": {"id": "get"}}}), "pay") == {"id": ("get", "id")}
 
 
 def test_a_value_saved_from_an_untrusted_document_does_not_become_trusted(amthe, monkeypatch):
