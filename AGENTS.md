@@ -2199,6 +2199,18 @@ MUST_NOT refund_order total_above=200 total_window_secs=86400 total_per=customer
   `args_sha256` the token is bound to;
 - `ACME-42`, ` acme42 ` and `Acme 42` are the same customer (case, spaces and
   hyphens ignored, as for `AMTHE_APPROVAL_NEW_VALUES`);
+- since 2026-12-13, invisible characters too: a zero-width space, a BOM, a
+  word joiner, bidi marks or a soft hyphen inside `DE89 3704...` used to
+  open a new counter for the same IBAN, so a cap could be split one payment
+  at a time (question from Sensitive-Training22 on Reddit). The value is now
+  read in NFKC (full-width `ＤＥ８９` is `de89`), with every whitespace,
+  dash (`-`, `–`, `−`...) and invisible character removed, then lowercased
+  (`approval::normalize_value`). The same form serves known payees and
+  supplier evidence. A value stored before this change with such characters
+  in it is counted under its new form from now on. Live test:
+  `test_an_iban_rewritten_with_invisible_chars_stays_under_the_same_cap`.
+  Not done: the IBAN mod-97 checksum, and currencies (the amount is a bare
+  number; no rule reads a currency);
 - the total is read and the new amount written under the same lock as the
   decision, so two simultaneous requests cannot both pass under the cap;
 - a missing or unreadable customer (no arguments, an object, a list): the
