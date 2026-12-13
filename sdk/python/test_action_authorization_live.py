@@ -267,6 +267,31 @@ def test_total_per_customer_caps_refunds_across_agents(authority_server, monkeyp
     assert rule.get("total_per") == "customer_id", rule
 
 
+def test_an_iban_rewritten_with_invisible_chars_stays_under_the_same_cap(authority_server, monkeypatch, tmp_path):
+    """Question de Sensitive-Training22 (2026-12-13) : un espace de largeur
+    nulle, un BOM, des chiffres pleine largeur ou un tiret demi-cadratin dans
+    l'IBAN ne s'affichent pas, mais ouvraient un nouveau compteur
+    `total_per`. Chaque variante est maintenant le meme IBAN."""
+    m, bot = agent(monkeypatch, tmp_path, 5555)
+    owner = named_agent(m, f"owner_{uuid.uuid4().hex[:8]}", 5555)
+    owner.send_relations("server", [{"type": "PERFORM", "subject": bot.name, "object": "wire_transfer",
+                                     "modality": "MUST_NOT", "total_above": "100", "total_window_secs": "86400",
+                                     "total_per": "iban"}])
+    # Un IBAN propre a ce test (le serveur garde les totaux entre les tests).
+    digits = str(uuid.uuid4().int)[:18]
+    iban = "DE89" + digits
+    wide = "".join(chr(ord(c) + 0xFEE0) for c in iban)                  # pleine largeur
+    variants = [iban[:4] + "\u200b" + iban[4:], "\ufeff" + iban.lower(), wide,
+                iban[:4] + "\u2013" + iban[4:8] + "\u2060" + iban[8:]]
+    pay = lambda v, amount: bot.request_action("wire_transfer", amount, args={"iban": v})
+    assert pay(iban, 60)[0]
+    for v in variants:
+        allowed, resp = pay(v, 60)
+        assert not allowed, f"{v!r} : meme IBAN, 120 > 100 : {resp.raw}"
+    assert pay(variants[0], 40)[0], "100 : encore dans le plafond"
+    assert not pay(variants[2], 1)[0], "101 > 100, en pleine largeur aussi"
+
+
 def test_total_per_customer_as_a_permission_on_a_deny_server(servers, monkeypatch, tmp_path):
     """Serveur en liste blanche : la permission ne vaut que sous le plafond
     du client ; client illisible, la permission ne s'applique pas (refus)."""

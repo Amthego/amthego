@@ -187,14 +187,39 @@ fn parse_new_values(v: Option<String>) -> Vec<(String, String)> {
     }).map(|(a, arg)| (if a.is_empty() { "*".to_string() } else { a }, arg)).collect()
 }
 
-/// Forme comparee d'une valeur : texte sans espaces ni tirets, en minuscules
-/// (`FR76 3000-6000` et `fr7630006000` sont le meme IBAN), ou le JSON d'un
-/// nombre ou d'un booleen. `None` pour un objet, une liste ou `null` : une
-/// telle valeur n'est jamais connue, donc toujours soumise a accord.
+/// Caracteres invisibles (2026-12-13) : ils ne s'affichent pas, mais
+/// faisaient de `DE89\u{200B}3704...` une autre valeur que `DE893704...`.
+/// Un caractere de largeur nulle ajoute a chaque paiement ouvrait ainsi un
+/// nouveau compteur `total_per` (question de Sensitive-Training22). Meme
+/// liste que `HIDDEN` dans `amthe_shield.py`, plus le trait d'union
+/// conditionnel, les fillers Hangul et les selecteurs de variante.
+fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{180E}'
+        | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}'
+        | '\u{2066}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}'
+        | '\u{FFA0}' | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
+/// Tirets que l'on tape a la place de `-` (2026-12-13) : apres NFKC, un
+/// tiret demi-cadratin ou un signe moins restent distincts de `-`.
+fn is_dash(c: char) -> bool {
+    matches!(c, '-' | '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE58}' | '\u{FE63}' | '\u{FF0D}')
+}
+
+/// Forme comparee d'une valeur : texte en NFKC (les chiffres et lettres
+/// pleine largeur redeviennent ASCII), sans espaces, tirets ni caracteres
+/// invisibles, en minuscules (`FR76 3000-6000`, `fr7630006000` et
+/// `ＦＲ７６\u{200B}30006000` sont le meme IBAN), ou le JSON d'un nombre ou d'un
+/// booleen. `None` pour un objet, une liste ou `null` : une telle valeur
+/// n'est jamais connue, donc toujours soumise a accord.
 pub fn normalize_value(v: &serde_json::Value) -> Option<String> {
+    use unicode_normalization::UnicodeNormalization;
     match v {
         serde_json::Value::String(s) => {
-            let n: String = s.chars().filter(|c| !c.is_whitespace() && *c != '-').flat_map(char::to_lowercase).collect();
+            let n: String = s.nfkc()
+                .filter(|c| !c.is_whitespace() && !is_dash(*c) && !is_invisible(*c))
+                .flat_map(char::to_lowercase).collect();
             (!n.is_empty()).then_some(n)
         }
         serde_json::Value::Number(_) | serde_json::Value::Bool(_) => Some(v.to_string()),
@@ -435,6 +460,21 @@ impl ApprovalPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_iban_whatever_invisible_chars_width_or_dashes() {
+        let n = |s: &str| normalize_value(&serde_json::Value::String(s.into()));
+        let base = n("DE89370400440532013000");
+        assert_eq!(base.as_deref(), Some("de89370400440532013000"));
+        for v in ["DE89 3704 0044 0532 0130 00", "de89370400440532013000",
+                  "DE89\u{200B}370400440532013000", "\u{FEFF}DE89\u{2060}3704\u{00AD}00440532013000",
+                  "ＤＥ８９３７０４００４４０５３２０１３０００", "DE89\u{2013}3704\u{2212}00440532013000",
+                  "\u{202E}DE89370400440532013000\u{202C}", "DE89\u{00A0}370400440532013000"] {
+            assert_eq!(n(v), base, "{v:?}");
+        }
+        assert_eq!(n("\u{200B}\u{FEFF} - "), None);
+        assert_ne!(n("DE89370400440532013001"), base);
+    }
 
     fn row(status: &str, consumed: bool) -> ApprovalRow {
         ApprovalRow {
