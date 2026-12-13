@@ -61,6 +61,19 @@ def test_url_host_list():
     ok({"url": {"hosts": ["10.0.0.5"], "schemes": ["http"], "ports": [8080]}}, "http://10.0.0.5:8080/x")
 
 
+def test_iban_checks_the_mod97_key():
+    import amthe_shield
+    for v in ("DE89 3704 0044 0532 0130 00", "gb82-west-1234-5698-7654-32", "FR1420041010050500013M02606"):
+        ok("iban", v)
+    assert amthe_shield.iban("gb82 west 1234 5698 7654 32") == "GB82WEST12345698765432"
+    for v in ("DE89 3704 0044 0532 0130 01", "DE89 3704 0044 0532 0103 00", "DE88370400440532013000",
+              "DE89\u200b370400440532013000", "ＤＥ８９370400440532013000", "GB82 WE\u017fT 1234 5698 7654 32",
+              "DE89", "", 370400440532013000, None, ["DE89370400440532013000"]):
+        bad("iban", v)
+    with pytest.raises(ValueError):
+        amthe_shield.validate_kind({"iban": {}})
+
+
 def test_safe_arg_list_and_object():
     for v in ("report.txt", "a=b", "user@host:/p"):
         ok("safe_arg", v)

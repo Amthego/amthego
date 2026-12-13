@@ -44,7 +44,7 @@ Usage (configuration d'un client MCP) :
 
   - Types riches (2026-11-29, `amthe_shield`) : `{"path": {"root": ...}}`
     (resolu, liens symboliques compris, doit rester sous la racine),
-    `{"url": {"hosts": [...]}}`, `safe_arg`, bornes `{"int": {"min", "max"}}`,
+    `{"url": {"hosts": [...]}}`, `safe_arg`, `iban` (cle mod-97), bornes `{"int": {"min", "max"}}`,
     `{"text": {"max_len"}}`, et des listes et objets imbriques
     (`{"list": {...}}`, `{"object": {...}}`). Le schema peut etre la section
     `tools:` d'un fichier YAML `amthe.yaml` (`--config`), qui porte aussi la

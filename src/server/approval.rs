@@ -231,9 +231,13 @@ pub fn normalize_value(v: &serde_json::Value) -> Option<String> {
 /// nouvelles valeurs au-dela des IBAN : `arg~email` (adresse complete),
 /// `arg~domain` (domaine d'une adresse ou d'une URL), `arg~host` (hote d'une
 /// URL http(s)), `arg~dir` (dossier parent d'un chemin absolu), `arg~path`
-/// (chemin absolu normalise). `None` : illisible, donc accord demande. Type
-/// inconnu : `None` aussi (prudence).
+/// (chemin absolu normalise), `arg~iban` (2026-12-13 : IBAN dont la cle
+/// mod-97 est juste, ISO 13616). `None` : illisible, donc accord demande.
+/// Type inconnu : `None` aussi (prudence).
 pub fn normalize_typed(kind: &str, v: &serde_json::Value) -> Option<String> {
+    if kind == "iban" {
+        return iban(v);
+    }
     let s = v.as_str()?.trim();
     if s.is_empty() || s.chars().any(|c| c.is_control()) {
         return None;
@@ -285,6 +289,30 @@ pub fn normalize_typed(kind: &str, v: &serde_json::Value) -> Option<String> {
         "dir" => components(s).filter(|c| !c.is_empty()).map(|c| format!("/{}", c[..c.len() - 1].join("/"))),
         _ => None,
     }
+}
+
+/// IBAN lu comme `normalize_value` (espaces, tirets, invisibles, pleine
+/// largeur ignores), en majuscules, s'il a la forme d'un IBAN (pays, deux
+/// chiffres de cle, 11 a 30 lettres ou chiffres) et si sa cle mod-97 est
+/// juste. Une faute de frappe ou un chiffre change donne `None`.
+pub fn iban(v: &serde_json::Value) -> Option<String> {
+    if !v.is_string() {
+        return None;
+    }
+    let n = normalize_value(v)?.to_ascii_uppercase();
+    let b = n.as_bytes();
+    let shape = (15..=34).contains(&b.len())
+        && b[..2].iter().all(u8::is_ascii_uppercase)
+        && b[2..4].iter().all(u8::is_ascii_digit)
+        && b[4..].iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit());
+    if !shape {
+        return None;
+    }
+    let rem = b[4..].iter().chain(&b[..4]).fold(0u32, |r, &c| {
+        let d = if c.is_ascii_digit() { u32::from(c - b'0') } else { u32::from(c - b'A') + 10 };
+        if d >= 10 { (r * 100 + d) % 97 } else { (r * 10 + d) % 97 }
+    });
+    (rem == 1).then_some(n)
 }
 
 /// Cle stockee d'une valeur connue : sha256 de `argument NUL valeur normalisee`.
@@ -380,7 +408,10 @@ impl ApprovalPolicy {
                     .then(|| items.iter().map(|x| normalize_typed(kind, x)).collect::<Option<Vec<_>>>()).flatten();
                 match (norm, grp) {
                     (Some(ns), None) => {
-                        out.typed.push(name.to_string());
+                        // Un IBAN se dicte : il reste une valeur brute.
+                        if kind != "iban" {
+                            out.typed.push(name.to_string());
+                        }
                         let mut seen = std::collections::HashSet::new();
                         for n in ns.into_iter().filter(|n| seen.insert(n.clone())) {
                             out.keys.push((name.to_string(), value_key(&label, &n)));
@@ -539,6 +570,29 @@ mod tests {
     fn no_approver_configured_means_nobody_approves() {
         let p = ApprovalPolicy { actions: vec!["wipe_db".into()], approvers: vec![], ttl_secs: 60, ..Default::default() };
         assert!(!p.is_approver("anyone"));
+    }
+
+    #[test]
+    fn an_iban_with_a_wrong_check_digit_is_unreadable() {
+        use serde_json::json;
+        let n = |v: serde_json::Value| normalize_typed("iban", &v);
+        // Exemples publics (ECBS) : cles justes.
+        assert_eq!(n(json!("DE89 3704 0044 0532 0130 00")), Some("DE89370400440532013000".into()));
+        assert_eq!(n(json!("gb82-west-1234-5698-7654-32")), Some("GB82WEST12345698765432".into()));
+        assert_eq!(n(json!("FR14\u{200B}2004 1010 0505 0001 3M02 606")), Some("FR1420041010050500013M02606".into()));
+        assert_eq!(n(json!("ＤＥ８９３７０４００４４０５３２０１３０００")), Some("DE89370400440532013000".into()));
+        // Un chiffre change, deux chiffres inverses, une cle fausse : refuse.
+        for bad in ["DE89 3704 0044 0532 0130 01", "DE89 3704 0044 0532 0103 00", "DE88 3704 0044 0532 0130 00",
+                    "DE89", "89DE 3704 0044 0532 0130 00", "DE89 3704 0044 0532 0130 0!", ""] {
+            assert_eq!(n(json!(bad)), None, "{bad}");
+        }
+        assert_eq!(n(json!(12345678901234567u64)), None);
+        let p = ApprovalPolicy { new_values: parse_new_values(Some("wire_*:iban~iban".into())), ..Default::default() };
+        let ok = p.new_values_for("wire_x", Some(&json!({"iban": "de89 3704 0044 0532 0130 00"}))).unwrap();
+        assert!(ok.unreadable.is_empty() && ok.typed.is_empty(), "un IBAN se dicte : {ok:?}");
+        assert_eq!(ok.keys[0].1, value_key("iban~iban", "DE89370400440532013000"));
+        let typo = p.new_values_for("wire_x", Some(&json!({"iban": "DE89 3704 0044 0532 0130 01"}))).unwrap();
+        assert_eq!(typo.unreadable, vec!["iban".to_string()], "cle fausse : accord obligatoire");
     }
 
     #[test]
