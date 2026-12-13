@@ -334,6 +334,15 @@ enforces » :
 - `subject=role:<nom>` ;
 - `valid_from` / `valid_until` ;
 - `amount_above` / `amount_at_most` ;
+- `total_above` / `total_at_most`, avec `total_window_secs` : les montants
+  déjà permis à cet agent pour cette action, plus celui demandé ;
+- `total_per=<argument>` (2026-12-13), avec `total_above` / `total_at_most` :
+  le total compte les montants déjà permis pour la **même valeur** de cet
+  argument de l'appel (le même client, la même commande), **tous agents
+  confondus**, au lieu de ceux de l'agent. Les valeurs se comparent comme
+  pour `AMTHE_APPROVAL_NEW_VALUES` (casse, espaces et tirets ignorés).
+  L'argument doit partir dans `args_b64` ; absent ou illisible (objet,
+  liste), une interdiction s'applique et une permission non ;
 - `if_fact` / `unless_fact` ;
 - `priority` ;
 - `subject=group:<nom>` (2026-12-05) : la règle vaut pour les membres du

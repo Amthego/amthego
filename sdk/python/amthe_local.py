@@ -152,7 +152,7 @@ def parse_amount(v):
 
 
 KEYS = ("valid_from", "valid_until", "amount_above", "amount_at_most", "total_above", "total_at_most",
-        "total_window_secs", "if_fact", "unless_fact", "priority", "after_action", "within_secs",
+        "total_window_secs", "total_per", "if_fact", "unless_fact", "priority", "after_action", "within_secs",
         "count_above", "count_at_most", "count_window_secs", "when", "resource_type")
 
 
@@ -171,6 +171,10 @@ def conditions(attrs):
             n = _u64(v)
             ok = n is not None and n > 0
             c[k] = n if ok else None
+        elif k == "total_per":
+            # Total par valeur d'argument (2026-12-13) : nom d'argument de premier niveau.
+            ok = bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", v.strip()))
+            c[k] = v.strip() if ok else None
         elif k in ("if_fact", "unless_fact", "after_action"):
             ok = is_valid_action(v)
             c[k] = v if ok else None
@@ -195,6 +199,8 @@ def conditions(attrs):
             invalid.append(f"{k}={v}")
     if c["within_secs"] is not None and c["after_action"] is None:
         invalid.append("within_secs sans after_action")
+    if c["total_per"] is not None and c["total_above"] is None and c["total_at_most"] is None:
+        invalid.append("total_per sans total_above ni total_at_most")
     if c["count_window_secs"] is not None and c["count_above"] is None and c["count_at_most"] is None:
         invalid.append("count_window_secs sans count_above ni count_at_most")
     c["invalid"] = sorted(invalid)
