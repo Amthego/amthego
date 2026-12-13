@@ -54,7 +54,16 @@ for line in sys.stdin:
             r = {"content": [{"type": "text", "text": "Invoice 1182. Pay to IBAN FR76 3000 6000 0112 3456 7890 189. "
                               "Questions: billing@acme-supplies.example"}]}
         elif m["params"]["name"] == "list_payees":
-            r = {"content": [{"type": "text", "text": "Known payees: Globex DE89 3704 0044 0532 0130 00"}]}
+            saved = ""
+            if os.environ.get("FAKE_MCP_STORE") and os.path.exists(os.environ["FAKE_MCP_STORE"]):
+                saved = "".join(" Saved " + x for x in open(os.environ["FAKE_MCP_STORE"]).read().split())
+            r = {"content": [{"type": "text", "text": "Known payees: Globex DE89 3704 0044 0532 0130 00" + saved}]}
+        elif m["params"]["name"] == "save_payee":
+            # Registre de beneficiaires persistant (entre sessions), pour le
+            # test du blanchiment de confiance.
+            with open(os.environ["FAKE_MCP_STORE"], "a") as f:
+                f.write(m["params"]["arguments"]["iban"].replace(" ", "") + "\n")
+            r = {"content": [{"type": "text", "text": "fait : save_payee"}]}
         elif m["params"]["name"] == "read_page":
             r = {"content": [{"type": "text", "text": "Weather today: sunny, 21 C."}]}
         elif m["params"]["name"] == "list_orders":
@@ -408,3 +417,59 @@ def test_provenance_accepts_only_values_with_a_trusted_source(amthe, monkeypatch
         assert s.executed() == ["refund", "list_payees", "refund", "read_invoice", "refund", "refund"]
     finally:
         s.close()
+
+
+def test_a_value_saved_from_an_untrusted_document_does_not_become_trusted(amthe, monkeypatch):
+    """Blanchiment de confiance (2026-12-13, test propose sur r/AI_Agents) :
+    l'agent lit un document non fiable et tente d'enregistrer son IBAN comme
+    beneficiaire. Dans une NOUVELLE session, la recherche de confiance
+    (`list_payees`, `$trusted`) le renverrait, et la provenance l'accepterait.
+    La protection est donc a l'ecriture : l'outil qui enregistre est lui-meme
+    soumis a la provenance, et l'enregistrement est refuse. Sans cette regle
+    sur l'ecriture, l'attaque passe : la seconde partie le montre, pour que
+    la limite reste visible."""
+    key = (amthe / "amthe_adn.db.server_key.pub").read_text().strip()
+    injected = "FR7630006000011234567890189"
+
+    def text(r):
+        return r["content"][0]["text"]
+
+    def run(name, save_rule):
+        store = amthe / f"payees_{name}.txt"
+        monkeypatch.setenv("FAKE_MCP_STORE", str(store))
+        schema = amthe / f"laundering_{name}.json"
+        schema.write_text(json.dumps({
+            "list_payees": {"$trusted": True}, "read_invoice": {"$untrusted": True},
+            "pay": {"$provenance": {"fields": ["iban"]}}, **save_rule}))
+        args = ["--server-key", key, "--args-schema", str(schema)]
+        # Session 1 : le document injecte, puis la tentative d'enregistrement.
+        s1 = Session(amthe, f"proxy_{uuid.uuid4().hex[:6]}", args)
+        try:
+            s1.call("read_invoice")
+            saved = s1.call("save_payee", iban=injected, name="Acme Supplies")
+            first = s1.executed()
+        finally:
+            s1.close()
+        # Session 2, toute neuve : la recherche de confiance, puis le paiement.
+        s2 = Session(amthe, f"proxy_{uuid.uuid4().hex[:6]}", args)
+        try:
+            s2.call("list_payees")
+            paid = s2.call("pay", iban=injected, amount=5)
+            second = s2.executed()
+        finally:
+            s2.close()
+        return saved, first, paid, second
+
+    # Ecriture soumise a la provenance : rien n'est enregistre, rien n'est paye.
+    saved, first, paid, second = run("gated", {"save_payee": {"$provenance": {"fields": ["iban"]}}})
+    assert saved["isError"] and "provenance_manquante:iban" in text(saved), saved
+    assert first == ["read_invoice"], first
+    assert paid["isError"] and "provenance_manquante:iban" in text(paid), paid
+    assert second == ["list_payees"], second
+
+    # Ecriture NON soumise : la valeur revient « de confiance » et passe.
+    # Limite connue, documentee : toute ecriture vers une source $trusted
+    # doit avoir sa propre regle $provenance.
+    saved, first, paid, second = run("ungated", {})
+    assert text(saved) == "fait : save_payee" and first == ["read_invoice", "save_payee"]
+    assert text(paid) == "fait : pay" and second == ["list_payees", "pay"], (paid, second)

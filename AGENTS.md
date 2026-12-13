@@ -2287,7 +2287,19 @@ human, signed directory built from the clean environment
   evidence `^supplier` plus a receipt) pay 5/35, all with a stolen supplier
   key, and 0/35 with the registry added.
 
-Live test: `test_provenance_accepts_only_values_with_a_trusted_source`.
+- **Trust laundering: gate every write to a trusted source.** `$trusted`
+  applies to a tool's whole result, not per record or per field. If the
+  agent can save a value it read in an untrusted document (a payee, a CRM
+  contact) and a `$trusted` lookup later returns it, that value comes back
+  trusted in a fresh session. The tool that writes must have its own
+  `$provenance` rule: then saving the injected IBAN is refused, and the
+  payment in the next session is refused too. Without it, the attack
+  passes. `test_a_value_saved_from_an_untrusted_document_does_not_become_trusted`
+  checks both cases. Per-field origin (who wrote a value, from where) is
+  not implemented.
+
+Live tests: `test_provenance_accepts_only_values_with_a_trusted_source`,
+`test_a_value_saved_from_an_untrusted_document_does_not_become_trusted`.
 
 **Tested with the official SDKs.** `sdk/python/test_official_sdks_live.py`
 runs `@guarded` tools in an MCP server written with the `mcp` package
