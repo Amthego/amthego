@@ -17,6 +17,10 @@ Trois protections, utilisees par `amthe-mcp-proxy` et lisibles a part :
      controle ;
    - `"safe_arg"` : un argument de commande sans metacaractere de shell, qui
      ne commence pas par `-` (pas d'option injectee) ;
+   - `"iban"` (2026-12-13) : un IBAN dont la cle mod-97 est juste (ISO
+     13616), espaces et `-` permis, rien d'autre (pas de caractere
+     invisible) : un chiffre mal recopie par le modele est refuse avant
+     l'outil ;
    - `{"list": {"items": <type>, "max_items": 20}}` ;
    - `{"object": {"props": {...}, "required": [...], "only": true}}`,
      imbrique jusqu'a 8 niveaux.
@@ -76,7 +80,7 @@ def validate_kind(kind, where="", depth=0):
     if depth > MAX_DEPTH:
         raise ValueError(f"{where} : trop imbrique")
     if isinstance(kind, str):
-        if kind not in BASE_KINDS | {"safe_arg"}:
+        if kind not in BASE_KINDS | {"safe_arg", "iban"}:
             raise ValueError(f"{where} : type inconnu {kind!r}")
         return
     name = _kind_name(kind)
@@ -199,6 +203,23 @@ def _check_url(name, value, opt):
         raise BadValue(f"{name} : port {port} refuse")
 
 
+IBAN = re.compile(r"[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}")
+
+
+def iban(value):
+    """Forme compacte en majuscules d'un IBAN dont la cle mod-97 est juste,
+    sinon None. Seuls les espaces ASCII et `-` sont ignores : un caractere
+    invisible ou pleine largeur n'a rien a faire dans un IBAN envoye a un
+    outil."""
+    if not isinstance(value, str) or len(value) > 64 or not value.isascii():
+        return None  # "ı".upper() == "I" : on ne laisse pas l'unicode se deguiser
+    s = re.sub(r"[ -]", "", value).upper()
+    if not IBAN.fullmatch(s):
+        return None
+    digits = "".join(str(int(c, 36)) for c in s[4:] + s[:4])
+    return s if int(digits) % 97 == 1 else None
+
+
 def check_value(name, kind, value, depth=0):
     """Rien si la valeur est conforme, sinon BadValue (le message nomme le champ)."""
     if depth > MAX_DEPTH:
@@ -206,6 +227,10 @@ def check_value(name, kind, value, depth=0):
     if kind == "safe_arg":
         if not isinstance(value, str) or not SAFE_ARG.fullmatch(value):
             raise BadValue(f"{name} : argument de commande sans metacaractere, sans '-' au debut")
+        return
+    if kind == "iban":
+        if iban(value) is None:
+            raise BadValue(f"{name} : IBAN attendu, cle mod-97 juste")
         return
     if isinstance(kind, str) or _kind_name(kind) in ("enum", "regex"):
         from amthe_gate import check_param, BadRequest

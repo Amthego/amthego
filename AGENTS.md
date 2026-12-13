@@ -819,6 +819,10 @@ the reason and the rule.
   - `{"url": {"hosts": ["api.example.com", ".example.org"]}}`: https only
     by default, no credentials in the URL, no port unless `ports` lists it;
   - `"safe_arg"`: no shell metacharacters, and no leading `-`;
+  - `"iban"` (2026-12-13): an IBAN whose mod-97 check digits are right
+    (ISO 13616); ASCII spaces and `-` allowed, nothing else (no invisible
+    or full-width character). One digit miscopied by the model is refused
+    before the tool;
   - `{"int": {"min": 1, "max": 50}}`, `{"text": {"max_len": 200}}`;
   - `{"list": {"items": ..., "max_items": N}}` and
     `{"object": {"props": ..., "required": [...], "only": true}}`, nested.
@@ -1625,7 +1629,17 @@ AMTHE_APPROVAL_NEW_VALUES="send_email:to~email,fetch_url:url~host,delete_file:pa
   `alice@acme.com`); `~domain`: the domain of an address or a URL;
   `~host`: the host of an http(s) URL, so every page of an approved site
   passes; `~dir`: the parent folder of an absolute path, after `.` and `..`
-  are resolved; `~path`: the exact normalized path.
+  are resolved; `~path`: the exact normalized path; `~iban` (2026-12-13):
+  an IBAN read like a plain value (spaces, dashes, invisible and full-width
+  characters ignored), uppercased, and only if its mod-97 check digits are
+  right. One digit changed or two digits swapped make it unreadable: a
+  human is asked every time, and the value never becomes a known payee.
+  Unlike the other types, an `~iban` is still read back blind with
+  `AMTHE_APPROVAL_READBACK`. Its key differs from a plain `to_iban` entry,
+  so payees known under `wire_*:to_iban` are asked once more after the
+  switch. Limit: the checksum catches typos and misread invoices, not a
+  fraudster, who sends a valid IBAN. Live test:
+  `test_an_iban_with_a_wrong_check_digit_never_becomes_a_known_payee`.
 - A list (several recipients) passes only when every element is known: one
   address added by an injection to a known list asks a human.
 - Fail closed: a display name (`Alice <alice@acme.com>`), credentials in a
@@ -1634,7 +1648,8 @@ AMTHE_APPROVAL_NEW_VALUES="send_email:to~email,fetch_url:url~host,delete_file:pa
   than 100 elements always ask.
 - `api.acme.com.evil.example` is another host, and `/srv/tmp/../data` is
   another folder.
-- Typed values are never read back blind (that is for IBANs only). The
+- Typed values are never read back blind (that is for IBANs only,
+  `~iban` included). The
   actions they cover count as protected, so a rule that allows them needs
   two authors, like a payment rule.
 - Limit: a value the agent is allowed to reach stays reachable. An approved
@@ -2209,7 +2224,8 @@ MUST_NOT refund_order total_above=200 total_window_secs=86400 total_per=customer
   supplier evidence. A value stored before this change with such characters
   in it is counted under its new form from now on. Live test:
   `test_an_iban_rewritten_with_invisible_chars_stays_under_the_same_cap`.
-  Not done: the IBAN mod-97 checksum. Currencies: see the next section;
+  The IBAN mod-97 checksum: `to_iban~iban` (see "Beyond payments" above).
+  Currencies: see the next section;
 - the total is read and the new amount written under the same lock as the
   decision, so two simultaneous requests cannot both pass under the cap;
 - a missing or unreadable customer (no arguments, an object, a list): the

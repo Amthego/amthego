@@ -425,3 +425,45 @@ def test_new_recipients_sites_and_folders_need_a_human_once(typed_server, mk_typ
     assert bot.authorize("delete_file", args={"path": "/srv/tmp/b.log"})
     with pytest.raises(m.ApprovalRequired):
         bot.authorize("delete_file", args={"path": "/srv/tmp/../data/clients.db"})
+
+
+IBAN_PORT = 6676
+
+
+@pytest.fixture(scope="module")
+def iban_server():
+    work, proc = _start(IBAN_PORT, 9706, {"AMTHE_APPROVAL_NEW_VALUES": "wire_*:to_iban~iban",
+                                          "AMTHE_APPROVAL_READBACK": "1"})
+    yield work
+    proc.terminate()
+    proc.wait(timeout=10)
+
+
+def test_an_iban_with_a_wrong_check_digit_never_becomes_a_known_payee(iban_server, monkeypatch):
+    """`~iban` (2026-12-13) : la cle mod-97 de l'IBAN est verifiee. Un chiffre
+    mal recopie par le modele ou une facture mal lue donne un IBAN illisible :
+    accord humain a chaque fois, jamais retenu comme beneficiaire connu. Un
+    IBAN juste se dicte comme avant."""
+    import amthe_llm_agent as m
+    mk = _maker(iban_server, IBAN_PORT, monkeypatch)
+    owner, bot, human = mk("owner"), mk("bot"), mk("human")
+    allow_wires(m, owner, bot, iban_server)
+    good = {"to_iban": "FR76 3000 6000 0112 3456 7890 189", "amount": 120}
+    with pytest.raises(m.ApprovalRequired) as e:
+        bot.authorize("wire_transfer", amount=120, args=good)
+    row = next(x for x in human.pending_approvals() if x.get("approval_id") == e.value.approval_id)
+    assert row.get("readback") == "to_iban", row
+    human.approve(e.value.approval_id, readback={"to_iban": "fr76-3000-6000-0112-3456-7890-189"})
+    assert bot.authorize("wire_transfer", amount=120, args=good, approval_id=e.value.approval_id)
+    # Connu : la meme valeur ecrite autrement passe sans humain.
+    assert bot.authorize("wire_transfer", amount=50, args={"to_iban": "FR7630006000011234567890189", "amount": 50})
+
+    # Un chiffre change : la cle ne tombe plus juste, accord demande, et
+    # l'accord ne fait pas de cette valeur un beneficiaire connu.
+    typo = {"to_iban": "FR76 3000 6000 0112 3456 7890 180", "amount": 50}
+    for _ in range(2):
+        with pytest.raises(m.ApprovalRequired) as e:
+            bot.authorize("wire_transfer", amount=50, args=typo)
+        assert e.value.new_values == ["to_iban"]
+        human.approve(e.value.approval_id)
+        assert bot.authorize("wire_transfer", amount=50, args=typo, approval_id=e.value.approval_id)
