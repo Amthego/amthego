@@ -142,7 +142,7 @@ type Cond = Record<string, number | string | null> & { invalid: string[]; whenEx
 
 export function conditions(attrs: Record<string, string>): Cond {
   const c: Cond = { invalid: [], whenExpr: null } as unknown as Cond;
-  const keys = ["valid_from", "valid_until", "amount_above", "amount_at_most", "total_above", "total_at_most", "total_window_secs",
+  const keys = ["valid_from", "valid_until", "amount_above", "amount_at_most", "total_above", "total_at_most", "total_window_secs", "total_per",
     "if_fact", "unless_fact", "priority", "after_action", "within_secs", "count_above", "count_at_most", "count_window_secs", "resource_type"];
   for (const k of keys) c[k] = null;
   for (const [k, v] of Object.entries(attrs)) {
@@ -150,6 +150,7 @@ export function conditions(attrs: Record<string, string>): Cond {
     if (k === "valid_from" || k === "valid_until") { const t = parseTime(v); ok = t !== null; c[k] = t; }
     else if (["amount_above", "amount_at_most", "total_above", "total_at_most"].includes(k)) { const a = parseAmount(v); ok = a !== null; c[k] = a; }
     else if (["total_window_secs", "within_secs", "count_window_secs"].includes(k)) { const n = u64(v); ok = n !== null && n > 0; c[k] = ok ? n : null; }
+    else if (k === "total_per") { ok = /^[A-Za-z0-9_-]{1,64}$/.test(v.trim()); c[k] = ok ? v.trim() : null; }
     else if (["if_fact", "unless_fact", "after_action"].includes(k)) { ok = isValidAction(v); c[k] = ok ? v : null; }
     else if (k === "priority") {
       const t = v.trim();
@@ -163,6 +164,7 @@ export function conditions(attrs: Record<string, string>): Cond {
     else continue;
     if (!ok) c.invalid.push(`${k}=${v}`);
   }
+  if (c.total_per !== null && c.total_above === null && c.total_at_most === null) c.invalid.push("total_per sans total_above ni total_at_most");
   if (c.within_secs !== null && c.after_action === null) c.invalid.push("within_secs sans after_action");
   if (c.count_window_secs !== null && c.count_above === null && c.count_at_most === null) c.invalid.push("count_window_secs sans count_above ni count_at_most");
   return c;

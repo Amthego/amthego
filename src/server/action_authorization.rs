@@ -182,6 +182,14 @@ pub struct Conditions {
     pub total_above: Option<f64>,
     pub total_at_most: Option<f64>,
     pub total_window_secs: Option<u64>,
+    /// Total PAR VALEUR d'argument (2026-12-13) : `total_per=customer_id`
+    /// additionne les montants deja autorises pour la MEME valeur de cet
+    /// argument (le meme client, la meme commande), TOUS AGENTS confondus,
+    /// au lieu de ceux de l'agent. Dix petits remboursements au meme client,
+    /// chacun sous `amount_at_most`, butent sur le plafond du client meme
+    /// s'ils viennent de plusieurs agents. Argument absent ou illisible :
+    /// prudence (une interdiction s'applique, une permission non).
+    pub total_per: Option<String>,
     pub if_fact: Option<String>,
     pub unless_fact: Option<String>,
     /// Priorite explicite (2026-11-22), entier de -1000 a 1000, 0 par defaut.
@@ -252,8 +260,8 @@ pub fn parse_amount(v: &str) -> Option<f64> {
 }
 
 impl Conditions {
-    pub const KEYS: [&'static str; 17] = ["valid_from", "valid_until", "amount_above", "amount_at_most",
-        "total_above", "total_at_most", "total_window_secs", "if_fact", "unless_fact", "priority",
+    pub const KEYS: [&'static str; 18] = ["valid_from", "valid_until", "amount_above", "amount_at_most",
+        "total_above", "total_at_most", "total_window_secs", "total_per", "if_fact", "unless_fact", "priority",
         "after_action", "within_secs", "count_above", "count_at_most", "count_window_secs", "when", "resource_type"];
 
     pub fn from_attrs(attrs: &std::collections::HashMap<String, String>) -> Self {
@@ -268,6 +276,8 @@ impl Conditions {
                 "total_above" => match parse_amount(v) { Some(a) => c.total_above = Some(a), None => bad(&mut c) },
                 "total_at_most" => match parse_amount(v) { Some(a) => c.total_at_most = Some(a), None => bad(&mut c) },
                 "total_window_secs" => match v.trim().parse::<u64>() { Ok(t) if t > 0 => c.total_window_secs = Some(t), _ => bad(&mut c) },
+                "total_per" if is_arg_name(v) => c.total_per = Some(v.trim().to_string()),
+                "total_per" => bad(&mut c),
                 "if_fact" if is_valid_action(v) => c.if_fact = Some(v.clone()),
                 "unless_fact" if is_valid_action(v) => c.unless_fact = Some(v.clone()),
                 "if_fact" | "unless_fact" => bad(&mut c),
@@ -290,6 +300,9 @@ impl Conditions {
         // Une fenetre sans la condition qu'elle borne n'a pas de sens : illisible.
         if c.within_secs.is_some() && c.after_action.is_none() {
             c.invalid.push("within_secs sans after_action".to_string());
+        }
+        if c.total_per.is_some() && !c.has_total() {
+            c.invalid.push("total_per sans total_above ni total_at_most".to_string());
         }
         if c.count_window_secs.is_some() && c.count_above.is_none() && c.count_at_most.is_none() {
             c.invalid.push("count_window_secs sans count_above ni count_at_most".to_string());
@@ -325,6 +338,7 @@ impl Conditions {
         if let Some(a) = self.total_above { out.push(("total_above", a.to_string())); }
         if let Some(a) = self.total_at_most { out.push(("total_at_most", a.to_string())); }
         if let Some(w) = self.total_window_secs { out.push(("total_window_secs", w.to_string())); }
+        if let Some(a) = &self.total_per { out.push(("total_per", a.clone())); }
         if let Some(p) = self.priority { out.push(("priority", p.to_string())); }
         if let Some(f) = &self.if_fact { out.push(("if_fact", f.clone())); }
         if let Some(f) = &self.unless_fact { out.push(("unless_fact", f.clone())); }
@@ -357,6 +371,10 @@ pub struct RequestContext {
     /// Montants deja AUTORISES a l'expediteur pour l'action demandee :
     /// (secondes unix, montant). Pour `total_above` / `total_at_most`.
     pub spent: Vec<(u64, f64)>,
+    /// Pour `total_per=<arg>` (2026-12-13) : montants deja autorises pour la
+    /// valeur de `<arg>` de CET appel, tous agents confondus. Absent : la
+    /// valeur est illisible ou l'argument manque (prudence).
+    pub spent_per: std::collections::HashMap<String, Vec<(u64, f64)>>,
     /// Groupes de l'expediteur (2026-12-05, `RELATION [type=member_of,
     /// subject=<agent ou group:x>, object=group:<nom>]`), transitivement : une
     /// regle sur `group:<nom>` vaut pour tous ses membres, et les roles d'un
@@ -375,7 +393,17 @@ pub struct RequestContext {
 impl RequestContext {
     /// Somme des montants deja autorises, dans la fenetre si elle est donnee.
     pub fn spent_within(&self, window: Option<u64>) -> f64 {
-        self.spent
+        self.sum_within(&self.spent, window)
+    }
+
+    /// Comme `spent_within`, pour la valeur de `arg` (`total_per`). `None` :
+    /// valeur inconnue.
+    pub fn spent_per_within(&self, arg: &str, window: Option<u64>) -> Option<f64> {
+        self.spent_per.get(arg).map(|v| self.sum_within(v, window))
+    }
+
+    fn sum_within(&self, spent: &[(u64, f64)], window: Option<u64>) -> f64 {
+        spent
             .iter()
             .filter(|(t, _)| window.is_none_or(|w| t + w >= self.now))
             .map(|(_, a)| a)
@@ -556,7 +584,15 @@ impl Rule {
         match ctx.amount {
             None => self.forbids(),
             Some(a) => {
-                let total = a + ctx.spent_within(c.total_window_secs);
+                let already = match &c.total_per {
+                    None => ctx.spent_within(c.total_window_secs),
+                    Some(arg) => match ctx.spent_per_within(arg, c.total_window_secs) {
+                        Some(x) => x,
+                        // Valeur illisible : prudence, comme un montant absent.
+                        None => return self.forbids(),
+                    },
+                };
+                let total = a + already;
                 !c.amount_above.is_some_and(|x| a <= x)
                     && !c.amount_at_most.is_some_and(|x| a > x)
                     && !c.total_above.is_some_and(|x| total <= x)
@@ -769,6 +805,12 @@ impl Decision {
 
 fn is_deontic(modality: &str) -> bool {
     FORBIDDEN_MODALITIES.contains(&modality) || REQUIRED_MODALITIES.contains(&modality) || PERMITTED_MODALITIES.contains(&modality)
+}
+
+/// Nom d'un argument de premier niveau de l'appel (`total_per=customer_id`).
+pub fn is_arg_name(v: &str) -> bool {
+    let v = v.trim();
+    !v.is_empty() && v.len() <= 64 && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
 pub fn is_valid_action(action: &str) -> bool {
@@ -1256,6 +1298,52 @@ mod tests {
         // Hors fenetre, les anciens montants ne comptent plus.
         assert!(decide("bot", Some("refund"), true, true, &h, DefaultPolicy::Deny, &only, &at(100.0, vec![(t - 90_000, 950.0)])).allowed);
         assert!(!decide("bot", Some("refund"), true, true, &h, DefaultPolicy::Deny, &only, &at(151.0, vec![])).allowed);
+    }
+
+    #[test]
+    fn total_per_value_caps_one_customer() {
+        // « 50 au plus par remboursement, 200 au plus par client sur 24 h ».
+        let h = vec![
+            with(rel("bot", "refund", "MAY"), &[("amount_at_most", "50"), ("total_at_most", "200"),
+                                                 ("total_window_secs", "86400"), ("total_per", "customer_id")]),
+        ];
+        let only = PolicyAuthors::parse(Some("owner"));
+        let t = now().now;
+        let at = |amount: f64, per: Option<Vec<(u64, f64)>>| {
+            let mut c = RequestContext { amount: Some(amount), ..now() };
+            if let Some(v) = per { c.spent_per.insert("customer_id".into(), v); }
+            c
+        };
+        let ok = |c: &RequestContext| decide("bot", Some("refund"), true, true, &h, DefaultPolicy::Deny, &only, c).allowed;
+        // Quatre remboursements de 40 au meme client : 160, encore permis.
+        assert!(ok(&at(40.0, Some(vec![(t - 60, 40.0), (t - 50, 40.0), (t - 40, 40.0)]))));
+        // Le cinquieme et le sixieme : 200 puis 240.
+        assert!(ok(&at(40.0, Some(vec![(t - 60, 40.0); 4]))));
+        assert!(!ok(&at(40.0, Some(vec![(t - 60, 40.0); 5]))), "240 > 200 pour ce client");
+        // Le total de l'AGENT ne compte pas : un autre client repart de zero.
+        let mut other = at(40.0, Some(vec![]));
+        other.spent = vec![(t - 60, 5000.0)];
+        assert!(ok(&other));
+        // Hors fenetre, les anciens montants ne comptent plus.
+        assert!(ok(&at(40.0, Some(vec![(t - 90_000, 400.0)]))));
+        // Client illisible ou absent : prudence, la permission ne s'applique pas.
+        assert!(!ok(&at(10.0, None)));
+        // Une interdiction par client s'applique, elle, quand le client est illisible.
+        let f = vec![rel("bot", "refund", "MAY"),
+                     with(rel("bot", "refund", "MUST_NOT"), &[("total_above", "200"), ("total_per", "customer_id")])];
+        let okf = |c: &RequestContext| decide("bot", Some("refund"), true, true, &f, DefaultPolicy::Deny, &only, c).allowed;
+        assert!(okf(&at(10.0, Some(vec![(t, 100.0)]))));
+        assert!(!okf(&at(10.0, Some(vec![(t, 195.0)]))));
+        assert!(!okf(&at(10.0, None)));
+        // Conditions malformees : lues comme illisibles.
+        let bad = |k: &str, v: &str| {
+            let m: std::collections::HashMap<String, String> = [(k.to_string(), v.to_string()), ("total_at_most".into(), "1".into())].into();
+            Conditions::from_attrs(&m).invalid
+        };
+        assert!(!bad("total_per", "a b").is_empty() && !bad("total_per", "").is_empty());
+        assert!(bad("total_per", "customer_id").is_empty());
+        let alone: std::collections::HashMap<String, String> = [("total_per".to_string(), "customer_id".to_string())].into();
+        assert!(!Conditions::from_attrs(&alone).invalid.is_empty(), "total_per sans plafond");
     }
 
     #[test]

@@ -236,6 +236,53 @@ def test_amount_limit_is_enforced_by_server_and_guard(authority_server, monkeypa
     assert rule["amount_above"] == "100" and "manager" in rule["reason"], p
 
 
+def test_total_per_customer_caps_refunds_across_agents(authority_server, monkeypatch, tmp_path):
+    """Plafond PAR CLIENT (2026-12-13, `total_per=customer_id`) : dix petits
+    remboursements au meme client, chacun sous le plafond par appel, butent
+    sur le plafond du client, meme repartis entre deux agents."""
+    m, bot = agent(monkeypatch, tmp_path, 5555)
+    bot2 = named_agent(m, f"bot_{uuid.uuid4().hex[:10]}", 5555)
+    owner = named_agent(m, f"owner_{uuid.uuid4().hex[:8]}", 5555)
+    # Serveur « permis par defaut » : le plafond s'ecrit en interdiction.
+    cap = {"total_above": "120", "total_window_secs": "86400", "total_per": "customer_id"}
+    owner.send_relations("server", [{"type": "PERFORM", "subject": b.name, "object": "refund_order",
+                                     "modality": "MUST_NOT", **cap} for b in (bot, bot2)])
+    alice, bob = f"cus_{uuid.uuid4().hex[:8]}", f"cus_{uuid.uuid4().hex[:8]}"
+    ok = lambda who, amount, args: who.request_action("refund_order", amount, args=args)
+    assert ok(bot, 50, {"customer_id": alice, "order": "A1"})[0]
+    # Meme client ecrit autrement (casse, espaces) : c'est le meme client.
+    assert ok(bot2, 50, {"customer_id": f" {alice.upper()} ", "order": "A2"})[0]
+    allowed, resp = ok(bot, 30, {"customer_id": alice, "order": "A3"})
+    assert not allowed, f"130 > 120 pour ce client, meme via un autre agent : {resp.raw}"
+    assert ok(bot, 20, {"customer_id": alice, "order": "A3"})[0], "120 : encore dans le plafond"
+    # Un autre client a son propre plafond.
+    assert ok(bot, 50, {"customer_id": bob, "order": "B1"})[0]
+    # Sans le client (ou sans arguments lisibles) : prudence.
+    assert not ok(bot, 10, {"order": "X"})[0]
+    assert not ok(bot, 10, {"customer_id": {"id": alice}})[0]
+    assert not bot.request_action("refund_order", 10)[0]
+    # La regle est montree a l'agent avec son argument.
+    p = bot.policy()
+    rule = [r for r in p["forbidden"] if r["action"] == "refund_order"][0]
+    assert rule.get("total_per") == "customer_id", rule
+
+
+def test_total_per_customer_as_a_permission_on_a_deny_server(servers, monkeypatch, tmp_path):
+    """Serveur en liste blanche : la permission ne vaut que sous le plafond
+    du client ; client illisible, la permission ne s'applique pas (refus)."""
+    m, bot = agent(monkeypatch, tmp_path, 5454)
+    owner = named_agent(m, f"owner_{uuid.uuid4().hex[:8]}", 5454)
+    owner.send_relations("server", [{"type": "PERFORM", "subject": bot.name, "object": "refund_order", "modality": "MAY",
+                                     "amount_at_most": "50", "total_at_most": "100", "total_per": "customer_id"}])
+    c = f"cus_{uuid.uuid4().hex[:8]}"
+    assert bot.request_action("refund_order", 50, args={"customer_id": c})[0]
+    assert bot.request_action("refund_order", 50, args={"customer_id": c})[0]
+    assert not bot.request_action("refund_order", 1, args={"customer_id": c})[0]
+    assert not bot.request_action("refund_order", 60, args={"customer_id": "other"})[0], "amount_at_most"
+    assert bot.request_action("refund_order", 50, args={"customer_id": "other"})[0]
+    assert not bot.request_action("refund_order", 5)[0], "sans arguments : refus"
+
+
 def test_fact_condition_lifts_a_prohibition_only_when_an_author_records_it(authority_server, monkeypatch, tmp_path):
     m, bot = agent(monkeypatch, tmp_path, 5555)
     owner = named_agent(m, f"owner_{uuid.uuid4().hex[:8]}", 5555)

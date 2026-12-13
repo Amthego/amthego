@@ -2510,6 +2510,31 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     Vec::new()
                                 });
                             }
+                            // Totaux par valeur d'argument (2026-12-13, `total_per=<arg>`) :
+                            // montants deja autorises pour la MEME valeur, tous agents
+                            // confondus, lus sous le meme verrou que la decision et
+                            // l'inscription. Valeur illisible (arguments absents, objet,
+                            // liste) : pas d'entree, donc prudence dans `applies`.
+                            let mut per_keys: Vec<(String, String)> = Vec::new();
+                            if let Some(a) = action.as_deref() {
+                                let mut per_args: Vec<&str> = for_action.iter().filter_map(|r| r.conditions.total_per.as_deref()).collect();
+                                per_args.sort();
+                                per_args.dedup();
+                                if !per_args.is_empty() {
+                                    let args = args_b64.as_deref().and_then(|b| {
+                                        use base64::Engine;
+                                        base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
+                                    }).and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+                                    for arg in per_args {
+                                        let Some(n) = args.as_ref().and_then(|v| v.get(arg)).and_then(super::approval::normalize_value) else { continue };
+                                        let key = super::approval::value_key(arg, &n);
+                                        match store.authorized_amounts_for_value(a, &key) {
+                                            Ok(v) => { req_ctx.spent_per.insert(arg.to_string(), v); per_keys.push((arg.to_string(), key)); }
+                                            Err(e) => error!("[Handler] action_request: authorized_amounts_for_value failed: {}", e),
+                                        }
+                                    }
+                                }
+                            }
                             // Sequences et quotas en nombre (2026-12-05) : ce qui a deja ete
                             // permis a l'agent, sur 30 jours, lu sous le meme verrou.
                             if needs_history {
@@ -2911,6 +2936,11 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 let audit_hash = crate::server::audit::canonical_hash(&payload);
                                 if let Err(e) = store.record_authorization(&sender, a, amt, req_ctx.now, &audit_hash) {
                                     error!("[Handler] action_request: record_authorization failed: {}", e);
+                                }
+                                for (arg, key) in &per_keys {
+                                    if let Err(e) = store.record_authorization_value(&sender, a, arg, key, amt, req_ctx.now, &audit_hash) {
+                                        error!("[Handler] action_request: record_authorization_value failed: {}", e);
+                                    }
                                 }
                             }
                             d

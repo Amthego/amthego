@@ -2133,6 +2133,34 @@ and a token already issued stops working.
   of calls.
 - Both are counted by the server, from the allowed decisions.
 
+**A cap per customer, not only per agent** (2026-12-13). A per-call cap
+misses ten small refunds to the same account, and a per-agent total misses
+them when they come from several agents or runs. `total_per=<argument>`
+counts the total for the **same value** of a call argument, across all
+agents:
+
+```
+MUST_NOT refund_order total_above=200 total_window_secs=86400 total_per=customer_id
+```
+
+- the agent sends the arguments (`request_action(..., args={...})`); the
+  server reads `customer_id` from `args_b64`, which must match the
+  `args_sha256` the token is bound to;
+- `ACME-42`, ` acme42 ` and `Acme 42` are the same customer (case, spaces and
+  hyphens ignored, as for `AMTHE_APPROVAL_NEW_VALUES`);
+- the total is read and the new amount written under the same lock as the
+  decision, so two simultaneous requests cannot both pass under the cap;
+- a missing or unreadable customer (no arguments, an object, a list): the
+  prohibition applies, and a `MAY ... total_per=` permission does not;
+- on a server that allows by default, write the cap as a `MUST_NOT`; on a
+  deny-by-default server, `MAY refund_order amount_at_most=50
+  total_at_most=200 total_per=customer_id` works too;
+- `total_per` without `total_above` or `total_at_most` is an unreadable rule.
+
+Live tests: `test_total_per_customer_caps_refunds_across_agents` and
+`test_total_per_customer_as_a_permission_on_a_deny_server` in
+`sdk/python/test_action_authorization_live.py`.
+
 **Proof on the policy (spec 8.1).** `agent.verify_policy("refund_order",
 agent="bot")` asks the server to try **every** class of request the rules
 tell apart:

@@ -111,8 +111,10 @@ pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAutho
     let mut count_t: Vec<u64> = Vec::new();
     let mut count_windows: Vec<Option<u64>> = Vec::new();
     let mut role_names: Vec<String> = Vec::new();
+    let mut per_args: Vec<String> = Vec::new();
     for r in &relevant {
         let c = &r.conditions;
+        per_args.extend(c.total_per.iter().cloned());
         amount_t.extend(c.amount_above.iter().chain(c.amount_at_most.iter()).copied());
         total_t.extend(c.total_above.iter().chain(c.total_at_most.iter()).copied());
         for t in c.valid_from.iter().chain(c.valid_until.iter()) {
@@ -193,6 +195,10 @@ pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAutho
                                 ctx.now = now;
                                 ctx.amount = amount;
                                 ctx.spent = if spent > 0.0 { vec![(now, spent)] } else { Vec::new() };
+                                // `total_per` : la valeur de l'appel a deja le meme total.
+                                for arg in &per_args {
+                                    ctx.spent_per.insert(arg.clone(), ctx.spent.clone());
+                                }
                                 for (f, v) in facts.iter().zip(fs) {
                                     match v { Some(b) => ctx.set_fact(f, *b), None => ctx.forget_fact(f) }
                                 }

@@ -417,6 +417,17 @@ impl AdnStore {
                 audit_hash TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_authorizations_agent_action ON authorizations(agent, action);
+            CREATE TABLE IF NOT EXISTS authorization_values (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent TEXT NOT NULL,
+                action TEXT NOT NULL,
+                arg TEXT NOT NULL,
+                value_key TEXT NOT NULL,
+                amount REAL NOT NULL,
+                ts INTEGER NOT NULL,
+                audit_hash TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_authorization_values ON authorization_values(action, value_key);
             CREATE INDEX IF NOT EXISTS idx_authorizations_agent_ts ON authorizations(agent, ts);
             CREATE TABLE IF NOT EXISTS audit_trail (
                 seq INTEGER PRIMARY KEY,
@@ -2075,6 +2086,25 @@ impl AdnStore {
         let mut stmt = self.conn.prepare_cached(
             "SELECT ts, action FROM authorizations WHERE agent = ?1 AND ts >= ?2 ORDER BY id DESC LIMIT 10000")?;
         let rows = stmt.query_map(params![agent, since], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, String>(1)?)))?;
+        rows.collect()
+    }
+
+    /// Montant autorise pour une valeur d'argument (2026-12-13, `total_per`).
+    /// `value_key` : `approval::value_key(arg, valeur normalisee)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_authorization_value(&self, agent: &str, action: &str, arg: &str, value_key: &str, amount: f64, ts: u64, audit_hash: &str) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "INSERT INTO authorization_values (agent, action, arg, value_key, amount, ts, audit_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![agent, action, arg, value_key, amount, ts as i64, audit_hash],
+        )?;
+        Ok(())
+    }
+
+    /// (secondes unix, montant) deja autorises pour `action` et cette valeur,
+    /// TOUS agents confondus.
+    pub fn authorized_amounts_for_value(&self, action: &str, value_key: &str) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorization_values WHERE action = ?1 AND value_key = ?2")?;
+        let rows = stmt.query_map(params![action, value_key], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?)))?;
         rows.collect()
     }
 

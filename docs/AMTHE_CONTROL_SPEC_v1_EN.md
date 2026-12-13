@@ -329,6 +329,15 @@ The details are in `AGENTS.md`, section "Conditions the server enforces":
 - `subject=role:<name>`;
 - `valid_from` / `valid_until`;
 - `amount_above` / `amount_at_most`;
+- `total_above` / `total_at_most`, with `total_window_secs`: the amounts
+  already allowed to this agent for this action, plus the one requested;
+- `total_per=<argument>` (2026-12-13), with `total_above` / `total_at_most`:
+  the total counts the amounts already allowed for the **same value** of
+  that call argument (the same customer, the same order), across **all**
+  agents, instead of the agent's own. Values compare like
+  `AMTHE_APPROVAL_NEW_VALUES` (case, spaces and hyphens ignored). The
+  argument must be sent in `args_b64`; missing or unreadable (an object, a
+  list), a prohibition applies and a permission does not;
 - `if_fact` / `unless_fact`;
 - `priority`;
 - `subject=group:<name>` (2026-12-05): the rule applies to the group's

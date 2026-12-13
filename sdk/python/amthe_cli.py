@@ -156,7 +156,7 @@ def registered(a):
 
 # ------------------------------------------------------------------ politique
 RULE_ATTRS = {"amount_above", "amount_at_most", "total_above", "total_at_most", "total_window_secs",
-              "if_fact", "unless_fact", "valid_from", "valid_until", "priority", "reason"}
+              "total_per", "if_fact", "unless_fact", "valid_from", "valid_until", "priority", "reason"}
 MODALITIES = {"may": "MAY", "must": "MUST", "must_not": "MUST_NOT"}
 
 
