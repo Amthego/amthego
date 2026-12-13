@@ -261,7 +261,10 @@ def test_signed_bundle_from_the_real_server_matches_its_decisions(monkeypatch):
                 {"type": "PERFORM", "subject": "role:reader", "object": "read_logs", "modality": "MAY"},
                 {"type": "POSSESSES", "subject": bot_name, "object": "role:reader"},
                 {"type": "STATE", "subject": "incident_open", "object": "false"},
-                {"type": "PERFORM", "subject": bot_name, "object": "wire_transfer", "modality": "MAY"}])
+                {"type": "PERFORM", "subject": bot_name, "object": "wire_transfer", "modality": "MAY"},
+                {"type": "PERFORM", "subject": bot_name, "object": "pay_vendor", "modality": "MAY"},
+                {"type": "PERFORM", "subject": bot_name, "object": "pay_vendor", "modality": "MUST_NOT",
+                 "amount_above": "100", "currency": "USD"}])
             assert not r.is_error, r.raw
             bot = m.AmtheAgent(bot_name, "none", port=port)
             assert bot.register()
@@ -287,6 +290,8 @@ def test_signed_bundle_from_the_real_server_matches_its_decisions(monkeypatch):
             assert d.allowed == server_allowed, (action, amount, d)
         # Accord humain : decide par le serveur seulement.
         assert local.decide("wire_transfer", 10).reason == "server_required"
+        # Plafond par devise : la devise est dans les arguments, que le serveur lit.
+        assert local.decide("pay_vendor", 10).reason == "server_required"
         # Paquet falsifie, ou pour un autre agent : refuse, rien ne change.
         b64, sig = bot.policy_bundle()
         with pytest.raises(amthe_local.BundleError):

@@ -338,6 +338,13 @@ The details are in `AGENTS.md`, section "Conditions the server enforces":
   `AMTHE_APPROVAL_NEW_VALUES` (case, spaces and hyphens ignored). The
   argument must be sent in `args_b64`; missing or unreadable (an object, a
   list), a prohibition applies and a permission does not;
+- `currency=USD` (or `USD/EUR`) and `currency_not_in=USD/EUR`
+  (2026-12-13): the rule applies only to calls in those currencies (or only
+  to calls in other currencies). The currency is read from the call
+  argument `currency_arg` (default `currency`), sent in `args_b64`: three
+  letters, case and surrounding spaces ignored. Missing or unreadable, a
+  prohibition applies and a permission does not. An amount stays a bare
+  number: a cap without `currency` compares 90 KWD with 100 USD as 90 < 100;
 - `if_fact` / `unless_fact`;
 - `priority`;
 - `subject=group:<name>` (2026-12-05): the rule applies to the group's

@@ -2209,8 +2209,7 @@ MUST_NOT refund_order total_above=200 total_window_secs=86400 total_per=customer
   supplier evidence. A value stored before this change with such characters
   in it is counted under its new form from now on. Live test:
   `test_an_iban_rewritten_with_invisible_chars_stays_under_the_same_cap`.
-  Not done: the IBAN mod-97 checksum, and currencies (the amount is a bare
-  number; no rule reads a currency);
+  Not done: the IBAN mod-97 checksum. Currencies: see the next section;
 - the total is read and the new amount written under the same lock as the
   decision, so two simultaneous requests cannot both pass under the cap;
 - a missing or unreadable customer (no arguments, an object, a list): the
@@ -2223,6 +2222,39 @@ MUST_NOT refund_order total_above=200 total_window_secs=86400 total_per=customer
 Live tests: `test_total_per_customer_caps_refunds_across_agents` and
 `test_total_per_customer_as_a_permission_on_a_deny_server` in
 `sdk/python/test_action_authorization_live.py`.
+
+**A cap in one currency** (2026-12-13). An amount is a bare number, so
+`amount_above=100` compares 90 KWD (about 300 USD) with 100 and lets it
+pass (question from Sensitive-Training22 on Reddit). `currency=` restricts
+a rule to calls in those currencies, and `currency_not_in=` to calls in any
+other currency:
+
+```
+MUST_NOT pay_vendor amount_above=100 currency=USD
+MUST_NOT pay_vendor amount_above=90  currency=EUR
+MUST_NOT pay_vendor currency_not_in=USD/EUR
+```
+
+- the currency is read from the call argument named by `currency_arg`
+  (default `currency`), in `args_b64`, like `total_per`;
+- three ASCII letters, case and surrounding spaces ignored (` usd ` is
+  `USD`); a list is written `USD/EUR` (no `,` in a rule value);
+- missing or unreadable (`US$`, a list, no arguments): a prohibition
+  applies, a permission does not. With the three rules above, a call with
+  no currency is refused;
+- without the third rule, 90 KWD still passes on a server that allows by
+  default: write the catch-all `currency_not_in`. On a deny-by-default
+  server, `MAY pay_vendor amount_at_most=100 currency=USD` is enough;
+- Amthe does not convert: one cap per currency, no exchange rate;
+- `currency_arg` alone is an unreadable rule;
+- the local evaluators (Python, TypeScript, embedded Rust) answer
+  `server_required` for a rule with a currency: they do not see the
+  arguments;
+- `verify_policy` tries each named currency, one unnamed currency and a
+  missing one, so a cap that holds only in USD shows
+  `max_allowed_amount` = infinite until the catch-all rule is added.
+
+Live test: `test_a_cap_in_dollars_does_not_pass_another_currency`.
 
 **Proof on the policy (spec 8.1).** `agent.verify_policy("refund_order",
 agent="bot")` asks the server to try **every** class of request the rules

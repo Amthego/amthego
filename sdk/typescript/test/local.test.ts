@@ -223,6 +223,8 @@ test("paquet signe du serveur : memes decisions en local ; simulateur et preuve"
     { type: "POSSESSES", subject: bot.name, object: "role:reader" },
     { type: "STATE", subject: "incident_open", object: "false" },
     { type: "PERFORM", subject: bot.name, object: "wire_transfer", modality: "MAY" },
+    { type: "PERFORM", subject: bot.name, object: "pay_vendor", modality: "MAY" },
+    { type: "PERFORM", subject: bot.name, object: "pay_vendor", modality: "MUST_NOT", amount_above: "100", currency: "USD" },
   ]);
   assert.ok(!["schema_rejected", "void_rejected"].includes(r.intent.purpose ?? ""), JSON.stringify(r.intent));
 
@@ -238,6 +240,7 @@ test("paquet signe du serveur : memes decisions en local ; simulateur et preuve"
     assert.equal(d.allowed, server, `${action} ${amount} ${JSON.stringify(d)}`);
   }
   assert.equal(local.decide("wire_transfer", 10).reason, "server_required");
+  assert.equal(local.decide("pay_vendor", 10).reason, "server_required");
   const { bundle, signature } = await bot.policyBundle();
   assert.throws(() => local.load(bundle, "00".repeat(64)), BundleError);
   assert.throws(() => new LocalPolicy(serverKey, "someone_else").load(bundle, signature), BundleError);

@@ -31,6 +31,8 @@ pub struct Case {
     /// Pour chaque action de sequence : il y a combien de secondes (None : jamais).
     pub last_done: Vec<(String, Option<u64>)>,
     pub count: u64,
+    /// Devise essayee, par argument (2026-12-13) ; None : inconnue.
+    pub currencies: Vec<(String, Option<String>)>,
 }
 
 impl Case {
@@ -51,6 +53,9 @@ impl Case {
         }
         if !self.roles.is_empty() {
             p.push(format!("roles:{}", self.roles.join("+")));
+        }
+        for (arg, c) in &self.currencies {
+            p.push(format!("{arg}:{}", c.as_deref().unwrap_or("unknown")));
         }
         p.push(format!("at:{}", self.now));
         p.join("/")
@@ -112,8 +117,20 @@ pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAutho
     let mut count_windows: Vec<Option<u64>> = Vec::new();
     let mut role_names: Vec<String> = Vec::new();
     let mut per_args: Vec<String> = Vec::new();
+    // Devises (2026-12-13) : la decision ne compare la devise qu'a des codes
+    // ecrits dans les regles. Chaque code cite, un code qui n'est cite nulle
+    // part, et la devise inconnue couvrent donc tous les cas.
+    let mut cur: Vec<(String, Vec<String>)> = Vec::new();
     for r in &relevant {
         let c = &r.conditions;
+        if c.has_currency() {
+            let arg = c.currency_arg_name().to_string();
+            let codes: Vec<String> = c.currency.iter().chain(c.currency_not_in.iter()).flatten().cloned().collect();
+            match cur.iter_mut().find(|(a, _)| *a == arg) {
+                Some((_, l)) => l.extend(codes),
+                None => cur.push((arg, codes)),
+            }
+        }
         per_args.extend(c.total_per.iter().cloned());
         amount_t.extend(c.amount_above.iter().chain(c.amount_at_most.iter()).copied());
         total_t.extend(c.total_above.iter().chain(c.total_at_most.iter()).copied());
@@ -169,6 +186,12 @@ pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAutho
     }
     counts.sort();
     counts.dedup();
+    let cur_sets: Vec<Vec<Option<String>>> = product(&cur.iter_mut().map(|(_, codes)| {
+        codes.sort();
+        codes.dedup();
+        let other = ["XXX", "XTS", "ZZZ", "QQQ"].iter().find(|x| !codes.iter().any(|c| c == *x)).map(|x| x.to_string());
+        std::iter::once(None).chain(codes.iter().cloned().map(Some)).chain(other.map(Some)).collect()
+    }).collect::<Vec<_>>());
     let role_sets: Vec<Vec<String>> = if any_roles && !role_names.is_empty() && role_names.len() <= 8 {
         (0..(1u32 << role_names.len())).map(|m| role_names.iter().enumerate().filter(|(i, _)| m >> i & 1 == 1).map(|(_, r)| r.clone()).collect()).collect()
     } else {
@@ -176,7 +199,8 @@ pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAutho
     };
 
     let total = amounts.len().saturating_mul(spents.len()).saturating_mul(fact_sets.len()).saturating_mul(seq_sets.len())
-        .saturating_mul(counts.len()).saturating_mul(times.len()).saturating_mul(role_sets.len());
+        .saturating_mul(counts.len()).saturating_mul(times.len()).saturating_mul(role_sets.len())
+        .saturating_mul(cur_sets.len());
     let mut out = Analysis { cases: 0, allowed: 0, complete: true, allowed_example: None, denied_example: None,
                              max_allowed_amount: None, why_incomplete };
     if total > MAX_CASES {
@@ -191,7 +215,14 @@ pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAutho
                     for ss in &seq_sets {
                         for &count in &counts {
                             for roles in &role_sets {
+                              for cs in &cur_sets {
                                 let mut ctx = base.clone();
+                                ctx.currencies.clear();
+                                for ((arg, _), c) in cur.iter().zip(cs) {
+                                    if let Some(code) = c {
+                                        ctx.currencies.insert(arg.clone(), code.clone());
+                                    }
+                                }
                                 ctx.now = now;
                                 ctx.amount = amount;
                                 ctx.spent = if spent > 0.0 { vec![(now, spent)] } else { Vec::new() };
@@ -218,6 +249,7 @@ pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAutho
                                     amount, spent, now, roles: roles.clone(), count,
                                     facts: facts.iter().cloned().zip(fs.iter().copied()).collect(),
                                     last_done: seq.iter().map(|(a, _)| a.clone()).zip(ss.iter().copied()).collect(),
+                                    currencies: cur.iter().map(|(a, _)| a.clone()).zip(cs.iter().cloned()).collect(),
                                 };
                                 if d.allowed {
                                     out.allowed += 1;
@@ -229,6 +261,7 @@ pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAutho
                                 } else if out.denied_example.is_none() {
                                     out.denied_example = Some(case());
                                 }
+                              }
                             }
                         }
                     }
@@ -255,6 +288,20 @@ mod tests {
     }
     fn ctx() -> RequestContext { RequestContext { now: 1_800_000_000, ..Default::default() } }
     const ONLY: fn() -> PolicyAuthors = || PolicyAuthors::Only(vec!["owner".into()]);
+
+    #[test]
+    fn a_cap_in_one_currency_is_shown_open_in_another() {
+        // Un plafond en USD seul : la preuve trouve qu'une autre devise passe sans limite.
+        let usd = vec![rule("bot", "refund", "MUST_NOT", &[("amount_above", "100"), ("currency", "USD")])];
+        let a = analyse("bot", "refund", &usd, &ONLY(), DefaultPolicy::Allow, &ctx(), false);
+        assert_eq!(a.max_allowed_amount, Some(f64::INFINITY), "{a:?}");
+        assert!(a.allowed_example.as_ref().unwrap().describe().contains("currency:"), "{a:?}");
+        // Avec « toute autre devise : non », le plafond tient partout.
+        let closed = [usd, vec![rule("bot", "refund", "MUST_NOT", &[("currency_not_in", "USD")])]].concat();
+        let a = analyse("bot", "refund", &closed, &ONLY(), DefaultPolicy::Allow, &ctx(), false);
+        assert!(a.complete && a.max_allowed_amount == Some(100.0), "{a:?}");
+        assert!(a.denied_example.is_some());
+    }
 
     #[test]
     fn a_forbidden_action_is_proven_never_allowed() {
