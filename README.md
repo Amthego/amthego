@@ -38,6 +38,10 @@ designated authors may write, tokens bound to the exact arguments, human
 mandates and approvals for risky actions, an emergency stop, and a token
 the executing system verifies on its own.
 
+**Questions, attacks that get through, use cases:** post them in
+[Discussions](https://github.com/oliviergoyette30-commits/amthego/discussions/89).
+A failing case is the most useful contribution there is.
+
 **What has been measured** (all reproducible from this repository):
 
 | Test | Result |
@@ -831,6 +835,16 @@ Their history, audit notes and measurements are in
 | `archive/` | Old reports, experiments and prototypes, kept for reference. Not used by the build. |
 | `tripartite/` | Manual test: ChatGPT, Gemini and Claude talking in Amthe, checked by the real server (`GUIDE.md`, in French). |
 | [`ROADMAP.md`](ROADMAP.md) | What is done, what remains, known weaknesses. |
+
+## Community
+
+- **Questions, use cases, rule ideas:**
+  [GitHub Discussions](https://github.com/oliviergoyette30-commits/amthego/discussions)
+  (start with the [welcome thread](https://github.com/oliviergoyette30-commits/amthego/discussions/89)).
+- **An attack that gets through:** post it in Discussions, or open an
+  [issue](https://github.com/oliviergoyette30-commits/amthego/issues).
+  Several recent changes (#86, #87, #88) came straight from questions like
+  these.
 
 ## Tests
 
