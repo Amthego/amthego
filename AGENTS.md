@@ -132,13 +132,42 @@ Limits:
 - `func` should use the object the service just checked: if it reads the
   invoice again, keep the check and the read in one transaction, or a change
   in between is not seen;
-- Python only for now: not yet in TypeScript, Go, Java, the MCP proxy or
-  `Connector.guarded`.
+- Python and TypeScript; not yet in Go, Java or the MCP proxy.
+
+TypeScript (2026-12-13), same hash format, so either side can be Python:
+
+```ts
+const call = await bot.prepareCall("pay_invoice", { invoice_id: "F-12" },
+                                   { resolvers: { invoice_id: loadInvoice } });   // agent
+await guard.execute(req.headers, body, "pay_invoice", payInvoice,
+                    { resolvers: { invoice_id: loadInvoice } });                  // service
+```
+
+Resolvers may be `async`. `snapshotSha256`, `withSnapshots`,
+`verifySnapshots` are exported; `run(..., { args, resolvers })` checks too.
+
+A tool in the same process (`Connector.guarded`, 2026-12-13):
+
+```python
+@conn.guarded("pay_invoice", resolve={"invoice_id": load_invoice})
+def pay_invoice(invoice_id: str): ...
+```
+
+The hash goes with the authorization request (the token and the audit log
+cover it); the invoice is read again
+after the token is consumed, just before the function runs
+(`jeton_invalide:snapshot_changed:invoice_id`). Here the window is only the
+authorization round trip (a slow server, a policy check), since the tool
+prepares and runs the call itself. `resolve` needs `bind_args=True`, and
+each name must be an argument of the function.
 
 Live tests: `test_an_invoice_changed_after_authorization_is_not_paid` and
 `test_the_snapshot_cannot_be_skipped_or_forged` in
-`sdk/python/test_signed_call_live.py`; without a server:
-`sdk/python/test_guard_snapshot.py`.
+`sdk/python/test_signed_call_live.py`,
+`test_guarded_resolve_pays_only_the_invoice_that_was_authorized` in
+`sdk/python/test_connect_live.py`; without a server:
+`sdk/python/test_guard_snapshot.py` and `sdk/typescript/test/snapshot.test.ts`
+(same hashes as Python).
 
 ## Writing your own client or server — the frozen spec
 

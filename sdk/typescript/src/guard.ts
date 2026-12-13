@@ -36,7 +36,10 @@ export type Verdict =
   // Verification en direct (specification 7.6) :
   | "revoked" | "stopped" | "unknown" | "status_unavailable" | "policy_changed"
   // Appel signe en HTTP (2026-12-09) :
-  | "bad_token" | "bad_body" | "missing_amount";
+  | "bad_token" | "bad_body" | "missing_amount"
+  // Objet reference fige (2026-12-13) :
+  | "snapshot_malformed" | "snapshot_not_checked"
+  | `snapshot_${"changed" | "missing" | "unavailable" | "unexpected" | "arg_missing"}:${string}`;
 
 export class Unauthorized extends Error {
   constructor(public readonly reason: Verdict) {
@@ -125,6 +128,69 @@ export function canonicalArgs(args: unknown): Buffer {
 /** Empreinte des arguments exacts, a demander dans le jeton et a verifier avant d'executer. */
 export function argsSha256(args: unknown): string {
   return createHash("sha256").update(canonicalArgs(args)).digest("hex");
+}
+
+// -- Objet reference fige (2026-12-13), comme amthe_guard.py ---------------
+// Un argument est souvent une REFERENCE (numero de facture, chemin). Le jeton
+// lie la reference, pas ce qu'elle designe. Celui qui prepare l'appel ajoute
+// l'empreinte de l'objet resolu sous `$resolved` ; le systeme vise resout de
+// nouveau juste avant d'executer et refuse si l'objet a change. Ferme par defaut.
+export const SNAPSHOT_KEY = "$resolved";
+export const SNAPSHOT_VERSION = "amthe-snapshot-v1";
+export type Resolver = (ref: unknown) => unknown | Promise<unknown>;
+export type Resolvers = Record<string, Resolver>;
+
+/** Empreinte d'un objet resolu : octets tels quels, texte en UTF-8, le reste en
+ *  JSON canonique. Le type en fait partie. Identique a amthe_guard.snapshot_sha256. */
+export function snapshotSha256(value: unknown): string {
+  let kind: string, data: Buffer;
+  if (value instanceof Uint8Array) { kind = "bytes"; data = Buffer.from(value); }
+  else if (typeof value === "string") { kind = "text"; data = Buffer.from(value, "utf8"); }
+  else { kind = "json"; data = canonicalArgs(value); }
+  return createHash("sha256").update(`${SNAPSHOT_VERSION}\n${kind}\n`).update(data).digest("hex");
+}
+
+async function resolveOne(args: Record<string, unknown>, name: string, r: Resolver): Promise<string> {
+  if (!Object.prototype.hasOwnProperty.call(args, name)) throw new Unauthorized(`snapshot_arg_missing:${name}`);
+  try { return snapshotSha256(await r(args[name])); }
+  catch { throw new Unauthorized(`snapshot_unavailable:${name}`); }
+}
+
+function resolverNames(resolvers: Resolvers | undefined): string[] {
+  const names = resolvers ? Object.keys(resolvers) : [];
+  if (!names.length) throw new Error("aucun resolveur");
+  return names;
+}
+
+/** Copie de `args` avec l'empreinte de chaque objet reference, a lier au jeton. */
+export async function withSnapshots(args: Record<string, unknown>, resolvers: Resolvers): Promise<Record<string, unknown>> {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) throw new TypeError("les arguments sont un objet JSON");
+  if (Object.prototype.hasOwnProperty.call(args, SNAPSHOT_KEY)) throw new Error(`${SNAPSHOT_KEY} est reserve aux empreintes`);
+  const snaps: Record<string, string> = {};
+  for (const name of resolverNames(resolvers)) snaps[name] = await resolveOne(args, name, resolvers[name]);
+  return { ...args, [SNAPSHOT_KEY]: snaps };
+}
+
+/** Cote systeme vise : resout de nouveau et compare a l'empreinte liee au jeton.
+ *  Rend les arguments SANS `$resolved`. Unauthorized sinon. */
+export async function verifySnapshots(args: Record<string, unknown>, resolvers: Resolvers): Promise<Record<string, unknown>> {
+  const names = resolverNames(resolvers);
+  const snaps = args[SNAPSHOT_KEY];
+  if (snaps === undefined) throw new Unauthorized(`snapshot_missing:${names[0]}`);
+  if (snaps === null || typeof snaps !== "object" || Array.isArray(snaps)
+      || !Object.values(snaps).every((v) => typeof v === "string")) throw new Unauthorized("snapshot_malformed");
+  const s = snaps as Record<string, string>;
+  for (const name of Object.keys(s)) if (!names.includes(name)) throw new Unauthorized(`snapshot_unexpected:${name}`);
+  for (const name of names) {
+    if (!Object.prototype.hasOwnProperty.call(s, name)) throw new Unauthorized(`snapshot_missing:${name}`);
+    if (await resolveOne(args, name, resolvers[name]) !== s[name]) throw new Unauthorized(`snapshot_changed:${name}`);
+  }
+  return withoutSnapshots(args);
+}
+
+export function withoutSnapshots(args: Record<string, unknown>): Record<string, unknown> {
+  const { [SNAPSHOT_KEY]: _drop, ...rest } = args;
+  return rest;
 }
 
 /** Ce que l'agent signe pour presenter un jeton lie (identique a server_key.rs::proof_message).
@@ -339,9 +405,14 @@ export class AmtheGuard {
     if (now > t.expires_at + this.skew) throw new Unauthorized("expired");
   }
 
-  /** Execute `fn` SEULEMENT avec un jeton valide jamais utilise ; le jeton est consomme avant. */
+  /** Execute `fn` SEULEMENT avec un jeton valide jamais utilise ; le jeton est consomme avant.
+   *  `resolvers` (2026-12-13) : apres la consommation, juste avant `fn`, chaque
+   *  reference est resolue de nouveau et comparee a `$resolved` dans `args`. */
   async run<T>(t: AuthorizationToken | null | undefined, action: string, fn: () => T | Promise<T>,
-               opts: { agent?: string; amount?: string | number; proof?: string; body?: Buffer | string; args?: unknown } = {}): Promise<T> {
+               opts: { agent?: string; amount?: string | number; proof?: string; body?: Buffer | string; args?: unknown;
+                       resolvers?: Resolvers } = {}): Promise<T> {
+    const hasResolvers = !!opts.resolvers && Object.keys(opts.resolvers).length > 0;
+    if (hasResolvers && opts.args === undefined) throw new Error("resolvers demande args");
     this.check(t, action, opts.agent, opts.amount, opts.proof, opts.body ?? "", opts.args);
     const key = `${t!.agent}\n${t!.request_id}`;
     const now = this.clock();
@@ -354,6 +425,15 @@ export class AmtheGuard {
       // Consomme aussi aupres du serveur : usage unique partage (2026-12-05).
       const status = await this.liveStatus(t!, true);
       if (status !== "valid") throw new Unauthorized(status);
+    }
+    const a = opts.args;
+    const isObj = a !== null && typeof a === "object" && !Array.isArray(a);
+    if (hasResolvers) {
+      if (!isObj) throw new Unauthorized(`snapshot_missing:${Object.keys(opts.resolvers!)[0]}`);
+      await verifySnapshots(a as Record<string, unknown>, opts.resolvers!);
+    } else if (isObj && Object.prototype.hasOwnProperty.call(a, SNAPSHOT_KEY)) {
+      // Une empreinte que personne ne verifie donnerait une fausse assurance.
+      throw new Unauthorized("snapshot_not_checked");
     }
     return await fn();
   }
@@ -373,7 +453,7 @@ export class AmtheGuard {
    */
   async execute<T>(headers: HeaderSource, body: Buffer | string, action: string,
                    fn: (args: Record<string, unknown>) => T | Promise<T>,
-                   opts: { amountArg?: string; agent?: string } = {}): Promise<T> {
+                   opts: { amountArg?: string; agent?: string; resolvers?: Resolvers } = {}): Promise<T> {
     const raw = headerValue(headers, TOKEN_HEADER);
     if (!raw) throw new Unauthorized("no_token");
     let token: AuthorizationToken;
@@ -392,7 +472,8 @@ export class AmtheGuard {
       if (!(opts.amountArg in a)) throw new Unauthorized("missing_amount");
       amount = a[opts.amountArg] as string | number;
     }
-    return await this.run(token, action, () => fn(a),
-      { agent: opts.agent, amount, proof: headerValue(headers, PROOF_HEADER), body: bytes, args: a });
+    // `fn` recoit les arguments sans `$resolved` (2026-12-13).
+    return await this.run(token, action, () => fn(withoutSnapshots(a)),
+      { agent: opts.agent, amount, proof: headerValue(headers, PROOF_HEADER), body: bytes, args: a, resolvers: opts.resolvers });
   }
 }

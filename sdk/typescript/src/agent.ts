@@ -11,7 +11,7 @@ import type { KeyObject } from "node:crypto";
 import { render, parse, first, type Block, type Fields, type Message } from "./wire.js";
 import { sign } from "node:crypto";
 import { generatePrivateKey, privateKeyFromRaw, publicHex, rawPrivate, signMessage, signingBytes, verifyHex } from "./signing.js";
-import { tokenFromFields, proofMessage, canonicalArgs, encodeToken, callBody, TOKEN_HEADER, PROOF_HEADER, type AuthorizationToken, type SignedCall } from "./guard.js";
+import { tokenFromFields, proofMessage, canonicalArgs, encodeToken, callBody, TOKEN_HEADER, PROOF_HEADER, withSnapshots, type Resolvers, type AuthorizationToken, type SignedCall } from "./guard.js";
 import { treeToRelations, relationsToTree, treeHash, type Json } from "./tree.js";
 import { decode as decodeCompact, policyToCompact, policyToSymbols, type PolicyView } from "./compact.js";
 
@@ -263,7 +263,10 @@ export class AmtheAgent {
    *    await fetch(url, { method: "POST", body: call.body, headers: call.headers });
    */
   async prepareCall(action: string, args: Record<string, unknown>,
-                    opts: { amountArg?: string; amount?: string | number; mandate?: string } = {}): Promise<SignedCall> {
+                    opts: { amountArg?: string; amount?: string | number; mandate?: string; resolvers?: Resolvers } = {}): Promise<SignedCall> {
+    // `resolvers` (2026-12-13) : l'empreinte de chaque objet reference est liee
+    // au jeton (`$resolved`), et le systeme vise la verifie avant d'executer.
+    if (opts.resolvers && Object.keys(opts.resolvers).length) args = await withSnapshots(args, opts.resolvers);
     const body = callBody(args);
     let amount = opts.amount;
     if (opts.amountArg !== undefined) {
@@ -278,7 +281,7 @@ export class AmtheAgent {
   /** `prepareCall`, puis POST de l'appel a `url` ; rend la reponse `fetch`.
    *  ActionDenied si refuse : rien n'est envoye. */
   async sendCall(url: string, action: string, args: Record<string, unknown>,
-                 opts: { amountArg?: string; amount?: string | number; mandate?: string } = {}): Promise<globalThis.Response> {
+                 opts: { amountArg?: string; amount?: string | number; mandate?: string; resolvers?: Resolvers } = {}): Promise<globalThis.Response> {
     const call = await this.prepareCall(action, args, opts);
     return await fetch(url, { method: "POST", body: new Uint8Array(call.body), headers: call.headers });
   }
