@@ -143,25 +143,35 @@ class Connector:
                 self._agent = None
                 raise ActionDenied(action, f"amthe_indisponible:{type(e).__name__}") from None
 
-    def _execute(self, token, action, amount, call_args=None):
+    def _execute(self, token, action, amount, call_args=None, resolvers=None):
         """Verifie et consomme le jeton (signature, action, agent, montant,
-        arguments, temps, usage unique) ; ActionDenied sinon."""
+        arguments, temps, usage unique, objets references) ; ActionDenied sinon."""
         from amthe_guard import Unauthorized
         try:
             kw = {} if call_args is None else {"call_args": call_args}
+            if resolvers:
+                kw["resolvers"] = resolvers
             self.guard.run(token, action, lambda: None, agent=self.name, amount=amount, **kw)
         except Unauthorized as e:
             raise ActionDenied(action, f"jeton_invalide:{e.reason}") from None
 
-    def guarded(self, action=None, *, amount_arg=None, on_deny="raise", bind_args=True):
+    def guarded(self, action=None, *, amount_arg=None, on_deny="raise", bind_args=True, resolve=None):
         """Decorateur : la fonction ne s'execute qu'avec une autorisation AMTHE
         verifiee. `on_deny="message"` renvoie le texte du refus au lieu de
         lever ActionDenied. `bind_args` (2026-12-05, defaut) : le jeton porte
         l'empreinte des arguments EXACTS de l'appel, et la garde la recalcule
         avant d'executer ; un argument qui n'est pas du JSON (le `Context`
-        injecte par un SDK MCP...) n'est pas lie."""
+        injecte par un SDK MCP...) n'est pas lie.
+
+        `resolve` (2026-12-13) : nom d'argument -> fonction qui rend l'objet
+        designe (`resolve={"invoice_id": load_invoice}`). L'empreinte de la
+        facture est liee au jeton (`$resolved`) et au journal d'audit, et la
+        facture est relue juste avant d'executer : si elle a
+        change, rien n'est execute (`jeton_invalide:snapshot_changed:...`)."""
         if on_deny not in ("raise", "message"):
             raise ValueError("on_deny vaut 'raise' ou 'message'")
+        if resolve and not bind_args:
+            raise ValueError("resolve demande bind_args=True")
 
         def wrap(func):
             act = f"{self.prefix}{action or func.__name__}"
@@ -189,6 +199,20 @@ class Connector:
                     if sig.parameters[k].kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
                     and _jsonable(v)}))
 
+            for name in resolve or {}:
+                if name not in sig.parameters:
+                    raise ValueError(f"{func.__name__} n'a pas d'argument {name!r}")
+
+            def bound_args(args, kwargs):
+                cargs = args_of(args, kwargs)
+                if not resolve:
+                    return cargs
+                from amthe_guard import Unauthorized, with_snapshots
+                try:
+                    return with_snapshots(cargs, resolve)
+                except Unauthorized as e:
+                    raise ActionDenied(act, e.reason) from None
+
             def refusal(e):
                 if on_deny == "raise":
                     raise _for_sdk(e)
@@ -197,10 +221,11 @@ class Connector:
             if inspect.iscoroutinefunction(func):
                 @functools.wraps(func)
                 async def async_wrapper(*args, **kwargs):
-                    amount, cargs = amount_of(args, kwargs), args_of(args, kwargs)
+                    amount = amount_of(args, kwargs)
                     try:
+                        cargs = await asyncio.to_thread(bound_args, args, kwargs)
                         token = await asyncio.to_thread(self.authorize, act, amount, cargs)
-                        await asyncio.to_thread(self._execute, token, act, amount, cargs)
+                        await asyncio.to_thread(self._execute, token, act, amount, cargs, resolve)
                     except ActionDenied as e:
                         return refusal(e)
                     return await func(*args, **kwargs)
@@ -209,10 +234,11 @@ class Connector:
 
             @functools.wraps(func)
             def wrapper(*args, **kwargs):
-                amount, cargs = amount_of(args, kwargs), args_of(args, kwargs)
+                amount = amount_of(args, kwargs)
                 try:
+                    cargs = bound_args(args, kwargs)
                     token = self.authorize(act, amount, cargs)
-                    self._execute(token, act, amount, cargs)
+                    self._execute(token, act, amount, cargs, resolve)
                 except ActionDenied as e:
                     return refusal(e)
                 return func(*args, **kwargs)
@@ -271,7 +297,7 @@ def _jsonable(v, depth=0):
     return False
 
 
-def guarded(action=None, *, amount_arg=None, on_deny="raise", connector=None, bind_args=True):
+def guarded(action=None, *, amount_arg=None, on_deny="raise", connector=None, bind_args=True, resolve=None):
     """`@guarded("action", amount_arg="amount")` avec le connecteur par defaut
     (variables d'environnement), cree au PREMIER appel de l'outil : importer
     le module ne demande rien au serveur AMTHE."""
@@ -281,7 +307,8 @@ def guarded(action=None, *, amount_arg=None, on_deny="raise", connector=None, bi
         def inner():
             if "w" not in state:
                 c = connector or _default_connector()
-                state["w"] = c.guarded(action, amount_arg=amount_arg, on_deny=on_deny, bind_args=bind_args)(func)
+                state["w"] = c.guarded(action, amount_arg=amount_arg, on_deny=on_deny, bind_args=bind_args,
+                                       resolve=resolve)(func)
             return state["w"]
 
         if inspect.iscoroutinefunction(func):

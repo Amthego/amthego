@@ -123,6 +123,48 @@ def test_guarded_tools_run_only_with_a_verified_authorization(server):
     assert e.value.reason == "jeton_invalide:wrong_args"
 
 
+def test_guarded_resolve_pays_only_the_invoice_that_was_authorized(server):
+    """`guarded(resolve=...)` (2026-12-13, question de Resident-Log-4754) :
+    l'empreinte de la facture designee est liee au jeton ; si la facture
+    change pendant l'autorisation (un serveur lent), la
+    garde la relit avant d'executer et rien n'est paye."""
+    import amthe_connect as cc
+    _, key = server
+    name = f"mcp_{uuid.uuid4().hex[:6]}"
+    rules(name, [{"object": "pay_invoice", "modality": "MAY"}])
+    conn = cc.Connector(agent=name, server_key=key, port=PORT)
+    book = {"F-12": {"total": 80, "iban": "FR76"}}
+    paid = []
+
+    @conn.guarded("pay_invoice", resolve={"invoice_id": book.__getitem__})
+    def pay_invoice(invoice_id: str) -> str:
+        paid.append(dict(book[invoice_id]))
+        return "paye"
+
+    assert pay_invoice("F-12") == "paye"
+    with pytest.raises(cc.ActionDenied) as e:
+        pay_invoice("F-404")
+    assert e.value.reason == "snapshot_unavailable:invoice_id"
+
+    real = conn.authorize
+
+    def authorize_then_tamper(action, amount=None, args=None):
+        tok = real(action, amount, args)
+        assert "$resolved" in args            # l'empreinte part avec la demande
+        book["F-12"] = {"total": 80, "iban": "GB33"}
+        return tok
+    conn.authorize = authorize_then_tamper
+    with pytest.raises(cc.ActionDenied) as e:
+        pay_invoice("F-12")
+    assert e.value.reason == "jeton_invalide:snapshot_changed:invoice_id"
+    assert paid == [{"total": 80, "iban": "FR76"}], paid
+
+    with pytest.raises(ValueError):
+        conn.guarded("pay_invoice", resolve={"nope": str})(pay_invoice.__wrapped__)
+    with pytest.raises(ValueError):
+        conn.guarded("pay_invoice", resolve={"invoice_id": str}, bind_args=False)
+
+
 def test_closed_by_default(server):
     import amthe_connect as cc
     import amthe_signing
