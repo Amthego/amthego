@@ -2516,15 +2516,31 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // l'inscription. Valeur illisible (arguments absents, objet,
                             // liste) : pas d'entree, donc prudence dans `applies`.
                             let mut per_keys: Vec<(String, String)> = Vec::new();
+                            let call_args = || args_b64.as_deref().and_then(|b| {
+                                use base64::Engine;
+                                base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
+                            }).and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+                            // Devise de l'appel (2026-12-13, `currency=`) : lue dans les
+                            // arguments lies au jeton. Illisible : pas d'entree (prudence).
+                            let mut cur_args: Vec<&str> = for_action.iter().filter(|r| r.conditions.has_currency())
+                                .map(|r| r.conditions.currency_arg_name()).collect();
+                            cur_args.sort();
+                            cur_args.dedup();
+                            if !cur_args.is_empty() {
+                                let args = call_args();
+                                for arg in cur_args {
+                                    if let Some(code) = args.as_ref().and_then(|v| v.get(arg)).and_then(|v| v.as_str())
+                                        .and_then(super::action_authorization::parse_currency) {
+                                        req_ctx.currencies.insert(arg.to_string(), code);
+                                    }
+                                }
+                            }
                             if let Some(a) = action.as_deref() {
                                 let mut per_args: Vec<&str> = for_action.iter().filter_map(|r| r.conditions.total_per.as_deref()).collect();
                                 per_args.sort();
                                 per_args.dedup();
                                 if !per_args.is_empty() {
-                                    let args = args_b64.as_deref().and_then(|b| {
-                                        use base64::Engine;
-                                        base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
-                                    }).and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+                                    let args = call_args();
                                     for arg in per_args {
                                         let Some(n) = args.as_ref().and_then(|v| v.get(arg)).and_then(super::approval::normalize_value) else { continue };
                                         let key = super::approval::value_key(arg, &n);

@@ -114,10 +114,11 @@ fn matches(pattern: &str, name: &str) -> bool {
 }
 
 /// Une regle dont la decision depend de l'historique de l'agent (cumul,
-/// sequence, quota) : le paquet ne le contient pas.
+/// sequence, quota) : le paquet ne le contient pas. Ni des arguments de
+/// l'appel (devise, 2026-12-13) : la decision locale ne les recoit pas.
 fn needs_history(c: &Conditions) -> bool {
     c.total_above.is_some() || c.total_at_most.is_some() || c.after_action.is_some()
-        || c.count_above.is_some() || c.count_at_most.is_some()
+        || c.count_above.is_some() || c.count_at_most.is_some() || c.has_currency()
 }
 
 #[derive(Debug)]
@@ -394,6 +395,9 @@ pub fn context_cli() -> i32 {
                 (arg.clone(), l.as_array().map(|a| a.iter().filter_map(|p| {
                     Some((p.get(0)?.as_u64()?, p.get(1)?.as_str().and_then(authz::parse_amount)?))
                 }).collect()).unwrap_or_default())
+            }).collect()).unwrap_or_default(),
+            currencies: x.get("currencies").and_then(|v| v.as_object()).map(|o| o.iter().filter_map(|(arg, v)| {
+                Some((arg.clone(), authz::parse_currency(v.as_str()?)?))
             }).collect()).unwrap_or_default(),
             history: x.get("history").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|p| {
                 Some((p.get(0)?.as_u64()?, p.get(1)?.as_str()?.to_string()))

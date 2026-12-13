@@ -343,6 +343,14 @@ enforces » :
   pour `AMTHE_APPROVAL_NEW_VALUES` (casse, espaces et tirets ignorés).
   L'argument doit partir dans `args_b64` ; absent ou illisible (objet,
   liste), une interdiction s'applique et une permission non ;
+- `currency=USD` (ou `USD/EUR`) et `currency_not_in=USD/EUR`
+  (2026-12-13) : la règle ne vaut que pour les appels dans ces devises (ou
+  seulement pour les appels dans une autre devise). La devise est lue dans
+  l'argument d'appel `currency_arg` (par défaut `currency`), envoyé dans
+  `args_b64` : trois lettres, casse et espaces autour ignorés. Absente ou
+  illisible, une interdiction s'applique et une permission non. Un montant
+  reste un nombre nu : un plafond sans `currency` compare 90 KWD et 100 USD
+  comme 90 < 100 ;
 - `if_fact` / `unless_fact` ;
 - `priority` ;
 - `subject=group:<nom>` (2026-12-05) : la règle vaut pour les membres du

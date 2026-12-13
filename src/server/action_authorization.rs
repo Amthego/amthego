@@ -223,6 +223,18 @@ pub struct Conditions {
     /// La regle ne vaut que pour une ressource de ce type (`order` pour
     /// `order:42`). Sans ressource dans la demande : inconnu -> prudence.
     pub resource_type: Option<String>,
+    /// Devise (2026-12-13, question de Sensitive-Training22) : un seuil de
+    /// montant est un nombre nu ; « au-dela de 100 » laissait passer 90
+    /// dinars koweitiens. `currency=USD` (ou `USD/EUR`) : la regle ne vaut
+    /// que pour un appel dans l'une de ces devises ; `currency_not_in=USD/EUR`
+    /// : seulement pour un appel dans une AUTRE devise (pour refuser toute
+    /// devise que la politique ne couvre pas). La devise est lue dans
+    /// l'argument `currency_arg` (defaut `currency`), code de 3 lettres.
+    /// Absente ou illisible : inconnue, prudence (une interdiction
+    /// s'applique, une permission non).
+    pub currency: Option<Vec<String>>,
+    pub currency_not_in: Option<Vec<String>>,
+    pub currency_arg: Option<String>,
     /// Attributs de condition illisibles (nom=valeur).
     pub invalid: Vec<String>,
 }
@@ -245,6 +257,21 @@ pub fn parse_time(v: &str) -> Option<u64> {
     None
 }
 
+/// Code de devise (2026-12-13) : 3 lettres ASCII, rendu en majuscules.
+pub fn parse_currency(v: &str) -> Option<String> {
+    let v = v.trim();
+    (v.len() == 3 && v.chars().all(|c| c.is_ascii_alphabetic())).then(|| v.to_ascii_uppercase())
+}
+
+/// Liste de devises d'une regle : `USD` ou `USD/EUR` (pas de `,` : c'est le
+/// separateur du fil AMTHE). `None` si un code est illisible.
+pub fn parse_currencies(v: &str) -> Option<Vec<String>> {
+    let mut out: Vec<String> = v.split('/').map(parse_currency).collect::<Option<_>>()?;
+    out.sort();
+    out.dedup();
+    (!out.is_empty()).then_some(out)
+}
+
 /// Montant : nombre fini, positif ou nul.
 pub fn parse_amount(v: &str) -> Option<f64> {
     // 2026-12-02 (revue d'attaque) : au plus 15 chiffres significatifs, la
@@ -260,9 +287,10 @@ pub fn parse_amount(v: &str) -> Option<f64> {
 }
 
 impl Conditions {
-    pub const KEYS: [&'static str; 18] = ["valid_from", "valid_until", "amount_above", "amount_at_most",
+    pub const KEYS: [&'static str; 21] = ["valid_from", "valid_until", "amount_above", "amount_at_most",
         "total_above", "total_at_most", "total_window_secs", "total_per", "if_fact", "unless_fact", "priority",
-        "after_action", "within_secs", "count_above", "count_at_most", "count_window_secs", "when", "resource_type"];
+        "after_action", "within_secs", "count_above", "count_at_most", "count_window_secs", "when", "resource_type",
+        "currency", "currency_not_in", "currency_arg"];
 
     pub fn from_attrs(attrs: &std::collections::HashMap<String, String>) -> Self {
         let mut c = Conditions::default();
@@ -294,6 +322,10 @@ impl Conditions {
                 },
                 "resource_type" if super::policy_expr::is_entity_id(&format!("{}:x", v.trim())) => c.resource_type = Some(v.trim().to_string()),
                 "resource_type" => bad(&mut c),
+                "currency" => match parse_currencies(v) { Some(l) => c.currency = Some(l), None => bad(&mut c) },
+                "currency_not_in" => match parse_currencies(v) { Some(l) => c.currency_not_in = Some(l), None => bad(&mut c) },
+                "currency_arg" if is_arg_name(v) => c.currency_arg = Some(v.trim().to_string()),
+                "currency_arg" => bad(&mut c),
                 _ => {}
             }
         }
@@ -307,6 +339,9 @@ impl Conditions {
         if c.count_window_secs.is_some() && c.count_above.is_none() && c.count_at_most.is_none() {
             c.invalid.push("count_window_secs sans count_above ni count_at_most".to_string());
         }
+        if c.currency_arg.is_some() && !c.has_currency() {
+            c.invalid.push("currency_arg sans currency ni currency_not_in".to_string());
+        }
         c.invalid.sort();
         c
     }
@@ -318,7 +353,16 @@ impl Conditions {
     /// Depend de la demande elle-meme (montant, ressource) : une vue sans
     /// demande ne peut que lister la regle avec sa condition.
     pub fn per_request(&self) -> bool {
-        self.has_amount() || self.when.is_some() || self.resource_type.is_some()
+        self.has_amount() || self.when.is_some() || self.resource_type.is_some() || self.has_currency()
+    }
+
+    pub fn has_currency(&self) -> bool {
+        self.currency.is_some() || self.currency_not_in.is_some()
+    }
+
+    /// L'argument qui porte la devise (`currency` par defaut).
+    pub fn currency_arg_name(&self) -> &str {
+        self.currency_arg.as_deref().unwrap_or("currency")
     }
 
     fn has_total(&self) -> bool {
@@ -348,6 +392,9 @@ impl Conditions {
         if let Some(n) = self.count_at_most { out.push(("count_at_most", n.to_string())); }
         if let Some(w) = self.count_window_secs { out.push(("count_window_secs", w.to_string())); }
         if let Some(t) = &self.resource_type { out.push(("resource_type", t.clone())); }
+        if let Some(l) = &self.currency { out.push(("currency", l.join("/"))); }
+        if let Some(l) = &self.currency_not_in { out.push(("currency_not_in", l.join("/"))); }
+        if let Some(a) = &self.currency_arg { out.push(("currency_arg", a.clone())); }
         if let Some(w) = &self.when_src { out.push(("when", w.clone())); }
         if !self.invalid.is_empty() { out.push(("invalid_conditions", self.invalid.len().to_string())); }
         out
@@ -375,6 +422,9 @@ pub struct RequestContext {
     /// valeur de `<arg>` de CET appel, tous agents confondus. Absent : la
     /// valeur est illisible ou l'argument manque (prudence).
     pub spent_per: std::collections::HashMap<String, Vec<(u64, f64)>>,
+    /// Devise de l'appel, par nom d'argument (2026-12-13, `currency=`) : code
+    /// de 3 lettres en majuscules. Absent : devise inconnue (prudence).
+    pub currencies: std::collections::HashMap<String, String>,
     /// Groupes de l'expediteur (2026-12-05, `RELATION [type=member_of,
     /// subject=<agent ou group:x>, object=group:<nom>]`), transitivement : une
     /// regle sur `group:<nom>` vaut pour tous ses membres, et les roles d'un
@@ -545,6 +595,22 @@ impl Rule {
                 Some(_) => {}
                 None => {
                     if !self.forbids() {
+                        return false;
+                    }
+                }
+            }
+        }
+        if c.has_currency() {
+            match ctx.currencies.get(c.currency_arg_name()) {
+                // Devise inconnue : prudence, comme un montant absent.
+                None => {
+                    if !self.forbids() {
+                        return false;
+                    }
+                }
+                Some(code) => {
+                    if c.currency.as_ref().is_some_and(|l| !l.contains(code))
+                        || c.currency_not_in.as_ref().is_some_and(|l| l.contains(code)) {
                         return false;
                     }
                 }
@@ -1298,6 +1364,52 @@ mod tests {
         // Hors fenetre, les anciens montants ne comptent plus.
         assert!(decide("bot", Some("refund"), true, true, &h, DefaultPolicy::Deny, &only, &at(100.0, vec![(t - 90_000, 950.0)])).allowed);
         assert!(!decide("bot", Some("refund"), true, true, &h, DefaultPolicy::Deny, &only, &at(151.0, vec![])).allowed);
+    }
+
+    #[test]
+    fn a_cap_in_one_currency_does_not_pass_another() {
+        // Serveur permis par defaut. « Au-dela de 100 USD ou 90 EUR, non ;
+        // toute autre devise, non. »
+        let h = vec![
+            with(rel("bot", "refund", "MUST_NOT"), &[("amount_above", "100"), ("currency", "usd")]),
+            with(rel("bot", "refund", "MUST_NOT"), &[("amount_above", "90"), ("currency", "EUR")]),
+            with(rel("bot", "refund", "MUST_NOT"), &[("currency_not_in", "USD/EUR")]),
+        ];
+        let only = PolicyAuthors::parse(Some("owner"));
+        let at = |amount: f64, cur: Option<&str>| {
+            let mut c = RequestContext { amount: Some(amount), ..now() };
+            if let Some(x) = cur { c.currencies.insert("currency".into(), x.into()); }
+            c
+        };
+        let ok = |c: &RequestContext| decide("bot", Some("refund"), true, true, &h, DefaultPolicy::Allow, &only, c).allowed;
+        assert!(ok(&at(95.0, Some("USD"))));
+        assert!(!ok(&at(95.0, Some("EUR"))), "95 EUR > 90 EUR");
+        assert!(!ok(&at(90.0, Some("KWD"))), "une devise non couverte est refusee");
+        assert!(!ok(&at(10.0, None)), "devise inconnue : les interdictions s'appliquent");
+        // Sans la regle « autre devise », 90 KWD passerait : c'est elle qui ferme.
+        assert!(decide("bot", Some("refund"), true, true, &h[..2], DefaultPolicy::Allow, &only, &at(90.0, Some("KWD"))).allowed);
+
+        // Serveur en liste blanche : une permission en USD ne vaut pas pour une autre devise.
+        let m = vec![with(rel("bot", "refund", "MAY"), &[("amount_at_most", "100"), ("currency", "USD"), ("currency_arg", "ccy")])];
+        let okm = |c: &RequestContext| decide("bot", Some("refund"), true, true, &m, DefaultPolicy::Deny, &only, c).allowed;
+        let mut c = at(50.0, None);
+        c.currencies.insert("ccy".into(), "USD".into());
+        assert!(okm(&c));
+        c.currencies.insert("ccy".into(), "KWD".into());
+        assert!(!okm(&c));
+        assert!(!okm(&at(50.0, Some("USD"))), "la devise est lue dans ccy, pas dans currency");
+
+        // Conditions malformees.
+        let bad = |k: &str, v: &str| {
+            let m: std::collections::HashMap<String, String> = [(k.to_string(), v.to_string())].into();
+            Conditions::from_attrs(&m).invalid
+        };
+        for (k, v) in [("currency", "US"), ("currency", "USD,EUR"), ("currency", "U$D"), ("currency_not_in", ""),
+                       ("currency_arg", "a b"), ("currency_arg", "ccy")] {
+            assert!(!bad(k, v).is_empty(), "{k}={v}");
+        }
+        assert!(bad("currency", "usd/EUR").is_empty());
+        assert_eq!(parse_currencies("eur/usd/EUR"), Some(vec!["EUR".to_string(), "USD".to_string()]));
     }
 
     #[test]

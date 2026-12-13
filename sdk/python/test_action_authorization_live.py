@@ -292,6 +292,37 @@ def test_an_iban_rewritten_with_invisible_chars_stays_under_the_same_cap(authori
     assert not pay(variants[2], 1)[0], "101 > 100, en pleine largeur aussi"
 
 
+def test_a_cap_in_dollars_does_not_pass_another_currency(authority_server, monkeypatch, tmp_path):
+    """Question de Sensitive-Training22 (2026-12-13) : un plafond de 100 qui
+    compare le nombre brut laisse passer 90 dinars koweitiens (~300 $). Avec
+    `currency=`, le plafond ne vaut que dans sa devise, et `currency_not_in`
+    refuse toute devise que la politique ne couvre pas."""
+    m, bot = agent(monkeypatch, tmp_path, 5555)
+    owner = named_agent(m, f"owner_{uuid.uuid4().hex[:8]}", 5555)
+    act = f"refund_{uuid.uuid4().hex[:6]}"
+    rule = lambda **kw: {"type": "PERFORM", "subject": bot.name, "object": act, "modality": "MUST_NOT", **kw}
+    owner.send_relations("server", [rule(amount_above="100", currency="USD"),
+                                     rule(amount_above="90", currency="EUR"),
+                                     rule(currency_not_in="USD/EUR")])
+    ok = lambda amount, args: bot.request_action(act, amount, args=args)[0]
+    assert ok(95, {"order": "A1", "currency": "USD"})
+    assert ok(95, {"order": "A1", "currency": " usd "}), "casse et espaces ignores"
+    assert not ok(101, {"order": "A1", "currency": "USD"})
+    assert not ok(95, {"order": "A1", "currency": "EUR"}), "95 EUR > 90 EUR"
+    assert not ok(90, {"order": "A1", "currency": "KWD"}), "devise non couverte"
+    # Devise absente, illisible, ou sans arguments du tout : prudence.
+    for args in ({"order": "A1"}, {"order": "A1", "currency": "US$"}, {"order": "A1", "currency": ["USD"]}):
+        assert not ok(10, args), args
+    assert not bot.request_action(act, 10)[0]
+    # La politique montree a l'agent porte la devise.
+    p = bot.policy()
+    shown = [r for r in p["forbidden"] if r["action"] == act]
+    assert any(r.get("currency") == "USD" for r in shown) and any(r.get("currency_not_in") == "EUR/USD" for r in shown), shown
+    # La preuve sur la politique couvre les devises : le plafond tient partout.
+    v = bot.verify_policy(act)
+    assert v["verdict"] == "sometimes" and float(v["max_allowed_amount"]) == 100, v
+
+
 def test_total_per_customer_as_a_permission_on_a_deny_server(servers, monkeypatch, tmp_path):
     """Serveur en liste blanche : la permission ne vaut que sous le plafond
     du client ; client illisible, la permission ne s'applique pas (refus)."""

@@ -143,13 +143,20 @@ type Cond = Record<string, number | string | null> & { invalid: string[]; whenEx
 export function conditions(attrs: Record<string, string>): Cond {
   const c: Cond = { invalid: [], whenExpr: null } as unknown as Cond;
   const keys = ["valid_from", "valid_until", "amount_above", "amount_at_most", "total_above", "total_at_most", "total_window_secs", "total_per",
-    "if_fact", "unless_fact", "priority", "after_action", "within_secs", "count_above", "count_at_most", "count_window_secs", "resource_type"];
+    "if_fact", "unless_fact", "priority", "after_action", "within_secs", "count_above", "count_at_most", "count_window_secs", "resource_type",
+    "currency", "currency_not_in", "currency_arg"];
   for (const k of keys) c[k] = null;
   for (const [k, v] of Object.entries(attrs)) {
     let ok = true;
     if (k === "valid_from" || k === "valid_until") { const t = parseTime(v); ok = t !== null; c[k] = t; }
     else if (["amount_above", "amount_at_most", "total_above", "total_at_most"].includes(k)) { const a = parseAmount(v); ok = a !== null; c[k] = a; }
     else if (["total_window_secs", "within_secs", "count_window_secs"].includes(k)) { const n = u64(v); ok = n !== null && n > 0; c[k] = ok ? n : null; }
+    else if (k === "currency" || k === "currency_not_in") {
+      // Devise (2026-12-13) : `USD` ou `USD/EUR`, codes de 3 lettres, comme le serveur.
+      const l = [...new Set(v.split("/").map((x) => x.trim().toUpperCase()))].sort();
+      ok = l.length > 0 && l.every((x) => /^[A-Z]{3}$/.test(x));
+      c[k] = ok ? l.join("/") : null;
+    } else if (k === "currency_arg") { ok = /^[A-Za-z0-9_-]{1,64}$/.test(v.trim()); c[k] = ok ? v.trim() : null; }
     else if (k === "total_per") { ok = /^[A-Za-z0-9_-]{1,64}$/.test(v.trim()); c[k] = ok ? v.trim() : null; }
     else if (["if_fact", "unless_fact", "after_action"].includes(k)) { ok = isValidAction(v); c[k] = ok ? v : null; }
     else if (k === "priority") {
@@ -167,10 +174,13 @@ export function conditions(attrs: Record<string, string>): Cond {
   if (c.total_per !== null && c.total_above === null && c.total_at_most === null) c.invalid.push("total_per sans total_above ni total_at_most");
   if (c.within_secs !== null && c.after_action === null) c.invalid.push("within_secs sans after_action");
   if (c.count_window_secs !== null && c.count_above === null && c.count_at_most === null) c.invalid.push("count_window_secs sans count_above ni count_at_most");
+  if (c.currency_arg !== null && c.currency === null && c.currency_not_in === null) c.invalid.push("currency_arg sans currency ni currency_not_in");
   return c;
 }
 
-const needsHistory = (c: Cond) => ["total_above", "total_at_most", "after_action", "count_above", "count_at_most"].some((k) => c[k] !== null);
+// Devise (2026-12-13) : la decision locale ne recoit pas les arguments de l'appel.
+const needsHistory = (c: Cond) => ["total_above", "total_at_most", "after_action", "count_above", "count_at_most",
+  "currency", "currency_not_in"].some((k) => c[k] !== null);
 const hasAmount = (c: Cond) => ["amount_above", "amount_at_most", "total_above", "total_at_most"].some((k) => c[k] !== null);
 const match = (p: string, name: string) => (p.endsWith("*") ? name.startsWith(p.slice(0, -1)) : p === name);
 
