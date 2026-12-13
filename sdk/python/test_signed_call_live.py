@@ -191,3 +191,112 @@ def test_headers_are_found_whatever_their_case(mk, billing):
     lower = {k.lower(): v for k, v in call.headers.items()}
     assert post(url, call.body, lower)[0] == 200
     assert refunds == [(5, 10)]
+
+
+# -- Objet reference fige (2026-12-13) -----------------------------------------
+# Question de Resident-Log-4754 (r/AgentsOfAI) : le jeton lie `invoice_id`,
+# mais si la facture change entre l'autorisation et l'execution, le jeton vaut
+# encore et le service paie une autre facture que celle qui a ete autorisee.
+# Avec `resolvers`, l'empreinte de la facture est liee au jeton et recalculee
+# par le service juste avant de payer.
+
+@pytest.fixture
+def invoices(server):
+    """Un service de paiement de factures : la facture est lue dans SA base au
+    moment de payer. `book` est cette base ; le test la modifie entre
+    l'autorisation et l'execution, comme le ferait un attaquant ou une mise a
+    jour concurrente."""
+    from amthe_guard import AmtheGuard, Unauthorized
+    guard = AmtheGuard.load(str(server[0] / "amthe_adn.db.server_key.pub"))
+    book = {"F-12": {"supplier": "acme", "iban": "FR7630006000011234567890189", "amount": "80.00"}}
+    paid = []
+
+    def load_invoice(invoice_id):
+        return book[invoice_id]                     # KeyError -> snapshot_unavailable
+
+    def pay_invoice(invoice_id):
+        inv = book[invoice_id]
+        paid.append((invoice_id, inv["iban"], inv["amount"]))
+        return {"paid": invoice_id, "iban": inv["iban"]}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            kw = {} if self.path == "/unchecked" else {"resolvers": {"invoice_id": load_invoice}}
+            try:
+                out, code = guard.execute(self.headers, body, "pay_invoice", pay_invoice, **kw), 200
+            except Unauthorized as e:
+                out, code = {"refused": e.reason}, 403
+            data = json.dumps(out).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}", book, paid, load_invoice
+    httpd.shutdown()
+
+
+def test_an_invoice_changed_after_authorization_is_not_paid(mk, invoices):
+    base, book, paid, load_invoice = invoices
+    bot = mk("bot")
+    resolve = {"invoice_id": load_invoice}
+
+    # 1) L'appel legitime, facture inchangee : paye une fois.
+    call = bot.prepare_call("pay_invoice", {"invoice_id": "F-12"}, resolvers=resolve)
+    assert "$resolved" in json.loads(call.body)                     # l'empreinte voyage, liee au jeton
+    assert post(base + "/pay", call.body, call.headers) == (200, {"paid": "F-12", "iban": book["F-12"]["iban"]})
+    assert len(paid) == 1
+
+    # 2) Autorise sur la facture d'origine, puis l'IBAN change avant l'execution.
+    call = bot.prepare_call("pay_invoice", {"invoice_id": "F-12"}, resolvers=resolve)
+    book["F-12"] = dict(book["F-12"], iban="GB33BUKB20201555555555")
+    assert post(base + "/pay", call.body, call.headers) == (403, {"refused": "snapshot_changed:invoice_id"})
+    assert len(paid) == 1                                            # rien paye
+    # Le jeton est brule : remettre la facture d'origine ne le rend pas valable.
+    book["F-12"] = dict(book["F-12"], iban="FR7630006000011234567890189")
+    assert post(base + "/pay", call.body, call.headers) == (403, {"refused": "already_used"})
+
+    # 3) Une nouvelle autorisation sur la facture actuelle passe.
+    call = bot.prepare_call("pay_invoice", {"invoice_id": "F-12"}, resolvers=resolve)
+    assert post(base + "/pay", call.body, call.headers)[0] == 200
+    assert len(paid) == 2
+
+
+def test_the_snapshot_cannot_be_skipped_or_forged(mk, invoices):
+    base, book, paid, load_invoice = invoices
+    bot = mk("bot")
+
+    # Sans empreinte, le service qui l'exige refuse.
+    call = bot.prepare_call("pay_invoice", {"invoice_id": "F-12"})
+    assert post(base + "/pay", call.body, call.headers) == (403, {"refused": "snapshot_missing:invoice_id"})
+
+    # Une empreinte calculee sur une autre facture (celle que l'agent croit
+    # voir) : refusee au moment de payer.
+    call = bot.prepare_call("pay_invoice", {"invoice_id": "F-12"},
+                            resolvers={"invoice_id": lambda _id: {"iban": "GB33BUKB20201555555555"}})
+    assert post(base + "/pay", call.body, call.headers) == (403, {"refused": "snapshot_changed:invoice_id"})
+
+    # Remplacer l'empreinte dans le corps casse la preuve et les arguments lies.
+    call = bot.prepare_call("pay_invoice", {"invoice_id": "F-12"}, resolvers={"invoice_id": load_invoice})
+    forged = json.loads(call.body)
+    forged["$resolved"]["invoice_id"] = "0" * 64
+    code, out = post(base + "/pay", json.dumps(forged).encode(), call.headers)
+    assert code == 403 and out["refused"] in ("bad_proof", "wrong_args"), out
+
+    # Une facture inconnue : rien a comparer, ferme par defaut (cote agent deja).
+    from amthe_guard import Unauthorized
+    with pytest.raises(Unauthorized, match="snapshot_unavailable:invoice_id"):
+        bot.prepare_call("pay_invoice", {"invoice_id": "F-99"}, resolvers={"invoice_id": load_invoice})
+
+    # Un service qui ne verifie pas les empreintes refuse un appel qui en porte :
+    # une empreinte non verifiee donnerait une fausse assurance.
+    call = bot.prepare_call("pay_invoice", {"invoice_id": "F-12"}, resolvers={"invoice_id": load_invoice})
+    assert post(base + "/unchecked", call.body, call.headers) == (403, {"refused": "snapshot_not_checked"})
+    assert paid == []

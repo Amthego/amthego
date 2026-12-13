@@ -1319,7 +1319,8 @@ class AmtheAgent:
                             "fields": fields, "requested_at": b.get("requested_at")})
         return out
 
-    def prepare_call(self, action: str, args: dict, *, amount_arg: Optional[str] = None, amount=None, **kw):
+    def prepare_call(self, action: str, args: dict, *, amount_arg: Optional[str] = None, amount=None,
+                     resolvers=None, **kw):
         """Le plus simple cote agent (2026-12-09) : demande le jeton pour
         `action` avec ces arguments exacts, lie a la cle de l'agent, et rend un
         `SignedCall` pret a envoyer (`call.body`, `call.headers`). Le systeme
@@ -1329,8 +1330,16 @@ class AmtheAgent:
             call = bot.prepare_call("refund_order", {"order_id": 42, "amount": 80},
                                     amount_arg="amount")
             requests.post(url, data=call.body, headers=call.headers)
+
+        `resolvers` (2026-12-13) : nom d'argument -> fonction qui rend l'objet
+        que cet argument designe (une facture pour `invoice_id`...). Son
+        empreinte entre dans les arguments (`$resolved`), donc dans le jeton ;
+        le systeme vise la recalcule avant d'executer et refuse si l'objet a
+        change entre-temps (`guard.execute(..., resolvers=...)`).
         """
-        from amthe_guard import PROOF_HEADER, TOKEN_HEADER, SignedCall, call_body, encode_token
+        from amthe_guard import PROOF_HEADER, TOKEN_HEADER, SignedCall, call_body, encode_token, with_snapshots
+        if resolvers:
+            args = with_snapshots(args, resolvers)
         body = call_body(args)
         if amount_arg is not None:
             if amount_arg not in args:
@@ -1342,11 +1351,11 @@ class AmtheAgent:
         return SignedCall(action, dict(args), body, headers, token)
 
     def send_call(self, url: str, action: str, args: dict, *, amount_arg: Optional[str] = None,
-                  amount=None, timeout: float = 60, **kw):
+                  amount=None, timeout: float = 60, resolvers=None, **kw):
         """`prepare_call`, puis POST de l'appel signe a `url`. Rend
         `(statut HTTP, corps de la reponse en bytes)`. ActionDenied si refuse :
         rien n'est envoye."""
-        call = self.prepare_call(action, args, amount_arg=amount_arg, amount=amount, **kw)
+        call = self.prepare_call(action, args, amount_arg=amount_arg, amount=amount, resolvers=resolvers, **kw)
         req = urllib.request.Request(url, method="POST", data=call.body, headers=call.headers)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:

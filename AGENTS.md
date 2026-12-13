@@ -89,6 +89,57 @@ guard.execute(request.headers, request.get_data(), "refund_order", do_refund, am
   prepared in Python).
 - Per-case setup (MCP, A2A, database, frameworks): `docs/QUICKSTART.md`.
 
+### What an argument points to, frozen (2026-12-13)
+
+The token binds the exact arguments. But an argument is often a reference:
+an invoice id, a file path, a recipient alias. The reference stays the same
+while what it points to changes between authorization and execution, and
+the token is still valid. Question from a Reddit commenter
+(Resident-Log-4754): "the agent still pays a different invoice than the one
+that was approved".
+
+```python
+call = bot.prepare_call("pay_invoice", {"invoice_id": "F-12"},
+                        resolvers={"invoice_id": load_invoice})                # agent
+guard.execute(headers, body, "pay_invoice", pay_invoice,
+              resolvers={"invoice_id": load_invoice})                          # service
+```
+
+- `prepare_call` resolves each reference and adds the hash of the resolved
+  object to the arguments, under `$resolved`
+  (`{"invoice_id": "F-12", "$resolved": {"invoice_id": "<sha256>"}}`). The
+  token, the proof and the server's audit therefore cover the hash too.
+- `execute` consumes the token, then resolves each reference again with the
+  service's own resolver, just before calling the function, and compares.
+  `func` gets the arguments without `$resolved`.
+- Refused, nothing runs: `snapshot_changed:<arg>` (the object changed: the
+  token is burned, a new authorization is needed for the new object),
+  `snapshot_missing:<arg>`, `snapshot_unavailable:<arg>` (the resolver
+  failed: closed), `snapshot_unexpected:<arg>`, `snapshot_malformed`, and
+  `snapshot_not_checked` when a call carries a hash and the service passed no
+  resolver, so a hash nobody checks never looks checked.
+- The hash covers the type: bytes as they are, text in UTF-8, anything else
+  in canonical JSON (key order does not matter). `snapshot_sha256`,
+  `with_snapshots`, `verify_snapshots` in `amthe_guard.py`.
+
+Limits:
+- it proves the object is the same as when the call was **prepared**, not
+  that it was right then. An invoice already altered before authorization
+  is still the job of the rules and of human approval (a new payee asks a
+  human, see below);
+- the agent computes the first hash. A wrong one is refused at execution,
+  so it can only block a payment, not change one;
+- `func` should use the object the service just checked: if it reads the
+  invoice again, keep the check and the read in one transaction, or a change
+  in between is not seen;
+- Python only for now: not yet in TypeScript, Go, Java, the MCP proxy or
+  `Connector.guarded`.
+
+Live tests: `test_an_invoice_changed_after_authorization_is_not_paid` and
+`test_the_snapshot_cannot_be_skipped_or_forged` in
+`sdk/python/test_signed_call_live.py`; without a server:
+`sdk/python/test_guard_snapshot.py`.
+
 ## Writing your own client or server — the frozen spec
 
 `docs/AMTHE_CONTROLE_SPEC_v1.md` (frozen 2026-11-25) is enough to write a

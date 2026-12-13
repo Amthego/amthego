@@ -226,6 +226,85 @@ def args_sha256(args) -> str:
     return hashlib.sha256(canonical_args(args)).hexdigest()
 
 
+# -- Objet reference fige (2026-12-13) -----------------------------------------
+# Un argument est souvent une REFERENCE : un numero de facture, un chemin, un
+# alias de destinataire. Le jeton lie la reference, pas ce qu'elle designe :
+# si la facture change entre l'autorisation et l'execution, le jeton vaut
+# encore et le systeme paie une autre facture que celle qui a ete autorisee.
+#
+# Ici, celui qui prepare l'appel resout la reference et ajoute l'empreinte de
+# l'objet resolu dans les arguments, sous la cle `$resolved` :
+#     {"invoice_id": "F-12", "$resolved": {"invoice_id": "<sha256>"}}
+# Le jeton lie donc aussi cette empreinte. Le systeme vise resout de nouveau
+# juste avant d'executer, avec SES resolveurs, et refuse si l'objet a change
+# (`snapshot_changed:<arg>`), si l'empreinte manque (`snapshot_missing:<arg>`)
+# ou si la resolution echoue (`snapshot_unavailable:<arg>`). Ferme par defaut.
+SNAPSHOT_KEY = "$resolved"
+SNAPSHOT_VERSION = "amthe-snapshot-v1"
+
+
+def snapshot_sha256(value) -> str:
+    """Empreinte d'un objet resolu : des octets tels quels, un texte en UTF-8,
+    tout le reste en JSON canonique (comme les arguments). Le type fait partie
+    de l'empreinte : b"80" et "80" et 80 different."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        kind, data = "bytes", bytes(value)
+    elif isinstance(value, str):
+        kind, data = "text", value.encode("utf-8")
+    else:
+        kind, data = "json", canonical_args(value)
+    return hashlib.sha256(f"{SNAPSHOT_VERSION}\n{kind}\n".encode() + data).hexdigest()
+
+
+def _resolve_one(args: dict, name: str, resolver: Callable) -> str:
+    if name not in args:
+        raise Unauthorized(f"snapshot_arg_missing:{name}")
+    try:
+        return snapshot_sha256(resolver(args[name]))
+    except Exception:  # noqa: BLE001 -- ferme par defaut : rien a comparer
+        raise Unauthorized(f"snapshot_unavailable:{name}") from None
+
+
+def with_snapshots(args: dict, resolvers: Mapping[str, Callable]) -> dict:
+    """Copie de `args` avec l'empreinte de chaque objet reference
+    (`resolvers` : nom d'argument -> fonction qui rend l'objet designe).
+    A passer a `authorize(..., args=...)` ou `prepare_call(..., resolvers=...)`.
+    Leve Unauthorized si un argument manque ou ne se resout pas."""
+    if not isinstance(args, dict):
+        raise TypeError("les arguments sont un objet JSON (dict)")
+    if SNAPSHOT_KEY in args:
+        raise ValueError(f"{SNAPSHOT_KEY} est reserve aux empreintes")
+    if not resolvers:
+        raise ValueError("aucun resolveur")
+    out = dict(args)
+    out[SNAPSHOT_KEY] = {name: _resolve_one(args, name, r) for name, r in resolvers.items()}
+    return out
+
+
+def verify_snapshots(args: dict, resolvers: Mapping[str, Callable]) -> dict:
+    """Cote systeme vise : resout de nouveau chaque reference et compare a
+    l'empreinte liee au jeton. Rend les arguments SANS `$resolved` (ceux que
+    la fonction recoit). Leve Unauthorized sinon. Une empreinte que le
+    systeme ne sait pas verifier est refusee (`snapshot_unexpected`), pour
+    qu'aucune ne passe pour verifiee sans l'etre."""
+    if not resolvers:
+        raise ValueError("aucun resolveur")
+    snaps = args.get(SNAPSHOT_KEY)
+    if snaps is None:
+        raise Unauthorized(f"snapshot_missing:{next(iter(resolvers))}")
+    if not isinstance(snaps, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in snaps.items()):
+        raise Unauthorized("snapshot_malformed")
+    for name in snaps:
+        if name not in resolvers:
+            raise Unauthorized(f"snapshot_unexpected:{name}")
+    for name, resolver in resolvers.items():
+        if name not in snaps:
+            raise Unauthorized(f"snapshot_missing:{name}")
+        if _resolve_one(args, name, resolver) != snaps[name]:
+            raise Unauthorized(f"snapshot_changed:{name}")
+    return {k: v for k, v in args.items() if k != SNAPSHOT_KEY}
+
+
 def proof_message(token: AuthorizationToken, body: bytes) -> bytes:
     """Ce que l'agent signe pour presenter un jeton lie (identique a
     src/server/server_key.rs::proof_message).
@@ -499,14 +578,27 @@ class AmtheGuard:
 
     def run(self, token: Optional[AuthorizationToken], action: str, func: Callable, *args,
             agent: Optional[str] = None, amount=None, proof: Optional[str] = None, proof_body: bytes = b"",
-            call_args=None, **kwargs):
+            call_args=None, resolvers: Optional[Mapping[str, Callable]] = None, **kwargs):
         """Execute `func` SEULEMENT avec un jeton valide, jamais utilise, pour
         `action` (et pour `amount` : le montant que `func` va reellement
         executer). Le jeton est consomme AVANT l'execution : une action qui
         echoue en cours de route demande un nouveau jeton. Avec `online`, il
-        est aussi consomme aupres du serveur (usage unique partage)."""
+        est aussi consomme aupres du serveur (usage unique partage).
+
+        `resolvers` (2026-12-13) : nom d'argument -> fonction qui rend l'objet
+        designe. Apres la consommation du jeton, juste avant `func`, chaque
+        reference est resolue de nouveau et comparee a l'empreinte liee au
+        jeton (`$resolved` dans `call_args`). Un objet qui a change brule le
+        jeton : il faut une nouvelle autorisation, sur le nouvel objet."""
+        if resolvers and call_args is None:
+            raise ValueError("resolvers demande call_args")
         self.check(token, action, agent, amount, proof, proof_body, call_args=call_args, _consume=True)
         self._consume(token)
+        if resolvers:
+            verify_snapshots(call_args, resolvers)
+        elif isinstance(call_args, dict) and SNAPSHOT_KEY in call_args:
+            # Une empreinte que personne ne verifie donnerait une fausse assurance.
+            raise Unauthorized("snapshot_not_checked")
         return func(*args, **kwargs)
 
     @classmethod
@@ -519,7 +611,8 @@ class AmtheGuard:
         return cls(key.strip(), **kw)
 
     def execute(self, headers: Mapping, body: bytes, action: str, func: Callable, *,
-                amount_arg: Optional[str] = None, agent: Optional[str] = None):
+                amount_arg: Optional[str] = None, agent: Optional[str] = None,
+                resolvers: Optional[Mapping[str, Callable]] = None):
         """Le systeme vise, en un appel (2026-12-09) : lit le jeton et la preuve
         dans les en-tetes (`X-AMTHE-Authorization`, `X-AMTHE-Proof`), les
         arguments dans le corps JSON, verifie TOUT (signature, action, agent,
@@ -529,6 +622,12 @@ class AmtheGuard:
 
             result = guard.execute(request.headers, request.get_data(),
                                    "refund_order", refund_order, amount_arg="amount")
+
+        `resolvers` (2026-12-13) : voir `run`. `func` recoit les arguments
+        sans `$resolved`.
+
+            guard.execute(headers, body, "pay_invoice", pay_invoice,
+                          resolvers={"invoice_id": load_invoice})
         """
         raw = _header(headers, TOKEN_HEADER)
         if not raw:
@@ -552,5 +651,7 @@ class AmtheGuard:
             amount = args[amount_arg]
         # Les arguments passent par une fermeture : un argument nomme `amount`
         # ou `agent` ne doit pas se confondre avec ceux de `run`.
-        return self.run(token, action, lambda: func(**args), agent=agent, amount=amount,
-                        proof=_header(headers, PROOF_HEADER), proof_body=body, call_args=args)
+        plain = {k: v for k, v in args.items() if k != SNAPSHOT_KEY}
+        return self.run(token, action, lambda: func(**plain), agent=agent, amount=amount,
+                        proof=_header(headers, PROOF_HEADER), proof_body=body, call_args=args,
+                        resolvers=resolvers)
