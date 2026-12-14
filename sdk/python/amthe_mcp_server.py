@@ -146,7 +146,7 @@ def handle(bridge, msg):
         return None
     if method == "initialize":
         result = {"protocolVersion": params.get("protocolVersion", PROTOCOL_VERSION),
-                  "capabilities": {"tools": {}}, "serverInfo": {"name": "amthe", "version": "0.2.6"}}
+                  "capabilities": {"tools": {}}, "serverInfo": {"name": "amthe", "version": "0.2.7"}}
     elif method == "ping":
         result = {}
     elif method == "tools/list":
