@@ -2135,14 +2135,16 @@ impl AdnStore {
     /// (secondes unix, montant) deja autorises pour `action` et cette valeur,
     /// TOUS agents confondus.
     pub fn authorized_amounts_for_value(&self, action: &str, value_key: &str) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
-        let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorization_values WHERE action = ?1 AND value_key = ?2")?;
+        let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorization_values WHERE action = ?1 AND value_key = ?2 \
+             AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed')")?;
         let rows = stmt.query_map(params![action, value_key], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?)))?;
         rows.collect()
     }
 
     /// (secondes unix, montant) deja autorises a `agent` pour `action`.
     pub fn authorized_amounts(&self, agent: &str, action: &str) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
-        let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorizations WHERE agent = ?1 AND action = ?2")?;
+        let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorizations WHERE agent = ?1 AND action = ?2 \
+             AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed')")?;
         let rows = stmt.query_map(params![agent, action], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?)))?;
         rows.collect()
     }
@@ -4457,6 +4459,28 @@ mod tests {
         assert!(s.pending_approvals(0, 10).unwrap().is_empty());
         s.record_issued_token("sha256:x", "bot", "wipe_db", Some("ab"), 99, None, None, None, None).unwrap();
         assert_eq!(s.issued_token("sha256:x").unwrap(), Some(("bot".into(), "wipe_db".into(), Some("ab".into()), 99)));
+    }
+
+    #[test]
+    fn a_failed_receipt_releases_the_amount_from_totals() {
+        let s = AdnStore::open(":memory:").unwrap();
+        s.record_authorization("bot", "refund", 400.0, 10, "sha256:a").unwrap();
+        s.record_authorization_value("bot", "refund", "customer", "c1", 400.0, 10, "sha256:a").unwrap();
+        s.record_authorization("bot", "refund", 300.0, 11, "sha256:b").unwrap();
+        s.record_authorization_value("bot", "refund", "customer", "c1", 300.0, 11, "sha256:b").unwrap();
+        let sum = |v: Vec<(u64, f64)>| v.iter().map(|x| x.1).sum::<f64>();
+        assert_eq!(sum(s.authorized_amounts_for_value("refund", "c1").unwrap()), 700.0);
+        // `unknown` ne libere rien : l'argent a peut-etre bouge.
+        s.record_receipt("sha256:a", "bot", "refund", None, "gate", "unknown", None, None, 12, "sha256:r1").unwrap();
+        assert_eq!(sum(s.authorized_amounts_for_value("refund", "c1").unwrap()), 700.0);
+        assert_eq!(sum(s.authorized_amounts("bot", "refund").unwrap()), 700.0);
+        // `failed` : la part revient, par valeur et par agent.
+        s.record_receipt("sha256:a", "bot", "refund", None, "gate", "failed", None, None, 13, "sha256:r2").unwrap();
+        assert_eq!(sum(s.authorized_amounts_for_value("refund", "c1").unwrap()), 300.0);
+        assert_eq!(sum(s.authorized_amounts("bot", "refund").unwrap()), 300.0);
+        // `ok` garde la part.
+        s.record_receipt("sha256:b", "bot", "refund", None, "gate", "ok", None, None, 14, "sha256:r3").unwrap();
+        assert_eq!(sum(s.authorized_amounts_for_value("refund", "c1").unwrap()), 300.0);
     }
 
     #[test]

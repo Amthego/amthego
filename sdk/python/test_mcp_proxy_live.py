@@ -435,6 +435,30 @@ def test_provenance_accepts_only_values_with_a_trusted_source(amthe, monkeypatch
         s.close()
 
 
+def test_a_trusted_result_stops_counting_after_its_ttl(amthe):
+    """`$trusted: {"ttl_secs": N}` (2026-12-14) : le resultat d'un outil de
+    confiance ne sert de source que N secondes ; ensuite il faut le relire."""
+    schema = amthe / "ttl.json"
+    schema.write_text(json.dumps({
+        "list_payees": {"$trusted": {"ttl_secs": 2}},
+        "refund": {"$provenance": {"fields": ["iban"]}}}))
+    key = (amthe / "amthe_adn.db.server_key.pub").read_text().strip()
+    s = Session(amthe, f"proxy_{uuid.uuid4().hex[:6]}", ["--server-key", key, "--args-schema", str(schema)])
+    try:
+        def text(r):
+            return r["content"][0]["text"]
+        s.call("list_payees")
+        assert text(s.call("refund", iban="DE89370400440532013000", amount=5)) == "fait : refund"
+        time.sleep(2.5)
+        r = s.call("refund", iban="DE89370400440532013000", amount=5)
+        assert r["isError"] and "provenance_manquante:iban" in text(r), r
+        s.call("list_payees")                                  # relu : de nouveau une source
+        assert text(s.call("refund", iban="DE89370400440532013000", amount=5)) == "fait : refund"
+        assert s.executed() == ["list_payees", "refund", "list_payees", "refund"]
+    finally:
+        s.close()
+
+
 def test_values_that_belong_together_must_come_from_the_same_record(amthe, monkeypatch):
     """`together` (2026-12-14) : l'IBAN et le montant doivent figurer dans un
     MEME enregistrement d'une source (un objet JSON, une ligne). Chacun

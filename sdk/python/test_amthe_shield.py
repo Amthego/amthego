@@ -269,3 +269,24 @@ def test_values_that_belong_together_must_share_a_record():
     q = Provenance()
     q.learn([["DE89370400440532013000", 4500]])
     assert q.missing_together(call | {"amount": 4500}, [["iban", "amount"]]) == ["iban+amount"]
+
+
+def test_trusted_results_expire_after_their_ttl():
+    import amthe_mcp_proxy
+    assert amthe_mcp_proxy.trusted_ttl(True) is None
+    assert amthe_mcp_proxy.trusted_ttl({"ttl_secs": 60}) == 60
+    for bad in ({"ttl_secs": 0}, {"ttl_secs": "60"}, {"ttl_secs": True}, {"ttl": 60}, {"ttl_secs": 5, "x": 1}, "yes"):
+        with pytest.raises(SystemExit):
+            amthe_mcp_proxy.trusted_ttl(bad)
+    amthe_mcp_proxy.load_args_schema({"t": {"$trusted": {"ttl_secs": 30}}})
+    with pytest.raises(SystemExit):
+        amthe_mcp_proxy.load_args_schema({"t": {"$trusted": {"ttl_secs": -1}}})
+    now = [1000.0]
+    src = amthe_mcp_proxy.TrustedSources(clock=lambda: now[0])
+    src.provenance()
+    src.learn({"iban": "DE89370400440532013000"}, ttl=60)
+    src.learn({"iban": "GB29NWBK60161331926819"})
+    assert src.provenance().known("DE89370400440532013000")
+    now[0] += 61
+    assert not src.provenance().known("DE89370400440532013000"), "expire : plus une source"
+    assert src.provenance().known("GB29NWBK60161331926819"), "sans ttl : toute la session"

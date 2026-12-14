@@ -68,6 +68,9 @@ Usage (configuration d'un client MCP) :
     confiance. Sources : les fichiers `--trusted` (la demande de l'humain,
     un annuaire de beneficiaires ou de contacts...) et les resultats des
     outils `$trusted: true` ou aucune injection n'est detectee.
+    `$trusted: {"ttl_secs": 300}` : un resultat ne compte que 300 secondes
+    (un solde, une liste de beneficiaires qui change) ; sans ttl, il compte
+    toute la session.
       {"list_payees": {"$trusted": true},
        "send_money": {"$provenance": {"fields": ["recipient", "amount"],
                                       "text": ["subject"], "on_missing": "deny"}}}
@@ -101,6 +104,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -266,7 +270,9 @@ def load_args_schema(schema):
                 raise SystemExit(f"args-schema : {tool}.{name} inconnu (connus : {sorted(TOOL_KEYS)})")
             if name == "$required" and not (isinstance(kind, list) and all(isinstance(x, str) for x in kind)):
                 raise SystemExit(f"args-schema : {tool}.$required doit etre une liste de noms")
-            if name in ("$only", "$untrusted", "$trusted") and not isinstance(kind, bool):
+            if name == "$trusted" and not isinstance(kind, bool):
+                trusted_ttl(kind, f"{tool}.$trusted")        # SystemExit si mal ecrit
+            elif name in ("$only", "$untrusted") and not isinstance(kind, bool):
                 raise SystemExit(f"args-schema : {tool}.{name} doit etre true ou false")
             if name in ("$taint", "$flow") and kind not in ("deny", "ask", "allow"):
                 raise SystemExit(f"args-schema : {tool}.{name} vaut deny, ask ou allow")
@@ -335,16 +341,31 @@ def provenance_spec(schema, tool):
     return {"fields": fields, "text": text, "together": together, "on_missing": raw.get("on_missing", "deny")}
 
 
+def trusted_ttl(value, where="$trusted"):
+    """Duree de vie (secondes) des resultats d'un outil `$trusted`, ou None
+    (toute la session). `$trusted: {"ttl_secs": 300}` (2026-12-14) : un
+    resultat plus vieux ne sert plus de source."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, dict) and set(value) == {"ttl_secs"}:
+        ttl = value["ttl_secs"]
+        if isinstance(ttl, int) and not isinstance(ttl, bool) and ttl > 0:
+            return ttl
+    raise SystemExit(f"args-schema : {where} vaut true, false ou {{\"ttl_secs\": N}} (N entier > 0)")
+
+
 class TrustedSources:
     """Les sources de confiance d'une session : les fichiers `--trusted`
-    (relus quand ils changent) et les resultats des outils `$trusted`."""
+    (relus quand ils changent) et les resultats des outils `$trusted`.
+    Un resultat appris avec `ttl` cesse de compter apres `ttl` secondes."""
 
-    def __init__(self, files=()):
+    def __init__(self, files=(), clock=None):
         self.files = [Path(f) for f in files]
         for f in self.files:
             if not f.is_file():
                 raise SystemExit(f"--trusted : {f} introuvable")
-        self.results, self._stamp, self._prov = [], None, None
+        self.results, self._stamp, self._prov = [], None, None   # results : [(resultat, expire_a ou None)]
+        self._clock = clock or time.monotonic
 
     def _read(self, f):
         try:
@@ -363,19 +384,23 @@ class TrustedSources:
                 stamp.append((st.st_mtime_ns, st.st_size))
             except OSError:
                 stamp.append(None)
-        if self._prov is None or stamp != self._stamp:
+        now = self._clock()
+        live = [(r, exp) for r, exp in self.results if exp is None or exp > now]
+        expired = len(live) != len(self.results)
+        self.results = live
+        if self._prov is None or stamp != self._stamp or expired:
             prov = Provenance()
             for f in self.files:
                 data = self._read(f)
                 if data is not None:
                     prov.learn(data)
-            for r in self.results:
+            for r, _ in self.results:
                 prov.learn(r)
             self._prov, self._stamp = prov, stamp
         return self._prov
 
-    def learn(self, result):
-        self.results.append(result)
+    def learn(self, result, ttl=None):
+        self.results.append((result, None if ttl is None else self._clock() + ttl))
         if self._prov is not None:
             self._prov.learn(result)
 
@@ -604,7 +629,8 @@ def main(argv=None):
             # Un outil `$trusted` devient une source de confiance, sauf si une
             # injection y est detectee. Appris AVANT compaction ou marquage.
             if tool_flag(schema, tool, "$trusted") and not injected:
-                sources.learn(m["result"] if not args.redact_secrets else result)
+                sources.learn(m["result"] if not args.redact_secrets else result,
+                              ttl=trusted_ttl(tool_flag(schema, tool, "$trusted")))
             if args.compact_results:
                 result, saved = compact_result(result)
                 changed = changed or bool(saved)

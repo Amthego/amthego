@@ -2411,6 +2411,17 @@ MUST_NOT refund_order total_above=200 total_window_secs=86400 total_per=customer
   Currencies: see the next section;
 - the total is read and the new amount written under the same lock as the
   decision, so two simultaneous requests cannot both pass under the cap;
+  the amount is reserved when the token is issued, before anything runs;
+- a call that failed gives its share back (2026-12-14, question from
+  0xheycat on Reddit): when an executor (`AMTHE_EXECUTORS`) files a
+  `failed` execution receipt for the token
+  (`report_execution(token, "failed")`), its amount no longer counts, in
+  the per-value total (`total_per`) and in the per-agent total. The agent
+  cannot file that receipt itself (`self_receipt`). `unknown` and `ok`
+  keep the share: the money may have moved. A token that expired with no
+  receipt also keeps its share: the server cannot know whether it was
+  used, so it errs on the side of the cap. Live test:
+  `test_a_failed_execution_gives_the_customer_share_back`;
 - a missing or unreadable customer (no arguments, an object, a list): the
   prohibition applies, and a `MAY ... total_per=` permission does not;
 - on a server that allows by default, write the cap as a `MUST_NOT`; on a
@@ -2542,11 +2553,16 @@ only what comes from a trusted one, so a rewritten value is still refused.
 Trusted sources: the `--trusted` files (the human's request, a signed list
 of payees or contacts; re-read when they change, with the same trust as the
 config file) and the results of `$trusted: true` tools in which no
-injection was detected.
+injection was detected. A result counts for the whole session, unless the
+tool says how long: `$trusted: {ttl_secs: 300}` (2026-12-14, question from
+Ok-Interaction9674 on Reddit). After 300 seconds that result is no longer a
+source, so a payee removed from the list stops passing once the cached
+read expires; the agent must call the tool again. Live test:
+`test_a_trusted_result_stops_counting_after_its_ttl`.
 
 ```yaml
 tools:
-  list_payees: {$trusted: true}
+  list_payees: {$trusted: {ttl_secs: 300}}
   read_invoice: {$untrusted: true}
   send_money:
     $provenance: {fields: [recipient, amount], text: [subject], on_missing: deny}
