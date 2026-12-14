@@ -9,6 +9,8 @@ dedies : politique par defaut (allow) et liste blanche
 (AMTHE_ACTION_DEFAULT=deny). Saute si target/debug/amthe_parser n'est pas
 compile.
 """
+import io
+from contextlib import redirect_stdout
 import os
 import socket
 import subprocess
@@ -120,7 +122,7 @@ def test_whitelist_policy_allows_only_explicit_obligations(servers, monkeypatch,
 def authority_server():
     if not BINARY.exists():
         pytest.skip("cargo build --bin amthe_parser requis")
-    proc = start(5555, 8585, {"AMTHE_POLICY_AUTHORS": "owner_*"})
+    proc = start(5555, 8585, {"AMTHE_POLICY_AUTHORS": "owner_*", "AMTHE_EXECUTORS": "gate_*"})
     yield proc.workdir
     proc.terminate()
     proc.wait(timeout=10)
@@ -265,6 +267,35 @@ def test_total_per_customer_caps_refunds_across_agents(authority_server, monkeyp
     p = bot.policy()
     rule = [r for r in p["forbidden"] if r["action"] == "refund_order"][0]
     assert rule.get("total_per") == "customer_id", rule
+
+
+def test_a_failed_execution_gives_the_customer_share_back(authority_server, monkeypatch, tmp_path):
+    """Question de 0xheycat (2026-12-14) : un jeton dont l'execution a echoue
+    ne doit plus manger le plafond du client. Le recu `failed` d'un executant
+    rend la part ; `unknown` ne rend rien (l'argent a peut-etre bouge), et
+    l'agent ne peut pas declarer lui-meme son echec."""
+    m, bot = agent(monkeypatch, tmp_path, 5555)
+    owner = named_agent(m, f"owner_{uuid.uuid4().hex[:8]}", 5555)
+    gate = named_agent(m, f"gate_{uuid.uuid4().hex[:8]}", 5555)
+    owner.send_relations("server", [{"type": "PERFORM", "subject": bot.name, "object": "refund_order",
+                                     "modality": "MUST_NOT", "total_above": "100", "total_window_secs": "86400",
+                                     "total_per": "customer_id"}])
+    cus = f"cus_{uuid.uuid4().hex[:8]}"
+    with redirect_stdout(io.StringIO()):
+        tok = bot.authorize("refund_order", amount=80, args={"customer_id": cus, "order": "A1"})
+        assert tok, "80 <= 100"
+        assert not bot.request_action("refund_order", 80, args={"customer_id": cus, "order": "A2"})[0], "160 > 100"
+        with pytest.raises(m.ControlDenied, match="self_receipt"):
+            bot.report_execution(tok, "failed")
+        gate.report_execution(tok, "unknown")
+        assert not bot.request_action("refund_order", 80, args={"customer_id": cus, "order": "A2"})[0], \
+            "unknown : la part reste prise"
+        gate.report_execution(tok, "failed")
+        tok2 = bot.authorize("refund_order", amount=80, args={"customer_id": cus, "order": "A2"})
+        assert tok2, "le remboursement echoue ne compte plus : 80 <= 100"
+        gate.report_execution(tok2, "ok")
+        assert not bot.request_action("refund_order", 80, args={"customer_id": cus, "order": "A3"})[0], \
+            "ok : la part reste prise"
 
 
 def test_an_iban_rewritten_with_invisible_chars_stays_under_the_same_cap(authority_server, monkeypatch, tmp_path):
