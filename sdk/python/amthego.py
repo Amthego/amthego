@@ -197,6 +197,14 @@ class Gate:
                 raise ValueError("regles refusees par le serveur : "
                                  + (why[-1] if why else f"voir {self.home / 'server.log'}")) from None
 
+    def dashboard(self, port: int = 0) -> str:
+        """Tableau de bord local en lecture seule (amthe_dashboard) : rend son
+        adresse, jeton compris. Il vit tant que le programme tourne."""
+        import amthe_dashboard
+        if getattr(self, "_dash", None) is None:
+            self._dash = amthe_dashboard.serve(self.data / "amthe_adn.db", port=port)
+        return self._dash[1]
+
     def stop(self):
         """Arrete le serveur (aussi fait a la sortie du programme)."""
         proc = getattr(self, "_proc", None)

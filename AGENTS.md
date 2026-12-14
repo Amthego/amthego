@@ -86,6 +86,23 @@ stripe.PaymentIntent.create(amount=49900, currency="eur",
   `--no-ghosts` only for accounts shared with humans.
 - Tests: `sdk/python/test_ledger_live.py`, unit tests in `ledger.rs`.
 
+## Dashboard and one budget for all agents (2026-12-14)
+
+- `amthe dashboard [--db amthe_adn.db] [--port 8790]` or `gate.dashboard()`:
+  local page, SQLite opened read-only, random token in the URL (403
+  without), refreshed every 10 s; `/api/summary?t=...` as JSON;
+  `--json` prints once. Shows decisions (24 h), refusal reasons, amounts
+  per agent and action, stops in force, ledger incidents (7 d), pending
+  approvals. Tests: `sdk/python/test_dashboard_live.py`.
+- `total_scope=all` on a rule with `total_above` / `total_at_most`: the
+  total counts every agent's payments for the action (an organization
+  budget), unreadable state refuses, not combinable with `total_per`.
+  `MUST_NOT pay_invoice total>20000 window=86400 total_scope=all`.
+  Test: `sdk/python/test_global_cap_live.py`.
+- Split warning: a MAY with a per-call cap and no `total_*` / `count_*`
+  on that action warns at `amthego.start` (`amthego.SplitRisk`) and
+  `amthe policy apply`.
+
 ## Fastest — the whole control layer in one command (~2 s)
 
 ```bash
