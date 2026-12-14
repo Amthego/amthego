@@ -2635,9 +2635,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             let needs_spent = for_action.iter().any(|r| r.conditions.total_at_most.is_some() || r.conditions.total_above.is_some());
                             let needs_history = for_action.iter().any(|r| r.conditions.after_action.is_some()
                                 || r.conditions.count_above.is_some() || r.conditions.count_at_most.is_some());
+                            // Etat cumule illisible (2026-12-14) : refus. Avant, une erreur
+                            // de lecture donnait un historique VIDE, donc un total a zero :
+                            // `total_at_most` et `count_at_most` laissaient passer, et une
+                            // sequence `after_action` interdite n'etait plus vue.
+                            let mut cumulative_unreadable = false;
                             if let (Some(a), true) = (action.as_deref(), needs_spent) {
                                 req_ctx.spent = store.authorized_amounts(&sender, a).unwrap_or_else(|e| {
                                     error!("[Handler] action_request: authorized_amounts failed: {}", e);
+                                    cumulative_unreadable = true;
                                     Vec::new()
                                 });
                             }
@@ -2677,16 +2683,42 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                         let key = super::approval::value_key(arg, &n);
                                         match store.authorized_amounts_for_value(a, &key) {
                                             Ok(v) => { req_ctx.spent_per.insert(arg.to_string(), v); per_keys.push((arg.to_string(), key)); }
-                                            Err(e) => error!("[Handler] action_request: authorized_amounts_for_value failed: {}", e),
+                                            Err(e) => {
+                                                error!("[Handler] action_request: authorized_amounts_for_value failed: {}", e);
+                                                cumulative_unreadable = true;
+                                            }
                                         }
                                     }
                                 }
                             }
                             // Sequences et quotas en nombre (2026-12-05) : ce qui a deja ete
-                            // permis a l'agent, sur 30 jours, lu sous le meme verrou.
+                            // permis a l'agent, lu sous le meme verrou. Depuis le 2026-12-14 :
+                            // seulement les actions que ces regles comptent (plus de limite de
+                            // 10 000 lignes, que des actions anodines remplissaient), depuis
+                            // le debut de leur plus longue fenetre ; 30 jours pour une regle
+                            // sans fenetre, comme le dit la spec 6.2. Avant, une fenetre
+                            // ECRITE de plus de 30 jours etait coupee a 30 jours en silence.
                             if needs_history {
-                                req_ctx.history = store.authorized_history(&sender, req_ctx.now as i64 - 30 * 86400).unwrap_or_else(|e| {
+                                const DEFAULT_SECS: u64 = 30 * 86400;
+                                let mut counted: Vec<&str> = Vec::new();
+                                let mut longest: u64 = 0;
+                                for r in &for_action {
+                                    let c = &r.conditions;
+                                    if c.count_above.is_some() || c.count_at_most.is_some() {
+                                        counted.push(r.object.as_str());
+                                        longest = longest.max(c.count_window_secs.unwrap_or(DEFAULT_SECS));
+                                    }
+                                    if let Some(prev) = c.after_action.as_deref() {
+                                        counted.push(prev);
+                                        longest = longest.max(c.within_secs.unwrap_or(DEFAULT_SECS));
+                                    }
+                                }
+                                let since = (req_ctx.now as i64).saturating_sub(longest.min(i64::MAX as u64) as i64);
+                                counted.sort();
+                                counted.dedup();
+                                req_ctx.history = store.authorized_history(&sender, &counted, since.max(0)).unwrap_or_else(|e| {
                                     error!("[Handler] action_request: authorized_history failed: {}", e);
+                                    cumulative_unreadable = true;
                                     Vec::new()
                                 });
                             }
@@ -2716,6 +2748,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 Some(why) => refuse(why, "lifecycle", d),
                                 None => d,
                             };
+                            let d = if cumulative_unreadable { refuse("store_error", "cumulative_state", d) } else { d };
                             // Mandats : une intention humaine est une condition DE PLUS ;
                             // une delegation entre agents leve le refus PAR DEFAUT du
                             // porteur (jamais une interdiction explicite).

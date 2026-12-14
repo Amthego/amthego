@@ -371,7 +371,9 @@ enforces » :
 Une fenêtre (`within_secs`, `count_window_secs`) sans sa condition rend la
 règle invalide. L'historique lu est celui des actions **permises** de
 l'agent (toute action permise est inscrite, avec un montant 0 s'il n'y en a
-pas), sur 30 jours au plus.
+pas), sur la plus longue fenêtre écrite, 30 jours pour une règle sans fenêtre,
+sans plafond de lignes. Si cet historique ou un total est illisible, la
+demande DOIT être refusée (`store_error`). Voir `PLAFONDS_CUMULES_SPEC.md`.
 
 **Prudence :** une condition que le serveur ne peut pas évaluer (montant
 absent, fait inconnu) DOIT faire appliquer une interdiction, et NE DOIT PAS

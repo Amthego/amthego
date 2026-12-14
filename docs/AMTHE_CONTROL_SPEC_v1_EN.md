@@ -365,7 +365,9 @@ The details are in `AGENTS.md`, section "Conditions the server enforces":
 A window (`within_secs`, `count_window_secs`) without its condition makes
 the rule invalid. The history read is that of the agent's **allowed**
 actions (every allowed action is recorded, with an amount of 0 if there is
-none), over 30 days at most.
+none), over the longest window written, 30 days for a rule without one,
+with no row cap. If that history or a total cannot be read, the request
+MUST be refused (`store_error`). See `PLAFONDS_CUMULES_SPEC.md` (French).
 
 **Prudence:** a condition the server cannot evaluate (missing amount,
 unknown fact) MUST make a prohibition apply, and MUST NOT make an obligation

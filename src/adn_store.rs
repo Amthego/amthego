@@ -2112,13 +2112,24 @@ impl AdnStore {
         Ok(())
     }
 
-    /// (secondes unix, action) deja PERMISES a `agent` depuis `since`, au plus
-    /// les 10 000 dernieres (2026-12-05, sequences et quotas en nombre).
-    pub fn authorized_history(&self, agent: &str, since: i64) -> Result<Vec<(u64, String)>, rusqlite::Error> {
+    /// (secondes unix, action) deja PERMISES a `agent` depuis `since`, pour
+    /// les seules `actions` nommees (2026-12-05, sequences et quotas en
+    /// nombre). Sans plafond de lignes (2026-12-14) : avant, les 10 000
+    /// dernieres autorisations de l'agent, TOUTES actions confondues, et
+    /// 10 000 lectures anodines faisaient sortir de la fenetre le paiement
+    /// compte par `count_at_most`, ou le `read_secrets` qu'une sequence
+    /// `after_action` interdisait de suivre d'un envoi.
+    pub fn authorized_history(&self, agent: &str, actions: &[&str], since: i64) -> Result<Vec<(u64, String)>, rusqlite::Error> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT ts, action FROM authorizations WHERE agent = ?1 AND ts >= ?2 ORDER BY id DESC LIMIT 10000")?;
-        let rows = stmt.query_map(params![agent, since], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, String>(1)?)))?;
-        rows.collect()
+            "SELECT ts, action FROM authorizations WHERE agent = ?1 AND action = ?2 AND ts >= ?3")?;
+        let mut out = Vec::new();
+        for action in actions {
+            let rows = stmt.query_map(params![agent, action, since], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, String>(1)?)))?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
     }
 
     /// Montant autorise pour une valeur d'argument (2026-12-13, `total_per`).
@@ -4481,6 +4492,29 @@ mod tests {
         // `ok` garde la part.
         s.record_receipt("sha256:b", "bot", "refund", None, "gate", "ok", None, None, 14, "sha256:r3").unwrap();
         assert_eq!(sum(s.authorized_amounts_for_value("refund", "c1").unwrap()), 300.0);
+    }
+
+    #[test]
+    fn history_is_not_pushed_out_by_other_actions() {
+        // 2026-12-14 : 10 000 autorisations anodines ne font plus sortir de
+        // l'historique le paiement compte par un quota, ni le `read_secrets`
+        // qu'une sequence surveille.
+        let s = AdnStore::open(":memory:").unwrap();
+        s.record_authorization("bot", "read_secrets", 0.0, 100, "h0").unwrap();
+        s.record_authorization("bot", "send_payment", 49.0, 101, "h1").unwrap();
+        s.batch(|st| {
+            for i in 0..10_050u64 {
+                st.record_authorization("bot", "read_issues", 0.0, 200 + i, &format!("r{i}")).unwrap();
+            }
+        });
+        let h = s.authorized_history("bot", &["read_secrets", "send_payment"], 0).unwrap();
+        assert!(h.iter().any(|(_, a)| a == "read_secrets"));
+        assert_eq!(h.iter().filter(|(_, a)| a == "send_payment").count(), 1);
+        assert!(h.iter().all(|(_, a)| a != "read_issues"), "seules les actions comptees");
+        // Plus de limite de 30 jours : une regle sans fenetre compte depuis toujours.
+        assert_eq!(s.authorized_history("bot", &["send_payment"], 101).unwrap().len(), 1);
+        assert!(s.authorized_history("bot", &["send_payment"], 102).unwrap().is_empty());
+        assert!(s.authorized_history("autre", &["send_payment"], 0).unwrap().is_empty());
     }
 
     #[test]
