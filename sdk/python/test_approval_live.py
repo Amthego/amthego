@@ -200,6 +200,38 @@ def test_live_token_status_catches_revocation_and_stop_before_expiry(m, server):
     assert guard(server).run(t3, "read_logs", lambda: 1) == 1, "sans online : seulement l'expiration protege"
 
 
+def test_revocation_mid_session_beats_an_approval_and_a_live_token(m, server):
+    """Question de SalvoDev0106 (2026-12-14) : approuver, changer la regle
+    pendant que la session tourne, reessayer. L'approbation encore inutilisee
+    ne passe plus (la demande est rejugee sous la regle du moment) et le
+    jeton deja delivre, lie a la politique, est refuse avant son expiration."""
+    from amthe_guard import Unauthorized
+    owner, bot, human = agent(m, "owner"), agent(m, "bot"), agent(m, "human")
+    aids = []
+    for amount in (40, 30):
+        with pytest.raises(m.ApprovalRequired) as e:
+            bot.authorize("refund_order", amount)
+        human.approve(e.value.approval_id)
+        aids.append(e.value.approval_id)
+    token = bot.authorize("refund_order", 40, approval_id=aids[0], bind_policy=True)
+    live = guard(server, online=("127.0.0.1", PORT))
+    assert live.live_status(token) == "valid"
+
+    # La regle change en cours de session.
+    owner.send_relations("server", [{"type": "PERFORM", "subject": bot.name, "object": "refund_order",
+                                     "modality": "MUST_NOT", "reason": "acces retire"}])
+    # 1. L'approbation accordee mais inutilisee ne donne plus de jeton.
+    with pytest.raises(m.ActionDenied) as d:
+        bot.authorize("refund_order", 30, approval_id=aids[1])
+    assert d.value.reason == "forbidden" and not isinstance(d.value, m.ApprovalRequired)
+    # 2. Le jeton deja delivre, encore dans ses 60 s, est refuse a l'execution.
+    assert live.live_status(token) == "policy_changed"
+    runs = []
+    with pytest.raises(Unauthorized) as u:
+        live.run(token, "refund_order", lambda: runs.append(1), agent=bot.name, amount=40)
+    assert u.value.reason == "policy_changed" and runs == []
+
+
 def test_live_status_fails_closed_on_forged_or_missing_answers(m, server):
     bot = agent(m, "bot")
     t = bot.authorize("read_logs")

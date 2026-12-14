@@ -2368,6 +2368,13 @@ user's calls, then every call of every injection task.
 `AMTHE_BIND_POLICY=1`) signs `policy_hash` into the token. If a stricter rule
 arrives, the live check (`AmtheGuard(online=...)`) answers `policy_changed`,
 and a token already issued stops working.
+An approval granted but not yet used does not survive a new prohibition
+either: the request that presents it is decided again under the rules of
+that moment, and the approval only counts if the policy already allows the
+action. Live test (question from SalvoDev0106 on Reddit: approve, change the
+rule mid-session, retry):
+`test_revocation_mid_session_beats_an_approval_and_a_live_token` in
+`sdk/python/test_approval_live.py`.
 
 **Groups (ReBAC).** A group is declared with
 `RELATION [type=member_of, subject=<agent or group:x>, object=group:y]`.
