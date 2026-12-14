@@ -2557,6 +2557,19 @@ tools:
   it must appear in a source.
 - `on_missing: deny` (default) refuses (`provenance_manquante:<field>`);
   `ask` asks the server for `prov.<action>` (rules, approval, audit).
+- `together` (2026-12-14): `[[to_iban, amount]]` means these values must
+  appear in the **same record** of a source, not each somewhere. A record
+  is one JSON object (its plain values; a nested object, a JSON text or a
+  multi-line text gives its own records) or one line of text. Without it,
+  a known payee with the amount of someone else's invoice passes, because
+  each value is known on its own; with it, `provenance_manquante:to_iban+amount`.
+  Groups that share a field chain two sources: with
+  `[[payee, amount], [payee, to_iban]]`, the human's request "pay Initech
+  300 EUR" gives (payee, amount) and the signed payee list gives (payee,
+  IBAN). A source that states the pair over several lines is refused:
+  stricter, never looser. Numbers in a trusted JSON object now count as
+  sources too (before, only text did).
+  Live test: `test_values_that_belong_together_must_come_from_the_same_record`.
 
 Measured on AgentDojo with the real server, fully compromised agent, no
 human, signed directory built from the clean environment

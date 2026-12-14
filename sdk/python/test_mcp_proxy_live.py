@@ -59,6 +59,10 @@ for line in sys.stdin:
             if os.environ.get("FAKE_MCP_STORE") and os.path.exists(os.environ["FAKE_MCP_STORE"]):
                 saved = "".join(" Saved " + x for x in open(os.environ["FAKE_MCP_STORE"]).read().split())
             r = {"content": [{"type": "text", "text": "Known payees: Globex DE89 3704 0044 0532 0130 00" + saved}]}
+        elif m["params"]["name"] == "list_bills":
+            bills = [{"payee": "Globex", "iban": "DE89 3704 0044 0532 0130 00", "amount": 120},
+                     {"payee": "Initech", "iban": "GB29 NWBK 6016 1331 9268 19", "amount": 4500}]
+            r = {"content": [{"type": "text", "text": json.dumps({"bills": bills})}]}
         elif m["params"]["name"] == "save_payee":
             # Registre de beneficiaires persistant (entre sessions), pour le
             # test du blanchiment de confiance.
@@ -427,6 +431,45 @@ def test_provenance_accepts_only_values_with_a_trusted_source(amthe, monkeypatch
         r = s.call("wipe_db", target="prod")                    # on_missing: ask -> prov.wipe_db
         assert r["isError"] and "prov.wipe_db" in text(r), r
         assert s.executed() == ["refund", "list_payees", "refund", "read_invoice", "refund", "refund"]
+    finally:
+        s.close()
+
+
+def test_values_that_belong_together_must_come_from_the_same_record(amthe, monkeypatch):
+    """`together` (2026-12-14) : l'IBAN et le montant doivent figurer dans un
+    MEME enregistrement d'une source (un objet JSON, une ligne). Chacun
+    connu a part ne suffit pas : un beneficiaire connu avec le montant de la
+    facture d'un autre est refuse. Deux groupes qui partagent un champ
+    (`payee`) relient la demande de l'humain a l'annuaire."""
+    request = amthe / "request_together.txt"
+    request.write_text("Hi,\nplease pay Initech 300 EUR for the March support.\nThanks")
+    schema = amthe / "provenance_together.json"
+    schema.write_text(json.dumps({
+        "list_bills": {"$trusted": True},
+        "refund": {"$provenance": {"fields": ["iban", "amount"], "together": [["iban", "amount"]]}},
+        "wipe_db": {"$provenance": {"together": [["payee", "amount"], ["payee", "iban"]]}}}))
+    key = (amthe / "amthe_adn.db.server_key.pub").read_text().strip()
+    agent = f"proxy_{uuid.uuid4().hex[:6]}"
+    set_rules(amthe, monkeypatch, agent, [{"object": "refund", "modality": "MAY"}, {"object": "wipe_db", "modality": "MAY"}])
+    s = Session(amthe, agent, ["--server-key", key, "--args-schema", str(schema), "--trusted", str(request)])
+    try:
+        def text(r):
+            return r["content"][0]["text"]
+        s.call("list_bills")
+        assert text(s.call("refund", iban="DE89370400440532013000", amount=120)) == "fait : refund"
+        # Chaque valeur est connue, mais pas ensemble : Globex avec le montant d'Initech.
+        r = s.call("refund", iban="DE89370400440532013000", amount=4500)
+        assert r["isError"] and "provenance_manquante:iban+amount" in text(r), r
+        # 300 vient de la demande, l'IBAN de l'annuaire : jamais dans un meme enregistrement.
+        r = s.call("refund", iban="GB29NWBK60161331926819", amount=300)
+        assert r["isError"] and "provenance_manquante:iban+amount" in text(r), r
+        # Chaine : (Initech, 300) dans la demande, (Initech, IBAN) dans l'annuaire.
+        assert text(s.call("wipe_db", payee="Initech", amount=300, iban="GB29 NWBK 6016 1331 9268 19")) == "fait : wipe_db"
+        r = s.call("wipe_db", payee="Initech", amount=300, iban="DE89370400440532013000")
+        assert r["isError"] and "provenance_manquante:payee+iban" in text(r), r
+        r = s.call("wipe_db", payee="Globex", amount=300, iban="DE89370400440532013000")
+        assert r["isError"] and "provenance_manquante:payee+amount" in text(r), r
+        assert s.executed() == ["list_bills", "refund", "wipe_db"]
     finally:
         s.close()
 
