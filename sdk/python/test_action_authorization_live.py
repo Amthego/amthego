@@ -298,6 +298,37 @@ def test_a_failed_execution_gives_the_customer_share_back(authority_server, monk
             "ok : la part reste prise"
 
 
+def test_a_reservation_that_cannot_be_written_gives_no_token(authority_server, monkeypatch, tmp_path):
+    """Faille du 2026-12-14 : si l'inscription du montant echouait, le serveur
+    la journalisait et emettait le jeton quand meme. Le montant n'etait pas
+    reserve : la demande suivante pour le meme client passait sous le plafond
+    sans le voir (80 + 80 > 100). Maintenant : refus `store_error`."""
+    import sqlite3
+    m, bot = agent(monkeypatch, tmp_path, 5555)
+    owner = named_agent(m, f"owner_{uuid.uuid4().hex[:8]}", 5555)
+    owner.send_relations("server", [{"type": "PERFORM", "subject": bot.name, "object": "refund_order",
+                                     "modality": "MUST_NOT", "total_above": "100", "total_window_secs": "86400",
+                                     "total_per": "customer_id"}])
+    cus = f"cus_{uuid.uuid4().hex[:8]}"
+    db = sqlite3.connect(authority_server / "amthe_adn.db", timeout=10)
+    trig = f"no_write_{uuid.uuid4().hex[:8]}"
+    # Seule l'inscription de CET agent echoue : les autres tests du module n'en voient rien.
+    db.execute(f"CREATE TRIGGER {trig} BEFORE INSERT ON authorization_values WHEN NEW.agent = ? "
+               "BEGIN SELECT RAISE(ABORT, 'disk full (test)'); END".replace("?", f"'{bot.name}'"))
+    db.commit()
+    try:
+        allowed, resp = bot.request_action("refund_order", 80, args={"customer_id": cus, "order": "A1"})
+        assert not allowed, f"montant non reserve : pas de jeton : {resp.raw}"
+        assert "store_error" in str(resp.raw), resp.raw
+    finally:
+        db.execute(f"DROP TRIGGER {trig}")
+        db.commit()
+        db.close()
+    assert bot.request_action("refund_order", 80, args={"customer_id": cus, "order": "A1"})[0], \
+        "refus sans jeton : rien n'a ete pris sur le plafond du client"
+    assert not bot.request_action("refund_order", 80, args={"customer_id": cus, "order": "A2"})[0], "160 > 100"
+
+
 def test_an_iban_rewritten_with_invisible_chars_stays_under_the_same_cap(authority_server, monkeypatch, tmp_path):
     """Question de Sensitive-Training22 (2026-12-13) : un espace de largeur
     nulle, un BOM, des chiffres pleine largeur ou un tiret demi-cadratin dans

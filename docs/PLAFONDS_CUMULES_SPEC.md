@@ -135,8 +135,15 @@ Pour vérifier la politique effective d'un agent : `amthe_policy` (MCP) ou
 | Erreur de lecture SQLite pendant la décision | historique vide, donc total à 0 : `total_at_most` / `count_at_most` laissaient passer, `after_action` ne voyait plus la séquence interdite | refus `store_error` |
 | Historique limité aux **10 000 dernières** autorisations de l'agent, toutes actions confondues | 10 000 lectures anodines (`read_issues`) faisaient sortir de l'historique le `read_secrets` ou les paiements comptés : la séquence interdite et le quota étaient contournés | lecture des seules actions comptées, sans plafond |
 | Fenêtre écrite de plus de 30 jours | coupée à 30 jours en silence : `count_at_most=12 count_window_secs=7776000` (90 j) comptait 30 j | fenêtre respectée |
+| Erreur SQLite pendant l'**inscription** du montant permis | erreur journalisée, jeton émis quand même : le montant n'était pas réservé, et la demande suivante pour le même client passait sous le plafond sans le voir | refus `store_error` (`rule=cumulative_state`) |
 
-Tests : `history_is_not_pushed_out_by_other_actions` (`src/adn_store.rs`).
+Tests : `history_is_not_pushed_out_by_other_actions` (`src/adn_store.rs`),
+`test_a_reservation_that_cannot_be_written_gives_no_token`
+(`sdk/python/test_action_authorization_live.py`).
+
+Si l'inscription par agent réussit et que l'inscription par valeur échoue,
+le refus laisse la part de l'agent inscrite : le total de l'agent compte un
+montant qui n'a pas reçu de jeton. L'erreur va dans le sens prudent.
 
 ## 6. Limites connues (non couvertes)
 

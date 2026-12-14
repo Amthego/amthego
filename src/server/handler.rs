@@ -3206,18 +3206,25 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                             // Toute action permise est inscrite (montant 0 sans montant) :
                             // les totaux n'en changent pas, et les sequences et quotas la voient.
+                            // Inscription impossible (2026-12-14) : refus. Avant, l'erreur
+                            // etait seulement journalisee et le jeton emis quand meme : le
+                            // montant n'etait pas reserve, donc la demande suivante passait
+                            // sous le plafond sans le voir (meme faille que la lecture).
+                            let mut not_recorded = false;
                             if let (true, Some(a), amt) = (d.allowed, action.as_deref(), amount.flatten().unwrap_or(0.0)) {
                                 let audit_hash = crate::server::audit::canonical_hash(&payload);
                                 if let Err(e) = store.record_authorization(&sender, a, amt, req_ctx.now, &audit_hash) {
                                     error!("[Handler] action_request: record_authorization failed: {}", e);
+                                    not_recorded = true;
                                 }
                                 for (arg, key) in &per_keys {
                                     if let Err(e) = store.record_authorization_value(&sender, a, arg, key, amt, req_ctx.now, &audit_hash) {
                                         error!("[Handler] action_request: record_authorization_value failed: {}", e);
+                                        not_recorded = true;
                                     }
                                 }
                             }
-                            d
+                            if not_recorded { refuse("store_error", "cumulative_state", d) } else { d }
                         };
                         let (entry, _) = { ctx.chain.lock().await.append_with_replay_flag(&payload) };
                         // Maillon d'audit, message et decision : une seule transaction.
