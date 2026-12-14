@@ -115,6 +115,13 @@ features = ["rand_core"]
 # dans structural.rs/parser.rs).
 version = "0.22"
 
+[dependencies.p256]
+# Cle materielle a bouton (FIDO2/WebAuthn, 2026-12-14) : la plupart des
+# cles signent en ES256 (ECDSA P-256). Verification seulement.
+version = "0.14"
+default-features = false
+features = ["ecdsa", "alloc"]
+
 [dependencies.hex]
 # Le hex hand-roule via `{:x}` (server/audit.rs) marche seulement sur le
 # GenericArray retourne par sha2 -- pas sur les octets bruts [u8;N] des

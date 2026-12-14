@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amthe approval key</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; color: #1b1b1b; }
+  h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; margin-top: 2rem; }
+  label { display: block; margin: .6rem 0 .2rem; font-weight: 600; }
+  input { width: 100%; padding: .45rem; font: inherit; box-sizing: border-box; }
+  button { margin-top: .8rem; padding: .5rem 1rem; font: inherit; cursor: pointer; }
+  pre { background: #f3f3f3; padding: .8rem; white-space: pre-wrap; word-break: break-all; }
+  .note { color: #555; font-size: .9rem; }
+</style>
+</head>
+<body>
+<h1>Amthe approval key (FIDO2 / WebAuthn)</h1>
+<p class="note">Serve this page from the origin your policy authors enroll (for example
+<code>https://approve.acme.example</code>; <code>http://localhost:PORT</code> for a test).
+It loads nothing from the network and sends nothing anywhere: it only shows JSON to copy.</p>
+
+<h2>1. Register a key (approver, once)</h2>
+<label for="approver">Approver name</label>
+<input id="approver" placeholder="human_alice">
+<button id="register">Register key</button>
+<pre id="register_out"></pre>
+<p class="note">Give this JSON to two different policy authors. Each one runs
+<code>enroll_device(**json)</code> after checking with you, in person or by a known
+phone number, that the key is yours.</p>
+
+<h2>2. Approve a request</h2>
+<label for="approval_id">approval_id</label>
+<input id="approval_id">
+<label for="args_sha256">args_sha256 (from <code>amthe-approve list</code>)</label>
+<input id="args_sha256">
+<label for="credential_id">credential_id</label>
+<input id="credential_id">
+<button id="press">Press the key</button>
+<pre id="press_out"></pre>
+<p class="note">Save it to a file, then: <code>amthe-approve approve &lt;approval_id&gt; --device-json file.json</code>.
+The press is valid for this request and these arguments only.</p>
+
+<script>
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)))
+  .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const show = (id, v) => { document.getElementById(id).textContent = typeof v === "string" ? v : JSON.stringify(v, null, 2); };
+
+async function register() {
+  const approver = document.getElementById("approver").value.trim();
+  const cred = await navigator.credentials.create({ publicKey: {
+    rp: { id: location.hostname, name: "Amthe approvals" },
+    user: { id: crypto.getRandomValues(new Uint8Array(16)), name: approver || "approver", displayName: approver || "approver" },
+    challenge: crypto.getRandomValues(new Uint8Array(32)),
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -8 }],
+    authenticatorSelection: { userVerification: "discouraged" },
+    attestation: "none",
+  }});
+  const alg = cred.response.getPublicKeyAlgorithm();
+  const spki = new Uint8Array(cred.response.getPublicKey());
+  // SPKI DER: the raw key is the end of the BIT STRING.
+  const raw = alg === -7 ? spki.slice(spki.length - 65) : spki.slice(spki.length - 32);
+  const out = { approver, credential_id: b64(cred.rawId), alg: alg === -7 ? "es256" : "ed25519",
+                public_key: hex(raw), rp_id: location.hostname, origin: location.origin };
+  document.getElementById("credential_id").value = out.credential_id;
+  return out;
+}
+
+async function press() {
+  const id = document.getElementById("approval_id").value.trim();
+  const h = document.getElementById("args_sha256").value.trim();
+  const credentialId = document.getElementById("credential_id").value.trim();
+  const msg = new TextEncoder().encode(`amthe-device-v1\n${id}\n${h}`);
+  const challenge = await crypto.subtle.digest("SHA-256", msg);
+  const a = await navigator.credentials.get({ publicKey: {
+    challenge, rpId: location.hostname, userVerification: "discouraged",
+    allowCredentials: [{ type: "public-key", id: unb64(credentialId) }],
+  }});
+  return { credential_id: b64(a.rawId), authenticator_data: b64(a.response.authenticatorData),
+           client_data: b64(a.response.clientDataJSON), signature: b64(a.response.signature) };
+}
+
+document.getElementById("register").onclick = () => register().then((v) => show("register_out", v), (e) => show("register_out", "Error: " + e));
+document.getElementById("press").onclick = () => press().then((v) => show("press_out", v), (e) => show("press_out", "Error: " + e));
+</script>
+</body>
+</html>

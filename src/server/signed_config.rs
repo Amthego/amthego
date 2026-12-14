@@ -67,6 +67,7 @@ const SETTINGS: &[Setting] = &[
     Setting { key: "approval_unusual_factor", env: "AMTHE_APPROVAL_UNUSUAL_FACTOR", kind: Kind::Text },
     Setting { key: "approval_unusual_min_history", env: "AMTHE_APPROVAL_UNUSUAL_MIN_HISTORY", kind: Kind::Int(1, 1_000) },
     Setting { key: "approval_change_hold_secs", env: "AMTHE_APPROVAL_CHANGE_HOLD_SECS", kind: Kind::Int(1, 2_592_000) },
+    Setting { key: "approval_device", env: "AMTHE_APPROVAL_DEVICE", kind: Kind::Choice(&["off", "changes", "all"]) },
     Setting { key: "approval_change_notify_url", env: "AMTHE_APPROVAL_CHANGE_NOTIFY_URL", kind: Kind::Text },
     Setting { key: "approval_readback", env: "AMTHE_APPROVAL_READBACK", kind: Kind::Bool },
     Setting { key: "approval_random_assign", env: "AMTHE_APPROVAL_RANDOM_ASSIGN", kind: Kind::Bool },

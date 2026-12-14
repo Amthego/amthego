@@ -966,6 +966,18 @@ class AmtheAgent:
                                                  "registry_id": registry_id, "bank_check": bank_check,
                                                  "callback": callback})
 
+    def enroll_device(self, approver: str, credential_id: str, public_key: str, rp_id: str, origin: str,
+                      alg: str = "es256", require_uv: bool = False, on: bool = True) -> dict:
+        """Auteur de politique (2026-12-14) : inscrit la cle a bouton d'un
+        approbateur. Deux auteurs DIFFERENTS doivent inscrire la meme chose
+        (le premier recoit state=pending) ; l'approbateur ne s'inscrit pas
+        lui-meme. `public_key` : brute en hex (65 octets SEC1 pour es256, 32
+        pour ed25519). `require_uv` : exige aussi le code ou l'empreinte.
+        on=False retire la cle (perdue, volee) : un seul auteur suffit."""
+        return self._control("device_enroll", {
+            "approver": approver, "credential_id": credential_id, "public_key": public_key, "rp_id": rp_id,
+            "origin": origin, "alg": alg, "require_uv": "1" if require_uv else "0", "state": "on" if on else "off"})
+
     def emergency_stop(self, scope: str = "all", on: bool = True, reason: Optional[str] = None) -> dict:
         """Auteur de politique : arrete (on=True) ou relance (on=False) les
         actions. `scope` : "all", "agent:<nom>" ou "action:<motif>"
@@ -1259,12 +1271,19 @@ class AmtheAgent:
             raise ControlDenied("approval_list", resp.fields.get("reason", resp.purpose), resp)
         return [{k: v for k, v in b.items() if k != "block"} for b in resp.relations if b.get("block") == "APPROVAL"]
 
-    def approve(self, approval_id: str, reason: Optional[str] = None, readback: Optional[dict] = None) -> dict:
+    def approve(self, approval_id: str, reason: Optional[str] = None, readback: Optional[dict] = None,
+                device: Optional[dict] = None) -> dict:
         """Approbateur : donne son accord SIGNE (une seule demande, une fois).
         `readback` (2026-12-10, AMTHE_APPROVAL_READBACK) : {argument: valeur
         dictee par le fournisseur au telephone}, pour une nouvelle valeur
-        cachee a l'approbateur. Une valeur fausse REJETTE la demande."""
+        cachee a l'approbateur. Une valeur fausse REJETTE la demande.
+        `device` (2026-12-14, AMTHE_APPROVAL_DEVICE) : l'assertion de la cle a
+        bouton inscrite (`credential_id`, `authenticator_data`, `client_data`,
+        `signature`), voir amthe_device.py."""
         fields = {"approval_id": approval_id, "decision": "approve", "reason": reason}
+        for k in ("credential_id", "authenticator_data", "client_data", "signature"):
+            if device and device.get(k):
+                fields[f"device_{k}"] = device[k]
         for arg, value in (readback or {}).items():
             fields[f"readback_{arg}"] = "".join(c for c in str(value) if c.isalnum())
         return self._control("approval_decision", fields)
