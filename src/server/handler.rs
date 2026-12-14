@@ -1376,7 +1376,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 } else { None };
                                 let hidden = if masked.is_some() && hidden.is_empty() { vec![String::new()] } else { hidden };
                                 out.push_str(&format!(
-                                    "APPROVAL [approval_id={}, agent={}, action={}{}{}{}{}, requested_at={}, expires_at={}]\n",
+                                    "APPROVAL [approval_id={}, agent={}, action={}{}{}{}{}{}, requested_at={}, expires_at={}]\n",
                                     r.id, wire_name(Some(&r.agent)), wire_name(Some(&r.action)),
                                     r.amount.as_deref().map(|a| format!(", amount={a}")).unwrap_or_default(),
                                     // Motif et approbateurs (2026-12-10) : `replaces=` signale un changement de compte.
@@ -1388,6 +1388,12 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                             r.args_b64.as_deref().map(|b| format!(", args_b64={b}")).unwrap_or_default()),
                                         (Some(m), false) => format!(", args_masked_b64={m}"),
                                         (None, false) => String::new(),
+                                    }).unwrap_or_default(),
+                                    // Raison de l'agent (2026-12-14), NON VERIFIEE. Cachee quand une
+                                    // valeur est dictee a l'aveugle : elle pourrait la souffler.
+                                    r.agent_reason.as_deref().filter(|_| hidden.is_empty()).map(|t| {
+                                        use base64::Engine;
+                                        format!(", agent_reason_b64={}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(t.as_bytes()))
                                     }).unwrap_or_default(),
                                     r.requested_at, r.requested_at + approvals.ttl_secs + super::approval::hold_until(r.note.as_deref())
                                         .map(|t| (t - r.requested_at).max(0)).unwrap_or(0),
@@ -2148,6 +2154,10 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     let created = store.create_approval(&id, &agent, &action, amt.as_deref(), now, args_sha256.as_deref(),
                                                                         args_b64.as_deref(), needed, get("note").as_deref())
                                         .and_then(|_| store.mark_approval_test(&id, &sender, &expected))
+                                        .and_then(|_| match get("agent_reason_b64").as_deref().and_then(super::approval::agent_reason) {
+                                            Some(t) => store.set_approval_agent_reason(&id, &t),
+                                            None => Ok(()),
+                                        })
                                         .and_then(|_| if assigned.is_empty() { Ok(()) } else { store.assign_approval(&id, &assigned) });
                                     match created {
                                         Ok(()) => Ok(format!("approval_id={id}, expected={expected}, assigned={}",
@@ -3010,6 +3020,12 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                                                         needed, note.as_deref()) {
                                                 Ok(()) => {
                                                     approval_note = format!(", approval_id={id}");
+                                                    // Raison de l'agent (2026-12-14) : montree, jamais crue.
+                                                    if let Some(t) = payload.intent.get("agent_reason_b64").and_then(|b| super::approval::agent_reason(b)) {
+                                                        if let Err(e) = store.set_approval_agent_reason(&id, &t) {
+                                                            error!("[Handler] set_approval_agent_reason failed: {}", e);
+                                                        }
+                                                    }
                                                     // Tirage au hasard des approbateurs (2026-12-09).
                                                     if approvals.random_assign {
                                                         let assigned = pick_approvers(&store, &approvals, &sender, needed);
@@ -3208,6 +3224,51 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         if let (Some(text), Some(telegram)) = (new_approval.as_ref(), ctx.telegram.as_ref()) {
                             if let Err(e) = telegram.send_message(text).await {
                                 warn!("[Handler] approval: Telegram notification failed: {}", e);
+                            }
+                        }
+                        // Hausse de refus (2026-12-14, emergency.rs) : alerte, et arret de
+                        // l'agent si AMTHE_ALERT_DENIALS_STOP=1. Un agent non prouve compte
+                        // sous `unverified` (un nom se pretend, on n'arrete pas un autre agent).
+                        if let (Some(max), false) = (super::emergency::denial_alert_max(), decision.allowed) {
+                            if super::emergency::denial_counts(decision.reason) {
+                                let who = if identity_proven { sender.clone() } else { "unverified".to_string() };
+                                let now = chrono::Utc::now().timestamp();
+                                if let Some(reasons) = super::emergency::record_denial(&who, decision.reason, now, max) {
+                                    let total: usize = reasons.iter().map(|(_, n)| n).sum();
+                                    let shown = reasons.iter().map(|(r, n)| format!("{r} x{n}")).collect::<Vec<_>>().join(", ");
+                                    warn!("[Handler] denial spike: {} denials in 60 s for {} ({})", total, who, shown);
+                                    let stop = identity_proven && std::env::var("AMTHE_ALERT_DENIALS_STOP").is_ok_and(|v| matches!(v.trim(), "1" | "true"));
+                                    if stop {
+                                        let scope = format!("agent:{who}");
+                                        let reason = format!("{total} denials in 60 s ({shown})");
+                                        if let Err(e) = ctx.adn_store.lock().await.set_emergency_stop(&scope, true, "denial_detector", Some(&reason), now) {
+                                            error!("[Handler] denial stop failed: {}", e);
+                                        }
+                                    }
+                                    if let Some(telegram) = ctx.telegram.as_ref() {
+                                        let _ = telegram.send_message(&format!(
+                                            "AMTHE : {total} refus en 60 s pour {who} ({shown}){}. Possible injection : regardez le journal.",
+                                            if stop { ", agent arrete" } else { "" })).await;
+                                    }
+                                    if let Some(url) = std::env::var("AMTHE_ALERT_URL").ok().map(|v| v.trim().to_string())
+                                        .filter(|v| super::approval::notify_url_ok(v)) {
+                                        let body = serde_json::json!({
+                                            "event": "denial_spike", "agent": who, "denials": total, "window_secs": 60,
+                                            "reasons": reasons.iter().map(|(r, n)| serde_json::json!({"reason": r, "count": n})).collect::<Vec<_>>(),
+                                            "stopped": stop, "at": now,
+                                        });
+                                        tokio::spawn(async move {
+                                            let sent = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build()
+                                                .map_err(|e| e.to_string());
+                                            match sent {
+                                                Ok(c) => if let Err(e) = c.post(&url).json(&body).send().await.and_then(|r| r.error_for_status()) {
+                                                    warn!("[Handler] denial alert failed: {}", e);
+                                                },
+                                                Err(e) => warn!("[Handler] denial alert failed: {}", e),
+                                            }
+                                        });
+                                    }
+                                }
                             }
                         }
                         // Changement de compte (2026-12-14) : prevenu hors de la facture.

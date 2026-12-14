@@ -116,8 +116,74 @@ pub fn record_request(agent: &str, now: i64, max: usize) -> bool {
     w.len() > max
 }
 
+/// Alerte sur une hausse de refus (2026-12-14) : plus de
+/// `AMTHE_ALERT_DENIALS_PER_MIN` refus pour un MEME agent en 60 s. Une
+/// rafale de refus est souvent le premier signe d'une injection (l'agent
+/// essaie, se fait refuser, essaie autre chose), plus qu'une erreur du
+/// modele. Les demandes d'accord humain ne comptent pas.
+pub fn denial_alert_max() -> Option<usize> {
+    std::env::var("AMTHE_ALERT_DENIALS_PER_MIN").ok().and_then(|v| v.trim().parse().ok()).filter(|v: &usize| *v > 0)
+}
+
+/// Un refus qui compte pour l'alerte : pas une demande d'accord en cours.
+pub fn denial_counts(reason: &str) -> bool {
+    !matches!(reason, "approval_required" | "approval_pending" | "approval_waiting")
+}
+
+type DenialWindow = (std::collections::VecDeque<(i64, String)>, i64);
+static DENIALS: std::sync::Mutex<Option<std::collections::HashMap<String, DenialWindow>>> = std::sync::Mutex::new(None);
+
+/// Compte un refus de `agent` a `now`. Some(raisons de la fenetre, de la
+/// plus frequente a la moins frequente) quand la limite est depassee et
+/// qu'aucune alerte n'est partie pour cet agent depuis 10 minutes.
+pub fn record_denial(agent: &str, reason: &str, now: i64, max: usize) -> Option<Vec<(String, usize)>> {
+    let mut guard = DENIALS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(Default::default);
+    // Borne la memoire : les fenetres mortes sont oubliees.
+    if map.len() > 10_000 {
+        map.retain(|_, (w, last)| w.back().is_some_and(|(t, _)| *t > now - 60) || *last > now - 600);
+    }
+    let (w, last) = map.entry(agent.to_string()).or_insert_with(|| (Default::default(), i64::MIN));
+    while w.front().is_some_and(|(t, _)| *t <= now - 60) {
+        w.pop_front();
+    }
+    w.push_back((now, reason.chars().take(64).collect()));
+    while w.len() > max + 1 {
+        w.pop_front();
+    }
+    if w.len() <= max || now.saturating_sub(*last) < 600 {
+        return None;
+    }
+    *last = now;
+    let mut counts: std::collections::HashMap<&str, usize> = Default::default();
+    for (_, r) in w.iter() {
+        *counts.entry(r.as_str()).or_default() += 1;
+    }
+    let mut out: Vec<(String, usize)> = counts.into_iter().map(|(r, n)| (r.to_string(), n)).collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_burst_of_denials_alerts_once_then_waits() {
+        use super::{denial_counts, record_denial};
+        let a = format!("denial_test_{}", std::process::id());
+        for i in 0..3 {
+            assert!(record_denial(&a, "no_rule", 1000 + i, 3).is_none());
+        }
+        let alert = record_denial(&a, "evidence_mismatch", 1003, 3).expect("4e refus en 60 s");
+        assert_eq!(alert[0], ("no_rule".to_string(), 3));
+        assert!(record_denial(&a, "no_rule", 1004, 3).is_none(), "une alerte par 10 minutes");
+        for i in 0..3 {
+            assert!(record_denial(&a, "no_rule", 1700 + i, 3).is_none());
+        }
+        assert!(record_denial(&a, "no_rule", 1703, 3).is_some(), "10 minutes plus tard, nouvelle alerte");
+        assert!(record_denial("someone_else", "no_rule", 1003, 3).is_none());
+        assert!(!denial_counts("approval_required") && denial_counts("approval_rejected") && denial_counts("no_rule"));
+    }
+
     #[test]
     fn too_many_requests_in_a_minute_trip_the_detector() {
         let a = format!("anomaly_test_{}", std::process::id());

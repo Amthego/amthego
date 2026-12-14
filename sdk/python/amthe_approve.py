@@ -99,6 +99,8 @@ def main(argv=None) -> int:
                 if r.get("replaces"):
                     print(f"    ATTENTION : nouveau compte pour un fournisseur connu (ancien ...{', ...'.join(r.get('previous', '').split('+'))})."
                           " Verifiez par telephone, a un numero deja connu.")
+                if r.get("agent_reason"):
+                    print(f"    raison donnee par l'agent (NON VERIFIEE, une injection en ecrit d'aussi bonnes) : {r['agent_reason']}")
                 if r.get("country_changed"):
                     print(f"    ATTENTION : la banque change de pays ({r['country_changed']}). Fraude classique au changement de RIB.")
                 if r.get("unusual_amount"):

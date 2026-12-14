@@ -213,11 +213,14 @@ pub struct ApprovalRow {
     /// Demande piege d'un auditeur (2026-12-09) : jamais utilisable, et
     /// indiscernable d'une vraie pour l'approbateur.
     pub test: bool,
+    /// Raison donnee par l'agent (2026-12-14), NON VERIFIEE : un agent
+    /// trompe par une injection ecrit une raison convaincante.
+    pub agent_reason: Option<String>,
 }
 
 /// Colonnes lues par `ApprovalRow::from_row`, dans l'ordre.
 const APPROVAL_COLS: &str = "id, agent, action, amount, requested_at, status, decided_by, reason, consumed, args_sha256, args_b64, \
-                             decided_at, needed, approved_by, note, assigned_to, test";
+                             decided_at, needed, approved_by, note, assigned_to, test, agent_reason";
 
 /// Un vote d'approbateur (2026-12-09), pour l'audit des reflexes :
 /// (accord, approbateur, oui ?, date du vote, date de la demande, action,
@@ -240,6 +243,7 @@ impl ApprovalRow {
             assigned_to: r.get::<_, Option<String>>(15)?.unwrap_or_default().split(',')
                 .filter(|v| !v.is_empty()).map(str::to_string).collect(),
             test: r.get::<_, Option<i64>>(16)?.unwrap_or(0) != 0,
+            agent_reason: r.get(17)?,
         })
     }
 
@@ -1009,7 +1013,8 @@ impl AdnStore {
                                  ("approvals", "test_expected", "TEXT"), ("approvals", "test_by", "TEXT"),
                                  ("known_values", "last_used_at", "INTEGER"), ("known_values", "grp", "TEXT"),
                                  ("known_values", "hint", "TEXT"), ("supplier_signers", "dossier", "TEXT"),
-                                 ("supplier_enroll_proposals", "dossier", "TEXT"), ("known_values", "country", "TEXT")] {
+                                 ("supplier_enroll_proposals", "dossier", "TEXT"), ("known_values", "country", "TEXT"),
+                                 ("approvals", "agent_reason", "TEXT")] {
             if let Err(e) = conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"), []) {
                 let msg = e.to_string();
                 if !msg.contains("duplicate column name") && !msg.contains("no such table") {
@@ -2258,6 +2263,11 @@ impl AdnStore {
             params![id, agent, action, amount, at, args_sha256, args_b64, needed.max(1), note],
         )?;
         Ok(())
+    }
+
+    /// Raison donnee par l'agent, deja nettoyee (2026-12-14).
+    pub fn set_approval_agent_reason(&self, id: &str, reason: &str) -> Result<(), rusqlite::Error> {
+        self.conn.execute("UPDATE approvals SET agent_reason = ?2 WHERE id = ?1", params![id, reason]).map(|_| ())
     }
 
     /// Tire au hasard les approbateurs d'une demande (2026-12-09).

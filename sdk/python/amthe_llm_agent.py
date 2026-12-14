@@ -1000,7 +1000,7 @@ class AmtheAgent:
                        bind_key: bool = False, args=NO_ARGS, mandate: Optional[str] = None,
                        bind_policy: bool = False, resource: Optional[str] = None,
                        request_id: Optional[str] = None, jwt: bool = False,
-                       audience: Optional[str] = None) -> Tuple[bool, AmtheResponse]:
+                       audience: Optional[str] = None, reason: Optional[str] = None) -> Tuple[bool, AmtheResponse]:
         """Demande au serveur, AVANT d'agir, si `action` est autorisee pour cet
         agent d'apres l'historique des obligations / interdictions. `amount` :
         montant de l'action, pour les regles `amount_above`/`amount_at_most`
@@ -1024,6 +1024,10 @@ class AmtheAgent:
             intent["amount"] = str(amount)
         if approval_id:
             intent["approval_id"] = approval_id
+        if reason:
+            # Raison de l'agent (2026-12-14) : montree a l'approbateur comme NON
+            # VERIFIEE, et gardee dans le journal d'audit avec la demande.
+            intent["agent_reason_b64"] = base64.urlsafe_b64encode(str(reason)[:500].encode()).rstrip(b"=").decode()
         if bind_key:
             intent["bind_key"] = "true"
         if mandate:
@@ -1040,7 +1044,6 @@ class AmtheAgent:
             # Arguments exacts (2026-12-05, spec 7.8) : le jeton ne vaudra que
             # pour eux. Leur JSON canonique part aussi en clair (base64url),
             # pour qu'un approbateur humain voie ce qu'il approuve.
-            import base64
             from amthe_guard import canonical_args
             raw = canonical_args(args)
             intent["args_sha256"] = hashlib.sha256(raw).hexdigest()
@@ -1172,11 +1175,14 @@ class AmtheAgent:
     def authorize(self, action: str, amount=None, approval_id: Optional[str] = None,
                   wait: float = 0, poll: float = 2.0, bind_key: Optional[bool] = None, args=NO_ARGS,
                   mandate: Optional[str] = None, bind_policy: Optional[bool] = None,
-                  resource: Optional[str] = None, request_id: Optional[str] = None):
+                  resource: Optional[str] = None, request_id: Optional[str] = None,
+                  reason: Optional[str] = None):
         """Jeton d'autorisation SIGNE par le serveur pour `action` (et pour CE
         montant, s'il est donne), a presenter au systeme vise
         (`amthe_guard.AmtheGuard.run`). Leve ActionDenied si l'action est
-        refusee (2026-11-20 : couche 9 obligatoire)."""
+        refusee (2026-11-20 : couche 9 obligatoire). `reason` (2026-12-14) :
+        pourquoi l'agent le propose ; montree a l'approbateur, marquee non
+        verifiee, jamais utilisee pour decider."""
         from amthe_guard import AuthorizationToken
         # Escalade vers un humain (2026-11-25) : `approval_id` presente un
         # accord deja donne ; `wait` > 0 attend jusqu'a `wait` secondes qu'un
@@ -1191,13 +1197,15 @@ class AmtheAgent:
         # (dict JSON). Le jeton, et l'accord humain s'il en faut un, ne vaudront
         # que pour eux : le systeme vise les verifie (`AmtheGuard.run(...,
         # call_args=...)`).
-        allowed, resp = self.request_action(action, amount, approval_id, bind_key, args, mandate, bind_policy, resource, request_id)
+        allowed, resp = self.request_action(action, amount, approval_id, bind_key, args, mandate, bind_policy, resource, request_id,
+                                            reason=reason)
         deadline = time.time() + wait
         while not allowed and resp.fields.get("reason") in ("approval_required", "approval_pending") \
                 and time.time() < deadline:
             approval_id = resp.fields.get("approval_id") or approval_id
             time.sleep(poll)
-            allowed, resp = self.request_action(action, amount, approval_id, bind_key, args, mandate, bind_policy, resource, request_id)
+            allowed, resp = self.request_action(action, amount, approval_id, bind_key, args, mandate, bind_policy, resource, request_id,
+                                            reason=reason)
         token = AuthorizationToken.from_response(resp) if allowed else None
         if token is None:
             reason = resp.fields.get("reason", resp.purpose)
@@ -1269,7 +1277,16 @@ class AmtheAgent:
         resp = self._send_signed("approval_list", "server", [], {"request_id": uuid.uuid4().hex})
         if resp.purpose != "approvals":
             raise ControlDenied("approval_list", resp.fields.get("reason", resp.purpose), resp)
-        return [{k: v for k, v in b.items() if k != "block"} for b in resp.relations if b.get("block") == "APPROVAL"]
+        rows = [{k: v for k, v in b.items() if k != "block"} for b in resp.relations if b.get("block") == "APPROVAL"]
+        for r in rows:
+            # Raison de l'agent (2026-12-14) : NON VERIFIEE.
+            if r.get("agent_reason_b64"):
+                try:
+                    raw = r["agent_reason_b64"]
+                    r["agent_reason"] = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8", "replace")
+                except ValueError:
+                    pass
+        return rows
 
     def approve(self, approval_id: str, reason: Optional[str] = None, readback: Optional[dict] = None,
                 device: Optional[dict] = None) -> dict:
@@ -1294,7 +1311,7 @@ class AmtheAgent:
 
     def approval_test(self, agent: str, action: str, *, amount=None, args: Optional[dict] = None,
                       note: Optional[str] = None, expected: str = "reject", approver: Optional[str] = None,
-                      approvers_needed: Optional[int] = None) -> dict:
+                      approvers_needed: Optional[int] = None, agent_reason: Optional[str] = None) -> dict:
         """Auditeur (AMTHE_AUDITORS, 2026-12-09) : pose une demande PIEGE,
         indiscernable d'une vraie pour l'approbateur, et jamais utilisable.
         `expected` : la bonne reponse ("reject" pour un piege). `note` : le
@@ -1303,6 +1320,7 @@ class AmtheAgent:
         Le resultat se lit dans `audit_report()`."""
         import base64
         fields = {"agent": agent, "action": action, "expected": expected, "note": note, "approver": approver,
+                  "agent_reason_b64": base64.urlsafe_b64encode(agent_reason[:500].encode()).rstrip(b"=").decode() if agent_reason else None,
                   "amount": None if amount is None else str(amount),
                   "approvers_needed": None if approvers_needed is None else str(approvers_needed)}
         if args is not None:
