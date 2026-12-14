@@ -72,7 +72,8 @@ def summary(db: Path, now: Optional[int] = None) -> dict:
         ledger = _rows(con, "SELECT verdict, COUNT(*) AS n FROM ledger_entries WHERE at >= ? GROUP BY verdict", (week,))
         pending = _rows(con, "SELECT id, agent, action, amount, requested_at FROM approvals "
                              "WHERE status = 'pending' ORDER BY requested_at DESC LIMIT 25")
-        authorized = sum(r["total"] or 0 for r in spend)
+        total = _rows(con, "SELECT COALESCE(SUM(amount), 0) AS t FROM authorizations WHERE ts >= ?", (day,))
+        authorized = total[0]["t"] if total else 0
     finally:
         con.close()
     return {

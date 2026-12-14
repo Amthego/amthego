@@ -189,7 +189,8 @@ def test_totals_survive_a_restart_and_changed_rules_are_refused(live):
     gate.stop()
     with pytest.raises(amthego.RulesChanged):
         live("MAY pay_invoice <=1000000")
-    gate = live("MAY pay_invoice <=1000000", reset=True)
+    with pytest.warns(amthego.SplitRisk, match="pay_invoice"):
+        gate = live("MAY pay_invoice <=1000000", reset=True)
 
     @gate.guard(amount_arg="amount")
     def pay_invoice(payee: str, amount: int):         # noqa: F811

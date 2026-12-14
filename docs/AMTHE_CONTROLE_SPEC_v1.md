@@ -343,6 +343,11 @@ enforces » :
   pour `AMTHE_APPROVAL_NEW_VALUES` (casse, espaces et tirets ignorés).
   L'argument doit partir dans `args_b64` ; absent ou illisible (objet,
   liste), une interdiction s'applique et une permission non ;
+- `total_scope=all` (2026-12-14), avec `total_above` / `total_at_most` : le
+  total compte les montants déjà permis pour cette action à **tous** les
+  agents (le budget de l'organisation), dans `total_window_secs`.
+  `total_scope=agent` est la valeur par défaut. Pas avec `total_per` (déjà
+  tous agents). Total illisible : refus (`store_error`) ;
 - `currency=USD` (ou `USD/EUR`) et `currency_not_in=USD/EUR`
   (2026-12-13) : la règle ne vaut que pour les appels dans ces devises (ou
   seulement pour les appels dans une autre devise). La devise est lue dans

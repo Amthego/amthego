@@ -338,6 +338,11 @@ The details are in `AGENTS.md`, section "Conditions the server enforces":
   `AMTHE_APPROVAL_NEW_VALUES` (case, spaces and hyphens ignored). The
   argument must be sent in `args_b64`; missing or unreadable (an object, a
   list), a prohibition applies and a permission does not;
+- `total_scope=all` (2026-12-14), with `total_above` / `total_at_most`: the
+  total counts the amounts already allowed for this action to **all**
+  agents (the organization's budget), within `total_window_secs`.
+  `total_scope=agent` is the default. Not with `total_per` (already all
+  agents). Unreadable total: refusal (`store_error`);
 - `currency=USD` (or `USD/EUR`) and `currency_not_in=USD/EUR`
   (2026-12-13): the rule applies only to calls in those currencies (or only
   to calls in other currencies). The currency is read from the call
