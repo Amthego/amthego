@@ -396,6 +396,9 @@ pub fn context_cli() -> i32 {
                     Some((p.get(0)?.as_u64()?, p.get(1)?.as_str().and_then(authz::parse_amount)?))
                 }).collect()).unwrap_or_default())
             }).collect()).unwrap_or_default(),
+            spent_all: x.get("spent_all").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|p| {
+                Some((p.get(0)?.as_u64()?, p.get(1)?.as_str().and_then(authz::parse_amount)?))
+            }).collect()),
             currencies: x.get("currencies").and_then(|v| v.as_object()).map(|o| o.iter().filter_map(|(arg, v)| {
                 Some((arg.clone(), authz::parse_currency(v.as_str()?)?))
             }).collect()).unwrap_or_default(),

@@ -178,7 +178,11 @@ class Gate:
         raise RuntimeError(f"le serveur AMTHE ne repond pas ; voir {self.home / 'server.log'}")
 
     def _publish(self, rels):
+        import warnings
         import amthe_llm_agent as m
+        import amthe_local
+        for w in amthe_local.split_risks(rels):
+            warnings.warn("amthego : " + w, SplitRisk, stacklevel=4)
         with contextlib.redirect_stdout(io.StringIO()):
             owner = m.AmtheAgent(OWNER, "none", host="127.0.0.1", port=self.port)
             if not owner.register():
@@ -224,6 +228,10 @@ class Gate:
     def authorize(self, action, amount=None, args=None):
         """Jeton signe pour une action, sans decorateur (ou Denied)."""
         return self._connector.authorize(action, None if amount is None else str(amount), args)
+
+
+class SplitRisk(UserWarning):
+    """Une permission a un plafond par appel mais aucun plafond cumule."""
 
 
 def start(rules=None, *, agent="agent", home=".amthego", reset=False, binary=None):

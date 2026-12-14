@@ -2801,6 +2801,23 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     Vec::new()
                                 });
                             }
+                            // Budget de toute l'organisation (2026-12-14, `total_scope=all`) :
+                            // montants de TOUS les agents pour l'action, sur la plus longue
+                            // fenetre ecrite (sans fenetre : tout l'historique).
+                            let all_rules: Vec<_> = for_action.iter().filter(|r| r.conditions.total_all).collect();
+                            if let (Some(a), false) = (action.as_deref(), all_rules.is_empty()) {
+                                let since = if all_rules.iter().any(|r| r.conditions.total_window_secs.is_none()) { 0 } else {
+                                    let w = all_rules.iter().filter_map(|r| r.conditions.total_window_secs).max().unwrap_or(0);
+                                    (req_ctx.now as i64).saturating_sub(w.min(i64::MAX as u64) as i64)
+                                };
+                                match store.authorized_amounts_all(a, since) {
+                                    Ok(v) => req_ctx.spent_all = Some(v),
+                                    Err(e) => {
+                                        error!("[Handler] action_request: authorized_amounts_all failed: {}", e);
+                                        cumulative_unreadable = true;
+                                    }
+                                }
+                            }
                             // Totaux par valeur d'argument (2026-12-13, `total_per=<arg>`) :
                             // montants deja autorises pour la MEME valeur, tous agents
                             // confondus, lus sous le meme verrou que la decision et

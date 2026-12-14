@@ -97,6 +97,9 @@ class _Rule:
         attrs = r.get("attrs") if isinstance(r.get("attrs"), dict) else {k: str(v) for k, v in r.items() if k not in RELATION_KEYS}
         self.attrs = {k: str(v) for k, v in attrs.items()}
         self.c = amthe_local.conditions(self.attrs)
+        if self.c.get("total_scope") == "all":
+            # Le total de tous les agents n'est pas modelise (2026-12-14) : le dire.
+            raise Unsupported("total_scope=all (total de tous les agents) n'est pas analyse")
 
     @property
     def forbids(self):

@@ -190,6 +190,10 @@ pub struct Conditions {
     /// s'ils viennent de plusieurs agents. Argument absent ou illisible :
     /// prudence (une interdiction s'applique, une permission non).
     pub total_per: Option<String>,
+    /// Total de TOUS les agents (2026-12-14, `total_scope=all`) : le budget de
+    /// l'action pour toute l'organisation, quel que soit le nombre d'agents.
+    /// Sans lui, 200 agents ont chacun leur plafond.
+    pub total_all: bool,
     pub if_fact: Option<String>,
     pub unless_fact: Option<String>,
     /// Priorite explicite (2026-11-22), entier de -1000 a 1000, 0 par defaut.
@@ -287,8 +291,8 @@ pub fn parse_amount(v: &str) -> Option<f64> {
 }
 
 impl Conditions {
-    pub const KEYS: [&'static str; 21] = ["valid_from", "valid_until", "amount_above", "amount_at_most",
-        "total_above", "total_at_most", "total_window_secs", "total_per", "if_fact", "unless_fact", "priority",
+    pub const KEYS: [&'static str; 22] = ["valid_from", "valid_until", "amount_above", "amount_at_most",
+        "total_above", "total_at_most", "total_window_secs", "total_per", "total_scope", "if_fact", "unless_fact", "priority",
         "after_action", "within_secs", "count_above", "count_at_most", "count_window_secs", "when", "resource_type",
         "currency", "currency_not_in", "currency_arg"];
 
@@ -306,6 +310,7 @@ impl Conditions {
                 "total_window_secs" => match v.trim().parse::<u64>() { Ok(t) if t > 0 => c.total_window_secs = Some(t), _ => bad(&mut c) },
                 "total_per" if is_arg_name(v) => c.total_per = Some(v.trim().to_string()),
                 "total_per" => bad(&mut c),
+                "total_scope" => match v.trim() { "all" => c.total_all = true, "agent" => {}, _ => bad(&mut c) },
                 "if_fact" if is_valid_action(v) => c.if_fact = Some(v.clone()),
                 "unless_fact" if is_valid_action(v) => c.unless_fact = Some(v.clone()),
                 "if_fact" | "unless_fact" => bad(&mut c),
@@ -332,6 +337,12 @@ impl Conditions {
         // Une fenetre sans la condition qu'elle borne n'a pas de sens : illisible.
         if c.within_secs.is_some() && c.after_action.is_none() {
             c.invalid.push("within_secs sans after_action".to_string());
+        }
+        if c.total_all && !c.has_total() {
+            c.invalid.push("total_scope sans total_above ni total_at_most".to_string());
+        }
+        if c.total_all && c.total_per.is_some() {
+            c.invalid.push("total_scope=all avec total_per (deja tous agents)".to_string());
         }
         if c.total_per.is_some() && !c.has_total() {
             c.invalid.push("total_per sans total_above ni total_at_most".to_string());
@@ -383,6 +394,7 @@ impl Conditions {
         if let Some(a) = self.total_at_most { out.push(("total_at_most", a.to_string())); }
         if let Some(w) = self.total_window_secs { out.push(("total_window_secs", w.to_string())); }
         if let Some(a) = &self.total_per { out.push(("total_per", a.clone())); }
+        if self.total_all { out.push(("total_scope", "all".to_string())); }
         if let Some(p) = self.priority { out.push(("priority", p.to_string())); }
         if let Some(f) = &self.if_fact { out.push(("if_fact", f.clone())); }
         if let Some(f) = &self.unless_fact { out.push(("unless_fact", f.clone())); }
@@ -422,6 +434,9 @@ pub struct RequestContext {
     /// valeur de `<arg>` de CET appel, tous agents confondus. Absent : la
     /// valeur est illisible ou l'argument manque (prudence).
     pub spent_per: std::collections::HashMap<String, Vec<(u64, f64)>>,
+    /// Pour `total_scope=all` (2026-12-14) : montants deja autorises pour
+    /// l'action, TOUS agents confondus. `None` : non lu (prudence).
+    pub spent_all: Option<Vec<(u64, f64)>>,
     /// Devise de l'appel, par nom d'argument (2026-12-13, `currency=`) : code
     /// de 3 lettres en majuscules. Absent : devise inconnue (prudence).
     pub currencies: std::collections::HashMap<String, String>,
@@ -651,6 +666,10 @@ impl Rule {
             None => self.forbids(),
             Some(a) => {
                 let already = match &c.total_per {
+                    None if c.total_all => match &ctx.spent_all {
+                        Some(v) => ctx.sum_within(v, c.total_window_secs),
+                        None => return self.forbids(),
+                    },
                     None => ctx.spent_within(c.total_window_secs),
                     Some(arg) => match ctx.spent_per_within(arg, c.total_window_secs) {
                         Some(x) => x,
@@ -1410,6 +1429,31 @@ mod tests {
         }
         assert!(bad("currency", "usd/EUR").is_empty());
         assert_eq!(parse_currencies("eur/usd/EUR"), Some(vec!["EUR".to_string(), "USD".to_string()]));
+    }
+
+    #[test]
+    fn total_scope_all_caps_every_agent_together() {
+        // « 20 000 par jour pour toute l'organisation », quel que soit le nombre d'agents.
+        let f = vec![rel("bot", "pay", "MAY"),
+                     with(rel("bot", "pay", "MUST_NOT"), &[("total_above", "20000"), ("total_window_secs", "86400"), ("total_scope", "all")])];
+        let only = PolicyAuthors::parse(Some("owner"));
+        let t = now().now;
+        let at = |all: Option<Vec<(u64, f64)>>| RequestContext { amount: Some(499.0), spent_all: all, ..now() };
+        let ok = |c: &RequestContext| decide("bot", Some("pay"), true, true, &f, DefaultPolicy::Deny, &only, c).allowed;
+        // L'agent lui-meme n'a rien depense ; 40 autres agents ont paye 499 chacun.
+        assert!(!ok(&at(Some(vec![(t - 60, 499.0); 40]))), "19 960 + 499 > 20 000");
+        assert!(ok(&at(Some(vec![(t - 60, 499.0); 39]))));
+        assert!(ok(&at(Some(vec![(t - 90_000, 499.0); 100]))), "hors fenetre");
+        // Non lu : l'interdiction s'applique (prudence).
+        assert!(!ok(&at(None)));
+        let bad = |extra: &[(&str, &str)]| {
+            let m: std::collections::HashMap<String, String> = extra.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            Conditions::from_attrs(&m).invalid
+        };
+        assert!(bad(&[("total_scope", "all"), ("total_above", "1")]).is_empty());
+        assert!(!bad(&[("total_scope", "all")]).is_empty());
+        assert!(!bad(&[("total_scope", "team"), ("total_above", "1")]).is_empty());
+        assert!(!bad(&[("total_scope", "all"), ("total_above", "1"), ("total_per", "x")]).is_empty());
     }
 
     #[test]

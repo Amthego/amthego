@@ -156,7 +156,7 @@ def registered(a):
 
 # ------------------------------------------------------------------ politique
 RULE_ATTRS = {"amount_above", "amount_at_most", "total_above", "total_at_most", "total_window_secs",
-              "total_per", "currency", "currency_not_in", "currency_arg", "if_fact", "unless_fact", "valid_from", "valid_until", "priority", "reason"}
+              "total_per", "total_scope", "currency", "currency_not_in", "currency_arg", "if_fact", "unless_fact", "valid_from", "valid_until", "priority", "reason"}
 MODALITIES = {"may": "MAY", "must": "MUST", "must_not": "MUST_NOT"}
 
 
@@ -531,6 +531,9 @@ def cmd_policy_apply(args):
     except m.PolicyNotConfirmed as e:
         raise CliError(f"politique non confirmee par le serveur : {e}") from None
     print(f"{len(rels)} relation(s) publiee(s) par {owner.name}, en vigueur (recu signe, policy_seq={receipt.get('policy_seq')})")
+    import amthe_local
+    for w in amthe_local.split_risks(rels):
+        print(f"ATTENTION fractionnement : {w}", file=sys.stderr)
     return 0
 
 

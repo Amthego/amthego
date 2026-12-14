@@ -433,6 +433,7 @@ impl AdnStore {
             );
             CREATE INDEX IF NOT EXISTS idx_authorization_values ON authorization_values(action, value_key);
             CREATE INDEX IF NOT EXISTS idx_authorizations_agent_ts ON authorizations(agent, ts);
+            CREATE INDEX IF NOT EXISTS idx_authorizations_action_ts ON authorizations(action, ts);
             CREATE TABLE IF NOT EXISTS audit_trail (
                 seq INTEGER PRIMARY KEY,
                 hash TEXT NOT NULL UNIQUE,
@@ -2168,6 +2169,16 @@ impl AdnStore {
              AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed' \
              AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL))")?;
         let rows = stmt.query_map(params![action, value_key], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?)))?;
+        rows.collect()
+    }
+
+    /// (secondes unix, montant) deja autorises pour `action`, TOUS agents
+    /// confondus (2026-12-14, `total_scope=all`), depuis `since`.
+    pub fn authorized_amounts_all(&self, action: &str, since: i64) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorizations WHERE action = ?1 AND ts >= ?2 \
+             AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed' \
+             AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL))")?;
+        let rows = stmt.query_map(params![action, since], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?)))?;
         rows.collect()
     }
 

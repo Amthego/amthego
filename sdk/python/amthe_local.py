@@ -152,7 +152,7 @@ def parse_amount(v):
 
 
 KEYS = ("valid_from", "valid_until", "amount_above", "amount_at_most", "total_above", "total_at_most",
-        "total_window_secs", "total_per", "if_fact", "unless_fact", "priority", "after_action", "within_secs",
+        "total_window_secs", "total_per", "total_scope", "if_fact", "unless_fact", "priority", "after_action", "within_secs",
         "count_above", "count_at_most", "count_window_secs", "when", "resource_type",
         "currency", "currency_not_in", "currency_arg")
 
@@ -190,6 +190,10 @@ def conditions(attrs):
             # Total par valeur d'argument (2026-12-13) : nom d'argument de premier niveau.
             ok = bool(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", v.strip()))
             c[k] = v.strip() if ok else None
+        elif k == "total_scope":
+            # Budget de tous les agents (2026-12-14) : decide par le serveur, qui voit tous les agents.
+            ok = v.strip() in ("agent", "all")
+            c[k] = v.strip() if ok else None
         elif k in ("if_fact", "unless_fact", "after_action"):
             ok = is_valid_action(v)
             c[k] = v if ok else None
@@ -214,6 +218,10 @@ def conditions(attrs):
             invalid.append(f"{k}={v}")
     if c["within_secs"] is not None and c["after_action"] is None:
         invalid.append("within_secs sans after_action")
+    if c["total_scope"] == "all" and c["total_above"] is None and c["total_at_most"] is None:
+        invalid.append("total_scope sans total_above ni total_at_most")
+    if c["total_scope"] == "all" and c["total_per"] is not None:
+        invalid.append("total_scope=all avec total_per (deja tous agents)")
     if c["total_per"] is not None and c["total_above"] is None and c["total_at_most"] is None:
         invalid.append("total_per sans total_above ni total_at_most")
     if c["count_window_secs"] is not None and c["count_above"] is None and c["count_at_most"] is None:
@@ -222,6 +230,26 @@ def conditions(attrs):
         invalid.append("currency_arg sans currency ni currency_not_in")
     c["invalid"] = sorted(invalid)
     return c
+
+
+def split_risks(relations):
+    """Fractionnement possible (2026-12-14, docs/PLAFONDS_CUMULES_SPEC.md) :
+    actions qu'une permission ouvre avec un plafond PAR APPEL, sans aucun
+    plafond cumule (`total_*`) ni quota (`count_*`) sur cette action. 200
+    appels sous le plafond passent alors tous. Rend une phrase par action."""
+    capped, per_call = set(), set()
+    for r in relations:
+        if not r.get("modality") or not r.get("object"):
+            continue
+        attrs = {k: str(v) for k, v in r.items() if k not in ("type", "subject", "object", "modality")}
+        c = conditions(attrs)
+        if any(c[k] is not None for k in ("total_above", "total_at_most", "count_above", "count_at_most")):
+            capped.add(r["object"])
+        elif r["modality"] == "MAY" and c["amount_at_most"] is not None:
+            per_call.add(r["object"])
+    return [f"{a} : plafond par appel sans plafond cumule ni quota ; des appels repetes sous le plafond "
+            f"passent tous (ajoutez par exemple total_at_most=... total_window_secs=86400, ou total_scope=all)"
+            for a in sorted(per_call - capped)]
 
 
 def _needs_history(c):

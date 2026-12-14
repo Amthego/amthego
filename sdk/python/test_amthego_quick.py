@@ -201,3 +201,14 @@ def test_totals_survive_a_restart_and_changed_rules_are_refused(live):
 def test_unreadable_rules_say_why(live):
     with pytest.raises(ValueError, match="regles refusees par le serveur"):
         live("MAY pay_invoice total_per=payee")       # total_per sans total : illisible
+
+
+def test_split_risk_is_reported_without_a_server():
+    import amthe_local
+    rels = amthego.relations("MAY pay_invoice <=500\nMAY read_order", "bot")
+    risks = amthe_local.split_risks(rels)
+    assert len(risks) == 1 and risks[0].startswith("pay_invoice")
+    rels = amthego.relations("MAY pay_invoice <=500\nMUST_NOT pay_invoice total>2000 window=86400 total_scope=all", "bot")
+    assert amthe_local.split_risks(rels) == []
+    assert amthe_local.conditions({"total_scope": "all", "total_above": "1"})["invalid"] == []
+    assert amthe_local.conditions({"total_scope": "team", "total_above": "1"})["invalid"]

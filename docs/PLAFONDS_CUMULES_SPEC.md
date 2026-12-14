@@ -20,7 +20,7 @@ Variantes couvertes :
 | # | Attaque | Parade |
 |---|---|---|
 | F1 | Beaucoup de montants sous le plafond unitaire, un seul agent | `total_at_most` / `total_above` + `total_window_secs` |
-| F2 | Même chose, répartie entre plusieurs agents ou exécutions | `total_per=<argument>` (le bénéficiaire, tous agents confondus) |
+| F2 | Même chose, répartie entre plusieurs agents ou exécutions | `total_per=<argument>` (le bénéficiaire, tous agents confondus), `total_scope=all` (le budget de l'action, tous agents) |
 | F3 | Même bénéficiaire écrit différemment (`ACME-42`, `acme 42`, espace insécable, caractères invisibles, pleine chasse) | normalisation NFKC de `total_per` |
 | F4 | Beaucoup d'actions, montants nuls ou faibles | `count_above` / `count_at_most` + `count_window_secs` |
 | F5 | Deux demandes simultanées qui passent chacune sous le plafond | lecture, décision et réservation sous un même verrou |
@@ -140,11 +140,12 @@ Tests : `history_is_not_pushed_out_by_other_actions` (`src/adn_store.rs`).
 
 ## 6. Limites connues (non couvertes)
 
-- **Pas de budget global tous agents pour une action.** `total_*` compte par
-  agent, `total_per` par valeur. Une règle sur `group:x` ou `role:x` donne à
-  **chaque** membre son propre total, pas un budget partagé. Parade
-  actuelle : `total_per` sur l'argument qui porte l'argent (compte débité,
-  `account_id`), commun à tous les agents.
+- **Budget global (fait le 2026-12-14) :** `total_scope=all` additionne les
+  montants de **tous** les agents pour l'action, sur la fenêtre écrite
+  (`MUST_NOT pay_invoice total>20000 window=86400 total_scope=all`). La
+  règle s'écrit pour chaque agent ou rôle qu'elle doit couvrir ; la somme,
+  elle, compte tout le monde. État illisible : refus. Incompatible avec
+  `total_per` (déjà tous agents). Test : `sdk/python/test_global_cap_live.py`.
 - **Pas de détection statistique** des montants « juste sous le seuil ».
   Approximation : un quota en nombre sur les gros montants
   (`MUST_NOT pay_invoice amount_above=400 count_above=3 count_window_secs=86400`
@@ -163,9 +164,7 @@ Tests : `history_is_not_pushed_out_by_other_actions` (`src/adn_store.rs`).
 
 ## 7. Travaux proposés
 
-1. `total_scope=action` : budget partagé par tous les agents pour une
-   action (nouvelle requête `authorized_amounts_all(action)`), sous le même
-   verrou.
+1. ~~`total_scope`~~ : fait le 2026-12-14 (`total_scope=all`).
 2. Avertissement dans `amthe_policy` / `policy_verify` : une permission avec
    montant **sans** plafond cumulé ni quota est signalée (« fractionnement
    possible »).
