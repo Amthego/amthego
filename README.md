@@ -5,12 +5,49 @@
 [![Server: BUSL-1.1](https://img.shields.io/badge/server-BUSL--1.1-blue)](LICENSING.md)
 [![SDKs and spec: Apache-2.0](https://img.shields.io/badge/SDKs%20%26%20spec-Apache--2.0-green)](LICENSING.md)
 
-**The control layer for AI agents.** Your agent asks before it acts. The
-server decides from signed rules and answers with a signed, single-use
-token. The system that runs the action (a database gate, an MCP or A2A
-proxy, your own code) checks that token itself and refuses anything else.
-Every decision lands in a signed, hash-chained audit nobody can quietly
-rewrite.
+**Stop your AI agent from spending money it shouldn't, even when it has been hijacked.**
+
+A prompt-injected agent pays 200 invoices of $499. Each one is under your
+$500 limit, so a per-call check lets all of them through: $99,800. With
+Amthego, the eleventh is refused, because the day's total would pass
+$5,000. Neither the model nor the agent's code can change that rule.
+
+```bash
+pip install amthego
+```
+
+```python
+import amthego
+gate = amthego.start("MAY pay_invoice <=500\nMUST_NOT pay_invoice total>5000 window=86400")
+
+@gate.guard(amount_arg="amount")
+def pay_invoice(supplier_id: str, amount: float): ...   # your real payment code
+```
+
+No Rust, no Docker: the server is downloaded once for your platform and
+checked against the release's checksums. `gate.dashboard()` opens a local
+page with every decision.
+
+**What it enforces**
+
+- **Limits that add up:** per call, per day, per payee across all agents
+  (`total_per`), and one budget for the whole organization
+  (`total_scope=all`). The server counts, not the model.
+- **A token for the exact call:** signed, single use, bound to the agent,
+  the amount and the exact arguments. Change one character of the IBAN and
+  the token is worthless.
+- **A human for what matters:** new payees, changed bank details, unusual
+  amounts wait for a signed approval.
+- **Checked against the bank:** the payment provider's own record is
+  compared with the token; money that moved without a token, twice, or to
+  someone else stops the agent ([how](docs/GRAND_LIVRE_SPEC.md)).
+- **An emergency stop and an audit nobody can quietly rewrite.**
+
+**How it works.** Your agent asks before it acts. The server decides from
+signed rules and answers with a signed, single-use token. The system that
+runs the action (a database gate, an MCP or A2A proxy, your own code)
+checks that token itself and refuses anything else. Every decision lands
+in a signed, hash-chained audit.
 
 ![Demo: a prompt injection stopped by Amthego](docs/media/demo_attaque_en.gif)
 
