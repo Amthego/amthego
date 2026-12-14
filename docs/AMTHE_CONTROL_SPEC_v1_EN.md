@@ -1034,6 +1034,20 @@ recorded_at=<s>
   for a token issued under a revoked mandate, itself or a parent, and no
   longer only for a revoked key.
 
+#### Reconciliation with the ledger (added 2026-12-14)
+
+A receipt is still the executor's claim. A source named by
+`AMTHE_LEDGER_SOURCES`, neither the agent nor an executor, reports what the
+payment provider actually recorded (`purpose=ledger_entry`). The server
+compares it with the token and signs a verdict: `verified`, `ghost` (money
+moved without a token), `duplicate`, `mismatch_amount`, `mismatch_payee`,
+`mismatch_currency`, `mismatch_action`, `mismatch_receipt` or `reversed`.
+An incident stops the agent by default; a contradicted `failed` receipt no
+longer frees its share of the caps; too many unverified executions give
+`unverified_backlog`. `execution_status` then adds the line
+`ledger=<verdict>` after `receipt_hash`. Details, messages and signed bytes
+(in French): [`GRAND_LIVRE_SPEC.md`](GRAND_LIVRE_SPEC.md).
+
 ### 7.12 OAuth bridge (added 2026-12-06)
 
 **Amthe token as an access JWT.** `action_request` with `jwt=true` (and

@@ -560,6 +560,34 @@ def verify_receipt(fields: dict, server_key: str) -> None:
     _verify_server(server_key, msg, fields.get("server_signature", ""), "execution_receipt")
 
 
+def _fmt_amount(x) -> str:
+    s = f"{float(x):.6f}".rstrip("0").rstrip(".")
+    return s if s not in ("", "-0") else "0"
+
+
+def ledger_message(f: dict) -> str:
+    """Octets d'une entree du grand livre signes par le serveur (2026-12-14)."""
+    m = f"amthe-ledger-entry-v1\nledger_ref={f['ledger_ref']}\nsource={f['source']}"
+    for k in ("audit_hash", "agent"):
+        if f.get(k):
+            m += f"\n{k}={f[k]}"
+    m += f"\naction={f['action']}\nstatus={f['status']}"
+    for k in ("amount", "currency"):
+        if f.get(k):
+            m += f"\n{k}={f[k]}"
+    if f.get("payee_arg") and f.get("payee_sha256"):
+        m += f"\npayee_arg={f['payee_arg']}\npayee_sha256={f['payee_sha256']}\npayee_checked={f['payee_checked']}"
+    return m + f"\nverdict={f['verdict']}\nrecorded_at={f['recorded_at']}"
+
+
+def verify_ledger_entry(fields: dict, server_key: str) -> None:
+    """Verifie un verdict du grand livre : empreinte et signature du serveur."""
+    msg = ledger_message(fields)
+    if "sha256:" + hashlib.sha256(msg.encode()).hexdigest() != fields.get("entry_hash"):
+        raise ControlDenied("ledger_entry", "bad_entry_hash")
+    _verify_server(server_key, msg, fields.get("server_signature", ""), "ledger_entry")
+
+
 class ActionDenied(Exception):
     """Action refusee par le serveur AMTHE (AmtheAgent.act)."""
 
@@ -796,6 +824,28 @@ class AmtheAgent:
             verify_receipt(out, server_key)
         return out
 
+    def report_ledger(self, ledger_ref: str, action: str, status: str, token=None, amount=None,
+                      currency: Optional[str] = None, payee_arg: Optional[str] = None, payee: Optional[str] = None,
+                      server_key: Optional[str] = None) -> dict:
+        """Entree du grand livre (2026-12-14, docs/GRAND_LIVRE_SPEC.md), par une
+        source nommee dans AMTHE_LEDGER_SOURCES (le relais des webhooks de la
+        banque ou du prestataire), jamais l'agent ni l'executant. `token` : le
+        jeton (ou son `audit_hash`) que le paiement portait en metadonnee ;
+        `None` si le mouvement n'en portait pas (verdict `ghost`). `status` :
+        settled, failed ou reversed. Rend le verdict signe (`verdict`) :
+        verified, ghost, duplicate, mismatch_amount, mismatch_payee,
+        mismatch_currency, mismatch_action, mismatch_receipt ou reversed."""
+        fields = {"ledger_ref": ledger_ref, "action": action, "status": status,
+                  "audit_hash": getattr(token, "audit_hash", token) if token is not None else None,
+                  "amount": None if amount is None else _fmt_amount(amount), "currency": currency}
+        if payee is not None:
+            fields["payee_arg"] = payee_arg or "payee"
+            fields["payee_b64"] = base64.urlsafe_b64encode(str(payee).encode()).rstrip(b"=").decode()
+        out = self._control("ledger_entry", fields)
+        if server_key is not None:
+            verify_ledger_entry(out, server_key)
+        return out
+
     def submit_evidence(self, kind: str, evidence_id: str, fields: dict, status: str = "valid",
                         reason: Optional[str] = None) -> dict:
         """Preuve exigee (2026-12-10) : une source nommee dans
@@ -839,6 +889,8 @@ class AmtheAgent:
                    f"\nstatus={f['status']}")
             if "executor" in f:
                 msg += f"\nexecutor={f['executor']}\nrecorded_at={f['recorded_at']}\nreceipt_hash={f['receipt_hash']}"
+            if "ledger" in f:
+                msg += f"\nledger={f['ledger']}"
             msg += f"\nnonce={nonce}\nchecked_at={f['checked_at']}"
             _verify_server(server_key, msg, f.get("signature", ""), "execution_status", resp)
         return f

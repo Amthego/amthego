@@ -19,6 +19,7 @@ pub mod server_key;
 pub mod guard;
 pub mod external_decider;
 pub mod receipt;
+pub mod ledger;
 pub mod oauth;
 pub mod vault_signer;
 pub mod signed_config;

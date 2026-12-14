@@ -47,5 +47,5 @@ amthe-invoice-reader = "amthe_invoice_reader:main"
 amthe-ai-auditor = "amthe_ai_auditor:main"
 
 [tool.setuptools]
-py-modules = ["amthego", "amthe_bin", "amthe_approve", "amthe_cli", "amthe_connect", "amthe_mcp_remote", "amthe_client", "amthe_deliberation", "amthe_compact", "amthe_formes", "amthe_guard", "amthe_llm_agent",
+py-modules = ["amthego", "amthe_bin", "amthe_ledger", "amthe_approve", "amthe_cli", "amthe_connect", "amthe_mcp_remote", "amthe_client", "amthe_deliberation", "amthe_compact", "amthe_formes", "amthe_guard", "amthe_llm_agent",
               "amthe_signing", "amthe_mcp_proxy", "amthe_mcp_server", "amthe_witness", "amthe_demo", "amthe_demo_attaque", "amthe_a2a", "amthe_gate", "amthe_receipt", "amthe_shield", "amthe_doctor", "amthe_billing", "amthe_secrets", "amthe_replica", "amthe_local", "amthe_expr", "amthe_analyze", "amthe_oauth", "amthe_frameworks", "amthe_invoice_reader", "amthe_ai_auditor"]

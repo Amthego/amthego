@@ -47,6 +47,45 @@ def pay_invoice(supplier_id: str, amount: float): ...
 - Tests: `sdk/python/test_amthego_quick.py` (download simulated without
   network; live tests with `target/debug/amthe_parser`).
 
+## Checked against the ledger: attested vs verified (2026-12-14)
+
+A receipt (`execution_receipt`) is the executor's claim. The bank's or
+payment provider's record is the proof. Spec: `docs/GRAND_LIVRE_SPEC.md`.
+
+```python
+# executor: the token travels with the payment
+stripe.PaymentIntent.create(amount=49900, currency="eur",
+    metadata=amthe_ledger.stripe_metadata(token, payee_arg="iban", payee=iban))
+# relay (its own key, in AMTHE_LEDGER_SOURCES), secret in STRIPE_WEBHOOK_SECRET
+#   amthe ledger-relay --name ledger_stripe --action pay_invoice
+```
+
+- `purpose=ledger_entry` from a source in `AMTHE_LEDGER_SOURCES`, never
+  the token's agent (`self_report`) nor an executor
+  (`executor_cannot_confirm`). Unset: closed (`ledger_not_configured`).
+- Signed verdict (`amthe-ledger-entry-v1`, `entry_hash`,
+  `server_signature`): `verified`, `ghost` (no token: money moved outside
+  Amthego), `duplicate`, `mismatch_amount` (more than allowed; less is
+  fine), `mismatch_payee` (normalized compare with the token's exact
+  args), `mismatch_currency`, `mismatch_action`, `mismatch_receipt`
+  (executor said `failed` and the money left, or `ok` and nothing left),
+  `reversed` (refund, never an incident).
+- Incident: emergency stop `agent:<agent>` (`action:<action>` for a
+  ghost) by `ledger_reconciler`, Telegram, `AMTHE_ALERT_URL`
+  (`event=ledger_mismatch`). `AMTHE_LEDGER_ON_MISMATCH=alert` alerts only.
+- Caps: a `failed` receipt contradicted by `settled` no longer frees its
+  share (totals, `total_per`, single-use evidence); an overrun is added to
+  the agent's totals.
+- `AMTHE_LEDGER_ACTIONS=pay_*`: at `AMTHE_LEDGER_MAX_UNVERIFIED` (3)
+  executions without a ledger entry after `AMTHE_LEDGER_GRACE_SECS` (900),
+  no new token for those actions (`unverified_backlog`, `rule=ledger`).
+- `execution_status` adds `ledger=<verdict>` (signed) once an entry exists.
+- Relay (`sdk/python/amthe_ledger.py`): Stripe signature scheme checked
+  first (constant time, 300 s, several `v1`), Stripe events or a generic
+  JSON ledger (`X-Amthe-Ledger-Signature`), redelivered webhooks ignored,
+  `--no-ghosts` only for accounts shared with humans.
+- Tests: `sdk/python/test_ledger_live.py`, unit tests in `ledger.rs`.
+
 ## Fastest — the whole control layer in one command (~2 s)
 
 ```bash

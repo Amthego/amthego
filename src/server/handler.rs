@@ -1667,12 +1667,16 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                             let status = receipt.as_ref().map(|r| r.status.as_str()).unwrap_or("pending");
                                             let extra = receipt.as_ref().map(|r| format!(
                                                 "\nexecutor={}\nrecorded_at={}\nreceipt_hash={}", r.executor, r.at, r.receipt_hash)).unwrap_or_default();
+                                            // Verdict du grand livre (2026-12-14) : une ligne de plus, seulement s'il existe.
+                                            let ledger = store.ledger_verdict(&h).ok().flatten();
+                                            let extra = extra + &ledger.as_deref().map(|v| format!("\nledger={v}")).unwrap_or_default();
                                             let msg = format!("amthe-execution-status-v1\naudit_hash={h}\nagent={agent}\naction={action}\nstatus={status}{extra}\nnonce={nonce}\nchecked_at={now}");
                                             format!(
                                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
                                                  INTENT_PAYLOAD [purpose=execution_status, sender=server, receiver={sender}, audit_hash={h}, agent={agent}, action={action}, status={status}{}{}, nonce={nonce}, checked_at={now}, signature={}]\n---END---\n",
                                                 receipt.as_ref().map(|r| format!(", executor={}, recorded_at={}, receipt_hash={}", r.executor, r.at, r.receipt_hash)).unwrap_or_default(),
-                                                receipt.as_ref().and_then(|r| r.result_sha256.as_deref()).map(|x| format!(", result_sha256={x}")).unwrap_or_default(),
+                                                receipt.as_ref().and_then(|r| r.result_sha256.as_deref()).map(|x| format!(", result_sha256={x}")).unwrap_or_default()
+                                                    + &ledger.as_deref().map(|v| format!(", ledger={v}")).unwrap_or_default(),
                                                 ctx.server_key.sign_hex(msg.as_bytes())
                                             )
                                         }
@@ -1761,7 +1765,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // stockage.
                     if let Some(p) = payload.intent.get("purpose").map(String::as_str).filter(|p| {
                         matches!(*p, "action_request" | "key_revoke" | "key_enroll" | "emergency_stop" | "approval_decision"
-                                    | "mandate_grant" | "mandate_revoke" | "agent_sponsor" | "execution_receipt" | "evidence" | "supplier_enroll" | "approval_test" | "device_enroll")
+                                    | "mandate_grant" | "mandate_revoke" | "agent_sponsor" | "execution_receipt" | "ledger_entry" | "evidence" | "supplier_enroll" | "approval_test" | "device_enroll")
                     }) {
                         if !payload.relations.is_empty() {
                             let who = payload.intent.get("sender").map(String::as_str).unwrap_or("");
@@ -1796,7 +1800,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     //   emergency_stop : un auteur de politique seulement.
                     let control = payload.intent.get("purpose").map(String::as_str)
                         .filter(|p| matches!(*p, "key_revoke" | "key_enroll" | "emergency_stop" | "approval_decision"
-                                                 | "mandate_grant" | "mandate_revoke" | "agent_sponsor" | "execution_receipt" | "evidence" | "supplier_enroll" | "approval_test" | "device_enroll"))
+                                                 | "mandate_grant" | "mandate_revoke" | "agent_sponsor" | "execution_receipt" | "ledger_entry" | "evidence" | "supplier_enroll" | "approval_test" | "device_enroll"))
                         .map(str::to_string);
                     if let Some(purpose) = control {
                         let sender = payload.intent.get("sender").cloned().unwrap_or_default();
@@ -1810,6 +1814,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         let valid_key = |v: &str| v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit());
                         let reason_text = get("reason");
                         let now = chrono::Utc::now().timestamp();
+                        // Incident du grand livre (portee d'arret, alerte), traite apres la reponse.
+                        let mut ledger_incident: Option<(String, serde_json::Value)> = None;
                         // Ok(champs de la reponse) ou Err(raison du refus).
                         let outcome: Result<String, &'static str> = if !identity_proven {
                             Err("signature_required")
@@ -2063,6 +2069,120 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                         }
                                         (Ok(None), _) => Err("token_unknown"),
                                         _ => Err("store_error"),
+                                    }
+                                }
+                            }
+                        } else if purpose == "ledger_entry" {
+                            // Grand livre (2026-12-14, ledger.rs) : ce que la banque ou le
+                            // prestataire a VRAIMENT fait, compare au jeton.
+                            let status = get("status").unwrap_or_default();
+                            let amount = get("amount").map(|a| a.trim().parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0));
+                            let currency = get("currency");
+                            let payee = get("payee_b64").map(|b| {
+                                use base64::Engine;
+                                base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b.trim_end_matches('=')).ok()
+                                    .and_then(|v| String::from_utf8(v).ok()).filter(|v| !v.is_empty() && v.len() <= 512)
+                            });
+                            let payee_arg = get("payee_arg");
+                            let audit_hash = get("audit_hash");
+                            match (get("ledger_ref"), get("action")) {
+                                (None, _) => Err("missing_ledger_ref"),
+                                (Some(r), _) if !super::ledger::valid_ref(&r) => Err("invalid_ledger_ref"),
+                                (_, None) => Err("missing_action"),
+                                (_, Some(a)) if !valid_name(&a) => Err("invalid_action"),
+                                _ if !matches!(status.as_str(), "settled" | "failed" | "reversed") => Err("invalid_status"),
+                                _ if matches!(amount, Some(None)) => Err("invalid_amount"),
+                                _ if currency.as_deref().is_some_and(|c| !super::ledger::valid_currency(c)) => Err("invalid_currency"),
+                                _ if matches!(payee, Some(None)) => Err("invalid_payee"),
+                                _ if payee.is_some() != payee_arg.is_some() || payee_arg.as_deref().is_some_and(|a| !valid_name(a)) => Err("invalid_payee_arg"),
+                                _ if audit_hash.as_deref().is_some_and(|h| !h.strip_prefix("sha256:").is_some_and(|x| x.len() == 64 && x.chars().all(|c| c.is_ascii_hexdigit()))) => Err("invalid_audit_hash"),
+                                (Some(lref), Some(action)) => {
+                                    let amount = amount.flatten();
+                                    let payee = payee.flatten();
+                                    let store = ctx.adn_store.lock().await;
+                                    // Jeton : connu, ou absent (mouvement fantome).
+                                    let token = match audit_hash.as_deref() {
+                                        None => Ok(None),
+                                        Some(h) => match (store.issued_token(h), store.issued_token_terms(h)) {
+                                            (Ok(Some((agent, tok_action, _, _))), Ok(terms)) => Ok(Some((h.to_string(), agent, tok_action, terms))),
+                                            (Ok(None), _) => Ok(None),
+                                            _ => Err("store_error"),
+                                        },
+                                    };
+                                    match token {
+                                        Err(e) => Err(e),
+                                        Ok(token) => match super::ledger::may_report(&sender, token.as_ref().map(|t| t.1.as_str())) {
+                                            Err(why) => Err(why),
+                                            Ok(()) => {
+                                                let (tok_amount, tok_args) = token.as_ref().and_then(|t| t.3.clone()).unwrap_or((None, None));
+                                                let tok_amount = tok_amount.and_then(|a| a.trim().parse::<f64>().ok());
+                                                if status == "settled" && tok_amount.is_some() && amount.is_none() {
+                                                    Err("missing_amount")
+                                                } else {
+                                                    let args = tok_args.as_deref().and_then(|b| {
+                                                        use base64::Engine;
+                                                        base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
+                                                    }).and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+                                                    let t = token.as_ref().map(|t| super::ledger::Token { action: t.2.as_str(), amount: tok_amount, args });
+                                                    let receipt_status = token.as_ref().and_then(|t| store.receipt(&t.0).ok().flatten()).map(|r| r.status);
+                                                    let others = token.as_ref().map(|t| store.ledger_settled_count(&t.0, &lref)).transpose();
+                                                    match others {
+                                                        Err(e) => { error!("[Handler] ledger_settled_count failed: {}", e); Err("store_error") }
+                                                        Ok(others) => {
+                                                            let e = super::ledger::Entry {
+                                                                status: &status, action: &action, amount, currency: currency.as_deref(),
+                                                                payee_arg: payee_arg.as_deref(), payee: payee.as_deref(),
+                                                            };
+                                                            let (verdict, payee_checked) = super::ledger::verdict(t.as_ref(), &e, receipt_status.as_deref(), others.unwrap_or(0));
+                                                            let payee_hash = payee.as_deref().map(super::ledger::payee_sha256);
+                                                            let rec = super::ledger::Record {
+                                                                ledger_ref: &lref, source: &sender, audit_hash: token.as_ref().map(|t| t.0.as_str()),
+                                                                agent: token.as_ref().map(|t| t.1.as_str()), action: &action, status: &status, amount,
+                                                                currency: currency.as_deref(), payee_arg: payee_arg.as_deref(),
+                                                                payee_sha256: payee_hash.as_deref(), payee_checked, verdict, recorded_at: now,
+                                                            };
+                                                            let msg = rec.message();
+                                                            let eh = super::ledger::hash(&msg);
+                                                            match store.record_ledger_entry(&rec, &eh) {
+                                                                Ok(false) => Err("ledger_entry_exists"),
+                                                                Err(e) => { error!("[Handler] record_ledger_entry failed: {}", e); Err("store_error") }
+                                                                Ok(true) => {
+                                                                    // Depassement : ce qui est vraiment parti compte dans les totaux.
+                                                                    if let (Some(tk), "mismatch_amount", Some(paid), Some(allowed)) = (token.as_ref(), verdict, amount, tok_amount) {
+                                                                        if let Err(e) = store.record_authorization(&tk.1, &tk.2, paid - allowed, now.max(0) as u64, &tk.0) {
+                                                                            error!("[Handler] ledger overrun record failed: {}", e);
+                                                                        }
+                                                                    }
+                                                                    if super::ledger::is_incident(verdict) {
+                                                                        let scope = match token.as_ref() {
+                                                                            Some(tk) => format!("agent:{}", tk.1),
+                                                                            None => format!("action:{action}"),
+                                                                        };
+                                                                        ledger_incident = Some((scope, serde_json::json!({
+                                                                            "event": "ledger_mismatch", "verdict": verdict, "ledger_ref": lref, "source": sender,
+                                                                            "audit_hash": token.as_ref().map(|t| t.0.clone()), "agent": token.as_ref().map(|t| t.1.clone()),
+                                                                            "action": action, "status": status, "amount": amount, "at": now,
+                                                                        })));
+                                                                    }
+                                                                    Ok(format!(
+                                                                        "ledger_ref={lref}, source={sender}{}{}, action={action}, status={status}{}{}{}, verdict={verdict}, recorded_at={now}, entry_hash={eh}, server_signature={}",
+                                                                        rec.audit_hash.map(|h| format!(", audit_hash={h}")).unwrap_or_default(),
+                                                                        rec.agent.map(|a| format!(", agent={a}")).unwrap_or_default(),
+                                                                        amount.map(|x| format!(", amount={}", super::ledger::fmt_amount(x))).unwrap_or_default(),
+                                                                        currency.as_deref().map(|c| format!(", currency={}", c.to_ascii_uppercase())).unwrap_or_default(),
+                                                                        match (payee_arg.as_deref(), payee_hash.as_deref()) {
+                                                                            (Some(a), Some(p)) => format!(", payee_arg={a}, payee_sha256={p}, payee_checked={payee_checked}"),
+                                                                            _ => String::new(),
+                                                                        },
+                                                                        ctx.server_key.sign_hex(msg.as_bytes()),
+                                                                    ))
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
                                     }
                                 }
                             }
@@ -2336,6 +2456,39 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                         };
                         let shown_sender = if valid_name(&sender) { sender.clone() } else { "invalid".to_string() };
+                        // Incident du grand livre : arret (par defaut) et alertes.
+                        if let (Ok(_), Some((scope, body))) = (&outcome, ledger_incident.take()) {
+                            let stop = super::ledger::stop_on_incident();
+                            let verdict = body["verdict"].as_str().unwrap_or("mismatch").to_string();
+                            warn!("[Handler] ledger incident: {} ({}){}", verdict, scope, if stop { ", stopped" } else { "" });
+                            if stop {
+                                let reason = format!("ledger {verdict}: {}", body["ledger_ref"].as_str().unwrap_or(""));
+                                if let Err(e) = ctx.adn_store.lock().await.set_emergency_stop(&scope, true, "ledger_reconciler", Some(&reason), now) {
+                                    error!("[Handler] ledger stop failed: {}", e);
+                                }
+                            }
+                            if let Some(telegram) = ctx.telegram.as_ref() {
+                                let _ = telegram.send_message(&format!(
+                                    "AMTHE : le grand livre contredit une action ({verdict}, {scope}){}. Regardez le journal.",
+                                    if stop { ", arret en vigueur" } else { "" })).await;
+                            }
+                            if let Some(url) = std::env::var("AMTHE_ALERT_URL").ok().map(|v| v.trim().to_string())
+                                .filter(|v| super::approval::notify_url_ok(v)) {
+                                let mut body = body;
+                                body["stopped"] = serde_json::json!(stop);
+                                body["scope"] = serde_json::json!(scope);
+                                tokio::spawn(async move {
+                                    let sent = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build()
+                                        .map_err(|e| e.to_string());
+                                    match sent {
+                                        Ok(c) => if let Err(e) = c.post(&url).json(&body).send().await.and_then(|r| r.error_for_status()) {
+                                            warn!("[Handler] ledger alert failed: {}", e);
+                                        },
+                                        Err(e) => warn!("[Handler] ledger alert failed: {}", e),
+                                    }
+                                });
+                            }
+                        }
                         let response = match outcome {
                             Ok(fields) => {
                                 let (entry, _) = { ctx.chain.lock().await.append_with_replay_flag(&payload) };
@@ -2365,6 +2518,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     "mandate_revoke" => "mandate_revoked",
                                     "agent_sponsor" => "agent_sponsored",
                                     "execution_receipt" => "execution_recorded",
+                                    "ledger_entry" => "ledger_recorded",
                                     "evidence" => "evidence_recorded",
                                     _ => "emergency_stop_set",
                                 };
@@ -2749,6 +2903,19 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 None => d,
                             };
                             let d = if cumulative_unreadable { refuse("store_error", "cumulative_state", d) } else { d };
+                            // Executions non verifiees par le grand livre (2026-12-14, ledger.rs) :
+                            // au-dela de AMTHE_LEDGER_MAX_UNVERIFIED apres le delai de grace, plus
+                            // de jeton pour ces actions. Base illisible : refus (prudence).
+                            let d = match (d.allowed, action.as_deref(), super::ledger::Backlog::from_env()) {
+                                (true, Some(a), Some(b)) if b.covers(a) => {
+                                    match store.unverified_executions(&sender, req_ctx.now as i64 - b.grace_secs) {
+                                        Ok(rows) if rows.iter().filter(|(_, act)| b.covers(act)).count() >= b.max.max(1) => refuse("unverified_backlog", "ledger", d),
+                                        Ok(_) => d,
+                                        Err(e) => { error!("[Handler] unverified_executions failed: {}", e); refuse("store_error", "ledger_state", d) }
+                                    }
+                                }
+                                _ => d,
+                            };
                             // Mandats : une intention humaine est une condition DE PLUS ;
                             // une delegation entre agents leve le refus PAR DEFAUT du
                             // porteur (jamais une interdiction explicite).
@@ -3361,11 +3528,19 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     |b| ctx.server_key.sign_hex(b))
                             });
                             // Pour la verification en direct (purpose=token_status).
-                            if let Err(e) = ctx.adn_store.lock().await.record_issued_token(
-                                &auth.audit_hash, &auth.agent, &auth.action, registered_pubkey_for_sender.as_deref(), auth.expires_at as i64,
-                                auth.policy_hash.as_deref(), auth.amount.as_deref(), auth.mandate.as_deref(), Some(auth.request_id.as_str()),
-                            ) {
-                                error!("[Handler] record_issued_token failed: {}", e);
+                            {
+                                let store = ctx.adn_store.lock().await;
+                                if let Err(e) = store.record_issued_token(
+                                    &auth.audit_hash, &auth.agent, &auth.action, registered_pubkey_for_sender.as_deref(), auth.expires_at as i64,
+                                    auth.policy_hash.as_deref(), auth.amount.as_deref(), auth.mandate.as_deref(), Some(auth.request_id.as_str()),
+                                ) {
+                                    error!("[Handler] record_issued_token failed: {}", e);
+                                } else if let Some(b) = args_b64.as_deref() {
+                                    // Arguments exacts, pour le rapprochement avec le grand livre.
+                                    if let Err(e) = store.set_issued_token_args(&auth.audit_hash, b) {
+                                        error!("[Handler] set_issued_token_args failed: {}", e);
+                                    }
+                                }
                             }
                             format!(
                                 ", request_id={}, issued_at={}, expires_at={}, audit_hash={}{}{}, server_key={}, authorization={}",

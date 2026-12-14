@@ -69,7 +69,7 @@ agent_support MUST_NOT wipe_db "production data"
 """
 
 PASSTHROUGH = {
-    "demo": ("amthe_demo", "main"), "install-server": ("amthe_bin", "main"), "approve": ("amthe_approve", "cli"), "gate": ("amthe_gate", "main"),
+    "demo": ("amthe_demo", "main"), "install-server": ("amthe_bin", "main"), "ledger-relay": ("amthe_ledger", "main"), "approve": ("amthe_approve", "cli"), "gate": ("amthe_gate", "main"),
     "mcp-proxy": ("amthe_mcp_proxy", "cli"), "mcp-server": ("amthe_mcp_server", "cli"),
     "mcp-remote": ("amthe_mcp_remote", "cli"),
     "a2a-proxy": ("amthe_a2a", "main"), "witness": ("amthe_witness", "main"),

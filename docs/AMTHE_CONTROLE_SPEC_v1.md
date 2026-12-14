@@ -1045,6 +1045,20 @@ recorded_at=<s>
   un jeton délivré sous un mandat révoqué, lui ou un parent, et non plus
   seulement pour une clé révoquée.
 
+#### Rapprochement avec le grand livre (ajouté le 2026-12-14)
+
+Le reçu reste une affirmation de l'exécutant. Une source nommée par
+`AMTHE_LEDGER_SOURCES`, ni l'agent ni un exécutant, rapporte ce que le
+prestataire a vraiment enregistré (`purpose=ledger_entry`). Le serveur le
+compare au jeton et signe un verdict : `verified`, `ghost` (mouvement sans
+jeton), `duplicate`, `mismatch_amount`, `mismatch_payee`,
+`mismatch_currency`, `mismatch_action`, `mismatch_receipt` ou `reversed`.
+Un incident arrête l'agent par défaut ; un reçu `failed` contredit ne libère
+plus sa part des plafonds ; trop d'exécutions non vérifiées donnent
+`unverified_backlog`. `execution_status` ajoute alors la ligne
+`ledger=<verdict>` après `receipt_hash`. Détail, messages et octets signés :
+[`GRAND_LIVRE_SPEC.md`](GRAND_LIVRE_SPEC.md).
+
 ### 7.12 Pont OAuth (ajouté le 2026-12-06)
 
 **Jeton Amthe en JWT d'accès.** `action_request` avec `jwt=true` (et

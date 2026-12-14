@@ -708,6 +708,23 @@ impl AdnStore {
                 receipt_hash TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_receipts_request ON execution_receipts(agent, request_id);
+            CREATE TABLE IF NOT EXISTS ledger_entries (
+                source TEXT NOT NULL,
+                ledger_ref TEXT NOT NULL,
+                audit_hash TEXT,
+                agent TEXT,
+                action TEXT NOT NULL,
+                status TEXT NOT NULL,
+                amount REAL,
+                currency TEXT,
+                payee_arg TEXT,
+                payee_sha256 TEXT,
+                verdict TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                entry_hash TEXT NOT NULL,
+                PRIMARY KEY (source, ledger_ref)
+            );
+            CREATE INDEX IF NOT EXISTS idx_ledger_token ON ledger_entries(audit_hash);
             CREATE TABLE IF NOT EXISTS mandates (
                 id TEXT PRIMARY KEY,
                 issuer TEXT NOT NULL,
@@ -1024,7 +1041,8 @@ impl AdnStore {
         }
         // Version de la politique dans le jeton (2026-12-05), meme patron.
         // + mandat et request_id (2026-12-06) : revocation en vol, idempotence.
-        for col in ["policy_hash", "amount", "mandate", "request_id"] {
+        // + arguments (2026-12-14) : le grand livre compare le beneficiaire.
+        for col in ["policy_hash", "amount", "mandate", "request_id", "args_b64"] {
             if let Err(e) = conn.execute(&format!("ALTER TABLE issued_tokens ADD COLUMN {col} TEXT"), []) {
                 let msg = e.to_string();
                 if !msg.contains("duplicate column name") && !msg.contains("no such table") {
@@ -2147,7 +2165,8 @@ impl AdnStore {
     /// TOUS agents confondus.
     pub fn authorized_amounts_for_value(&self, action: &str, value_key: &str) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
         let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorization_values WHERE action = ?1 AND value_key = ?2 \
-             AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed')")?;
+             AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed' \
+             AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL))")?;
         let rows = stmt.query_map(params![action, value_key], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?)))?;
         rows.collect()
     }
@@ -2155,7 +2174,8 @@ impl AdnStore {
     /// (secondes unix, montant) deja autorises a `agent` pour `action`.
     pub fn authorized_amounts(&self, agent: &str, action: &str) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
         let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorizations WHERE agent = ?1 AND action = ?2 \
-             AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed')")?;
+             AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed' \
+             AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL))")?;
         let rows = stmt.query_map(params![agent, action], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?)))?;
         rows.collect()
     }
@@ -2745,9 +2765,67 @@ impl AdnStore {
     /// Un recu `failed` existe-t-il pour ce request_id (preuve a usage unique liberee) ?
     pub fn has_failed_receipt(&self, agent: &str, request_id: &str) -> Result<bool, rusqlite::Error> {
         self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM execution_receipts WHERE agent = ?1 AND request_id = ?2 AND status = 'failed')",
+            "SELECT EXISTS(SELECT 1 FROM execution_receipts WHERE agent = ?1 AND request_id = ?2 AND status = 'failed' \
+             AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL))",
             params![agent, request_id], |r| r.get(0),
         )
+    }
+
+    /// Arguments exacts d'un jeton (base64url du JSON), pour le grand livre.
+    pub fn set_issued_token_args(&self, audit_hash: &str, args_b64: &str) -> Result<(), rusqlite::Error> {
+        self.conn.execute("UPDATE issued_tokens SET args_b64 = ?2 WHERE audit_hash = ?1", params![audit_hash, args_b64])?;
+        Ok(())
+    }
+
+    /// (montant, arguments base64url) d'un jeton delivre.
+    #[allow(clippy::type_complexity)]
+    pub fn issued_token_terms(&self, audit_hash: &str) -> Result<Option<(Option<String>, Option<String>)>, rusqlite::Error> {
+        self.conn
+            .query_row("SELECT amount, args_b64 FROM issued_tokens WHERE audit_hash = ?1", [audit_hash],
+                       |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+    }
+
+    /// Entree du grand livre (2026-12-14, server/ledger.rs). `Ok(false)` : cette
+    /// reference de cette source existe deja (renvoi du webhook).
+    pub fn record_ledger_entry(&self, r: &crate::server::ledger::Record, entry_hash: &str) -> Result<bool, rusqlite::Error> {
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO ledger_entries (source, ledger_ref, audit_hash, agent, action, status, amount, currency, \
+             payee_arg, payee_sha256, verdict, at, entry_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![r.source, r.ledger_ref, r.audit_hash, r.agent, r.action, r.status, r.amount,
+                    r.currency.map(|c| c.to_ascii_uppercase()), r.payee_arg, r.payee_sha256, r.verdict, r.recorded_at, entry_hash],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Mouvements `settled` deja inscrits pour ce jeton (autres references).
+    pub fn ledger_settled_count(&self, audit_hash: &str, except_ref: &str) -> Result<usize, rusqlite::Error> {
+        self.conn.query_row(
+            "SELECT COUNT(*) FROM ledger_entries WHERE audit_hash = ?1 AND status = 'settled' AND ledger_ref != ?2",
+            params![audit_hash, except_ref], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as usize)
+    }
+
+    /// Verdict le plus grave inscrit pour ce jeton (incident d'abord), sinon le dernier.
+    pub fn ledger_verdict(&self, audit_hash: &str) -> Result<Option<String>, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT verdict FROM ledger_entries WHERE audit_hash = ?1 \
+                 ORDER BY (verdict = 'ghost' OR verdict = 'duplicate' OR verdict LIKE 'mismatch_%') DESC, at DESC LIMIT 1",
+                [audit_hash], |r| r.get(0))
+            .optional()
+    }
+
+    /// Actions executees par `agent` (jeton consomme ou recu `ok`/`unknown`) au
+    /// plus tard a `before`, sans aucune entree du grand livre.
+    pub fn unverified_executions(&self, agent: &str, before: i64) -> Result<Vec<(String, String)>, rusqlite::Error> {
+        let mut st = self.conn.prepare_cached(
+            "SELECT t.audit_hash, t.action FROM issued_tokens t WHERE t.agent = ?1 \
+             AND ((t.used_at IS NOT NULL AND t.used_at <= ?2) \
+                  OR EXISTS (SELECT 1 FROM execution_receipts r WHERE r.audit_hash = t.audit_hash \
+                             AND r.status IN ('ok', 'unknown') AND r.at <= ?2)) \
+             AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.audit_hash = t.audit_hash)")?;
+        let rows = st.query_map(params![agent, before], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
     }
 
     /// Le dernier jeton delivre a l'agent pour ce request_id.
