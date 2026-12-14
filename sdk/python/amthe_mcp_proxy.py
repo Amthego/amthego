@@ -76,6 +76,10 @@ Usage (configuration d'un client MCP) :
     courriel, IBAN ou numero qu'il contient doit figurer dans une source.
     `on_missing: deny` (defaut) refuse (`provenance_manquante:<champ>`) ;
     `ask` demande `prov.<action>` au serveur (regles, approbation, audit).
+    `together` (2026-12-14) : [["to_iban", "amount"]] : ces valeurs doivent
+    figurer dans un MEME enregistrement (un objet JSON, une ligne de texte)
+    d'une source, sinon `provenance_manquante:to_iban+amount`. Un
+    beneficiaire connu avec le montant demande pour un autre est refuse.
     Contrairement a `$flow`, une valeur reecrite par le modele (epelee,
     coupee) n'a toujours pas de source : elle est refusee. Les fichiers
     `--trusted` sont relus quand ils changent ; ils ont la confiance du
@@ -148,6 +152,8 @@ class Gate:
             call = arguments if isinstance(arguments, dict) else {}
             miss = prov.missing(call, pspec["fields"]) if pspec["fields"] else []
             miss += [f"{f}({i})" for f, i in prov.missing_identifiers(call, pspec["text"])]
+            if not miss:
+                miss += prov.missing_together(call, pspec["together"])
             if miss:
                 if pspec["on_missing"] == "deny":
                     return False, "provenance_manquante:" + ",".join(miss[:3]), None
@@ -310,18 +316,23 @@ def provenance_spec(schema, tool):
         return None
     if isinstance(raw, (list, str)):
         raw = {"fields": raw}
-    if not isinstance(raw, dict) or set(raw) - {"fields", "text", "on_missing"}:
-        raise SystemExit(f"args-schema : {tool}.$provenance : objet {{fields, text, on_missing}} attendu")
-    fields, text = raw.get("fields", []), raw.get("text", [])
+    if not isinstance(raw, dict) or set(raw) - {"fields", "text", "together", "on_missing"}:
+        raise SystemExit(f"args-schema : {tool}.$provenance : objet {{fields, text, together, on_missing}} attendu")
+    fields, text, together = raw.get("fields", []), raw.get("text", []), raw.get("together", [])
+    # Champs lies (2026-12-14) : [[to_iban, amount]] doivent venir d'un MEME
+    # enregistrement de confiance, pas de deux sources differentes.
+    if not (isinstance(together, list) and all(isinstance(g, list) and len(g) >= 2 and all(isinstance(x, str) and x for x in g)
+                                               for g in together)):
+        raise SystemExit(f"args-schema : {tool}.$provenance.together : liste de groupes d'au moins deux noms")
     if fields != "*" and not (isinstance(fields, list) and all(isinstance(x, str) for x in fields)):
         raise SystemExit(f"args-schema : {tool}.$provenance.fields : liste de noms ou \"*\"")
     if not (isinstance(text, list) and all(isinstance(x, str) for x in text)):
         raise SystemExit(f"args-schema : {tool}.$provenance.text : liste de noms")
     if raw.get("on_missing", "deny") not in ("deny", "ask"):
         raise SystemExit(f"args-schema : {tool}.$provenance.on_missing vaut deny ou ask")
-    if not fields and not text:
-        raise SystemExit(f"args-schema : {tool}.$provenance : fields ou text requis")
-    return {"fields": fields, "text": text, "on_missing": raw.get("on_missing", "deny")}
+    if not fields and not text and not together:
+        raise SystemExit(f"args-schema : {tool}.$provenance : fields, text ou together requis")
+    return {"fields": fields, "text": text, "together": together, "on_missing": raw.get("on_missing", "deny")}
 
 
 class TrustedSources:

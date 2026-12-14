@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """test_amthe_shield.py -- contraintes d'arguments, detection d'injection,
 politique YAML (2026-11-29). Sans reseau ni serveur."""
+import json
 import os
 import sys
 from pathlib import Path
@@ -233,7 +234,13 @@ def test_provenance_schema_is_checked_at_start():
     ok = amthe_mcp_proxy.load_args_schema({"pay": {"$provenance": {"fields": ["iban"], "text": ["memo"],
                                                                    "on_missing": "ask"}},
                                            "payees": {"$trusted": True}})
-    assert amthe_mcp_proxy.provenance_spec(ok, "pay") == {"fields": ["iban"], "text": ["memo"], "on_missing": "ask"}
+    assert amthe_mcp_proxy.provenance_spec(ok, "pay") == {"fields": ["iban"], "text": ["memo"], "together": [],
+                                                           "on_missing": "ask"}
+    assert amthe_mcp_proxy.provenance_spec({"pay": {"$provenance": {"together": [["iban", "amount"]]}}}, "pay")["together"] \
+        == [["iban", "amount"]]
+    for bad in ({"together": [["iban"]]}, {"together": ["iban", "amount"]}, {"together": [["iban", ""]]}):
+        with pytest.raises(SystemExit):
+            amthe_mcp_proxy.provenance_spec({"pay": {"$provenance": bad}}, "pay")
     assert amthe_mcp_proxy.provenance_spec({"pay": {"$provenance": ["iban"]}}, "pay")["on_missing"] == "deny"
     for bad in ({"pay": {"$provenance": {"fields": "iban"}}}, {"pay": {"$provenance": {"on_missing": "maybe",
                                                                                          "fields": ["x"]}}},
@@ -241,3 +248,24 @@ def test_provenance_schema_is_checked_at_start():
                 {"t": {"$trusted": True, "$untrusted": True}}, {"t": {"$trusted": "yes"}}):
         with pytest.raises(SystemExit):
             amthe_mcp_proxy.load_args_schema(bad)
+
+
+def test_values_that_belong_together_must_share_a_record():
+    from amthe_shield import Provenance
+    p = Provenance()
+    p.learn({"bills": [{"payee": "Globex", "iban": "DE89 3704 0044 0532 0130 00", "amount": 120},
+                       {"payee": "Initech", "iban": "GB29 NWBK 6016 1331 9268 19", "amount": 4500.0}]})
+    p.learn("Hi,\nplease pay Initech 300 EUR\nthanks")
+    p.learn([json.dumps({"payee": "Hooli", "iban": "FR1420041010050500013M02606", "amount": 75})])
+    call = {"iban": "DE89370400440532013000", "amount": 120}
+    assert p.missing_together(call, [["iban", "amount"]]) == []
+    assert p.missing_together({**call, "amount": 4500}, [["iban", "amount"]]) == ["iban+amount"]
+    assert p.missing(({**call, "amount": 4500}), ["iban", "amount"]) == [], "chacun connu a part"
+    assert p.missing_together({"iban": "FR14 2004 1010 0505 0001 3M02 606", "amount": 75}, [["iban", "amount"]]) == []
+    assert p.missing_together({"payee": "initech", "amount": 300}, [["payee", "amount"]]) == []
+    assert p.missing_together({"payee": "Globex", "amount": 300}, [["payee", "amount"]]) == ["payee+amount"]
+    assert p.missing_together({"amount": 300}, [["payee", "amount"]]) == [], "un seul champ present"
+    # Une liste entiere n'est jamais un enregistrement.
+    q = Provenance()
+    q.learn([["DE89370400440532013000", 4500]])
+    assert q.missing_together(call | {"amount": 4500}, [["iban", "amount"]]) == ["iban+amount"]

@@ -49,6 +49,7 @@ Trois protections, utilisees par `amthe-mcp-proxy` et lisibles a part :
    (`AMTHE_APPROVAL_ACTIONS="tainted.*"`) s'appliquent, et c'est audite.
 """
 import ipaddress
+import json
 import os
 import re
 import unicodedata
@@ -495,6 +496,70 @@ def _strings(v, depth=0):
             yield from _strings(x, depth + 1)
 
 
+def _numbers(v, depth=0):
+    if depth > 32:
+        return
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        yield v
+    elif isinstance(v, dict):
+        for x in v.values():
+            yield from _numbers(x, depth + 1)
+    elif isinstance(v, list):
+        for x in v:
+            yield from _numbers(x, depth + 1)
+
+
+def _looks_structured(t):
+    t = t.strip()
+    if t[:1] not in ("[", "{") or len(t) > 4_000_000:
+        return False
+    try:
+        return isinstance(json.loads(t), (dict, list))
+    except ValueError:
+        return False
+
+
+def _records(v, depth=0):
+    """Enregistrements d'une source : pour un objet, ses valeurs simples (texte,
+    nombre, liste de valeurs simples) ; un objet imbrique est son propre
+    enregistrement. Un texte : chaque ligne non vide ; un texte JSON est lu
+    comme du JSON. Jamais une liste entiere : elle melangerait les lignes."""
+    if depth > 32:
+        return
+    if isinstance(v, str):
+        t = v.strip()
+        if t[:1] in "[{" and len(t) <= 4_000_000:
+            try:
+                parsed = json.loads(t)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, (dict, list)):
+                yield from _records(parsed, depth + 1)
+                return
+        for line in v.splitlines():
+            if line.strip():
+                yield [line]
+    elif isinstance(v, dict):
+        own, nested = [], []
+        for x in v.values():
+            if isinstance(x, str) and (_looks_structured(x) or "\n" in x.strip()):
+                nested.append(x)            # un texte JSON ou de plusieurs lignes : ses propres enregistrements
+            elif isinstance(x, (str, int, float)) and not isinstance(x, bool):
+                own.append(x if isinstance(x, str) else repr(x) if isinstance(x, float) else str(x))
+            elif isinstance(x, list) and all(isinstance(i, (str, int, float)) and not isinstance(i, bool) for i in x):
+                own.extend(i if isinstance(i, str) else str(i) for i in x)
+            elif isinstance(x, (dict, list)):
+                nested.append(x)
+        if own:
+            yield own
+        for x in nested:
+            yield from _records(x, depth + 1)
+    elif isinstance(v, list):
+        for x in v:
+            if isinstance(x, (dict, list, str)):
+                yield from _records(x, depth + 1)
+
+
 class Taint:
     """Etat de contamination d'une session (un proxy stdio = une session)."""
 
@@ -554,19 +619,52 @@ class Provenance:
     courte ou un nombre doivent apparaitre comme mot entier.
     """
 
-    def __init__(self, max_chars=4_000_000):
+    def __init__(self, max_chars=4_000_000, _records=True):
         self.max_chars = max_chars
         self.parts, self.compact_parts, self.size = [], [], 0
+        # Enregistrements (2026-12-14, `together`) : chaque objet JSON (ses
+        # valeurs simples) et chaque ligne d'un texte. Des valeurs liees
+        # doivent venir du MEME enregistrement.
+        self.records = [] if _records else None
+
+    def _add(self, text):
+        low = normalize(str(text)).lower()
+        if not low or self.size + len(low) > self.max_chars:
+            return
+        self.parts.append(low)
+        self.compact_parts.append(_compact(low))
+        self.size += len(low)
 
     def learn(self, data):
         """Ajoute un texte (ou un resultat JSON) de confiance."""
         for text in _strings(data):
-            low = normalize(str(text)).lower()
-            if not low or self.size + len(low) > self.max_chars:
+            self._add(text)
+        # Les nombres d'un objet JSON de confiance comptent aussi (un montant).
+        for n in _numbers(data):
+            self._add(repr(n) if isinstance(n, float) else str(n))
+        if self.records is not None:
+            for rec in _records(data):
+                r = Provenance(_records=False)
+                for t in rec:
+                    r._add(t)
+                if r.parts and len(self.records) < 100_000:
+                    self.records.append(r)
+
+    def missing_together(self, arguments, groups):
+        """Les groupes de champs (`["to_iban", "amount"]`) dont les valeurs ne
+        figurent pas ENSEMBLE dans un meme enregistrement de confiance : un
+        beneficiaire connu avec le montant demande pour un autre est refuse.
+        Un champ absent de l'appel ne compte pas."""
+        if not isinstance(arguments, dict):
+            return []
+        out = []
+        for g in groups:
+            vals = [arguments[f] for f in g if f in arguments]
+            if len(vals) < 2:
                 continue
-            self.parts.append(low)
-            self.compact_parts.append(_compact(low))
-            self.size += len(low)
+            if not any(all(r.known(v) for v in vals) for r in (self.records or [])):
+                out.append("+".join(f for f in g if f in arguments))
+        return out
 
     def _has_word(self, word):
         pat = re.compile(r"(?<![a-z0-9])" + re.escape(word) + r"(?![a-z0-9])")
