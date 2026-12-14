@@ -128,6 +128,25 @@ pub struct ApprovalPolicy {
     pub device_mode: String,
 }
 
+/// Raison donnee par l'agent (2026-12-14), lue en base64url (`agent_reason_b64`) :
+/// texte UTF-8, sans caractere de controle ni d'inversion de sens d'ecriture
+/// (qui maquillerait l'affichage), espaces reduits, 500 caracteres au plus.
+/// None si vide ou illisible. Elle n'est JAMAIS une preuve : elle est montree
+/// a l'approbateur comme ce que l'agent affirme, et gardee dans le journal.
+pub fn agent_reason(b64: &str) -> Option<String> {
+    use base64::Engine;
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b64.trim().trim_end_matches('=')).ok()?;
+    if raw.len() > 4000 {
+        return None;
+    }
+    let text = String::from_utf8(raw).ok()?;
+    let clean: String = text.chars()
+        .map(|c| if c.is_control() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}') { ' ' } else { c })
+        .collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let clean: String = clean.chars().take(500).collect();
+    (!clean.is_empty()).then_some(clean)
+}
+
 /// URL d'avertissement acceptee : https, ou http vers cette machine
 /// seulement (`http://localhost.evil.example` n'est PAS cette machine).
 pub fn notify_url_ok(v: &str) -> bool {
@@ -618,7 +637,7 @@ mod tests {
             id: "a".into(), agent: "bot".into(), action: "wipe_db".into(), amount: Some("80".into()),
             requested_at: 100, status: status.into(), decided_by: Some("alice".into()), reason: None, consumed,
             args_sha256: None, args_b64: None, decided_at: Some(110), needed: 1, approved_by: Vec::new(), note: None,
-            assigned_to: Vec::new(), test: false,
+            assigned_to: Vec::new(), test: false, agent_reason: None,
         }
     }
 
@@ -699,6 +718,18 @@ mod tests {
         assert_eq!(ok.keys[0].1, value_key("iban~iban", "DE89370400440532013000"));
         let typo = p.new_values_for("wire_x", Some(&json!({"iban": "DE89 3704 0044 0532 0130 01"}))).unwrap();
         assert_eq!(typo.unreadable, vec!["iban".to_string()], "cle fausse : accord obligatoire");
+    }
+
+    #[test]
+    fn the_agents_reason_is_cleaned_and_bounded() {
+        use base64::Engine;
+        let e = |t: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(t.as_bytes());
+        assert_eq!(agent_reason(&e("  Invoice F-1182,\n due today  ")).as_deref(), Some("Invoice F-1182, due today"));
+        assert_eq!(agent_reason(&e("pay \u{202E}evil\u{202C} now")).as_deref(), Some("pay evil now"));
+        assert_eq!(agent_reason(&e("   ")), None);
+        assert_eq!(agent_reason("!!"), None);
+        assert_eq!(agent_reason(&e(&"x".repeat(900))).unwrap().chars().count(), 500);
+        assert_eq!(agent_reason(&base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([0xffu8, 0xfe])), None);
     }
 
     #[test]

@@ -1835,6 +1835,18 @@ name, in the same country, then waits out the hold; fraud by the supplier
 itself; a new supplier with no history (country and habit have nothing to
 compare with); a patient attacker who keeps to the usual amounts.
 
+- **The agent's reason** (2026-12-14). `authorize(..., reason="Invoice
+  F-1182, due today")` sends why the agent proposes the action
+  (`agent_reason_b64`). The approver sees it next to the server's own
+  reasons, marked **unverified**: an agent misled by an injection writes a
+  convincing reason too. It never changes a decision. It is kept with the
+  agent's signed request in the audit, so a bad approval can be traced
+  (what the agent claimed, what the approver saw). Cleaned (no control or
+  text-direction characters, 500 characters at most), and hidden when a
+  value must be dictated blind, because it could give the value away.
+  Python: `pending_approvals()` rows carry `agent_reason`; `amthe-approve
+  list` prints it.
+
 What is left: an attacker who steers the agent toward a payee a human
 already approved can make it pay that real payee, up to its approved amount,
 for a new `request_id`, once per cooldown window. The money goes to that
@@ -2093,6 +2105,29 @@ since 2026-12-02 (`"anomaly_max_per_min"` in `amthe.json` to change it).
 The stop is:
 `emergency_stop` on `agent:<name>`, set by `anomaly_detector`. It stays
 stopped until a policy author lifts the stop. Other agents carry on.
+
+**A burst of denials** (2026-12-14). With `AMTHE_ALERT_DENIALS_PER_MIN=10`
+(signed configuration `alert_denials_per_min`), more than 10 denials for
+the same agent in 60 s raise an alert: an agent pushed by an injection tries
+one thing, is refused, tries another. A burst of denials is often the first
+sign of it, before anything gets through.
+- The alert goes to the server log, to Telegram if configured, and as a
+  POST to `AMTHE_ALERT_URL` (https, or http to this machine):
+  `{"event": "denial_spike", "agent", "denials", "window_secs": 60,
+  "reasons": [{"reason", "count"}], "stopped", "at"}`. At most one alert per
+  agent every 10 minutes.
+- `AMTHE_ALERT_DENIALS_STOP=1` also puts an emergency stop on that agent
+  (set by `denial_detector`), until a policy author lifts it.
+- Requests waiting for a human (`approval_required`, `approval_pending`,
+  `approval_waiting`) do not count. An agent whose signature is not proven
+  counts as `unverified` and is never stopped (anyone can claim a name).
+- Every decision, allowed or denied, is already in the signed audit, and the
+  dashboard shows the last 24 h of denials by reason.
+- Limit: only denials the server makes are counted. A call the MCP proxy
+  refuses on its own (schema, `$flow: deny`, `$provenance` with
+  `on_missing: deny`) never reaches the server; use `ask` there if you want
+  those counted.
+  Live test: `sdk/python/test_agent_reason_and_denial_alert_live.py`.
 
 Live test for all three: `sdk/python/test_approval_live.py`. It includes a
 fake server that answers `valid` without the real signature; the guard
