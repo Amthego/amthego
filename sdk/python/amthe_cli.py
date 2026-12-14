@@ -18,7 +18,7 @@ amthe_cli.py -- la commande unique `amthe` (2026-11-27) : AMTHE cle en main.
   amthe doctor [--gate-config gate.json] [--data DIR] [--upstream URL]
                                  l'agent peut-il contourner la garde ? (a lancer sous son identite)
 
-Les commandes existantes restent disponibles sous `amthe <nom>` : demo,
+Les commandes existantes restent disponibles sous `amthe <nom>` : demo, install-server,
 approve, gate, mcp-proxy, mcp-server, mcp-remote, a2a-proxy, witness, deliberate.
 
 Configuration, par ordre de priorite : options, variables d'environnement
@@ -69,7 +69,7 @@ agent_support MUST_NOT wipe_db "production data"
 """
 
 PASSTHROUGH = {
-    "demo": ("amthe_demo", "main"), "approve": ("amthe_approve", "cli"), "gate": ("amthe_gate", "main"),
+    "demo": ("amthe_demo", "main"), "install-server": ("amthe_bin", "main"), "approve": ("amthe_approve", "cli"), "gate": ("amthe_gate", "main"),
     "mcp-proxy": ("amthe_mcp_proxy", "cli"), "mcp-server": ("amthe_mcp_server", "cli"),
     "mcp-remote": ("amthe_mcp_remote", "cli"),
     "a2a-proxy": ("amthe_a2a", "main"), "witness": ("amthe_witness", "main"),

@@ -15,6 +15,38 @@ actual run against the real code in this repo (2026-10-29) -- not invented.
 If you want the full feature writeup first, read `README.md`. If you just
 want to see it work, keep reading here.
 
+## Three lines in Python, no Rust (2026-12-14, from 0.2.5)
+
+```python
+import amthego
+gate = amthego.start("MAY pay_invoice <=500\nMUST_NOT pay_invoice total>2000 window=86400 total_per=supplier_id")
+@gate.guard(amount_arg="amount")
+def pay_invoice(supplier_id: str, amount: float): ...
+```
+
+- `amthego.start()` finds the server (`AMTHE_BINARY`, the repo's
+  `target/`, the `PATH`, `~/.amthego/bin/<version>/`) or downloads the
+  release archive of the package's own version once, checked against the
+  release's `SHA256SUMS` (`sdk/python/amthe_bin.py`; `amthe install-server`
+  does only that; `AMTHE_NO_DOWNLOAD=1` forbids it).
+- It starts the server on 127.0.0.1 with `AMTHE_ACTION_DEFAULT=deny` and
+  `AMTHE_POLICY_AUTHORS=amthego_owner`, data in `./.amthego/data`, publishes
+  the rules signed by that author (receipt checked), and returns a `Gate`.
+  `gate.guard(...)` is `amthe_connect.Connector.guarded`: token bound to the
+  exact arguments, checked and consumed in process. Refusal:
+  `amthego.Denied`.
+- A rule line starting with the modality targets the gate's agent
+  (`agent` by default). Rules that differ from those already in the base
+  raise `RulesChanged` (old rules would stay in force);
+  `start(..., reset=True)` starts from an empty base, totals included.
+  Unreadable rules: `ValueError` with the server's reason.
+- The server runs under the same account as the app: it stops a
+  manipulated model, not code that can write `./.amthego/`.
+- Every command that needs the server (`amthe demo`, `amthe serve`...)
+  now downloads it the same way if it is missing.
+- Tests: `sdk/python/test_amthego_quick.py` (download simulated without
+  network; live tests with `target/debug/amthe_parser`).
+
 ## Fastest — the whole control layer in one command (~2 s)
 
 ```bash

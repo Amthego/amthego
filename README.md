@@ -88,6 +88,41 @@ keep the protocol's name (`amthe`, `import amthe_guard`).
 
 ## Get started
 
+**In Python, nothing else to install** (from 0.2.5):
+
+```bash
+pip install amthego
+```
+
+```python
+import amthego
+
+gate = amthego.start("""
+    MAY pay_invoice <=500
+    MUST_NOT pay_invoice total>2000 window=86400 total_per=supplier_id
+""")
+
+@gate.guard(amount_arg="amount")
+def pay_invoice(supplier_id: str, amount: float):
+    ...                                    # runs only with a valid, single-use token
+
+pay_invoice("acme", 450)                   # ok
+pay_invoice("acme", 600)                   # amthego.Denied: above 500 per call
+```
+
+`amthego.start()` downloads the server for your system the first time
+(Linux x86_64, macOS arm64, Windows x86_64; checked against the release's
+`SHA256SUMS`), starts it on 127.0.0.1, creates the keys, publishes your
+rules signed by their author, and gives you a gate. Each guarded call gets
+a token bound to its exact arguments, checked and used once before your
+function runs. An action with no rule is refused, and any error refuses.
+State lives in `./.amthego/`, so totals survive a restart. Change the
+rules with `amthego.start(..., reset=True)` (counters restart too). The
+server runs under your own account here: it stops a manipulated model, not
+code that can edit `./.amthego/`. For a shared, separate server, use the
+steps below. Rule conditions: [`docs/PLAFONDS_CUMULES_SPEC.md`](docs/PLAFONDS_CUMULES_SPEC.md)
+and `amthego.py`.
+
 **With Docker** (nothing else to install):
 
 ```bash
@@ -98,13 +133,12 @@ docker compose exec amthe amthe agent add agent_support
 docker compose exec amthe amthe check agent_support refund_order --amount 80
 ```
 
-**Without Docker** (Rust and Python 3.10+; or skip `cargo build` and take
-the server binary for Linux, macOS or Windows from the
-[latest release](https://github.com/oliviergoyette30-commits/amthego/releases/latest)):
+**A long-running server, without Docker** (Python 3.10+; `amthe serve`
+downloads the server binary on first use, or build it with
+`cargo build --release --bin amthe_parser`):
 
 ```bash
-cargo build --release --bin amthe_parser
-pip install ./sdk/python
+pip install amthego
 amthe init                                  # amthe.json, the policy author's key, an example policy.amthe
 amthe serve                                 # in another terminal; data in ./amthe-data
 amthe policy apply policy.amthe              # signed, and confirmed by a receipt from the server

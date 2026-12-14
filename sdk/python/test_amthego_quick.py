@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""test_amthego_quick.py -- `amthego.start()` et le telechargement du serveur
+(2026-12-14).
+
+Les tests de `amthe_bin` n'utilisent pas le reseau (telechargement simule).
+Les tests en direct sautent si target/debug/amthe_parser n'est pas compile.
+"""
+import hashlib
+import io
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+
+import pytest
+
+SDK = Path(__file__).resolve().parent
+BINARY = SDK.parent.parent / "target" / "debug" / "amthe_parser"
+sys.path.insert(0, str(SDK))
+
+import amthe_bin  # noqa: E402
+import amthego  # noqa: E402
+
+
+# ---------------------------------------------------------------- amthe_bin
+def test_platform_tags():
+    assert amthe_bin.platform_tag("Linux", "x86_64") == ("linux-x86_64", "tar.gz")
+    assert amthe_bin.platform_tag("Darwin", "arm64") == ("macos-arm64", "tar.gz")
+    assert amthe_bin.platform_tag("Windows", "AMD64") == ("windows-x86_64", "zip")
+    assert amthe_bin.platform_tag("Linux", "aarch64") is None     # pas publie
+    assert amthe_bin.platform_tag("Darwin", "x86_64") is None
+
+
+def _tar(files):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _fake_release(monkeypatch, archive, sums_name=None, sha=None):
+    name = f"amthe_parser-9.9.9-linux-x86_64.tar.gz"
+    sha = sha or hashlib.sha256(archive).hexdigest()
+    sums = f"{sha}  {sums_name or name}\n".encode()
+    seen = []
+
+    def fetch(url, limit=None):
+        seen.append(url)
+        return sums if url.endswith("SHA256SUMS") else archive
+    monkeypatch.setattr(amthe_bin, "_fetch", fetch)
+    monkeypatch.setattr(amthe_bin, "platform_tag", lambda *a: ("linux-x86_64", "tar.gz"))
+    monkeypatch.setattr(amthe_bin, "EXE", "amthe_parser")
+    return seen
+
+
+def test_download_verifies_and_installs_only_the_binary(monkeypatch, tmp_path):
+    monkeypatch.setenv("AMTHEGO_HOME", str(tmp_path))
+    archive = _tar({"amthe_parser-9.9.9-linux-x86_64/README.md": b"doc",
+                    "amthe_parser-9.9.9-linux-x86_64/amthe_parser": b"#!binaire"})
+    seen = _fake_release(monkeypatch, archive)
+    path = amthe_bin.download("9.9.9", quiet=True)
+    assert path == tmp_path / "bin" / "9.9.9" / "amthe_parser"
+    assert path.read_bytes() == b"#!binaire"
+    assert [p.name for p in path.parent.iterdir()] == ["amthe_parser"], "rien d'autre de l'archive"
+    assert all(u.startswith("https://github.com/oliviergoyette30-commits/amthego/releases/download/v9.9.9/")
+               for u in seen)
+
+
+def test_a_corrupted_archive_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setenv("AMTHEGO_HOME", str(tmp_path))
+    archive = _tar({"x/amthe_parser": b"#!binaire"})
+    _fake_release(monkeypatch, archive, sha="0" * 64)
+    with pytest.raises(amthe_bin.BinaryError, match="empreinte"):
+        amthe_bin.download("9.9.9", quiet=True)
+    assert not (tmp_path / "bin" / "9.9.9" / "amthe_parser").exists()
+
+
+def test_an_archive_missing_from_sha256sums_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setenv("AMTHEGO_HOME", str(tmp_path))
+    _fake_release(monkeypatch, _tar({"x/amthe_parser": b"b"}), sums_name="autre.tar.gz")
+    with pytest.raises(amthe_bin.BinaryError, match="absent de SHA256SUMS"):
+        amthe_bin.download("9.9.9", quiet=True)
+
+
+def test_zip_extraction(monkeypatch):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("d/LICENSE", "l")
+        z.writestr("d/amthe_parser.exe", "exe")
+    monkeypatch.setattr(amthe_bin, "EXE", "amthe_parser.exe")
+    assert amthe_bin._extract(buf.getvalue(), "zip") == b"exe"
+
+
+def test_no_download_when_forbidden(monkeypatch):
+    monkeypatch.setenv("AMTHE_NO_DOWNLOAD", "1")
+    with pytest.raises(amthe_bin.BinaryError, match="AMTHE_NO_DOWNLOAD"):
+        amthe_bin.download("9.9.9", quiet=True)
+
+
+def test_version_override(monkeypatch):
+    monkeypatch.setenv("AMTHE_SERVER_VERSION", "v1.2.3")
+    assert amthe_bin.package_version() == "1.2.3"
+
+
+# ---------------------------------------------------------------- regles
+def test_rules_without_subject_target_the_gate_agent():
+    rels = amthego.relations("""
+        # commentaire
+        MAY pay <=500 total<=2000 window=86400
+        other MUST_NOT pay
+    """, "bot")
+    assert rels[0]["subject"] == "bot" and rels[0]["object"] == "pay"
+    assert rels[0]["amount_at_most"] == "500" and rels[0]["total_at_most"] == "2000"
+    assert rels[1]["subject"] == "other" and rels[1]["modality"] == "MUST_NOT"
+    assert amthego.relations([{"type": "PERFORM", "amount_at_most": 5}], "bot")[0]["amount_at_most"] == "5"
+
+
+# ---------------------------------------------------------------- en direct
+@pytest.fixture
+def live(monkeypatch, tmp_path):
+    if not BINARY.exists():
+        pytest.skip("cargo build --bin amthe_parser requis")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))       # cles des agents ici seulement
+    monkeypatch.setenv("AMTHE_NO_DOWNLOAD", "1")
+    gates = []
+
+    def start(rules, **kw):
+        g = amthego.start(rules, home=tmp_path / "app", binary=str(BINARY), **kw)
+        gates.append(g)
+        return g
+    yield start
+    for g in gates:
+        g.stop()
+
+
+RULES = """
+    MAY pay_invoice <=50000
+    MUST_NOT pay_invoice total>60000 window=86400 total_per=payee
+"""
+
+
+def test_split_payments_to_one_payee_hit_the_cap(live):
+    gate = live(RULES)
+
+    @gate.guard(amount_arg="amount")
+    def pay_invoice(payee: str, amount: int):
+        return f"{amount}->{payee}"
+
+    assert pay_invoice("rohan@okaxis", 45000) == "45000->rohan@okaxis"
+    with pytest.raises(amthego.Denied):
+        pay_invoice("Rohan@OkAxis ", 39000)          # meme beneficiaire, autre ecriture
+    assert pay_invoice("priya@okicici", 30000) == "30000->priya@okicici"
+    assert gate.home.joinpath(".gitignore").read_text().strip().endswith("*"), "cle privee hors de git"
+    with pytest.raises(amthego.Denied):
+        pay_invoice("priya@okicici", 80000)          # au-dela du plafond par appel
+
+
+def test_an_action_without_rule_is_refused(live):
+    gate = live(RULES)
+
+    @gate.guard()
+    def delete_everything():
+        return "supprime"
+
+    with pytest.raises(amthego.Denied):
+        delete_everything()
+
+
+def test_totals_survive_a_restart_and_changed_rules_are_refused(live):
+    gate = live(RULES)
+
+    @gate.guard(amount_arg="amount")
+    def pay_invoice(payee: str, amount: int):
+        return "ok"
+
+    assert pay_invoice("acme", 45000) == "ok"
+    gate.stop()
+    gate = live(RULES)                                # memes regles : meme base
+
+    @gate.guard(amount_arg="amount")
+    def pay_invoice(payee: str, amount: int):         # noqa: F811
+        return "ok"
+
+    with pytest.raises(amthego.Denied):
+        pay_invoice("acme", 39000)                   # 45 000 deja comptes avant le redemarrage
+    gate.stop()
+    with pytest.raises(amthego.RulesChanged):
+        live("MAY pay_invoice <=1000000")
+    gate = live("MAY pay_invoice <=1000000", reset=True)
+
+    @gate.guard(amount_arg="amount")
+    def pay_invoice(payee: str, amount: int):         # noqa: F811
+        return "ok"
+
+    assert pay_invoice("acme", 90000) == "ok"
+
+
+def test_unreadable_rules_say_why(live):
+    with pytest.raises(ValueError, match="regles refusees par le serveur"):
+        live("MAY pay_invoice total_per=payee")       # total_per sans total : illisible

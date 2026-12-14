@@ -10,17 +10,38 @@ Le paquet s'appelle `amthego`, comme le paquet TypeScript ; les commandes
 et les modules gardent le nom du protocole, `amthe`.
 
 ```bash
-pip install amthego          # ou, depuis le depot : pip install ./sdk/python
-pip install 'amthego[yaml]'  # pour les politiques en YAML (amthe.yaml)
-amthe demo --binary <chemin>/amthe_parser    # la demonstration, ~2 s
+pip install amthego
 ```
 
-La démonstration a besoin du serveur, le binaire `amthe_parser` : `pip`
-ne l'installe pas. Prenez-le dans la release GitHub (Linux, macOS, Windows :
-https://github.com/oliviergoyette30-commits/amthego/releases), ou compilez-le
-(`cargo build --release --bin amthe_parser`), ou utilisez Docker
-(`docker compose up -d` dans le dépôt). Il se trouve aussi par
-`AMTHE_BINARY` ou le `PATH`.
+```python
+import amthego
+
+gate = amthego.start("""
+    MAY pay_invoice <=500
+    MUST_NOT pay_invoice total>2000 window=86400 total_per=supplier_id
+""")
+
+@gate.guard(amount_arg="amount")
+def pay_invoice(supplier_id: str, amount: float):
+    ...                          # ne s'exécute qu'avec un jeton valide, à usage unique
+
+pay_invoice("acme", 450)         # ok
+pay_invoice("acme", 600)         # amthego.Denied : au-delà de 500 par appel
+```
+
+`amthego.start()` télécharge le serveur la première fois (Linux x86_64,
+macOS arm64, Windows x86_64, vérifié contre le `SHA256SUMS` de la release),
+le démarre sur 127.0.0.1, crée les clés, publie vos règles signées par leur
+auteur, et rend une porte. Une action sans règle est refusée ; toute erreur
+refuse. L'état est dans `./.amthego/` : les totaux survivent à un
+redémarrage. Changer les règles : `amthego.start(..., reset=True)`.
+
+`amthe install-server` télécharge seulement le serveur. Il se trouve aussi
+par `AMTHE_BINARY`, le `PATH`, ou se compile
+(`cargo build --release --bin amthe_parser`) ; `AMTHE_NO_DOWNLOAD=1`
+interdit le téléchargement. Pour un serveur partagé et durable : `amthe
+serve` et `amthe policy apply`, ou Docker (`docker compose up -d` dans le
+dépôt). La démonstration : `amthe demo` (~2 s).
 
 Depuis 0.2.0, toutes les gardes sont **fermées par défaut** : un jeton non
 lié à la clé de l'agent (`unbound_token`) ou sans arguments fixés

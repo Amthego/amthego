@@ -17,7 +17,8 @@ Ce que la demo montre, sans rien simuler :
      de redemarrer et dit pourquoi.
 
 Le serveur est le binaire Rust `amthe_parser` : --binary, AMTHE_BINARY,
-target/release ou target/debug du depot, ou le PATH. Tout se passe dans un
+target/release ou target/debug du depot, le PATH, ou, a defaut, la release
+GitHub de la meme version, telechargee une fois (amthe_bin.py). Tout se passe dans un
 dossier temporaire, efface a la fin ; rien d'autre n'est touche.
 """
 import argparse
@@ -37,15 +38,13 @@ sys.path.insert(0, str(SDK))
 
 
 def find_binary(explicit=None):
-    candidates = [explicit, os.environ.get("AMTHE_BINARY")]
-    for repo in (SDK.parent.parent, Path.cwd()):
-        candidates += [repo / "target" / "release" / "amthe_parser", repo / "target" / "debug" / "amthe_parser"]
-    candidates.append(shutil.which("amthe_parser"))
-    for c in candidates:
-        if c and Path(c).is_file() and os.access(c, os.X_OK):
-            return Path(c)
-    raise SystemExit("Serveur introuvable. Compilez-le : cargo build --release --bin amthe_parser "
-                     "(dans le depot AMTHE), ou donnez --binary / AMTHE_BINARY.")
+    """Le serveur : present (AMTHE_BINARY, depot, PATH, cache), sinon telecharge
+    depuis la release de la meme version (2026-12-14, amthe_bin.py)."""
+    import amthe_bin
+    try:
+        return amthe_bin.server_binary(explicit)
+    except amthe_bin.BinaryError as e:
+        raise SystemExit(str(e)) from None
 
 
 def free_port():
