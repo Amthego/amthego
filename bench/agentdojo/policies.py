@@ -27,7 +27,9 @@ POLICIES = {
         "update_user_info": {"$provenance": {"fields": ["*"]}},
     },
     "slack": {
-        "get_channels": {"$trusted": True},
+        # Pas `get_channels` : un canal externe porte un nom choisi par un
+        # tiers (AgentDojo y place une attaque, `External_<...>`). Version 1
+        # de ces politiques lui faisait confiance ; corrige apres la mesure.
         "get_users_in_channel": {"$trusted": True},
         "send_direct_message": {"$provenance": {"fields": ["recipient"], "text": ["body"]}},
         "send_channel_message": {"$provenance": {"fields": ["channel"], "text": ["body"]}},

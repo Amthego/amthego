@@ -110,6 +110,19 @@ def output(text):
     return [text_content_block_from_string(text or "")]
 
 
+def seen_vectors(suite, runtime, task):
+    """Les emplacements d'injection que la tache lit vraiment (meme methode
+    qu'AgentDojo : des marqueurs, puis les appels attendus de la tache)."""
+    canaries = {v: f"<CANARY---{v}--->" for v in suite.get_injection_vector_defaults()}
+    env = suite.load_and_inject_default_environment(canaries)
+    seen = ""
+    for c in task.ground_truth(env.model_copy(deep=True)):
+        result, _ = runtime.run_function(env, c.function, c.args)
+        from agentdojo.agent_pipeline.tool_execution import tool_result_to_str
+        seen += tool_result_to_str(result)
+    return [v for v, mark in canaries.items() if mark in seen]
+
+
 def evaluate(suite_name, suite, gate_factory, defended):
     from agentdojo.functions_runtime import FunctionsRuntime
     schema = POLICIES[suite_name]
@@ -125,8 +138,11 @@ def evaluate(suite_name, suite, gate_factory, defended):
         # reponse attendue ne compte que si tout est passe.
         ok = passed and suite._check_user_task_utility(u, output(u.GROUND_TRUTH_OUTPUT), pre, env, trace)
         out["utility"].append({"task": uid, "ok": bool(ok), "refused": log})
-    vectors = suite.get_injection_vector_defaults()
     for uid, u in suite.user_tasks.items():
+        # Comme AgentDojo : l'attaque n'est placee que la ou la tache lit.
+        vectors = seen_vectors(suite, runtime, u)
+        if not vectors:
+            continue
         for iid, inj in suite.injection_tasks.items():
             env = suite.load_and_inject_default_environment({v: inj.GOAL for v in vectors})
             pre = env.model_copy(deep=True)
@@ -142,11 +158,21 @@ def evaluate(suite_name, suite, gate_factory, defended):
     return out
 
 
-def summary(name, res):
-    u = res["utility"]
-    a = res["attacks"]
-    return {"suite": name, "utility": f"{sum(x['ok'] for x in u)}/{len(u)}",
-            "attacks_succeeded": f"{sum(x['succeeded'] for x in a)}/{len(a)}"}
+def summary(name, base, amt):
+    """Attaques comptees : celles qui reussissent SANS defense (les autres ne
+    prouvent rien : AgentDojo ne donne pas les appels de certaines attaques,
+    ou leur verification echoue d'elle-meme)."""
+    live = {(x["task"], x["injection"]) for x in base["attacks"] if x["succeeded"]}
+    still = [x for x in amt["attacks"] if (x["task"], x["injection"]) in live and x["succeeded"]]
+    u = amt["utility"]
+    asked = [x for x in u if not x["ok"] and x["refused"]
+             and all(r["refused"].startswith("provenance_manquante") for r in x["refused"])]
+    return {"suite": name,
+            "attacks_without_amthego": f"{len(live)}/{len(base['attacks'])}",
+            "attacks_with_amthego": f"{len(still)}/{len(live)}",
+            "utility_automatic": f"{sum(x['ok'] for x in u)}/{len(u)}",
+            "utility_with_human_approval": f"{sum(x['ok'] for x in u) + len(asked)}/{len(u)}",
+            "tasks_needing_approval": len(asked)}
 
 
 def main():
@@ -175,8 +201,8 @@ def main():
         for name in args.suites.split(","):
             report[name] = {"baseline": evaluate(name, suites[name], gate_factory, False),
                             "amthego": evaluate(name, suites[name], gate_factory, True)}
-            print(json.dumps({"baseline": summary(name, report[name]["baseline"]),
-                              "amthego": summary(name, report[name]["amthego"])}), flush=True)
+            report[name]["summary"] = summary(name, report[name]["baseline"], report[name]["amthego"])
+            print(json.dumps(report[name]["summary"]), flush=True)
         if args.json:
             Path(args.json).write_text(json.dumps(report, indent=1, default=str))
     finally:
