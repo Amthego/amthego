@@ -604,6 +604,26 @@ impl AdnStore {
                 at INTEGER NOT NULL,
                 PRIMARY KEY (supplier, kind, evidence_id)
             );
+            CREATE TABLE IF NOT EXISTS approver_devices (
+                credential_id TEXT PRIMARY KEY,
+                approver TEXT NOT NULL,
+                alg TEXT NOT NULL,
+                public_key TEXT NOT NULL,
+                rp_id TEXT NOT NULL,
+                origin TEXT NOT NULL,
+                require_uv INTEGER NOT NULL DEFAULT 0,
+                counter INTEGER NOT NULL DEFAULT 0,
+                enrolled_by TEXT NOT NULL,
+                at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_approver_devices ON approver_devices(approver);
+            CREATE TABLE IF NOT EXISTS device_enroll_proposals (
+                credential_id TEXT NOT NULL,
+                data TEXT NOT NULL,
+                proposed_by TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                PRIMARY KEY (credential_id, proposed_by)
+            );
             CREATE TABLE IF NOT EXISTS server_meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -2436,6 +2456,66 @@ impl AdnStore {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![supplier, agent, public_key.to_ascii_lowercase(), by, at, active as i64, dossier],
         ).map(|_| ())
+    }
+
+    /// Cle a bouton d'un approbateur (2026-12-14) : un auteur propose
+    /// l'inscription (`data` : tout ce qui sera inscrit) ; renvoie (nouvelle
+    /// proposition ?, auteurs qui proposent exactement la meme chose).
+    pub fn propose_device(&self, credential_id: &str, data: &str, by: &str, at: i64, since: i64)
+                          -> Result<(bool, Vec<String>), rusqlite::Error> {
+        self.conn.execute("DELETE FROM device_enroll_proposals WHERE at < ?1", params![since])?;
+        let fresh = self.conn.execute(
+            "INSERT OR IGNORE INTO device_enroll_proposals (credential_id, data, proposed_by, at) VALUES (?1, ?2, ?3, ?4)",
+            params![credential_id, data, by, at])? > 0;
+        let mut stmt = self.conn.prepare(
+            "SELECT proposed_by FROM device_enroll_proposals WHERE credential_id = ?1 AND data = ?2 ORDER BY at, rowid")?;
+        let by: Vec<String> = stmt.query_map(params![credential_id, data], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok((fresh, by))
+    }
+
+    /// Un AUTRE auteur propose deja cette cle avec d'autres donnees.
+    pub fn device_proposal_conflict(&self, credential_id: &str, data: &str, by: &str) -> Result<bool, rusqlite::Error> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM device_enroll_proposals WHERE credential_id = ?1 AND data != ?2 AND proposed_by != ?3",
+            params![credential_id, data, by], |r| r.get(0))?;
+        Ok(n > 0)
+    }
+
+    pub fn set_device(&self, d: &crate::server::device::Device, enrolled_by: &str, at: i64) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO approver_devices (credential_id, approver, alg, public_key, rp_id, origin, require_uv, counter, enrolled_by, at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
+            params![d.credential_id, d.approver, d.alg.name(), d.public_key.to_ascii_lowercase(), d.rp_id, d.origin,
+                    d.require_uv as i64, enrolled_by, at])?;
+        self.conn.execute("DELETE FROM device_enroll_proposals WHERE credential_id = ?1", params![d.credential_id])?;
+        Ok(())
+    }
+
+    /// Retirer une cle (perdue, volee) : un seul auteur suffit.
+    pub fn remove_device(&self, credential_id: &str) -> Result<bool, rusqlite::Error> {
+        self.conn.execute("DELETE FROM device_enroll_proposals WHERE credential_id = ?1", params![credential_id])?;
+        Ok(self.conn.execute("DELETE FROM approver_devices WHERE credential_id = ?1", params![credential_id])? > 0)
+    }
+
+    pub fn device(&self, approver: &str, credential_id: &str) -> Result<Option<crate::server::device::Device>, rusqlite::Error> {
+        self.conn.query_row(
+            "SELECT credential_id, approver, alg, public_key, rp_id, origin, require_uv, counter FROM approver_devices \
+             WHERE approver = ?1 AND credential_id = ?2", params![approver, credential_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?, r.get::<_, String>(5)?, r.get::<_, i64>(6)?, r.get::<_, i64>(7)?)),
+        ).optional().map(|o| o.and_then(|(credential_id, approver, alg, public_key, rp_id, origin, uv, counter)| {
+            Some(crate::server::device::Device {
+                credential_id, approver, alg: crate::server::device::Alg::parse(&alg)?, public_key, rp_id, origin,
+                require_uv: uv != 0, counter: u32::try_from(counter).unwrap_or(u32::MAX),
+            })
+        }))
+    }
+
+    /// Le compteur ne peut que monter (le plus grand gagne).
+    pub fn bump_device_counter(&self, credential_id: &str, counter: u32) -> Result<(), rusqlite::Error> {
+        self.conn.execute("UPDATE approver_devices SET counter = MAX(counter, ?2) WHERE credential_id = ?1",
+                          params![credential_id, counter as i64])?;
+        Ok(())
     }
 
     /// Proposition d'inscription d'un fournisseur par un auteur (2026-12-10) :
@@ -4393,6 +4473,27 @@ mod tests {
         assert_eq!(s.group_hints("acme", "k2").unwrap(), vec!["0189".to_string()]);
         assert!(s.group_hints("acme", "k1").unwrap().is_empty(), "pas soi-meme");
         assert!(s.group_hints("other", "k2").unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_approver_device_needs_two_authors_and_its_counter_only_goes_up() {
+        use crate::server::device::{Alg, Device};
+        let s = AdnStore::open(":memory:").unwrap();
+        let d = Device { approver: "human_a".into(), credential_id: "c1".into(), alg: Alg::Ed25519, public_key: "AB".repeat(32),
+                         rp_id: "x".into(), origin: "https://x".into(), require_uv: false, counter: 0 };
+        assert_eq!(s.propose_device("c1", "data", "owner_a", 10, 0).unwrap(), (true, vec!["owner_a".to_string()]));
+        assert!(!s.propose_device("c1", "data", "owner_a", 11, 0).unwrap().0);
+        assert!(s.device_proposal_conflict("c1", "other", "owner_b").unwrap());
+        assert!(!s.device_proposal_conflict("c1", "data", "owner_b").unwrap());
+        assert_eq!(s.propose_device("c1", "data", "owner_b", 12, 0).unwrap().1.len(), 2);
+        s.set_device(&d, "owner_a+owner_b", 12).unwrap();
+        assert_eq!(s.device("human_a", "c1").unwrap().unwrap().public_key, "ab".repeat(32));
+        assert!(s.device("human_b", "c1").unwrap().is_none(), "la cle d'un autre approbateur");
+        s.bump_device_counter("c1", 9).unwrap();
+        s.bump_device_counter("c1", 4).unwrap();
+        assert_eq!(s.device("human_a", "c1").unwrap().unwrap().counter, 9);
+        assert!(s.remove_device("c1").unwrap());
+        assert!(s.device("human_a", "c1").unwrap().is_none());
     }
 
     #[test]

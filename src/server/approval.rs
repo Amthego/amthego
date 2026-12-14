@@ -123,6 +123,34 @@ pub struct ApprovalPolicy {
     /// Ou prevenir d'un changement de compte (POST JSON), pour que le systeme
     /// de l'entreprise avertisse le fournisseur par son contact deja connu.
     pub change_notify_url: Option<String>,
+    /// Cle a bouton exigee pour dire oui (2026-12-14, device.rs) : `changes`
+    /// (nouvelle valeur, changement de compte ou de pays), `all`, ou vide.
+    pub device_mode: String,
+}
+
+/// URL d'avertissement acceptee : https, ou http vers cette machine
+/// seulement (`http://localhost.evil.example` n'est PAS cette machine).
+pub fn notify_url_ok(v: &str) -> bool {
+    if v.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let Some(rest) = v.strip_prefix("https://").map(|r| (r, true)).or_else(|| v.strip_prefix("http://").map(|r| (r, false))) else { return false };
+    let (rest, tls) = rest;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if tls {
+        return true;
+    }
+    let host = match authority.rsplit_once(':') {
+        Some((h, port)) if !h.ends_with(']') || authority.starts_with('[') => {
+            if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) { return false; }
+            h
+        }
+        _ => authority,
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
 }
 
 /// Moment avant lequel une demande ne peut pas etre approuvee (`hold_until=`
@@ -428,7 +456,9 @@ impl ApprovalPolicy {
             change_hold_secs: std::env::var("AMTHE_APPROVAL_CHANGE_HOLD_SECS").ok()
                 .and_then(|v| v.trim().parse().ok()).filter(|v| (1..=2_592_000).contains(v)).unwrap_or(0),
             change_notify_url: std::env::var("AMTHE_APPROVAL_CHANGE_NOTIFY_URL").ok()
-                .map(|v| v.trim().to_string()).filter(|v| v.starts_with("https://") || v.starts_with("http://127.0.0.1") || v.starts_with("http://localhost")),
+                .map(|v| v.trim().to_string()).filter(|v| notify_url_ok(v)),
+            device_mode: std::env::var("AMTHE_APPROVAL_DEVICE").ok().map(|v| v.trim().to_ascii_lowercase())
+                .filter(|v| matches!(v.as_str(), "changes" | "all")).unwrap_or_default(),
         }
     }
 
@@ -669,6 +699,18 @@ mod tests {
         assert_eq!(ok.keys[0].1, value_key("iban~iban", "DE89370400440532013000"));
         let typo = p.new_values_for("wire_x", Some(&json!({"iban": "DE89 3704 0044 0532 0130 01"}))).unwrap();
         assert_eq!(typo.unreadable, vec!["iban".to_string()], "cle fausse : accord obligatoire");
+    }
+
+    #[test]
+    fn the_notice_goes_over_tls_or_to_this_machine_only() {
+        for ok in ["https://hooks.acme.com/x", "http://127.0.0.1:9000/hook", "http://localhost/x", "http://[::1]:80/"] {
+            assert!(notify_url_ok(ok), "{ok}");
+        }
+        for bad in ["http://localhost.evil.example/x", "http://127.0.0.1.nip.io/", "http://evil.example/",
+                    "http://localhost@evil.example/", "https://user@acme.com/", "ftp://localhost/", "http://localhost:/",
+                    "https:// acme.com", ""] {
+            assert!(!notify_url_ok(bad), "{bad}");
+        }
     }
 
     #[test]

@@ -64,6 +64,8 @@ def main(argv=None) -> int:
         if name == "approve":
             c.add_argument("--readback", action="append", default=[], metavar="ARG=VALEUR",
                            help="valeur dictee par le fournisseur au telephone (ex. to_iban=FR76...)")
+            c.add_argument("--device-json", metavar="FICHIER",
+                           help="pression de la cle a bouton, JSON donne par docs/device_approve.html")
     args = ap.parse_args(argv)
     if not args.agent:
         ap.error("--agent (ou AMTHE_AGENT) requis")
@@ -114,7 +116,11 @@ def main(argv=None) -> int:
                 if not sep or not arg:
                     ap.error("--readback attend ARG=VALEUR")
                 readback[arg] = value
-            f = a.approve(args.approval_id, args.reason, readback=readback or None)
+            device = None
+            if args.device_json:
+                import json
+                device = json.loads(Path(args.device_json).read_text())
+            f = a.approve(args.approval_id, args.reason, readback=readback or None, device=device)
         else:
             f = a.reject(args.approval_id, args.reason)
         print(f"{'accord donne' if args.cmd == 'approve' else 'refus enregistre'} : {f.get('agent')} / {f.get('action')}")
@@ -127,6 +133,8 @@ def main(argv=None) -> int:
             print("La valeur dictee ne correspond pas : la demande est REJETEE. Possible fraude.", file=sys.stderr)
         elif e.reason == "readback_required":
             print("Cette demande exige --readback ARG=VALEUR (valeur dictee par le fournisseur).", file=sys.stderr)
+        elif e.reason == "device_required":
+            print("Cette demande exige votre cle a bouton : docs/device_approve.html, puis --device-json FICHIER.", file=sys.stderr)
         return 1
 
 

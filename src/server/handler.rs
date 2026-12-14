@@ -1755,7 +1755,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // stockage.
                     if let Some(p) = payload.intent.get("purpose").map(String::as_str).filter(|p| {
                         matches!(*p, "action_request" | "key_revoke" | "key_enroll" | "emergency_stop" | "approval_decision"
-                                    | "mandate_grant" | "mandate_revoke" | "agent_sponsor" | "execution_receipt" | "evidence" | "supplier_enroll" | "approval_test")
+                                    | "mandate_grant" | "mandate_revoke" | "agent_sponsor" | "execution_receipt" | "evidence" | "supplier_enroll" | "approval_test" | "device_enroll")
                     }) {
                         if !payload.relations.is_empty() {
                             let who = payload.intent.get("sender").map(String::as_str).unwrap_or("");
@@ -1790,7 +1790,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     //   emergency_stop : un auteur de politique seulement.
                     let control = payload.intent.get("purpose").map(String::as_str)
                         .filter(|p| matches!(*p, "key_revoke" | "key_enroll" | "emergency_stop" | "approval_decision"
-                                                 | "mandate_grant" | "mandate_revoke" | "agent_sponsor" | "execution_receipt" | "evidence" | "supplier_enroll" | "approval_test"))
+                                                 | "mandate_grant" | "mandate_revoke" | "agent_sponsor" | "execution_receipt" | "evidence" | "supplier_enroll" | "approval_test" | "device_enroll"))
                         .map(str::to_string);
                     if let Some(purpose) = control {
                         let sender = payload.intent.get("sender").cloned().unwrap_or_default();
@@ -1845,6 +1845,57 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                         // Changement de compte retenu (2026-12-14) : un non est toujours
                                         // possible, un oui seulement apres le delai.
                                         Ok(Some(row)) if dec == "approve" && super::approval::hold_until(row.note.as_deref()).is_some_and(|t| now < t) => Err("hold_active"),
+                                        // Cle a bouton (2026-12-14, device.rs) : le oui exige une pression
+                                        // sur la cle inscrite pour cet approbateur, liee a cette demande.
+                                        Ok(Some(row)) if dec == "approve" && super::device::required_for(&approvals.device_mode, row.note.as_deref()) => {
+                                            let fields = (get("device_credential_id"), get("device_authenticator_data"),
+                                                          get("device_client_data"), get("device_signature"));
+                                            let checked = match fields {
+                                                (Some(c), Some(a), Some(cd), Some(sg)) => match store.device(&sender, &c) {
+                                                    Ok(Some(dev)) => super::device::verify(&dev, &id, row.args_sha256.as_deref(), &a, &cd, &sg)
+                                                        .map(|n| (c, n)),
+                                                    Ok(None) => Err("device_unknown"),
+                                                    Err(e) => { error!("[Handler] device failed: {}", e); Err("store_error") }
+                                                },
+                                                _ => Err("device_required"),
+                                            };
+                                            match checked {
+                                                Err(r) => Err(r),
+                                                Ok((c, n)) => {
+                                                    if let Err(e) = store.bump_device_counter(&c, n) {
+                                                        error!("[Handler] bump_device_counter failed: {}", e);
+                                                    }
+                                                    let readback_missing = super::approval::readback_args(row.note.as_deref()).iter().any(|arg| {
+                                                        get(&format!("readback_{arg}")).is_none_or(|v| !super::approval::readback_ok(row.args_b64.as_deref(), arg, &v))
+                                                    });
+                                                    if readback_missing {
+                                                        let hidden = super::approval::readback_args(row.note.as_deref());
+                                                        if hidden.iter().any(|arg| get(&format!("readback_{arg}")).is_none()) {
+                                                            Err("readback_required")
+                                                        } else {
+                                                            if let Err(e) = store.decide_approval(&id, false, &sender, Some("readback_mismatch"), now) {
+                                                                error!("[Handler] decide_approval failed: {}", e);
+                                                            }
+                                                            Err("readback_mismatch")
+                                                        }
+                                                    } else {
+                                                        match store.decide_approval(&id, true, &sender, reason_text.as_deref(), now) {
+                                                            Ok(crate::adn_store::ApprovalVote::Decided) => Ok(format!(
+                                                                "approval_id={id}, agent={}, action={}, decision={dec}, device={c}{}",
+                                                                row.agent, row.action, row.amount.as_deref().map(|a| format!(", amount={a}")).unwrap_or_default()
+                                                            )),
+                                                            Ok(crate::adn_store::ApprovalVote::Partial(n, of)) => Ok(format!(
+                                                                "approval_id={id}, agent={}, action={}, decision=pending, approvals={n}, approvers_needed={of}, device={c}{}",
+                                                                row.agent, row.action, row.amount.as_deref().map(|a| format!(", amount={a}")).unwrap_or_default()
+                                                            )),
+                                                            Ok(crate::adn_store::ApprovalVote::AlreadyVoted) => Err("already_approved_by_you"),
+                                                            Ok(crate::adn_store::ApprovalVote::NotPending) => Err("approval_not_pending"),
+                                                            Err(e) => { error!("[Handler] decide_approval failed: {}", e); Err("store_error") }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                         // Dictee a l'aveugle : un oui exige la valeur dictee par le fournisseur.
                                         // Une valeur fausse rejette la demande : c'est un signe de fraude.
                                         Ok(Some(row)) if dec == "approve" && super::approval::readback_args(row.note.as_deref()).iter().any(|arg| {
@@ -2106,6 +2157,64 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 }
                                 _ => Err("missing_agent_or_action"),
                             }
+                        } else if purpose == "device_enroll" {
+                            // Cle a bouton d'un approbateur (2026-12-14, device.rs) : deux
+                            // auteurs de politique differents inscrivent la meme cle. Ni
+                            // l'approbateur lui-meme ni un autre approbateur ne l'inscrit.
+                            let approvals_here = super::approval::ApprovalPolicy::from_env();
+                            let state = get("state").unwrap_or_else(|| "on".to_string());
+                            let text_ok = |v: &str, max: usize| !v.is_empty() && v.len() <= max
+                                && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:/".contains(c));
+                            let cred = get("credential_id").map(|c| c.trim().trim_end_matches('=').to_string());
+                            match (get("approver"), cred) {
+                                _ if !is_author => Err("not_authorized"),
+                                _ if super::approval::matches_any(&approvals_here.approvers, &sender) => Err("enroller_is_approver"),
+                                _ if !matches!(state.as_str(), "on" | "off") => Err("invalid_state"),
+                                (_, Some(c)) if !text_ok(&c, 512) => Err("invalid_credential_id"),
+                                (Some(_), Some(c)) if state == "off" => match ctx.adn_store.lock().await.remove_device(&c) {
+                                    Ok(found) => Ok(format!("credential_id={c}, state=off, removed={found}")),
+                                    Err(e) => { error!("[Handler] remove_device failed: {}", e); Err("store_error") }
+                                },
+                                (Some(a), _) if !valid_name(&a) || !approvals_here.is_approver(&a) => Err("invalid_approver"),
+                                (Some(a), Some(c)) => {
+                                    let alg = get("alg").and_then(|v| super::device::Alg::parse(&v));
+                                    let pk = get("public_key").map(|k| k.trim().to_ascii_lowercase());
+                                    let rp = get("rp_id").map(|v| v.trim().to_ascii_lowercase());
+                                    let origin = get("origin").map(|v| v.trim().to_string());
+                                    let uv = get("require_uv").is_some_and(|v| matches!(v.trim(), "1" | "true"));
+                                    match (alg, pk, rp, origin) {
+                                        (None, ..) => Err("invalid_alg"),
+                                        (Some(al), Some(k), _, _) if !super::device::valid_public_key(al, &k) => Err("invalid_public_key"),
+                                        (_, _, Some(r), _) if !text_ok(&r, 253) || r.contains('/') || r.contains(':') => Err("invalid_rp_id"),
+                                        (_, _, Some(r), Some(o)) if !(o == format!("https://{r}") || o.starts_with(&format!("https://{r}:"))
+                                            || (r == "localhost" && (o == "http://localhost" || o.starts_with("http://localhost:")))) || !text_ok(&o, 300)
+                                            => Err("invalid_origin"),
+                                        (Some(al), Some(k), Some(r), Some(o)) => {
+                                            let dev = super::device::Device { approver: a.clone(), credential_id: c.clone(), alg: al, public_key: k.clone(),
+                                                                              rp_id: r.clone(), origin: o.clone(), require_uv: uv, counter: 0 };
+                                            let data = format!("approver={a};alg={};public_key={k};rp_id={r};origin={o};uv={uv}", al.name());
+                                            let store = ctx.adn_store.lock().await;
+                                            if store.device(&a, &c).ok().flatten().is_some_and(|d| d.public_key == k && d.rp_id == r && d.origin == o && d.require_uv == uv) {
+                                                Ok(format!("approver={a}, credential_id={c}, state=on, already_enrolled=true"))
+                                            } else if store.device_proposal_conflict(&c, &data, &sender).unwrap_or(true) {
+                                                Err("device_differs")
+                                            } else {
+                                                match store.propose_device(&c, &data, &sender, now, now - 7 * 86400) {
+                                                    Ok((_, by)) if by.len() >= 2 => match store.set_device(&dev, &by.join("+"), now) {
+                                                        Ok(()) => Ok(format!("approver={a}, credential_id={c}, alg={}, state=on, enrolled_by={}", al.name(), by.join("+"))),
+                                                        Err(e) => { error!("[Handler] set_device failed: {}", e); Err("store_error") }
+                                                    },
+                                                    Ok((false, _)) => Err("already_proposed_by_you"),
+                                                    Ok((true, _)) => Ok(format!("approver={a}, credential_id={c}, state=pending, confirmations_needed=1")),
+                                                    Err(e) => { error!("[Handler] propose_device failed: {}", e); Err("store_error") }
+                                                }
+                                            }
+                                        }
+                                        _ => Err("missing_device_fields"),
+                                    }
+                                }
+                                _ => Err("missing_approver_or_credential_id"),
+                            }
                         } else if purpose == "supplier_enroll" {
                             // Fournisseur inscrit (2026-12-10, evidence.rs) : un auteur de
                             // politique, apres verification humaine, lie un fournisseur a
@@ -2239,6 +2348,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     "key_revoke" => "key_revoked",
                                     "key_enroll" => "key_enrolled",
                                     "supplier_enroll" => "supplier_enrolled",
+                                    "device_enroll" => "device_enrolled",
                                     "approval_test" => "approval_test_created",
                                     "approval_decision" => "approval_recorded",
                                     "mandate_grant" => "mandate_recorded",

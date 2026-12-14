@@ -1797,6 +1797,38 @@ checks, on top of the ones above (`wire_*:to_iban@supplier` or
 
   Live tests: `sdk/python/test_supplier_compromise_live.py`.
 
+- **A hardware key for approvers (FIDO2/WebAuthn).** A "yes" sent from
+  the approver's session does not prove a person was there: the session
+  may be stolen. With `AMTHE_APPROVAL_DEVICE=changes` (new value, account
+  or country change) or `all` (signed configuration `approval_device`), a
+  "yes" also needs a press on a key enrolled for **that** approver:
+  - two **different** policy authors enroll the same key
+    (`enroll_device(approver, credential_id, public_key, rp_id, origin,
+    alg="es256")`, first answer `state=pending`; a different key or origin
+    from the second: `device_differs`). Neither the approver nor another
+    approver may enroll it. One author removes a lost key (`on=False`);
+  - the press signs `sha256("amthe-device-v1\n" + approval_id + "\n" +
+    args_sha256)`: it is valid for this request and these arguments only
+    (`device_wrong_challenge` otherwise), on the enrolled site only
+    (`device_wrong_origin`, `device_wrong_rp_id`: a phishing page gets
+    nothing usable), with the button pressed (`device_user_not_present`),
+    and the key's counter must go up (`device_counter_replayed`: a cloned
+    key shows). `require_uv=True` also asks for the PIN or fingerprint.
+    ES256 (most keys) and Ed25519;
+  - no press: `device_required`; a key not enrolled for this approver:
+    `device_unknown`. A "no" never needs the key;
+  - `docs/device_approve.html` registers the key and makes the press in the
+    browser (no network, nothing sent); serve it from the enrolled origin.
+    Then `amthe-approve approve <id> --device-json press.json`.
+  - Limit: a key with only a button proves a person pressed it, not what
+    they read; the screen is the computer's, which malware can fake. A key
+    with its own screen that shows the amount and IBAN before the press is
+    stronger; Amthego does not drive such a key yet.
+
+  Live tests: `sdk/python/test_device_live.py` (software key) and
+  `sdk/python/test_device_browser_live.py` (Chromium's WebAuthn with a
+  virtual FIDO2 key, through the page).
+
 What this does not stop: an attacker who controls every channel of the
 supplier (mail, phone, portal) and opens an account in the supplier's exact
 name, in the same country, then waits out the hold; fraud by the supplier
