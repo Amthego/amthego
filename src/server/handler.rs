@@ -1345,10 +1345,14 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 wire_name(Some(&sender)), if identity_proven { "not_authorized" } else { "signature_required" }
                             )
                         } else {
-                            let since = chrono::Utc::now().timestamp() - approvals.ttl_secs;
+                            let now_list = chrono::Utc::now().timestamp();
+                            let since = now_list - approvals.ttl_secs - approvals.change_hold_secs;
                             let (rows, secret) = {
                                 let store = ctx.adn_store.lock().await;
                                 let rows: Vec<_> = store.pending_approvals(since, 200).unwrap_or_default().into_iter()
+                                    // Une demande retenue vit le temps du delai, plus sa duree normale.
+                                    .filter(|r| now_list <= r.requested_at + approvals.ttl_secs + super::approval::hold_until(r.note.as_deref())
+                                        .map(|t| (t - r.requested_at).max(0)).unwrap_or(0))
                                     // Tirage au hasard : un approbateur ne voit que ce qui lui est tire.
                                     .filter(|r| r.assigned_to.is_empty() || r.assigned_to.contains(&sender)).collect();
                                 let secret = if approvals.blind_args.is_empty() { String::new() }
@@ -1385,7 +1389,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                         (Some(m), false) => format!(", args_masked_b64={m}"),
                                         (None, false) => String::new(),
                                     }).unwrap_or_default(),
-                                    r.requested_at, r.requested_at + approvals.ttl_secs,
+                                    r.requested_at, r.requested_at + approvals.ttl_secs + super::approval::hold_until(r.note.as_deref())
+                                        .map(|t| (t - r.requested_at).max(0)).unwrap_or(0),
                                 ));
                             }
                             out.push_str("---END---\n");
@@ -1835,7 +1840,11 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                         // Tirage au hasard (2026-12-09) : seuls les approbateurs tires decident.
                                         Ok(Some(row)) if !row.assigned_to.is_empty() && !row.assigned_to.contains(&sender) => Err("not_assigned"),
                                         Ok(Some(row)) if row.agent == sender => Err("self_approval"),
-                                        Ok(Some(row)) if now > row.requested_at + approvals.ttl_secs => Err("approval_expired"),
+                                        Ok(Some(row)) if now > row.requested_at + approvals.ttl_secs
+                                            + super::approval::hold_until(row.note.as_deref()).map(|t| (t - row.requested_at).max(0)).unwrap_or(0) => Err("approval_expired"),
+                                        // Changement de compte retenu (2026-12-14) : un non est toujours
+                                        // possible, un oui seulement apres le delai.
+                                        Ok(Some(row)) if dec == "approve" && super::approval::hold_until(row.note.as_deref()).is_some_and(|t| now < t) => Err("hold_active"),
                                         // Dictee a l'aveugle : un oui exige la valeur dictee par le fournisseur.
                                         // Une valeur fausse rejette la demande : c'est un signe de fraude.
                                         Ok(Some(row)) if dec == "approve" && super::approval::readback_args(row.note.as_deref()).iter().any(|arg| {
@@ -2046,7 +2055,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // utilisable ; le rapport d'audit dit si l'approbateur a bien repondu.
                             let approvals = super::approval::ApprovalPolicy::from_env();
                             let note_ok = |n: &str| n.split(", ").all(|part| part.split_once('=').is_some_and(|(k, v)| {
-                                matches!(k, "new_values" | "readback" | "replaces" | "previous" | "above_approved" | "cooldown")
+                                matches!(k, "new_values" | "readback" | "replaces" | "previous" | "above_approved" | "cooldown"
+                                            | "country_changed" | "unusual_amount" | "typical" | "hold_until")
                                     && !v.is_empty() && v.len() <= 200
                                     && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '.' | '-'))
                             }));
@@ -2411,6 +2421,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         };
                         let mut approval_note = String::new();
                         let mut new_approval: Option<String> = None;
+                        let mut change_notice: Option<serde_json::Value> = None;
                         // Detection de comportement anormal (2026-11-25, emergency.rs) :
                         // trop de demandes d'un agent PROUVE en 60 s -> arret d'urgence
                         // sur cet agent, persiste, jusqu'a ce qu'un auteur le leve.
@@ -2674,6 +2685,51 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     }
                                 }
                             }
+                            // Fournisseur pirate (2026-12-14) : le nouveau compte est dans un
+                            // autre pays que ses comptes connus (`country_changed=FR-LT`), ou le
+                            // montant depasse de loin ce qu'on lui paie d'habitude.
+                            let mut country_changes: Vec<String> = Vec::new();
+                            let mut unusual: Vec<String> = Vec::new();
+                            let mut typical: Vec<String> = Vec::new();
+                            for nv in new_values.iter() {
+                                let mut seen_grp: Vec<&str> = Vec::new();
+                                for (key, grp, _) in &nv.groups {
+                                    if matches!(store.known_value(key), Ok(None)) {
+                                        if let Some((_, cc)) = nv.countries.iter().find(|(k, _)| k == key) {
+                                            match store.group_countries(grp, key) {
+                                                Ok(prev) if !prev.is_empty() && !prev.contains(cc) => {
+                                                    country_changes.push(format!("{}-{}", prev.join("."), cc));
+                                                }
+                                                Ok(_) => {}
+                                                Err(e) => error!("[Handler] group_countries failed: {}", e),
+                                            }
+                                        }
+                                    }
+                                    if seen_grp.contains(&grp.as_str()) {
+                                        continue;
+                                    }
+                                    seen_grp.push(grp);
+                                    if let (Some(x), true) = (call_amount, approvals.unusual_factor > 0.0) {
+                                        match store.group_payments(grp) {
+                                            Ok(hist) if hist.len() as i64 >= approvals.unusual_min_history => {
+                                                if let Some(m) = super::approval::median(&hist).filter(|m| *m > 0.0) {
+                                                    if x > approvals.unusual_factor * m {
+                                                        if let Some((arg, _)) = nv.keys.iter().find(|(_, k)| k == key) {
+                                                            unusual.push(arg.chars().filter(|c| c.is_ascii_alphanumeric() || "_.-".contains(*c)).collect());
+                                                            typical.push(format!("{}", (m * 100.0).round() / 100.0));
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Ok(_) => {}
+                                            Err(e) => error!("[Handler] group_payments failed: {}", e),
+                                        }
+                                    }
+                                }
+                            }
+                            // Changement de compte retenu : pas d'accord avant ce moment.
+                            let hold_until = (!replaces.is_empty() && approvals.change_hold_secs > 0)
+                                .then(|| now_secs + approvals.change_hold_secs);
                             // Preuves exigees (2026-12-10, evidence.rs) : avant tout accord
                             // humain, l'appel doit egaler des preuves signees par des sources
                             // independantes de l'agent. Sinon refus, quelles que soient les regles.
@@ -2763,7 +2819,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             };
                             let d = match action.as_deref() {
                                 Some(a) if d.allowed && (approvals.requires(a) || !unknown_values.is_empty() || !above_approved.is_empty()
-                                                         || !cooling.is_empty()) => {
+                                                         || !cooling.is_empty() || !unusual.is_empty()) => {
                                     let now = chrono::Utc::now().timestamp();
                                     let deny = |reason: &'static str, d: super::action_authorization::Decision| super::action_authorization::Decision {
                                         allowed: false, reason, rule: Some("approval".to_string()), ..d
@@ -2786,7 +2842,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                                     for nv in new_values.iter() {
                                                     for (arg, key) in nv.keys.iter() {
                                                         let group = nv.groups.iter().find(|(k, _, _)| k == key).map(|(_, g, h)| (g.as_str(), h.as_str()));
-                                                        if let Err(e) = store.add_known_value(key, arg, a, row.decided_by.as_deref(), id, now, call_amount, group) {
+                                                        let country = nv.countries.iter().find(|(k, _)| k == key).map(|(_, c)| c.as_str());
+                                                        if let Err(e) = store.add_known_value(key, arg, a, row.decided_by.as_deref(), id, now, call_amount, group, country) {
                                                             error!("[Handler] add_known_value failed: {}", e);
                                                         }
                                                     }
@@ -2826,7 +2883,18 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                             if !cooling.is_empty() {
                                                 motive.push(format!("cooldown={}", cooling.join("+")));
                                             }
+                                            if !country_changes.is_empty() {
+                                                motive.push(format!("country_changed={}", country_changes.join("+")));
+                                            }
+                                            if !unusual.is_empty() {
+                                                motive.push(format!("unusual_amount={}", unusual.join("+")));
+                                                motive.push(format!("typical={}", typical.join("+")));
+                                            }
+                                            if let Some(t) = hold_until {
+                                                motive.push(format!("hold_until={t}"));
+                                            }
                                             let needed = if unknown_values.is_empty() { 1 } else { approvals.new_value_approvers };
+                                            let needed = if country_changes.is_empty() { needed } else { needed.max(approvals.country_change_approvers) };
                                             let note = (!motive.is_empty()).then(|| motive.join(", "));
                                             match store.create_approval(&id, &sender, a, amt.as_deref(), now, args_sha256.as_deref(), args_b64.as_deref(),
                                                                         needed, note.as_deref()) {
@@ -2866,6 +2934,25 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                                     }
                                                     if !replaces.is_empty() {
                                                         why.push_str(&format!(", ATTENTION changement de compte (ancien ...{})", previous.join(", ...")));
+                                                    }
+                                                    if !country_changes.is_empty() {
+                                                        why.push_str(&format!(", ATTENTION banque dans un autre pays : {}", country_changes.join(", ")));
+                                                    }
+                                                    if !unusual.is_empty() {
+                                                        why.push_str(&format!(", montant inhabituel (d'habitude {})", typical.join(", ")));
+                                                    }
+                                                    if let Some(t) = hold_until {
+                                                        why.push_str(&format!(", pas d'accord possible avant {t}"));
+                                                        // Le systeme de l'entreprise previent le fournisseur par
+                                                        // son contact deja connu, pas par la facture.
+                                                        if approvals.change_notify_url.is_some() {
+                                                            change_notice = Some(serde_json::json!({
+                                                                "event": "payee_account_change", "approval_id": id, "agent": sender,
+                                                                "action": a, "amount": amt, "previous_last4": previous,
+                                                                "countries": country_changes, "hold_until": t,
+                                                                "args_masked": "the new account is not shown",
+                                                            }));
+                                                        }
                                                     }
                                                     if needed > 1 {
                                                         why.push_str(&format!(", {needed} approbateurs differents requis"));
@@ -2945,6 +3032,18 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                         error!("[Handler] touch_known_value failed: {}", e);
                                     }
                                 }
+                                // Historique des montants par fournisseur (2026-12-14).
+                                if let Some(x) = call_amount {
+                                    let mut done: Vec<&str> = Vec::new();
+                                    for (_, grp, _) in new_values.iter().flat_map(|nv| nv.groups.iter()) {
+                                        if !done.contains(&grp.as_str()) {
+                                            done.push(grp);
+                                            if let Err(e) = store.record_group_payment(grp, x, now_secs) {
+                                                error!("[Handler] record_group_payment failed: {}", e);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             // Toute action permise est inscrite (montant 0 sans montant) :
                             // les totaux n'en changent pas, et les sequences et quotas la voient.
@@ -3000,6 +3099,20 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             if let Err(e) = telegram.send_message(text).await {
                                 warn!("[Handler] approval: Telegram notification failed: {}", e);
                             }
+                        }
+                        // Changement de compte (2026-12-14) : prevenu hors de la facture.
+                        // Un echec est journalise ; le delai, lui, s'applique quand meme.
+                        if let (Some(body), Some(url)) = (change_notice.take(), super::approval::ApprovalPolicy::from_env().change_notify_url) {
+                            tokio::spawn(async move {
+                                let sent = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build()
+                                    .map_err(|e| e.to_string());
+                                match sent {
+                                    Ok(c) => if let Err(e) = c.post(&url).json(&body).send().await.and_then(|r| r.error_for_status()) {
+                                        warn!("[Handler] payee change notification failed: {}", e);
+                                    },
+                                    Err(e) => warn!("[Handler] payee change notification failed: {}", e),
+                                }
+                            });
                         }
                         let shown_action = action.clone().filter(|a| super::action_authorization::is_valid_action(a)).unwrap_or_else(|| "invalid".to_string());
                         let shown_sender = if super::action_authorization::is_valid_action(&sender) { sender.clone() } else { "invalid".to_string() };

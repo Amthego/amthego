@@ -591,6 +591,13 @@ class ApprovalRequired(ActionDenied):
         self.replaces = [v for v in (self.fields.get("replaces") or "").split("+") if v]
         self.previous = [v for v in (self.fields.get("previous") or "").split("+") if v]
         self.approvers_needed = int(self.fields.get("approvers_needed") or 1)
+        # Fournisseur pirate (2026-12-14) : pays de la banque change ("FR-LT"),
+        # arguments dont le montant est hors habitude et montant habituel
+        # (mediane) de chacun, delai de retenue.
+        self.country_changed = [v for v in (self.fields.get("country_changed") or "").split("+") if v]
+        self.unusual_amount = [v for v in (self.fields.get("unusual_amount") or "").split("+") if v]
+        self.typical = [v for v in (self.fields.get("typical") or "").split("+") if v]
+        self.hold_until = int(self.fields["hold_until"]) if (self.fields.get("hold_until") or "").isdigit() else None
 
 
 class ControlDenied(Exception):

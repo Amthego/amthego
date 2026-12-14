@@ -1748,6 +1748,61 @@ hacked mailbox ("we changed banks"):
   `readback_mismatch`, and the request is **rejected**. So a rushed "yes"
   cannot validate the attacker's IBAN.
 
+**A hacked supplier** (2026-12-14). The supplier's own mailbox is taken
+over: the "we changed banks" mail is DKIM-signed and genuine. Four more
+checks, on top of the ones above (`wire_*:to_iban@supplier` or
+`wire_*:to_iban~iban@supplier`):
+- **The bank changes country.** Each supplier IBAN keeps its country (the
+  two first letters). A new IBAN in a country the supplier never used asks
+  `AMTHE_APPROVAL_COUNTRY_CHANGE_APPROVERS` different approvers (default 2,
+  1 to 5), whatever `AMTHE_APPROVAL_NEW_VALUE_APPROVERS` says. The request
+  carries `country_changed=FR-LT` (Python: `.country_changed`), and
+  `amthe-approve list` warns.
+- **An amount out of habit.** The server remembers each supplier's paid
+  amounts (the last 100). An amount above `AMTHE_APPROVAL_UNUSUAL_FACTOR`
+  times their median (default 3, `0` turns it off) asks a human, even on a
+  known account and under the approved amount, once the supplier has
+  `AMTHE_APPROVAL_UNUSUAL_MIN_HISTORY` payments (default 3). The request
+  carries `unusual_amount=to_iban, typical=105` (`.unusual_amount`,
+  `.typical`).
+- **A hold on account changes.** With `AMTHE_APPROVAL_CHANGE_HOLD_SECS=N`
+  (1 to 30 days), a new IBAN for a known supplier cannot be approved before
+  N seconds (`hold_active`); it can be rejected at any time. The request
+  carries `hold_until=<unix time>` (`.hold_until`), stays listed for
+  approvers during the hold, and its lifetime grows by N.
+- **The old channel is told.** With `AMTHE_APPROVAL_CHANGE_NOTIFY_URL`
+  (https, or http to localhost only), the server POSTs
+  `{"event": "payee_account_change", "approval_id", "agent", "action",
+  "amount", "previous_last4", "countries", "hold_until"}` for each account
+  change, without the new account. Point it at your own service that
+  writes to the supplier's contact **on file** (phone, letter, portal),
+  never to the address that asked for the change. A failed POST is logged
+  and does not block the request.
+- **The bank's answer (Verification of Payee).** Banks in the euro area
+  have checked the payee name against the IBAN since October 2025 (VoP;
+  Confirmation of Payee in the UK). Make it required evidence, declared by
+  your bank connector, never by the agent:
+
+  ```bash
+  AMTHE_EVIDENCE_SOURCES="vop:bank_*"
+  AMTHE_EVIDENCE_REQUIRED="wire_*:vop*(to_iban;supplier)"
+  ```
+
+  The connector asks the bank and declares
+  `submit_evidence("vop", iban, {"supplier": <name the bank matched>})`.
+  A mule account in someone else's name gives `evidence_mismatch`
+  (`evidence:vop.supplier`); `*` lets one answer serve later payments.
+  Declare only a "match" this way: on "close match" or "no match", declare
+  nothing, or void it, and let a human decide.
+
+  Live tests: `sdk/python/test_supplier_compromise_live.py`.
+
+What this does not stop: an attacker who controls every channel of the
+supplier (mail, phone, portal) and opens an account in the supplier's exact
+name, in the same country, then waits out the hold; fraud by the supplier
+itself; a new supplier with no history (country and habit have nothing to
+compare with); a patient attacker who keeps to the usual amounts.
+
 What is left: an attacker who steers the agent toward a payee a human
 already approved can make it pay that real payee, up to its approved amount,
 for a new `request_id`, once per cooldown window. The money goes to that

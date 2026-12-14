@@ -23,9 +23,13 @@ pub fn snapshot(store: &AdnStore, operator_stop: Option<String>) -> Value {
         .map(|(key, agent, by, reason, at)| json!({"public_key": key, "agent": agent, "revoked_by": by, "reason": reason, "at": at}))
         .collect();
     let approvals = super::approval::ApprovalPolicy::from_env();
-    let pending: Vec<Value> = store.pending_approvals(now - approvals.ttl_secs, 100).unwrap_or_default().into_iter()
+    let expiry = |r: &crate::adn_store::ApprovalRow| r.requested_at + approvals.ttl_secs
+        + super::approval::hold_until(r.note.as_deref()).map(|t| (t - r.requested_at).max(0)).unwrap_or(0);
+    let pending: Vec<Value> = store.pending_approvals(now - approvals.ttl_secs - approvals.change_hold_secs, 100).unwrap_or_default().into_iter()
+        .filter(|r| now <= expiry(r))
         .map(|r| json!({"approval_id": r.id, "agent": r.agent, "action": r.action, "amount": r.amount,
-                        "requested_at": r.requested_at, "expires_at": r.requested_at + approvals.ttl_secs}))
+                        "requested_at": r.requested_at, "expires_at": expiry(&r),
+                        "hold_until": super::approval::hold_until(r.note.as_deref())}))
         .collect();
     json!({
         "generated_at": now,

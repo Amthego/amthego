@@ -107,6 +107,48 @@ pub struct ApprovalPolicy {
     /// Auditeurs (`AMTHE_AUDITORS`) : posent des demandes pieges et lisent le
     /// rapport des approbateurs. Jamais approbateurs eux-memes.
     pub auditors: Vec<String>,
+    /// Fournisseur pirate (2026-12-14) : approbateurs differents exiges quand
+    /// le nouveau compte d'un fournisseur est dans un autre pays que ses
+    /// comptes connus (`AMTHE_APPROVAL_COUNTRY_CHANGE_APPROVERS`, 2 par defaut).
+    pub country_change_approvers: i64,
+    /// Montant inhabituel : au-dela de `unusual_factor` fois la mediane des
+    /// paiements deja faits a ce fournisseur, un humain est demande (3 par
+    /// defaut ; 0 : jamais). Seulement avec `unusual_min_history` paiements connus.
+    pub unusual_factor: f64,
+    pub unusual_min_history: i64,
+    /// Changement de compte d'un fournisseur : la demande ne peut pas etre
+    /// approuvee avant ce delai (`AMTHE_APPROVAL_CHANGE_HOLD_SECS`), le temps
+    /// que le vrai fournisseur, prevenu par un autre canal, dise non.
+    pub change_hold_secs: i64,
+    /// Ou prevenir d'un changement de compte (POST JSON), pour que le systeme
+    /// de l'entreprise avertisse le fournisseur par son contact deja connu.
+    pub change_notify_url: Option<String>,
+}
+
+/// Moment avant lequel une demande ne peut pas etre approuvee (`hold_until=`
+/// dans la note), ou None.
+pub fn hold_until(note: Option<&str>) -> Option<i64> {
+    note.unwrap_or("").split(", ").find_map(|p| p.strip_prefix("hold_until=")).and_then(|v| v.parse().ok())
+}
+
+/// Pays d'un IBAN (les deux lettres du debut), sur une valeur deja
+/// normalisee ; None si elle n'a pas la forme d'un IBAN.
+pub fn iban_country(normalized: &str) -> Option<String> {
+    let b = normalized.as_bytes();
+    (b.len() >= 15 && b[..2].iter().all(u8::is_ascii_alphabetic) && b[2..4].iter().all(u8::is_ascii_digit)
+        && b.iter().all(u8::is_ascii_alphanumeric))
+        .then(|| normalized[..2].to_ascii_uppercase())
+}
+
+/// Mediane d'une liste de montants (None si vide).
+pub fn median(amounts: &[f64]) -> Option<f64> {
+    let mut v: Vec<f64> = amounts.iter().copied().filter(|x| x.is_finite()).collect();
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(|a, b| a.total_cmp(b));
+    let n = v.len();
+    Some(if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2.0 })
 }
 
 /// Arguments a dicter, lus dans la note d'une demande (`readback=a+b`).
@@ -334,6 +376,9 @@ pub struct NewValues {
     /// Arguments typés (`arg~kind`) : jamais dictés à l'aveugle, la dictée
     /// ne vaut que pour une valeur brute comme un IBAN.
     pub typed: Vec<String>,
+    /// (cle de la valeur, pays) pour une valeur de fournisseur qui a la forme
+    /// d'un IBAN (2026-12-14).
+    pub countries: Vec<(String, String)>,
 }
 
 impl ApprovalPolicy {
@@ -369,6 +414,21 @@ impl ApprovalPolicy {
             random_assign: matches!(std::env::var("AMTHE_APPROVAL_RANDOM_ASSIGN").as_deref().map(str::trim), Ok("1" | "true")),
             blind_args: parse_patterns(std::env::var("AMTHE_APPROVAL_BLIND_ARGS").ok()),
             auditors: parse_patterns(std::env::var("AMTHE_AUDITORS").ok()),
+            // Mal ecrit : 2 (prudence).
+            country_change_approvers: match std::env::var("AMTHE_APPROVAL_COUNTRY_CHANGE_APPROVERS") {
+                Ok(v) => v.trim().parse::<i64>().ok().filter(|n| (1..=5).contains(n)).unwrap_or(2),
+                Err(_) => 2,
+            },
+            unusual_factor: match std::env::var("AMTHE_APPROVAL_UNUSUAL_FACTOR") {
+                Ok(v) => v.trim().parse::<f64>().ok().filter(|f| *f == 0.0 || (f.is_finite() && *f >= 1.0)).unwrap_or(3.0),
+                Err(_) => 3.0,
+            },
+            unusual_min_history: std::env::var("AMTHE_APPROVAL_UNUSUAL_MIN_HISTORY").ok()
+                .and_then(|v| v.trim().parse().ok()).filter(|n| (1..=1000).contains(n)).unwrap_or(3),
+            change_hold_secs: std::env::var("AMTHE_APPROVAL_CHANGE_HOLD_SECS").ok()
+                .and_then(|v| v.trim().parse().ok()).filter(|v| (1..=2_592_000).contains(v)).unwrap_or(0),
+            change_notify_url: std::env::var("AMTHE_APPROVAL_CHANGE_NOTIFY_URL").ok()
+                .map(|v| v.trim().to_string()).filter(|v| v.starts_with("https://") || v.starts_with("http://127.0.0.1") || v.starts_with("http://localhost")),
         }
     }
 
@@ -407,6 +467,17 @@ impl ApprovalPolicy {
                 let norm: Option<Vec<String>> = (!items.is_empty() && items.len() <= 100 && !name.is_empty())
                     .then(|| items.iter().map(|x| normalize_typed(kind, x)).collect::<Option<Vec<_>>>()).flatten();
                 match (norm, grp) {
+                    // Un IBAN type (`to_iban~iban@supplier`) se groupe par fournisseur
+                    // comme une valeur brute (2026-12-14) : une seule valeur.
+                    (Some(ns), Some(Some(g))) if kind == "iban" && ns.len() == 1 => {
+                        let key = value_key(&label, &ns[0]);
+                        let tail: String = ns[0].chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+                        if let Some(cc) = iban_country(&ns[0]) {
+                            out.countries.push((key.clone(), cc));
+                        }
+                        out.groups.push((key.clone(), g, tail));
+                        out.keys.push((name.to_string(), key));
+                    }
                     (Some(ns), None) => {
                         // Un IBAN se dicte : il reste une valeur brute.
                         if kind != "iban" {
@@ -427,6 +498,9 @@ impl ApprovalPolicy {
                 (Some(n), Some(Some(g))) if arg != "*" && !arg.is_empty() => {
                     let key = value_key(arg, &n);
                     let tail: String = n.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+                    if let Some(cc) = iban_country(&n) {
+                        out.countries.push((key.clone(), cc));
+                    }
                     out.groups.push((key.clone(), g, tail));
                     out.keys.push((arg.to_string(), key));
                 }
@@ -470,9 +544,11 @@ impl ApprovalPolicy {
         };
         // Nouvelle valeur : delai apres l'accord, ajoute a la duree de vie.
         let delay = if row.is_new_value() { self.new_value_delay_secs } else { 0 };
+        // Changement de compte retenu (2026-12-14) : la duree de vie part de la fin du delai.
+        let hold = hold_until(row.note.as_deref()).map(|t| (t - row.requested_at).max(0)).unwrap_or(0);
         if row.agent != agent || row.action != action || !same_amount || row.args_sha256.as_deref() != args_sha256 {
             Err("approval_mismatch")
-        } else if now > row.requested_at + self.ttl_secs + delay {
+        } else if now > row.requested_at + self.ttl_secs + delay + hold {
             Err("approval_expired")
         } else if row.status == "pending" {
             Err("approval_pending")
@@ -593,6 +669,33 @@ mod tests {
         assert_eq!(ok.keys[0].1, value_key("iban~iban", "DE89370400440532013000"));
         let typo = p.new_values_for("wire_x", Some(&json!({"iban": "DE89 3704 0044 0532 0130 01"}))).unwrap();
         assert_eq!(typo.unreadable, vec!["iban".to_string()], "cle fausse : accord obligatoire");
+    }
+
+    #[test]
+    fn a_supplier_iban_carries_its_country_and_helpers_read_the_note() {
+        use serde_json::json;
+        assert_eq!(iban_country("DE89370400440532013000").as_deref(), Some("DE"));
+        assert_eq!(iban_country("lt121000011101001000").as_deref(), Some("LT"));
+        assert_eq!(iban_country("DE89"), None);
+        assert_eq!(iban_country("1234567890123456"), None);
+        assert_eq!(median(&[]), None);
+        assert_eq!(median(&[5.0, 1.0, 3.0]), Some(3.0));
+        assert_eq!(median(&[1.0, 2.0, 3.0, 10.0]), Some(2.5));
+        assert_eq!(median(&[f64::NAN, 4.0]), Some(4.0));
+        assert_eq!(hold_until(Some("new_value=iban, hold_until=1700000000, readback=iban")), Some(1_700_000_000));
+        assert_eq!(hold_until(Some("new_value=iban")), None);
+        assert_eq!(hold_until(None), None);
+
+        // Typed IBAN grouped by supplier: one key, one group, one country.
+        let p = ApprovalPolicy { new_values: parse_new_values(Some("wire_*:to_iban~iban@supplier".into())), ..Default::default() };
+        let nv = p.new_values_for("wire_x", Some(&json!({"to_iban": "DE89 3704 0044 0532 0130 00", "supplier": "ACME"}))).unwrap();
+        assert!(nv.unreadable.is_empty(), "{nv:?}");
+        assert_eq!(nv.groups.len(), 1);
+        assert_eq!(nv.groups[0].2, "3000");
+        assert_eq!(nv.countries, vec![(nv.keys[0].1.clone(), "DE".to_string())]);
+        // A list of IBANs for one supplier stays unreadable: approval required.
+        let many = p.new_values_for("wire_x", Some(&json!({"to_iban": ["DE89370400440532013000", "GB82WEST12345698765432"], "supplier": "ACME"}))).unwrap();
+        assert_eq!(many.unreadable, vec!["to_iban".to_string()]);
     }
 
     #[test]

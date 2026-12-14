@@ -652,8 +652,15 @@ impl AdnStore {
                 max_amount REAL,
                 last_used_at INTEGER,
                 grp TEXT,
-                hint TEXT
+                hint TEXT,
+                country TEXT
             );
+            CREATE TABLE IF NOT EXISTS group_payments (
+                grp TEXT NOT NULL,
+                amount REAL NOT NULL,
+                at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_group_payments ON group_payments (grp, at);
             CREATE TABLE IF NOT EXISTS issued_tokens (
                 audit_hash TEXT PRIMARY KEY,
                 agent TEXT NOT NULL,
@@ -982,7 +989,7 @@ impl AdnStore {
                                  ("approvals", "test_expected", "TEXT"), ("approvals", "test_by", "TEXT"),
                                  ("known_values", "last_used_at", "INTEGER"), ("known_values", "grp", "TEXT"),
                                  ("known_values", "hint", "TEXT"), ("supplier_signers", "dossier", "TEXT"),
-                                 ("supplier_enroll_proposals", "dossier", "TEXT")] {
+                                 ("supplier_enroll_proposals", "dossier", "TEXT"), ("known_values", "country", "TEXT")] {
             if let Err(e) = conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"), []) {
                 let msg = e.to_string();
                 if !msg.contains("duplicate column name") && !msg.contains("no such table") {
@@ -2358,19 +2365,43 @@ impl AdnStore {
     /// elle : une nouvelle approbation d'un montant plus haut releve le plafond.
     #[allow(clippy::too_many_arguments)]
     pub fn add_known_value(&self, key: &str, arg: &str, action: &str, approved_by: Option<&str>,
-                           approval_id: &str, at: i64, amount: Option<f64>, group: Option<(&str, &str)>) -> Result<(), rusqlite::Error> {
+                           approval_id: &str, at: i64, amount: Option<f64>, group: Option<(&str, &str)>,
+                           country: Option<&str>) -> Result<(), rusqlite::Error> {
         let (grp, hint) = group.unzip();
         self.conn.execute(
-            "INSERT INTO known_values (key, arg, action, approved_by, approval_id, at, max_amount, grp, hint) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+            "INSERT INTO known_values (key, arg, action, approved_by, approval_id, at, max_amount, grp, hint, country) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
              ON CONFLICT(key) DO UPDATE SET max_amount = CASE \
                WHEN excluded.max_amount IS NULL THEN known_values.max_amount \
                WHEN known_values.max_amount IS NULL OR excluded.max_amount > known_values.max_amount THEN excluded.max_amount \
                ELSE known_values.max_amount END, \
-               grp = COALESCE(known_values.grp, excluded.grp), hint = COALESCE(known_values.hint, excluded.hint)",
-            params![key, arg, action, approved_by, approval_id, at, amount, grp, hint],
+               grp = COALESCE(known_values.grp, excluded.grp), hint = COALESCE(known_values.hint, excluded.hint), \
+               country = COALESCE(known_values.country, excluded.country)",
+            params![key, arg, action, approved_by, approval_id, at, amount, grp, hint, country],
         )?;
         Ok(())
+    }
+
+    /// Pays des AUTRES comptes deja approuves pour ce fournisseur (2026-12-14).
+    /// Vide : aucun connu (ou approuves avant que le pays soit retenu).
+    pub fn group_countries(&self, grp: &str, except_key: &str) -> Result<Vec<String>, rusqlite::Error> {
+        let mut st = self.conn.prepare(
+            "SELECT DISTINCT country FROM known_values WHERE grp = ?1 AND key != ?2 AND country IS NOT NULL ORDER BY country LIMIT 20")?;
+        let rows = st.query_map(params![grp, except_key], |r| r.get::<_, String>(0))?;
+        rows.collect()
+    }
+
+    /// Un paiement autorise a ce fournisseur (2026-12-14), pour reconnaitre
+    /// plus tard un montant inhabituel.
+    pub fn record_group_payment(&self, grp: &str, amount: f64, at: i64) -> Result<(), rusqlite::Error> {
+        self.conn.execute("INSERT INTO group_payments (grp, amount, at) VALUES (?1, ?2, ?3)", params![grp, amount, at]).map(|_| ())
+    }
+
+    /// Les derniers montants payes a ce fournisseur (au plus 100).
+    pub fn group_payments(&self, grp: &str) -> Result<Vec<f64>, rusqlite::Error> {
+        let mut st = self.conn.prepare("SELECT amount FROM group_payments WHERE grp = ?1 ORDER BY at DESC, rowid DESC LIMIT 100")?;
+        let rows = st.query_map([grp], |r| r.get::<_, f64>(0))?;
+        rows.collect()
     }
 
     /// Preuve deposee par une source (2026-12-10, server/evidence.rs). Chaque
@@ -4358,10 +4389,26 @@ mod tests {
     #[test]
     fn a_supplier_remembers_its_previous_values() {
         let s = AdnStore::open(":memory:").unwrap();
-        s.add_known_value("k1", "iban", "wire", Some("alice"), "a1", 10, Some(100.0), Some(("acme", "0189"))).unwrap();
+        s.add_known_value("k1", "iban", "wire", Some("alice"), "a1", 10, Some(100.0), Some(("acme", "0189")), Some("FR")).unwrap();
         assert_eq!(s.group_hints("acme", "k2").unwrap(), vec!["0189".to_string()]);
         assert!(s.group_hints("acme", "k1").unwrap().is_empty(), "pas soi-meme");
         assert!(s.group_hints("other", "k2").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_supplier_remembers_its_countries_and_its_usual_amounts() {
+        let s = AdnStore::open(":memory:").unwrap();
+        s.add_known_value("k1", "iban", "wire", Some("alice"), "a1", 10, None, Some(("acme", "0189")), Some("FR")).unwrap();
+        s.add_known_value("k2", "iban", "wire", Some("alice"), "a2", 11, None, Some(("acme", "1234")), None).unwrap();
+        assert_eq!(s.group_countries("acme", "k3").unwrap(), vec!["FR".to_string()]);
+        assert!(s.group_countries("acme", "k1").unwrap().is_empty(), "pas soi-meme");
+        for (i, a) in [100.0, 120.0, 90.0].iter().enumerate() {
+            s.record_group_payment("acme", *a, 20 + i as i64).unwrap();
+        }
+        s.record_group_payment("other", 9999.0, 30).unwrap();
+        let mut got = s.group_payments("acme").unwrap();
+        got.sort_by(|a, b| a.total_cmp(b));
+        assert_eq!(got, vec![90.0, 100.0, 120.0]);
     }
 
     #[test]
