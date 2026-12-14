@@ -363,6 +363,10 @@ type CheckOptions struct {
 	// Args: the exact arguments about to run; required when the token binds them.
 	Args    any
 	HasArgs bool
+	// Resolvers (2026-12-13): argument name -> function returning the object it
+	// points to. After the token is consumed, just before fn, each reference is
+	// resolved again and compared with "$resolved" in Args (a map[string]any).
+	Resolvers map[string]Resolver
 }
 
 // Online: the AMTHE server the guard asks before running (purpose=token_status).
@@ -490,6 +494,22 @@ func (g *Guard) Run(t *Token, action string, fn func() error, o CheckOptions) er
 		// Also consumed on the server: single use shared by every guard.
 		if st := g.LiveStatus(t, true); st != "valid" {
 			return &Unauthorized{st}
+		}
+	}
+	m, isMap := o.Args.(map[string]any)
+	if len(o.Resolvers) > 0 {
+		if !o.HasArgs || !isMap {
+			for name := range o.Resolvers {
+				return &Unauthorized{"snapshot_missing:" + name}
+			}
+		}
+		if err := VerifySnapshots(m, o.Resolvers); err != nil {
+			return err
+		}
+	} else if isMap {
+		if _, ok := m[SnapshotKey]; ok {
+			// A hash nobody checks would give false assurance.
+			return &Unauthorized{"snapshot_not_checked"}
 		}
 	}
 	return fn()

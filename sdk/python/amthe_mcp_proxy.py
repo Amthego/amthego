@@ -54,6 +54,10 @@ Usage (configuration d'un client MCP) :
     avertissement en tete, `block` ne transmet pas le contenu.
     `--injection-judge openrouter:<modele>` ajoute un modele juge pour ce
     que les motifs n'ont pas vu (le texte part chez ce fournisseur).
+  - `$resolve: {invoice_id: {tool: get_invoice, arg: id}}` (2026-12-13) :
+    le proxy lit la facture designee avec cet outil de lecture, lie son
+    empreinte au jeton, la relit juste avant de transmettre, et refuse si
+    elle a change (`snapshot_changed:invoice_id`).
   - Contamination : le resultat d'un outil `$untrusted: true`, ou un
     resultat ou une injection est detectee, contamine la session. Ensuite un outil
     `$taint: deny` est refuse (`session_contaminee`), et un outil
@@ -93,6 +97,7 @@ import os
 import subprocess
 import sys
 import threading
+import uuid
 from pathlib import Path
 
 SDK = Path(__file__).resolve().parent
@@ -115,10 +120,12 @@ class Gate:
             # pas de preuve de possession ; les arguments, eux, sont toujours lies.
             self.guard = AmtheGuard(server_key, require_proof=False, require_args=True)
 
-    def decide(self, tool, arguments, taint=None, prov=None):
+    def decide(self, tool, arguments, taint=None, prov=None, upstream=None):
         """(autorise, raison, regle). Toute erreur refuse. Si la session est
         contaminee, un outil `$taint: deny` est refuse et un outil
-        `$taint: ask` est demande sous le nom `tainted.<action>`."""
+        `$taint: ask` est demande sous le nom `tainted.<action>`.
+        `upstream(outil, arguments)` : appelle un outil du serveur MCP et rend
+        son resultat (pour `$resolve`)."""
         problem = check_arguments(self.schema, tool, arguments)
         if problem:
             return False, f"argument_refuse:{problem}", None
@@ -159,6 +166,19 @@ class Gate:
                 return False, "agent_non_enregistre", None
             # Arguments exacts (2026-12-05) : le jeton ne vaut que pour CET appel.
             call_args = arguments if isinstance(arguments, dict) else {}
+            # Objet reference fige (2026-12-13) : l'empreinte de ce que designe
+            # l'argument est liee au jeton, et relue avant de transmettre.
+            resolvers = None
+            rspec = resolve_spec(self.schema, tool)
+            if rspec:
+                from amthe_guard import Unauthorized, with_snapshots
+                if upstream is None:
+                    return False, "snapshot_unavailable:proxy", None
+                resolvers = {a: (lambda ref, t=t, k=k: upstream(t, {k: ref})) for a, (t, k) in rspec.items()}
+                try:
+                    call_args = with_snapshots(call_args, resolvers)
+                except Unauthorized as e:
+                    return False, e.reason, None
             allowed, resp = self.agent.request_action(action, amount, args=call_args)
             f = resp.fields
             if not allowed:
@@ -174,9 +194,16 @@ class Gate:
                 from amthe_guard import AuthorizationToken, Unauthorized
                 try:
                     self.guard.run(AuthorizationToken.from_response(resp), action, lambda: None,
-                                   agent=self.agent.name, amount=amount, call_args=call_args)
+                                   agent=self.agent.name, amount=amount, call_args=call_args,
+                                   resolvers=resolvers)
                 except Unauthorized as e:
                     return False, f"jeton_invalide:{e.reason}", None
+            elif resolvers:
+                from amthe_guard import Unauthorized, verify_snapshots
+                try:
+                    verify_snapshots(call_args, resolvers)
+                except Unauthorized as e:
+                    return False, e.reason, None
             return True, f.get("reason"), f.get("rule")
         except Exception as e:  # noqa: BLE001 -- ferme par defaut
             return False, f"amthe_indisponible:{type(e).__name__}", None
@@ -201,7 +228,7 @@ def read_config_file(path):
         raise SystemExit(f"{path} : JSON illisible : {e}") from None
 
 
-TOOL_KEYS = {"$required", "$only", "$untrusted", "$taint", "$flow", "$trusted", "$provenance"}
+TOOL_KEYS = {"$required", "$only", "$untrusted", "$taint", "$flow", "$trusted", "$provenance", "$resolve"}
 
 
 def load_args_schema(schema):
@@ -239,6 +266,8 @@ def load_args_schema(schema):
                 raise SystemExit(f"args-schema : {tool}.{name} vaut deny, ask ou allow")
             if name == "$provenance":
                 provenance_spec({tool: spec}, tool)          # SystemExit si mal ecrit
+            if name == "$resolve":
+                resolve_spec({tool: spec}, tool)             # SystemExit si mal ecrit
             if not name.startswith("$"):
                 try:
                     validate_kind(kind, f"{tool}.{name}")
@@ -247,6 +276,30 @@ def load_args_schema(schema):
         if spec.get("$trusted") and spec.get("$untrusted"):
             raise SystemExit(f"args-schema : {tool} ne peut pas etre $trusted et $untrusted")
     return schema
+
+
+def resolve_spec(schema, tool):
+    """{argument: (outil de lecture, argument de cet outil)} ou {}.
+    `$resolve: {invoice_id: {tool: get_invoice, arg: id}}` (2026-12-13) : le
+    proxy lit la facture designee par `invoice_id` avec `get_invoice(id=...)`,
+    lie son empreinte au jeton, et la relit juste avant de transmettre."""
+    raw = tool_flag(schema, tool, "$resolve")
+    if raw is None:
+        return {}
+    name_ok = lambda x: isinstance(x, str) and x and not x.startswith("$")
+    if not isinstance(raw, dict) or not raw:
+        raise SystemExit(f"args-schema : {tool}.$resolve : objet {{argument: {{tool, arg}}}} attendu")
+    out = {}
+    for arg, r in raw.items():
+        if isinstance(r, str):
+            r = {"tool": r}
+        if not (name_ok(arg) and isinstance(r, dict) and not set(r) - {"tool", "arg"}
+                and name_ok(r.get("tool")) and name_ok(r.get("arg", arg))):
+            raise SystemExit(f"args-schema : {tool}.$resolve.{arg} : {{tool: <outil>, arg: <argument>}} attendu")
+        if r["tool"] == tool:
+            raise SystemExit(f"args-schema : {tool}.$resolve.{arg} : l'outil ne peut pas se lire lui-meme")
+        out[arg] = (r["tool"], r.get("arg", arg))
+    return out
 
 
 def provenance_spec(schema, tool):
@@ -549,9 +602,50 @@ def main(argv=None):
             return line
         return json.dumps(msgs if isinstance(msg, list) else msgs[0], ensure_ascii=False)
 
+    # Lectures du proxy lui-meme (`$resolve`) : ses requetes portent un id
+    # a lui, et leurs reponses ne sont jamais transmises au client.
+    pending = {}                         # id -> [Event, reponse]
+    pending_lock = threading.Lock()
+
+    def own_response(line):
+        try:
+            m = json.loads(line)
+        except ValueError:
+            return False
+        if not isinstance(m, dict) or not isinstance(m.get("id"), str):
+            return False
+        with pending_lock:
+            slot = pending.get(m["id"])
+        if slot is None:
+            return False
+        slot[1] = m
+        slot[0].set()
+        return True
+
+    def upstream(tool, arguments, timeout=float(os.environ.get("AMTHE_RESOLVE_TIMEOUT", "10"))):
+        rid = f"amthe-resolve-{uuid.uuid4().hex}"
+        slot = [threading.Event(), None]
+        with pending_lock:
+            pending[rid] = slot
+        try:
+            forward(json.dumps({"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+                                "params": {"name": tool, "arguments": arguments}}))
+            if not slot[0].wait(timeout):
+                raise TimeoutError(tool)
+        finally:
+            with pending_lock:
+                pending.pop(rid, None)
+        reply = slot[1]
+        result = reply.get("result")
+        if "error" in reply or not isinstance(result, dict) or result.get("isError"):
+            raise LookupError(tool)
+        return result
+
     def pump():
         for line in child.stdout:
             if line.strip():
+                if own_response(line):
+                    continue
                 emit(compact_line(line) if rewrite else line)
 
     threading.Thread(target=pump, daemon=True).start()
@@ -571,7 +665,7 @@ def main(argv=None):
             if "id" in msg:
                 emit({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "nom d'outil manquant"}})
             return None
-        ok, reason, rule = gate.decide(tool, params.get("arguments"), taint, sources.provenance())
+        ok, reason, rule = gate.decide(tool, params.get("arguments"), taint, sources.provenance(), upstream)
         if ok:
             if rewrite and "id" in msg:
                 with calls_lock:

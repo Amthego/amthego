@@ -20,12 +20,15 @@ public final class Guard {
         /** The exact arguments about to run (Map, List, String, numbers, Boolean); required when the token binds them. */
         public Object args;
         public boolean hasArgs;
+        /** Argument name -> resolver (2026-12-13): checked against {@code $resolved} after the token is consumed. */
+        public Map<String, Snapshot.Resolver> resolvers;
 
         public Call agent(String a) { agent = a; return this; }
         public Call amount(String a) { amount = a; return this; }
         public Call proof(String p, byte[] b) { proof = p; body = b; return this; }
         public Call body(byte[] b) { body = b; return this; }
         public Call args(Object a) { args = a; hasArgs = true; return this; }
+        public Call resolvers(Map<String, Snapshot.Resolver> r) { resolvers = r; return this; }
     }
 
     private final String key;
@@ -136,6 +139,15 @@ public final class Guard {
         if (onlineHost != null) {
             String st = liveStatus(t, true);
             if (!st.equals("valid")) throw new Unauthorized(st);
+        }
+        if (c != null && c.resolvers != null && !c.resolvers.isEmpty()) {
+            if (!c.hasArgs || !(c.args instanceof Map<?, ?>))
+                throw new Unauthorized("snapshot_missing:" + c.resolvers.keySet().iterator().next());
+            @SuppressWarnings("unchecked") Map<String, Object> m = (Map<String, Object>) c.args;
+            Snapshot.verify(m, c.resolvers);
+        } else if (c != null && c.hasArgs && c.args instanceof Map<?, ?> m && m.containsKey(Snapshot.KEY)) {
+            // A hash nobody checks would give false assurance.
+            throw new Unauthorized("snapshot_not_checked");
         }
         return fn.call();
     }
