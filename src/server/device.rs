@@ -178,7 +178,7 @@ mod tests {
     fn an_es256_key_signs_only_this_request_with_the_button_pressed() {
         use p256::ecdsa::signature::Signer;
         let sk = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
-        let pk = hex::encode(sk.verifying_key().to_encoded_point(false).as_bytes());
+        let pk = hex::encode(sk.verifying_key().to_sec1_point(false).as_bytes());
         assert!(valid_public_key(Alg::Es256, &pk));
         let dev = Device { approver: "human_a".into(), credential_id: "c1".into(), alg: Alg::Es256, public_key: pk,
                            rp_id: "amthe.example".into(), origin: "https://amthe.example".into(), require_uv: false, counter: 5 };
