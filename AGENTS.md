@@ -35,6 +35,12 @@ def pay_invoice(supplier_id: str, amount: float): ...
   `gate.guard(...)` is `amthe_connect.Connector.guarded`: token bound to the
   exact arguments, checked and consumed in process. Refusal:
   `amthego.Denied`.
+- `amthego.limits(action, per_call=, per_day=, per_payee_per_day=,
+  payee_arg=, calls_per_hour=, all_agents_per_day=, agent=, window=86400)`
+  writes those rules as text for `start()`: one MAY line (per call, agent
+  total, hourly quota), one `MUST_NOT ... total_per=<payee_arg>`, one
+  `MUST_NOT ... total_scope=all`. Bad values raise `ValueError`. Refused
+  calls do not count toward `calls_per_hour`.
 - A rule line starting with the modality targets the gate's agent
   (`agent` by default). Rules that differ from those already in the base
   raise `RulesChanged` (old rules would stay in force);

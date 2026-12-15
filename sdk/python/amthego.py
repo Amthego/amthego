@@ -71,7 +71,7 @@ sys.path.insert(0, str(SDK))
 from amthe_llm_agent import ActionDenied, ApprovalRequired  # noqa: E402
 
 Denied = ActionDenied
-__all__ = ["start", "Gate", "Denied", "ApprovalRequired", "RulesChanged"]
+__all__ = ["start", "limits", "Gate", "Denied", "ApprovalRequired", "RulesChanged"]
 
 OWNER = "amthego_owner"
 MODALITIES = ("MUST", "MUST_NOT", "MAY", "REQUIRE", "FORBID", "PERMIT")
@@ -93,7 +93,7 @@ def relations(rules, agent):
         return []
     if isinstance(rules, (list, tuple)):
         if not all(isinstance(r, dict) for r in rules):
-            raise ValueError("rules : un texte, ou une liste de relations (dictionnaires)")
+            raise ValueError("rules: a text, or a list of relations (dicts)")
         return [{k: str(v) for k, v in r.items()} for r in rules]
     import amthe_compact
     lines = []
@@ -129,8 +129,8 @@ class Gate:
         have = stamp.read_text().strip() if stamp.is_file() else None
         if have is not None and have != want:
             raise RulesChanged(
-                f"les regles different de celles de {self.data} : d'anciennes regles resteraient en vigueur. "
-                "amthego.start(..., reset=True) repart d'une base vide (totaux compris).")
+                f"the rules differ from those already in {self.data}: the old rules would stay in force next to the new ones. "
+                "amthego.start(..., reset=True) starts from an empty database (totals included).")
         self.data.mkdir(parents=True, exist_ok=True)
         # La base contient la cle PRIVEE du serveur : jamais dans git.
         ignore = self.home / ".gitignore"
@@ -167,26 +167,26 @@ class Gate:
         for _ in range(240):
             if self._proc.poll() is not None:
                 self._log.close()
-                raise RuntimeError(f"le serveur AMTHE s'est arrete (code {self._proc.returncode}) ; "
-                                   f"voir {self.home / 'server.log'}")
+                raise RuntimeError(f"the AMTHE server stopped (code {self._proc.returncode}); "
+                                   f"see {self.home / 'server.log'}")
             try:
                 socket.create_connection(("127.0.0.1", self.port), timeout=0.5).close()
                 return
             except OSError:
                 time.sleep(0.25)
         self.stop()
-        raise RuntimeError(f"le serveur AMTHE ne repond pas ; voir {self.home / 'server.log'}")
+        raise RuntimeError(f"the AMTHE server does not answer; see {self.home / 'server.log'}")
 
     def _publish(self, rels):
         import warnings
         import amthe_llm_agent as m
         import amthe_local
         for w in amthe_local.split_risks(rels):
-            warnings.warn("amthego : " + w, SplitRisk, stacklevel=4)
+            warnings.warn("amthego: " + w, SplitRisk, stacklevel=4)
         with contextlib.redirect_stdout(io.StringIO()):
             owner = m.AmtheAgent(OWNER, "none", host="127.0.0.1", port=self.port)
             if not owner.register():
-                raise RuntimeError("l'auteur des regles n'a pas pu s'enregistrer")
+                raise RuntimeError("the rules author could not register with the server")
             try:
                 owner.publish_policy(rels, self.server_key)
             except m.PolicyNotConfirmed:
@@ -194,8 +194,8 @@ class Gate:
                 self._log.flush()
                 why = [ln.split("]", 1)[-1].strip() for ln in (self.home / "server.log").read_text(errors="replace").splitlines()
                        if "Policy rejected" in ln]
-                raise ValueError("regles refusees par le serveur : "
-                                 + (why[-1] if why else f"voir {self.home / 'server.log'}")) from None
+                raise ValueError("rules refused by the server: "
+                                 + (why[-1] if why else f"see {self.home / 'server.log'}")) from None
 
     def dashboard(self, port: int = 0) -> str:
         """Tableau de bord local en lecture seule (amthe_dashboard) : rend son
@@ -236,6 +236,58 @@ class Gate:
     def authorize(self, action, amount=None, args=None):
         """Jeton signe pour une action, sans decorateur (ou Denied)."""
         return self._connector.authorize(action, None if amount is None else str(amount), args)
+
+
+def _num(x, name):
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or x != x or x <= 0 or x == float("inf"):
+        raise ValueError(f"{name}: a positive number is required, got {x!r}")
+    return str(int(x)) if float(x).is_integer() else repr(float(x))
+
+
+def limits(action, *, per_call, per_day=None, per_payee_per_day=None, payee_arg=None,
+           calls_per_hour=None, all_agents_per_day=None, agent=None, window=86400):
+    """Ready-made spending limits for one action, as rule text for `start()`.
+
+        rules = amthego.limits("pay_invoice", per_call=500, per_day=2000,
+                               per_payee_per_day=1000, payee_arg="supplier_id",
+                               all_agents_per_day=10_000)
+        gate = amthego.start(rules)
+
+    per_call            the most one call may move;
+    per_day             the most this agent may move over `window` seconds;
+    per_payee_per_day   the most one payee may receive over `window`, all
+                        agents together (needs `payee_arg`, the argument
+                        that names the payee);
+    calls_per_hour      the most calls this agent may make in an hour;
+    all_agents_per_day  one budget over `window` for every agent together.
+
+    Without per_day, per_payee_per_day or all_agents_per_day, repeated calls
+    under per_call would all pass: `start()` warns (SplitRisk). Concatenate
+    several `limits(...)` with "\\n" for several actions."""
+    if not isinstance(action, str) or not action.strip() or any(c.isspace() for c in action):
+        raise ValueError(f"action: one word, got {action!r}")
+    if (per_payee_per_day is None) != (payee_arg is None):
+        raise ValueError("per_payee_per_day and payee_arg go together")
+    if payee_arg is not None and (not isinstance(payee_arg, str) or not payee_arg.isidentifier()):
+        raise ValueError(f"payee_arg: an argument name, got {payee_arg!r}")
+    if not isinstance(window, int) or isinstance(window, bool) or window <= 0:
+        raise ValueError(f"window: a positive number of seconds, got {window!r}")
+    lead = f"{agent} " if agent else ""
+    may = [f"{lead}MAY {action}", "<=" + _num(per_call, "per_call")]
+    if per_day is not None:
+        may += ["total<=" + _num(per_day, "per_day"), f"window={window}"]
+    if calls_per_hour is not None:
+        if isinstance(calls_per_hour, bool) or not isinstance(calls_per_hour, int) or calls_per_hour <= 0:
+            raise ValueError(f"calls_per_hour: a positive whole number, got {calls_per_hour!r}")
+        may += [f"count_at_most={calls_per_hour}", "count_window_secs=3600"]
+    lines = [" ".join(may)]
+    if per_payee_per_day is not None:
+        lines.append(f"{lead}MUST_NOT {action} total>{_num(per_payee_per_day, 'per_payee_per_day')} "
+                     f"window={window} total_per={payee_arg}")
+    if all_agents_per_day is not None:
+        lines.append(f"{lead}MUST_NOT {action} total>{_num(all_agents_per_day, 'all_agents_per_day')} "
+                     f"window={window} total_scope=all")
+    return "\n".join(lines)
 
 
 class SplitRisk(UserWarning):

@@ -73,7 +73,7 @@ def test_a_corrupted_archive_is_refused(monkeypatch, tmp_path):
     monkeypatch.setenv("AMTHEGO_HOME", str(tmp_path))
     archive = _tar({"x/amthe_parser": b"#!binaire"})
     _fake_release(monkeypatch, archive, sha="0" * 64)
-    with pytest.raises(amthe_bin.BinaryError, match="empreinte"):
+    with pytest.raises(amthe_bin.BinaryError, match="checksum"):
         amthe_bin.download("9.9.9", quiet=True)
     assert not (tmp_path / "bin" / "9.9.9" / "amthe_parser").exists()
 
@@ -81,7 +81,7 @@ def test_a_corrupted_archive_is_refused(monkeypatch, tmp_path):
 def test_an_archive_missing_from_sha256sums_is_refused(monkeypatch, tmp_path):
     monkeypatch.setenv("AMTHEGO_HOME", str(tmp_path))
     _fake_release(monkeypatch, _tar({"x/amthe_parser": b"b"}), sums_name="autre.tar.gz")
-    with pytest.raises(amthe_bin.BinaryError, match="absent de SHA256SUMS"):
+    with pytest.raises(amthe_bin.BinaryError, match="missing from SHA256SUMS"):
         amthe_bin.download("9.9.9", quiet=True)
 
 
@@ -200,7 +200,7 @@ def test_totals_survive_a_restart_and_changed_rules_are_refused(live):
 
 
 def test_unreadable_rules_say_why(live):
-    with pytest.raises(ValueError, match="regles refusees par le serveur"):
+    with pytest.raises(ValueError, match="rules refused by the server"):
         live("MAY pay_invoice total_per=payee")       # total_per sans total : illisible
 
 
@@ -213,3 +213,56 @@ def test_split_risk_is_reported_without_a_server():
     assert amthe_local.split_risks(rels) == []
     assert amthe_local.conditions({"total_scope": "all", "total_above": "1"})["invalid"] == []
     assert amthe_local.conditions({"total_scope": "team", "total_above": "1"})["invalid"]
+
+
+# ---------------------------------------------------------------- limites pretes
+def test_limits_writes_the_rules():
+    text = amthego.limits("pay_invoice", per_call=500, per_day=2000, per_payee_per_day=1000,
+                          payee_arg="supplier_id", calls_per_hour=20, all_agents_per_day=10_000)
+    assert text.splitlines() == [
+        "MAY pay_invoice <=500 total<=2000 window=86400 count_at_most=20 count_window_secs=3600",
+        "MUST_NOT pay_invoice total>1000 window=86400 total_per=supplier_id",
+        "MUST_NOT pay_invoice total>10000 window=86400 total_scope=all",
+    ]
+    rels = amthego.relations(text, "bot")
+    assert [r["modality"] for r in rels] == ["MAY", "MUST_NOT", "MUST_NOT"]
+    assert rels[1]["total_per"] == "supplier_id" and rels[2]["total_scope"] == "all"
+    import amthe_local
+    assert amthe_local.split_risks(rels) == []
+    assert amthego.limits("refund", per_call=99.5, agent="support") == "support MAY refund <=99.5"
+    assert amthe_local.split_risks(amthego.relations(amthego.limits("refund", per_call=50), "bot"))
+
+
+@pytest.mark.parametrize("kw", [
+    {"per_call": 0}, {"per_call": -5}, {"per_call": "500"}, {"per_call": True}, {"per_call": float("nan")},
+    {"per_call": 5, "per_payee_per_day": 10}, {"per_call": 5, "payee_arg": "to"},
+    {"per_call": 5, "per_payee_per_day": 10, "payee_arg": "to x"},
+    {"per_call": 5, "calls_per_hour": 2.5}, {"per_call": 5, "window": 0},
+])
+def test_limits_refuses_bad_values(kw):
+    with pytest.raises(ValueError):
+        amthego.limits("pay", **kw)
+    with pytest.raises(ValueError):
+        amthego.limits("pay invoice", per_call=5)
+
+
+def test_limits_hold_on_a_live_server(live):
+    gate = live(amthego.limits("pay_invoice", per_call=500, per_day=1200, per_payee_per_day=600,
+                               payee_arg="payee", calls_per_hour=4, all_agents_per_day=1100))
+
+    @gate.guard(amount_arg="amount")
+    def pay_invoice(payee: str, amount: int):
+        return "ok"
+
+    with pytest.raises(amthego.Denied):
+        pay_invoice("a", 501)                        # au-dela du plafond par appel
+    assert pay_invoice("a", 400) == "ok"
+    with pytest.raises(amthego.Denied):
+        pay_invoice("a", 300)                        # 700 pour le meme beneficiaire > 600
+    assert pay_invoice("b", 500) == "ok"
+    with pytest.raises(amthego.Denied):
+        pay_invoice("c", 300)                        # 1200 au total, > budget commun de 1100
+    assert pay_invoice("c", 100) == "ok"             # 1000 : sous tous les plafonds
+    assert pay_invoice("d", 1) == "ok"               # 4e appel accepte (les refus ne comptent pas)
+    with pytest.raises(amthego.Denied):
+        pay_invoice("e", 1)                          # quota de 4 appels par heure atteint

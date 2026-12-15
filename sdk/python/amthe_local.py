@@ -247,8 +247,8 @@ def split_risks(relations):
             capped.add(r["object"])
         elif r["modality"] == "MAY" and c["amount_at_most"] is not None:
             per_call.add(r["object"])
-    return [f"{a} : plafond par appel sans plafond cumule ni quota ; des appels repetes sous le plafond "
-            f"passent tous (ajoutez par exemple total_at_most=... total_window_secs=86400, ou total_scope=all)"
+    return [f"{a}: a per-call cap with no cumulative cap or quota; repeated calls under the cap "
+            f"all pass (add for example total_at_most=... total_window_secs=86400, or use amthego.limits(..., per_day=...))"
             for a in sorted(per_call - capped)]
 
 

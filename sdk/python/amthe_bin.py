@@ -88,7 +88,7 @@ def package_version():
         for line in pyproject.read_text().splitlines():
             if line.strip().startswith("version"):
                 return line.split("=", 1)[1].strip().strip('"')
-    raise BinaryError("version d'amthego inconnue : donnez AMTHE_SERVER_VERSION")
+    raise BinaryError("unknown amthego version: set AMTHE_SERVER_VERSION")
 
 
 def cache_dir(version):
@@ -124,12 +124,12 @@ def _fetch(url, limit=MAX_ARCHIVE):
             data = r.read(limit + 1)
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            raise BinaryError(f"{url} introuvable (release pas encore publiee pour cette version ?)") from None
-        raise BinaryError(f"{url} : HTTP {e.code}") from None
+            raise BinaryError(f"{url} not found (release not yet published for this version?)") from None
+        raise BinaryError(f"{url}: HTTP {e.code}") from None
     except (urllib.error.URLError, OSError) as e:
-        raise BinaryError(f"{url} : {e}") from None
+        raise BinaryError(f"{url}: {e}") from None
     if len(data) > limit:
-        raise BinaryError(f"{url} : archive trop grande")
+        raise BinaryError(f"{url}: archive too large")
     return data
 
 
@@ -138,7 +138,7 @@ def _expected_sha(sums, name):
         parts = line.split()
         if len(parts) == 2 and parts[1].lstrip("*") == name:
             return parts[0].lower()
-    raise BinaryError(f"{name} absent de SHA256SUMS")
+    raise BinaryError(f"{name} missing from SHA256SUMS")
 
 
 def _extract(archive, ext):
@@ -154,28 +154,28 @@ def _extract(archive, ext):
             for m in t.getmembers():
                 if Path(m.name).name == EXE and m.isfile():
                     return t.extractfile(m).read()
-    raise BinaryError(f"{EXE} absent de l'archive")
+    raise BinaryError(f"{EXE} missing from the archive")
 
 
 def download(version=None, quiet=False):
     """Telecharge, verifie et installe le serveur dans le cache. Rend son chemin."""
     if os.environ.get("AMTHE_NO_DOWNLOAD", "").strip() in ("1", "true", "yes"):
-        raise BinaryError("telechargement interdit (AMTHE_NO_DOWNLOAD)")
+        raise BinaryError("download disabled (AMTHE_NO_DOWNLOAD)")
     version = version or package_version()
     tag = platform_tag()
     if tag is None:
-        raise BinaryError(f"pas de serveur publie pour {platform.system()} {platform.machine()}")
+        raise BinaryError(f"no published server for {platform.system()} {platform.machine()}")
     suffix, ext = tag
     name = f"amthe_parser-{version}-{suffix}.{ext}"
     base = f"https://github.com/{REPO}/releases/download/v{version}"
     if not quiet:
-        print(f"amthego : telechargement du serveur {version} ({suffix}), une seule fois...", file=sys.stderr, flush=True)
+        print(f"amthego: downloading the server {version} ({suffix}), once...", file=sys.stderr, flush=True)
     sums = _fetch(f"{base}/SHA256SUMS", limit=1024 * 1024)
     want = _expected_sha(sums, name)
     archive = _fetch(f"{base}/{name}")
     got = hashlib.sha256(archive).hexdigest()
     if got != want:
-        raise BinaryError(f"{name} : empreinte {got} differente de SHA256SUMS ({want})")
+        raise BinaryError(f"{name}: checksum {got} differs from SHA256SUMS ({want})")
     binary = _extract(archive, ext)
     dest_dir = cache_dir(version)
     dest_dir.mkdir(parents=True, exist_ok=True)
@@ -190,7 +190,7 @@ def download(version=None, quiet=False):
         Path(tmp).unlink(missing_ok=True)
         raise
     if not quiet:
-        print(f"amthego : serveur installe dans {dest}", file=sys.stderr, flush=True)
+        print(f"amthego: server installed in {dest}", file=sys.stderr, flush=True)
     return dest
 
 
@@ -201,25 +201,25 @@ def server_binary(explicit=None, quiet=False):
     if found:
         return found
     if explicit:
-        raise BinaryError(f"{explicit} : introuvable ou non executable")
+        raise BinaryError(f"{explicit}: not found or not executable")
     try:
         return download(quiet=quiet)
     except BinaryError as e:
-        raise BinaryError(f"serveur AMTHE introuvable, et {e}. Compilez-le : cargo build --release "
-                          "--bin amthe_parser (dans le depot), puis AMTHE_BINARY=<chemin>.") from None
+        raise BinaryError(f"AMTHE server not found, and {e}. Build it: cargo build --release "
+                          "--bin amthe_parser (in the repository), then AMTHE_BINARY=<path>.") from None
 
 
 def main(argv=None):
-    """`amthe install-server` : telecharge le serveur et affiche son chemin."""
+    """`amthe install-server`: download the server and print its path."""
     import argparse
     ap = argparse.ArgumentParser(prog="amthe install-server", description=main.__doc__)
-    ap.add_argument("--version", help="version du serveur (defaut : celle du paquet)")
-    ap.add_argument("--force", action="store_true", help="retelecharger meme si le serveur est deja present")
+    ap.add_argument("--version", help="server version (default: the package's)")
+    ap.add_argument("--force", action="store_true", help="download again even if the server is already there")
     a = ap.parse_args(argv)
     try:
         path = download(a.version) if (a.force or a.version) else server_binary()
     except BinaryError as e:
-        print(f"erreur : {e}", file=sys.stderr)
+        print(f"error: {e}", file=sys.stderr)
         return 1
     print(path)
     return 0

@@ -595,7 +595,7 @@ class ActionDenied(Exception):
         self.action, self.reason, self.rule = action, reason, rule
         # Champs de la reponse (2026-12-06) : `executed_audit_hash`, `decider`...
         self.fields = dict(fields or {})
-        super().__init__(f"action '{action}' refusee : {reason}" + (f" ({rule})" if rule else ""))
+        super().__init__(f"action '{action}' refused: {reason}" + (f" ({rule})" if rule else ""))
 
 
 class ApprovalRequired(ActionDenied):

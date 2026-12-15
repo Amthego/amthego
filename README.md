@@ -28,6 +28,20 @@ No Rust, no Docker: the server is downloaded once for your platform and
 checked against the release's checksums. `gate.dashboard()` opens a local
 page with every decision.
 
+Or let `amthego.limits()` write the rules:
+
+```python
+gate = amthego.start(amthego.limits(
+    "pay_invoice",
+    per_call=500,                 # one call
+    per_day=2000,                 # this agent, 24 h
+    per_payee_per_day=1000,       # one supplier, all agents together
+    payee_arg="supplier_id",
+    calls_per_hour=20,
+    all_agents_per_day=10_000,    # one budget for every agent
+))
+```
+
 **What it enforces**
 
 - **Limits that add up:** per call, per day, per payee across all agents
