@@ -390,7 +390,7 @@ type Guard struct {
 	// (AMTHE_STEP_MEMORY_SECS). See Forget.
 	StepMemory float64
 	mu         sync.Mutex
-	used         map[string]int64
+	used       map[string]int64
 }
 
 // envFlag: 1/true/yes/on -> true, 0/false/no/off -> false, otherwise dflt.
