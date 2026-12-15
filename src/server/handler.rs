@@ -2618,6 +2618,43 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
                             continue;
                         }
+                        // Etape encore ouverte (2026-12-15) : un nouvel essai du MEME
+                        // request_id, sans recu pour le jeton precedent. Si ce jeton a ete
+                        // utilise, l'action a peut-etre eu lieu (reponse perdue) : pas de
+                        // second jeton tant que l'executant n'a pas rendu de recu
+                        // (`failed` permet de reessayer). S'il vaut encore, il suffit :
+                        // un second jeton vivant pour la meme etape pourrait servir apres
+                        // que le systeme vise a oublie le premier. Expire sans usage
+                        // connu : un nouveau jeton, l'ancien ne vaut plus rien.
+                        let open = match payload.intent.get("request_id").filter(|r| super::action_authorization::is_valid_action(r)) {
+                            Some(rid) if registered_pubkey_for_sender.is_some() && sig_check == SignatureCheck::Valid
+                                         && embedded_pubkey == registered_pubkey_for_sender =>
+                                ctx.adn_store.lock().await.open_step(&sender, rid).ok().flatten(),
+                            _ => None,
+                        };
+                        // Marge : les gardes acceptent un jeton quelques secondes apres son
+                        // expiration (horloges decalees, `skew`, 5 s par defaut).
+                        // AMTHE_STEP_GRACE_SECS, 60 par defaut, jamais moins de 5.
+                        let step_grace_secs: i64 = std::env::var("AMTHE_STEP_GRACE_SECS").ok()
+                            .and_then(|v| v.parse::<i64>().ok()).unwrap_or(60).clamp(5, 86_400);
+                        let now_secs = chrono::Utc::now().timestamp();
+                        if let Some((pending, expires_at, used_at)) =
+                            open.filter(|(_, exp, used)| used.is_some() || exp.saturating_add(step_grace_secs) >= now_secs) {
+                            let shown_action = action.clone().filter(|a| super::action_authorization::is_valid_action(a)).unwrap_or_else(|| "invalid".to_string());
+                            let (why, extra) = if used_at.is_some() {
+                                ("execution_unconfirmed", String::new())
+                            } else {
+                                ("token_outstanding", format!(", retry_after={}", expires_at.saturating_add(step_grace_secs) + 1))
+                            };
+                            info!("[Handler] action_request '{}' from '{}': step still open ({}), no new token", shown_action, sender, why);
+                            let response = format!(
+                                "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
+                                 INTENT_PAYLOAD [purpose=action_authorization, sender=server, receiver={sender}, action={shown_action}, decision=denied, reason={why}, \
+                                 rule=idempotency, pending_audit_hash={pending}{extra}, stored=false]\n---END---\n"
+                            );
+                            send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                            continue;
+                        }
                         let sender_registered = registered_pubkey_for_sender.is_some();
                         let identity_proven = sender_registered
                             && sig_check == SignatureCheck::Valid

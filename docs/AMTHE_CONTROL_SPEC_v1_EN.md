@@ -1035,6 +1035,21 @@ recorded_at=<s>
   before trying again). A `failed` receipt allows a retry. A retry keeps the
   same `request_id` and adds a `msg_id` (otherwise the server sees a replay,
   section 6.5).
+- **Open step (added 2026-12-15):** with no receipt for the last token
+  issued to this agent for this `request_id`, the request is refused without
+  a token, `rule=idempotency`, `pending_audit_hash=<that token>`:
+  - `reason=execution_unconfirmed` if that token was used (`token_status`
+    with `consume=true`): the action may have happened, so no second token
+    until the executor reports (`failed` reopens the step);
+  - `reason=token_outstanding`, `retry_after=<unix seconds>`, if it is still
+    valid, plus `AMTHE_STEP_GRACE_SECS` (60 by default, at least 5) for the
+    guards' clock tolerance.
+  Expired with no known use, it is worthless: a new token is issued.
+- **Guard memory (added 2026-12-15):** a guard keeps a run step (agent,
+  `request_id`) for `step_memory` seconds after use (86400 by default,
+  `AMTHE_STEP_MEMORY_SECS`), not only until the token expires, so it refuses
+  a token re-issued for that step (`already_used`). `forget(agent,
+  request_id)` drops it, only when the action is known not to have run.
 - **In-flight revocation:** `token_status` (section 7.6) answers `revoked`
   for a token issued under a revoked mandate, itself or a parent, and no
   longer only for a revoked key.

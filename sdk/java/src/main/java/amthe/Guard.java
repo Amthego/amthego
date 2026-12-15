@@ -43,7 +43,26 @@ public final class Guard {
     /** Server asked before running (purpose=token_status), or null. */
     public String onlineHost;
     public int onlinePort;
+    /** Seconds a run step (agent, request_id) stays refused after its token
+     * expires (2026-12-15): a lost response and a retry after expiry must not
+     * run the action twice. 86400 by default (AMTHE_STEP_MEMORY_SECS). */
+    public double stepMemory = stepMemoryFromEnv();
     private final Map<String, Long> used = new HashMap<>();
+
+    static double stepMemoryFromEnv() {
+        try {
+            String v = System.getenv("AMTHE_STEP_MEMORY_SECS");
+            double d = v == null ? 86400 : Double.parseDouble(v.trim());
+            return d >= 0 ? d : 86400;
+        } catch (NumberFormatException e) {
+            return 86400;
+        }
+    }
+
+    /** Drops a run step (2026-12-15). Use it only when you KNOW the action did not happen. */
+    public void forget(String agent, String requestId) {
+        synchronized (used) { used.remove(agent + "\n" + requestId); }
+    }
 
     /** 1/true/yes/on -> true, 0/false/no/off -> false, otherwise dflt. */
     static boolean envFlag(String name, boolean dflt) {
@@ -134,7 +153,7 @@ public final class Guard {
             double now = clock.getAsDouble();
             if (used.size() > 10000) used.values().removeIf(exp -> exp + skew < now);
             if (used.containsKey(k)) throw new Unauthorized("already_used");
-            used.put(k, t.expiresAt);
+            used.put(k, Math.max(t.expiresAt, (long) (now + stepMemory)));
         }
         if (onlineHost != null) {
             String st = liveStatus(t, true);

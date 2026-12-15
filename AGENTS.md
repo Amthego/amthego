@@ -3007,11 +3007,35 @@ bot.authorize("pay", amount=500, request_id="pay-1182")   # after an ok receipt:
   - a new token for the same `request_id`: refused once the executor
     reported (`already_executed` after `ok`, `execution_unknown` after
     `unknown`);
-  - the one window the server cannot see: the tool did the work and died
-    before reporting anything. Close it in the tool: store the `request_id`
-    in the same transaction as the refund, and on a retry return the stored
-    result instead of refunding again. Amthego guarantees one token, one
-    attempt; exactly once on the far side still needs the tool's own key.
+  - **an open step** (2026-12-15, question from rahul_watertech on r/mcp:
+    the response is lost and the agent retries with a second token). The
+    server looks at the last token it issued to this agent for this
+    `request_id` with no receipt (`rule=idempotency`):
+    - used (the guard consumed it online, `token_status consume=true`):
+      `execution_unconfirmed`, `pending_audit_hash=`, until the executor
+      reports. `failed` reopens the step, `ok` closes it for good;
+    - still valid (plus `AMTHE_STEP_GRACE_SECS`, 60 by default, for guard
+      clock skew): `token_outstanding`, `retry_after=<unix>`. Two live
+      tokens for one step are never issued;
+    - expired with no use the server knows of: a new token. The old one is
+      worthless, so a lost authorization answer does not block the step;
+  - guards remember a run step for `step_memory` seconds after use, not
+    only until the token expires (86400 by default,
+    `AMTHE_STEP_MEMORY_SECS`; Python `AmtheGuard(step_memory=)`, TypeScript
+    `stepMemory`, Go `StepMemory`, Java `stepMemory`, Rust
+    `UsedTokens::with_step_memory`). So an offline guard refuses the token
+    re-issued after expiry (`already_used`). To retry on purpose a step
+    known not to have run: `forget(agent, request_id)`, or a new
+    `request_id`. With `replay_db=`, the memory survives a restart;
+  - Live test: `sdk/python/test_retry_idempotency_live.py`. A random
+    `request_id` (the default) makes every call a new step, so pass the
+    business key;
+  - what is left is the tool's own side: it did the work and died before
+    reporting, and the guard's memory was lost (no `replay_db`, restart).
+    Close it in the tool: store the `request_id` in the same transaction as
+    the refund, and on a retry return the stored result. Amthego gives one
+    token and one run per step; exactly once on the far side still needs
+    the tool's own key.
 
 **OAuth, both ways.**
 - `agent.authorize_oauth("refund_order", "https://billing.example/api",

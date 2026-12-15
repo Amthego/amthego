@@ -670,14 +670,37 @@ pub fn verify_args(auth: &Authorization, executed_args_sha256: Option<&str>, req
 /// AVANT d'executer. Il ne vit qu'en memoire, dans ce processus : pour un
 /// usage unique partage entre plusieurs systemes, ou qui survit a un
 /// redemarrage, demander `token_status` avec `consume=true` au serveur.
-#[derive(Debug, Default)]
+///
+/// Souvenir de l'etape (2026-12-15) : une etape (agent, request_id) executee
+/// reste refusee `step_memory` secondes apres l'usage (86400 par defaut), et
+/// pas seulement jusqu'a l'expiration du jeton. Sinon une reponse perdue puis
+/// un nouvel essai apres l'expiration executait l'action une seconde fois.
+#[derive(Debug)]
 pub struct UsedTokens {
     used: std::collections::HashMap<(String, String), u64>,
+    step_memory: u64,
+}
+
+impl Default for UsedTokens {
+    fn default() -> Self {
+        Self { used: Default::default(), step_memory: 86_400 }
+    }
 }
 
 impl UsedTokens {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Duree du souvenir d'une etape executee, en secondes.
+    pub fn with_step_memory(mut self, secs: u64) -> Self {
+        self.step_memory = secs;
+        self
+    }
+
+    /// Oublie une etape : a n'utiliser que si l'on SAIT que l'action n'a pas eu lieu.
+    pub fn forget(&mut self, agent: &str, request_id: &str) {
+        self.used.remove(&(agent.to_string(), request_id.to_string()));
     }
 
     /// Marque le jeton utilise ; `AlreadyUsed` s'il l'etait deja.
@@ -689,7 +712,7 @@ impl UsedTokens {
         if self.used.contains_key(&key) {
             return Err(AuthzError::AlreadyUsed);
         }
-        self.used.insert(key, auth.expires_at);
+        self.used.insert(key, auth.expires_at.max(now.saturating_add(self.step_memory)));
         Ok(())
     }
 }
@@ -823,6 +846,38 @@ mod tests {
         reissued.issued_at += 9;
         reissued.expires_at += 9;
         assert_eq!(verify_proof(&reissued, Some(&proof), body, false), Err(AuthzError::BadProof));
+    }
+
+    #[test]
+    fn a_step_stays_used_after_its_token_expires() {
+        // Reponse perdue, nouvel essai apres l'expiration : un second jeton pour
+        // la meme etape (autres dates) est refuse pendant `step_memory`.
+        let a = auth();
+        let mut used = UsedTokens::new().with_step_memory(3600);
+        assert_eq!(used.consume(&a, 150, 5), Ok(()));
+        let mut reissued = a.clone();
+        reissued.issued_at = a.expires_at + 100;
+        reissued.expires_at = a.expires_at + 160;
+        let later = a.expires_at + 120;
+        for _ in 0..10_001 {
+            // Le menage du registre ne doit pas oublier l'etape.
+            let mut x = a.clone();
+            x.request_id = format!("other{}", used.used.len());
+            used.consume(&x, later, 5).unwrap();
+        }
+        assert_eq!(used.consume(&reissued, later, 5), Err(AuthzError::AlreadyUsed));
+        used.forget(&a.agent, &a.request_id);
+        assert_eq!(used.consume(&reissued, later, 5), Ok(()));
+        // Sans souvenir, comportement d'avant : oubliee a l'expiration.
+        let mut short = UsedTokens::new().with_step_memory(0);
+        assert_eq!(short.consume(&a, 150, 5), Ok(()));
+        for i in 0..10_001 {
+            let mut x = a.clone();
+            x.request_id = format!("o{i}");
+            x.expires_at = later + 1000;
+            short.consume(&x, later, 5).unwrap();
+        }
+        assert_eq!(short.consume(&reissued, later, 5), Ok(()));
     }
 
     #[test]

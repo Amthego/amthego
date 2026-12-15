@@ -219,7 +219,11 @@ def test_a_purchase_order_paid_in_instalments_stops_at_its_amount(start):
         return bot.authorize("pay_po", amount=amount, args={"po_id": "PO-7", "amount": amount}, request_id=rid)
     assert pay(400, "i1")
     assert pay(400, "i2")
-    assert pay(400, "i2"), "la meme demande ne compte qu'une fois"
+    # La meme etape, jeton precedent encore valable et sans recu : pas de
+    # second jeton (2026-12-15), et le budget ne la compte qu'une fois.
+    with pytest.raises(m.ActionDenied) as e:
+        pay(400, "i2")
+    assert e.value.reason == "token_outstanding" and e.value.rule == "idempotency"
     with pytest.raises(m.ActionDenied) as e:
         pay(300, "i3")
     assert e.value.reason == "evidence_budget_exceeded" and e.value.rule == "evidence:po.amount"

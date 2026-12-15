@@ -245,6 +245,10 @@ export interface GuardOptions {
   requireProof?: boolean;
   /** Refuser les jetons qui ne fixent pas les arguments exacts (2026-12-05). Vrai par defaut depuis 0.2.0. */
   requireArgs?: boolean;
+  /** Secondes pendant lesquelles une etape (agent, request_id) executee reste refusee,
+   * au-dela de l'expiration de son jeton (2026-12-15). 86400 par defaut
+   * (AMTHE_STEP_MEMORY_SECS). Voir `forget`. */
+  stepMemory?: number;
 }
 
 /** Comme `env_flag` en Python : 1/true/yes/on -> vrai ; 0/false/no/off -> faux ; sinon `dflt`. */
@@ -320,6 +324,7 @@ export class AmtheGuard {
   private used = new Map<string, number>();
   private readonly requireProof: boolean;
   private readonly requireArgs: boolean;
+  private readonly stepMemory: number;
   private readonly online?: { host: string; port: number; timeoutMs?: number };
 
   /** `serverPublicKeyHex` : cle publique du serveur, obtenue HORS BANDE (<base>.server_key.pub). */
@@ -329,6 +334,9 @@ export class AmtheGuard {
     this.skew = opts.skew ?? 5;
     this.clock = opts.clock ?? (() => Date.now() / 1000);
     this.online = opts.online;
+    const mem = opts.stepMemory ?? Number(process.env.AMTHE_STEP_MEMORY_SECS ?? 86400);
+    if (!Number.isFinite(mem) || mem < 0) throw new Error("stepMemory : un nombre de secondes >= 0");
+    this.stepMemory = mem;
     // Ferme par defaut (2026-12-08, 0.2.0), comme le garde Rust : un jeton non
     // lie a la cle de l'agent (unbound_token) ou qui ne fixe pas les arguments
     // exacts (unbound_args) est refuse. Pour les desactiver explicitement :
@@ -336,6 +344,11 @@ export class AmtheGuard {
     // AMTHE_REQUIRE_ARGS=0.
     this.requireProof = opts.requireProof ?? envFlag("AMTHE_REQUIRE_PROOF", true);
     this.requireArgs = opts.requireArgs ?? envFlag("AMTHE_REQUIRE_ARGS", true);
+  }
+
+  /** Oublie une etape executee (2026-12-15) : a n'utiliser que si l'on SAIT que l'action n'a pas eu lieu. */
+  forget(agent: string, requestId: string): void {
+    this.used.delete(`${agent}\n${requestId}`);
   }
 
   /** Etat du jeton selon le serveur, en direct ; "status_unavailable" sans reponse signee.
@@ -420,7 +433,9 @@ export class AmtheGuard {
       this.used = new Map([...this.used].filter(([, exp]) => exp + this.skew >= now));
     }
     if (this.used.has(key)) throw new Unauthorized("already_used");
-    this.used.set(key, t!.expires_at);
+    // Souvenir de l'etape : une reponse perdue puis un nouvel essai apres
+    // l'expiration ne doit pas executer l'action une seconde fois (2026-12-15).
+    this.used.set(key, Math.max(t!.expires_at, now + this.stepMemory));
     if (this.online) {
       // Consomme aussi aupres du serveur : usage unique partage (2026-12-05).
       const status = await this.liveStatus(t!, true);

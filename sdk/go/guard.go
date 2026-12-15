@@ -384,7 +384,12 @@ type Guard struct {
 	RequireProof bool
 	RequireArgs  bool
 	Online       *Online
-	mu           sync.Mutex
+	// StepMemory (2026-12-15): seconds a run step (agent, request_id) stays
+	// refused after its token expires, so a lost response and a retry after
+	// expiry do not run the action twice. 86400 by default
+	// (AMTHE_STEP_MEMORY_SECS). See Forget.
+	StepMemory float64
+	mu         sync.Mutex
 	used         map[string]int64
 }
 
@@ -411,7 +416,22 @@ func NewGuard(serverPublicKeyHex string) (*Guard, error) {
 		// (unbound_args) is refused. Set RequireProof/RequireArgs to false, or
 		// AMTHE_REQUIRE_PROOF=0 / AMTHE_REQUIRE_ARGS=0, to turn them off.
 		RequireProof: envFlag("AMTHE_REQUIRE_PROOF", true), RequireArgs: envFlag("AMTHE_REQUIRE_ARGS", true),
-		used: map[string]int64{}}, nil
+		StepMemory: stepMemoryFromEnv(), used: map[string]int64{}}, nil
+}
+
+func stepMemoryFromEnv() float64 {
+	if v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("AMTHE_STEP_MEMORY_SECS")), 64); err == nil && v >= 0 {
+		return v
+	}
+	return 86400
+}
+
+// Forget drops a run step (2026-12-15). Use it only when you KNOW the action
+// did not happen.
+func (g *Guard) Forget(agent, requestID string) {
+	g.mu.Lock()
+	delete(g.used, agent+"\n"+requestID)
+	g.mu.Unlock()
 }
 
 // Check returns an *Unauthorized error if the token does not allow this call
@@ -488,7 +508,11 @@ func (g *Guard) Run(t *Token, action string, fn func() error, o CheckOptions) er
 		g.mu.Unlock()
 		return &Unauthorized{"already_used"}
 	}
-	g.used[key] = t.ExpiresAt
+	keep := t.ExpiresAt
+	if m := int64(now + g.StepMemory); m > keep {
+		keep = m
+	}
+	g.used[key] = keep
 	g.mu.Unlock()
 	if g.Online != nil {
 		// Also consumed on the server: single use shared by every guard.

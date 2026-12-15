@@ -129,3 +129,34 @@ func TestRunRefusesAnInvoiceChangedAfterAuthorization(t *testing.T) {
 		t.Fatal("paid", paid)
 	}
 }
+
+func TestAStepStaysUsedAfterItsTokenExpires(t *testing.T) {
+	// Lost response, retry after expiry: a second token for the same step
+	// (other dates) does not run the action again (2026-12-15).
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	g, err := NewGuard(hex.EncodeToString(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := 1010.0
+	g.RequireProof, g.RequireArgs, g.StepMemory, g.Clock = false, false, 3600, func() float64 { return now }
+	token := func(issued, expires int64) *Token {
+		tk := &Token{Agent: "bot", Action: "pay", RequestID: "INV-7", IssuedAt: issued, ExpiresAt: expires,
+			AuditHash: "sha256:" + fmt.Sprintf("%064d", issued)}
+		tk.Signature = hex.EncodeToString(ed25519.Sign(priv, TokenMessage(tk)))
+		return tk
+	}
+	runs := 0
+	pay := func() error { runs++; return nil }
+	if err := g.Run(token(1000, 1060), "pay", pay, CheckOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	now = 1200
+	if got := reasonOf(g.Run(token(1190, 1250), "pay", pay, CheckOptions{})); got != "already_used" {
+		t.Fatal(got)
+	}
+	g.Forget("bot", "INV-7")
+	if err := g.Run(token(1190, 1250), "pay", pay, CheckOptions{}); err != nil || runs != 2 {
+		t.Fatal(err, runs)
+	}
+}

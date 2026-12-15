@@ -1046,6 +1046,23 @@ recorded_at=<s>
   avant de recommencer). Un reçu `failed` permet de réessayer. Une nouvelle
   tentative garde le même `request_id` et ajoute un `msg_id` (sinon le
   serveur y voit un renvoi, section 6.5).
+- **Étape ouverte (ajouté le 2026-12-15) :** sans reçu pour le dernier jeton
+  délivré à cet agent pour ce `request_id`, la demande est refusée sans
+  jeton, `rule=idempotency`, `pending_audit_hash=<ce jeton>` :
+  - `reason=execution_unconfirmed` si ce jeton a servi (`token_status` avec
+    `consume=true`) : l'action a peut-être eu lieu, donc pas de second jeton
+    avant le reçu de l'exécutant (`failed` rouvre l'étape) ;
+  - `reason=token_outstanding`, `retry_after=<secondes unix>`, s'il vaut
+    encore, plus `AMTHE_STEP_GRACE_SECS` (60 par défaut, au moins 5) pour la
+    tolérance d'horloge des gardes.
+  Expiré sans usage connu, il ne vaut plus rien : un nouveau jeton est
+  délivré.
+- **Mémoire du garde (ajouté le 2026-12-15) :** un garde garde une étape
+  exécutée (agent, `request_id`) `step_memory` secondes après l'usage (86400
+  par défaut, `AMTHE_STEP_MEMORY_SECS`), et pas seulement jusqu'à
+  l'expiration du jeton : il refuse un jeton redélivré pour cette étape
+  (`already_used`). `forget(agent, request_id)` l'oublie, seulement quand on
+  sait que l'action n'a pas eu lieu.
 - **Révocation en vol :** `token_status` (section 7.6) répond `revoked` pour
   un jeton délivré sous un mandat révoqué, lui ou un parent, et non plus
   seulement pour une clé révoquée.

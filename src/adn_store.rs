@@ -1058,6 +1058,13 @@ impl AdnStore {
                 eprintln!("[AdnStore] ⚠️  migration issued_tokens.used_at echouee (inattendu): {}", msg);
             }
         }
+        // Etape ouverte (2026-12-15) : jetons d'un agent par request_id.
+        if let Err(e) = conn.execute("CREATE INDEX IF NOT EXISTS idx_issued_tokens_request ON issued_tokens(agent, request_id)", []) {
+            let msg = e.to_string();
+            if !msg.contains("no such table") {
+                eprintln!("[AdnStore] ⚠️  index idx_issued_tokens_request echoue (inattendu): {}", msg);
+            }
+        }
         // Signature du serveur sur chaque maillon (2026-11-20), meme patron.
         if let Err(e) = conn.execute("ALTER TABLE audit_trail ADD COLUMN server_signature TEXT", []) {
             let msg = e.to_string();
@@ -2769,6 +2776,23 @@ impl AdnStore {
                  FROM execution_receipts WHERE agent = ?1 AND request_id = ?2 AND status IN ('ok', 'unknown') \
                  ORDER BY status = 'ok' DESC, at DESC LIMIT 1",
                 params![agent, request_id], ReceiptRow::from_row,
+            )
+            .optional()
+    }
+
+    /// Etape encore ouverte (2026-12-15) : le dernier jeton delivre a l'agent
+    /// pour ce request_id, sans aucun recu. Un jeton UTILISE sans recu passe
+    /// en premier : l'action a peut-etre eu lieu. (audit_hash, expires_at, used_at).
+    #[allow(clippy::type_complexity)]
+    pub fn open_step(&self, agent: &str, request_id: &str) -> Result<Option<(String, i64, Option<i64>)>, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT t.audit_hash, t.expires_at, t.used_at FROM issued_tokens t \
+                 WHERE t.agent = ?1 AND t.request_id = ?2 \
+                 AND NOT EXISTS (SELECT 1 FROM execution_receipts r WHERE r.audit_hash = t.audit_hash) \
+                 ORDER BY t.used_at IS NOT NULL DESC, t.expires_at DESC LIMIT 1",
+                params![agent, request_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
     }

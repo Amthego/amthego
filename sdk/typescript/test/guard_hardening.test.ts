@@ -76,3 +76,19 @@ test("usage unique par agent : un agent ne grille pas la demande d'un autre", as
   await g.run(token({ agent: "bot" }), "pay", () => null);
   await assert.rejects(g.run(token({ agent: "bot" }), "pay", () => null), (e: Unauthorized) => e.reason === "already_used");
 });
+
+test("une etape executee reste refusee apres l'expiration de son jeton (2026-12-15)", async () => {
+  // Reponse perdue, nouvel essai apres l'expiration : un second jeton pour la
+  // meme etape (autres dates) ne refait pas l'action.
+  let now = 1010;
+  const g = new AmtheGuard(serverHex, { clock: () => now, requireProof: false, requireArgs: false, stepMemory: 3600 });
+  let runs = 0;
+  await g.run(token({}), "pay", () => runs++);
+  now = 1200;
+  const reissued = token({ issued_at: 1190, expires_at: 1250 });
+  await assert.rejects(g.run(reissued, "pay", () => runs++), (e: Unauthorized) => e.reason === "already_used");
+  g.forget("bot", "r1");
+  await g.run(reissued, "pay", () => runs++);
+  assert.equal(runs, 2);
+  assert.throws(() => new AmtheGuard(serverHex, { stepMemory: -1 }));
+});

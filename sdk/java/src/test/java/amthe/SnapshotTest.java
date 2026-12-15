@@ -98,4 +98,33 @@ class SnapshotTest {
     }
 
     interface ThrowingCall { String run(Map<String, Object> args, String id, Map<String, Snapshot.Resolver> r) throws Exception; }
+
+    @Test
+    void aStepStaysUsedAfterItsTokenExpires() throws Exception {
+        // Lost response, retry after expiry: a second token for the same step
+        // (other dates) does not run the action again (2026-12-15).
+        byte[] seed = new byte[32];
+        seed[0] = 9;
+        PrivateKey server = Signing.privateKeyFromSeed(seed);
+        Guard g = new Guard(Signing.publicHexFromSeed(seed));
+        g.requireProof = false;
+        g.requireArgs = false;
+        g.stepMemory = 3600;
+        double[] now = {1010};
+        g.clock = () -> now[0];
+        int[] runs = {0};
+        java.util.function.BiFunction<Long, Long, Token> token = (issued, expires) -> {
+            Token t = new Token();
+            t.agent = "bot"; t.action = "pay"; t.requestId = "INV-7"; t.issuedAt = issued; t.expiresAt = expires;
+            t.auditHash = "sha256:" + String.format("%064d", issued);
+            try { t.signature = Signing.sign(t.message(), server); } catch (Exception e) { throw new RuntimeException(e); }
+            return t;
+        };
+        g.run(token.apply(1000L, 1060L), "pay", () -> ++runs[0], new Guard.Call());
+        now[0] = 1200;
+        assertEquals("already_used", reason(() -> g.run(token.apply(1190L, 1250L), "pay", () -> ++runs[0], new Guard.Call())));
+        g.forget("bot", "INV-7");
+        g.run(token.apply(1190L, 1250L), "pay", () -> ++runs[0], new Guard.Call());
+        assertEquals(2, runs[0]);
+    }
 }

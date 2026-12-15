@@ -411,8 +411,17 @@ class AmtheGuard:
     def __init__(self, server_public_key_hex: str, *, skew: int = 5,
                  replay_db: Optional[str] = None, clock: Callable[[], float] = time.time,
                  online: Optional[tuple] = None, online_timeout: float = 5.0,
-                 require_proof: Optional[bool] = None, require_args: Optional[bool] = None):
-        """`online=(hote, port)` (2026-11-25) : avant d'executer, demander au
+                 require_proof: Optional[bool] = None, require_args: Optional[bool] = None,
+                 step_memory: Optional[int] = None):
+        """`step_memory` (2026-12-15) : combien de secondes le garde se souvient
+        d'une etape (agent, request_id) executee, au-dela de l'expiration de son
+        jeton. 86400 par defaut (AMTHE_STEP_MEMORY_SECS). Sans cela, une reponse
+        perdue puis un nouvel essai apres l'expiration recevait un second jeton
+        pour la meme etape, que le garde acceptait : l'action avait lieu deux
+        fois. Pour reessayer expres une etape qui a echoue : `forget()`, ou un
+        autre request_id.
+
+        `online=(hote, port)` (2026-11-25) : avant d'executer, demander au
         serveur AMTHE si le jeton vaut ENCORE (purpose=token_status). Refus si
         la cle de l'agent a ete revoquee (`revoked`), si un arret d'urgence le
         couvre (`stopped`), si le serveur ne le connait pas (`unknown`) ou s'il
@@ -423,6 +432,11 @@ class AmtheGuard:
         except ValueError as e:
             raise ValueError(f"cle publique du serveur invalide : {e}") from e
         self.skew, self.clock = skew, clock
+        if step_memory is None:
+            step_memory = int(os.environ.get("AMTHE_STEP_MEMORY_SECS", "86400"))
+        if step_memory < 0:
+            raise ValueError("step_memory : un nombre de secondes >= 0")
+        self.step_memory = step_memory
         if online is None and os.environ.get("AMTHE_GUARD_ONLINE"):
             # Pour les proxys MCP/A2A et amthe-gate, sans changer leur code.
             host, _, port = os.environ["AMTHE_GUARD_ONLINE"].rpartition(":")
@@ -567,14 +581,28 @@ class AmtheGuard:
                 self._used = {k: e for k, e in self._used.items() if e + self.skew >= now}
             if key in self._used:
                 raise Unauthorized("already_used")
+            # Souvenir de l'etape : au moins jusqu'a l'expiration du jeton, et
+            # `step_memory` secondes apres l'usage (2026-12-15).
+            keep_until = max(int(token.expires_at), now + self.step_memory)
             if self._db is not None:
                 try:
                     self._db.execute("DELETE FROM used_tokens_v2 WHERE expires_at < ?", (now - self.skew,))
-                    self._db.execute("INSERT INTO used_tokens_v2 VALUES (?, ?)", (key, int(token.expires_at)))
+                    self._db.execute("INSERT INTO used_tokens_v2 VALUES (?, ?)", (key, keep_until))
                     self._db.commit()
                 except sqlite3.IntegrityError:
                     raise Unauthorized("already_used")
-            self._used[key] = int(token.expires_at)
+            self._used[key] = keep_until
+
+    def forget(self, agent: str, request_id: str) -> None:
+        """Oublie une etape executee (2026-12-15) : un nouveau jeton pour ce
+        request_id sera accepte. A n'utiliser que si l'on SAIT que l'action
+        n'a pas eu lieu."""
+        key = f"{agent}\n{request_id}"
+        with self._lock:
+            self._used.pop(key, None)
+            if self._db is not None:
+                self._db.execute("DELETE FROM used_tokens_v2 WHERE key = ?", (key,))
+                self._db.commit()
 
     def run(self, token: Optional[AuthorizationToken], action: str, func: Callable, *args,
             agent: Optional[str] = None, amount=None, proof: Optional[str] = None, proof_body: bytes = b"",
