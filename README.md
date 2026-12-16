@@ -89,6 +89,13 @@ designated authors may write, tokens bound to the exact arguments, human
 mandates and approvals for risky actions, an emergency stop, and a token
 the executing system verifies on its own.
 
+**Try to break it.** `amthe-break-me` starts a real server with spending
+limits and a simulated bank, runs 15 attacks (salami payments, replays,
+edited and forged tokens, weird amounts, races...) and judges the bank's
+ledger. Then write your own as a fully compromised agent:
+`amthe-break-me --attack my_attack.py`
+([rules of the game](sdk/python/amthe_break_me.py)).
+
 **Questions, attacks that get through, use cases:** post them in
 [Discussions](https://github.com/oliviergoyette30-commits/amthego/discussions/89).
 A failing case is the most useful contribution there is.
