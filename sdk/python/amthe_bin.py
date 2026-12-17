@@ -20,7 +20,8 @@ Ordre de recherche :
      systeme, verifiee contre le SHA256SUMS de la release, puis seul le
      binaire est extrait dans le cache.
 
-Systemes publies : Linux x86_64, macOS arm64, Windows x86_64. Ailleurs :
+Systemes publies : Linux x86_64 et arm64, macOS arm64 et Intel (depuis
+0.2.11), Windows x86_64. Ailleurs :
 `cargo build --release --bin amthe_parser` et AMTHE_BINARY.
 
 AMTHE_NO_DOWNLOAD=1 interdit le telechargement (machine sans reseau, ou
@@ -65,6 +66,8 @@ def platform_tag(system=None, machine=None):
         machine = "arm64"
     tags = {("linux", "x86_64"): ("linux-x86_64", "tar.gz"),
             ("darwin", "arm64"): ("macos-arm64", "tar.gz"),
+            ("linux", "arm64"): ("linux-arm64", "tar.gz"),
+            ("darwin", "x86_64"): ("macos-x86_64", "tar.gz"),
             ("windows", "x86_64"): ("windows-x86_64", "zip")}
     return tags.get((system, machine))
 

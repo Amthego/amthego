@@ -27,8 +27,10 @@ def test_platform_tags():
     assert amthe_bin.platform_tag("Linux", "x86_64") == ("linux-x86_64", "tar.gz")
     assert amthe_bin.platform_tag("Darwin", "arm64") == ("macos-arm64", "tar.gz")
     assert amthe_bin.platform_tag("Windows", "AMD64") == ("windows-x86_64", "zip")
-    assert amthe_bin.platform_tag("Linux", "aarch64") is None     # pas publie
-    assert amthe_bin.platform_tag("Darwin", "x86_64") is None
+    assert amthe_bin.platform_tag("Linux", "aarch64") == ("linux-arm64", "tar.gz")
+    assert amthe_bin.platform_tag("Darwin", "x86_64") == ("macos-x86_64", "tar.gz")
+    assert amthe_bin.platform_tag("Windows", "ARM64") is None     # pas publie
+    assert amthe_bin.platform_tag("FreeBSD", "amd64") is None
 
 
 def _tar(files):

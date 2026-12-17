@@ -29,8 +29,8 @@ pay_invoice("acme", 450)         # ok
 pay_invoice("acme", 600)         # amthego.Denied : au-delà de 500 par appel
 ```
 
-`amthego.start()` télécharge le serveur la première fois (Linux x86_64,
-macOS arm64, Windows x86_64, vérifié contre le `SHA256SUMS` de la release),
+`amthego.start()` télécharge le serveur la première fois (Linux x86_64 et arm64,
+macOS arm64 et Intel, Windows x86_64, vérifié contre le `SHA256SUMS` de la release),
 le démarre sur 127.0.0.1, crée les clés, publie vos règles signées par leur
 auteur, et rend une porte. Une action sans règle est refusée ; toute erreur
 refuse. L'état est dans `./.amthego/` : les totaux survivent à un

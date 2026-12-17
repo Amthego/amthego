@@ -38,11 +38,18 @@ on:
 
 jobs:
   server:
-    name: Serveur (${{ matrix.os }})
+    name: Serveur (${{ matrix.tag }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # 2026-12-17 : Linux arm64 (runner arm natif) et macOS Intel (compile
+        # sur le meme Mac arm que macos-arm64, avec --target : un seul job
+        # macOS a attendre, les runners macOS etant souvent satures).
+        include:
+          - { os: ubuntu-latest, tag: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, tag: linux-arm64 }
+          - { os: macos-latest, tag: macos-arm64, also: x86_64-apple-darwin, also_tag: macos-x86_64 }
+          - { os: windows-latest, tag: windows-x86_64 }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -54,10 +61,21 @@ jobs:
         run: cargo test --release --lib -q
       - uses: actions/upload-artifact@v4
         with:
-          name: amthe_parser-${{ matrix.os }}
+          name: amthe_parser-${{ matrix.tag }}
           path: |
             target/release/amthe_parser
             target/release/amthe_parser.exe
+          if-no-files-found: error
+      - name: Deuxieme cible (${{ matrix.also_tag }})
+        if: matrix.also
+        run: |
+          rustup target add ${{ matrix.also }}
+          cargo build --release --bin amthe_parser --target ${{ matrix.also }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.also
+        with:
+          name: amthe_parser-${{ matrix.also_tag }}
+          path: target/${{ matrix.also }}/release/amthe_parser
           if-no-files-found: error
 
   python:
@@ -171,9 +189,10 @@ jobs:
               tar -czf "out/$d.tar.gz" "$d"
             fi
           }
-          pack amthe_parser-ubuntu-latest linux-x86_64 tar
-          pack amthe_parser-macos-latest macos-arm64 tar
-          pack amthe_parser-windows-latest windows-x86_64 zip
+          for t in linux-x86_64 linux-arm64 macos-arm64 macos-x86_64; do
+            pack "amthe_parser-$t" "$t" tar
+          done
+          pack amthe_parser-windows-x86_64 windows-x86_64 zip
           cp artefacts/amthe-python/*.whl out/
           (cd out && sha256sum * > SHA256SUMS)
           ls -l out

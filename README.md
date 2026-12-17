@@ -95,6 +95,17 @@ edited and forged tokens, weird amounts, races...) and judges the bank's
 ledger. Then write your own as a fully compromised agent:
 `amthe-break-me --attack my_attack.py`
 ([rules of the game](sdk/python/amthe_break_me.py)).
+Attacks that got through, and the fixes, are listed in the
+[hall of fame](docs/BREAK_ME_HALL_OF_FAME.md).
+
+**Using Claude Code?** `amthe-claude-hook install` adds a PreToolUse hook:
+before each Bash, Write, Edit or MCP tool call, Claude Code asks the local
+server, and the rules in `.amthego/claude-rules.amthe` decide (per-hour
+counts, amount caps on an MCP payment tool, a tool with no rule refused).
+A refusal reaches the model with its reason; `--ask Bash` also asks you
+after the rules allow; an allowed call leaves Claude Code's own permissions
+in charge, so the hook never widens them. For a person's signed approval
+on chosen actions, see `amthe-approve` below.
 
 **Questions, attacks that get through, use cases:** post them in
 [Discussions](https://github.com/oliviergoyette30-commits/amthego/discussions/89).
@@ -169,7 +180,7 @@ pay_invoice("acme", 600)                   # amthego.Denied: above 500 per call
 ```
 
 `amthego.start()` downloads the server for your system the first time
-(Linux x86_64, macOS arm64, Windows x86_64; checked against the release's
+(Linux x86_64 and arm64, macOS arm64 and Intel, Windows x86_64; checked against the release's
 `SHA256SUMS`), starts it on 127.0.0.1, creates the keys, publishes your
 rules signed by their author, and gives you a gate. Each guarded call gets
 a token bound to its exact arguments, checked and used once before your
