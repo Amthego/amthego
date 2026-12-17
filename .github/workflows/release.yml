@@ -42,13 +42,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 2026-12-17 : Linux arm64 (runner arm natif) et macOS Intel (compile
-        # sur le meme Mac arm que macos-arm64, avec --target : un seul job
-        # macOS a attendre, les runners macOS etant souvent satures).
+        # 2026-12-17 : Linux arm64 (runner arm natif) et macOS Intel. Les deux
+        # binaires macOS sortent d'un seul job, sur un Mac Intel (macos-15-intel) :
+        # les Mac arm (macos-latest) n'etaient pas disponibles (releases 0.2.10
+        # et 0.2.11 : job annule apres 15 min d'attente, plusieurs fois). Le
+        # binaire arm64 y est compile avec --target (non execute la).
         include:
           - { os: ubuntu-latest, tag: linux-x86_64 }
           - { os: ubuntu-24.04-arm, tag: linux-arm64 }
-          - { os: macos-latest, tag: macos-arm64, also: x86_64-apple-darwin, also_tag: macos-x86_64 }
+          - { os: macos-15-intel, tag: macos-x86_64, also: aarch64-apple-darwin, also_tag: macos-arm64 }
           - { os: windows-latest, tag: windows-x86_64 }
     runs-on: ${{ matrix.os }}
     steps:
