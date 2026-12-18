@@ -23,6 +23,39 @@ const guard = AmtheGuard.load("amthe_adn.db.server_key.pub");
 await guard.execute(req.headers, body, "refund_order", (a) => refund(a), { amountArg: "amount" });
 ```
 
+**Le plus court (2026-12-18) : `start()`**, comme `amthego.start()` en Python.
+
+```ts
+import { start, limits, ActionDenied } from "amthego";
+
+const gate = await start(limits("pay_invoice", { perCall: 500, perDay: 2000,
+  perPayeePerDay: 1000, payeeArg: "supplier_id" }));
+const payInvoice = gate.guard("pay_invoice", async (a: { supplier_id: string; amount: number }) => pay(a),
+  { amountArg: "amount" });
+
+await payInvoice({ supplier_id: "acme", amount: 450 });   // ok
+await payInvoice({ supplier_id: "acme", amount: 600 });   // ActionDenied : plus de 500 par appel
+await gate.stop();                                        // sinon arrete avec Node
+```
+
+`start()` telecharge le serveur pour votre systeme la premiere fois (Linux
+x86_64 et arm64, macOS arm64 et Intel, Windows x86_64 ; verifie avec le
+`SHA256SUMS` de la release), le lance sur 127.0.0.1, cree les cles, publie les
+regles signees par leur auteur et rend une porte. Chaque appel garde recoit
+un jeton lie a ses arguments exacts, verifie et consomme avant que la
+fonction s'execute. Une action sans regle est refusee ; toute erreur refuse.
+
+- L'etat vit dans `./.amthego/` : les totaux survivent a un redemarrage, et
+  le dossier est le meme que pour Python (meme empreinte des regles).
+- Regles changees : `RulesChanged`, sauf avec `{ reset: true }` (les
+  compteurs repartent a zero).
+- `{ onDeny: "message" }` rend la raison du refus au lieu de lever
+  `ActionDenied` (utile pour un outil d'agent).
+- `{ binary }` ou `AMTHE_BINARY` : un serveur deja installe ; un chemin donne
+  est le seul essaye. Derriere un proxy : `NODE_USE_ENV_PROXY=1`.
+- Un plafond par appel sans plafond cumule donne un avertissement
+  (`onWarning`) : dix appels a 499 passent tous.
+
 `prepareCall` rend le corps et les en-tetes a envoyer par un autre moyen.
 Pas a pas : `guard.run(token, action, fn, { amount, proof: bot.prove(token,
 body), body, args })` avec `bot.authorize(action, amount, { bindKey: true,
