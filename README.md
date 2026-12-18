@@ -202,6 +202,21 @@ the server and its rules author under another account or in Docker. For a shared
 steps below. Rule conditions: [`docs/PLAFONDS_CUMULES_SPEC.md`](docs/PLAFONDS_CUMULES_SPEC.md)
 and `amthego.py`.
 
+The same in TypeScript (`npm install amthego`, Node 20+, no dependency):
+
+```ts
+import { start, limits } from "amthego";
+
+const gate = await start(limits("pay_invoice", { perCall: 500, perDay: 2000,
+  perPayeePerDay: 1000, payeeArg: "supplier_id" }));
+const payInvoice = gate.guard("pay_invoice", async (a) => pay(a), { amountArg: "amount" });
+await payInvoice({ supplier_id: "acme", amount: 450 });   // ok
+await payInvoice({ supplier_id: "acme", amount: 600 });   // throws ActionDenied
+```
+
+It uses the same server, the same `.amthego/` folder and the same rules
+fingerprint as Python, so both can share one setup.
+
 **With Docker** (nothing else to install):
 
 ```bash
