@@ -193,9 +193,12 @@ rules signed by their author, and gives you a gate. Each guarded call gets
 a token bound to its exact arguments, checked and used once before your
 function runs. An action with no rule is refused, and any error refuses.
 State lives in `./.amthego/`, so totals survive a restart. Change the
-rules with `amthego.start(..., reset=True)` (counters restart too). The
-server runs under your own account here: it stops a manipulated model, not
-code that can edit `./.amthego/`. For a shared, separate server, use the
+rules with `amthego.start(..., reset=True)` (counters restart too). Each
+project has its own rules author and key, in `./.amthego/data/`: another
+project's key cannot change these rules. The server runs under your own
+account here: it stops a manipulated model, not other code running under
+your account, which can read `./.amthego/`. To separate them for real, run
+the server and its rules author under another account or in Docker. For a shared, separate server, use the
 steps below. Rule conditions: [`docs/PLAFONDS_CUMULES_SPEC.md`](docs/PLAFONDS_CUMULES_SPEC.md)
 and `amthego.py`.
 

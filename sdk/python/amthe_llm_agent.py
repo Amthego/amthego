@@ -671,7 +671,8 @@ NO_ARGS = object()
 
 class AmtheAgent:
     def __init__(self, name: str, provider_name: str = "none",
-                 host: str = "127.0.0.1", port: int = 5050, strict_history: bool = False):
+                 host: str = "127.0.0.1", port: int = 5050, strict_history: bool = False,
+                 keyfile=None):
         """provider_name (2026-12-05) : "none" par defaut, sans modele. La
         couche de controle (register, authorize, act, policy, send_relations,
         arbres...) n'en a pas besoin. Avant, le defaut etait "hermes", et
@@ -685,7 +686,9 @@ class AmtheAgent:
         signalement qu'il ne lirait pas ne protegerait rien."""
         self.name = name
         self.strict_history = strict_history
-        self.keyfile = Path.home() / ".amthe" / f"agent_{name}.key"
+        # `keyfile` (2026-12-18) : un autre emplacement que ~/.amthe, par
+        # exemple la cle d'auteur propre a un projet amthego.
+        self.keyfile = Path(keyfile) if keyfile else Path.home() / ".amthe" / f"agent_{name}.key"
 
         # Load/create keys
         if HAS_CRYPTO:

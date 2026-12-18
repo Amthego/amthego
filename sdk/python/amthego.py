@@ -58,6 +58,7 @@ import hashlib
 import io
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -132,6 +133,19 @@ class Gate:
                 f"the rules differ from those already in {self.data}: the old rules would stay in force next to the new ones. "
                 "amthego.start(..., reset=True) starts from an empty database (totals included).")
         self.data.mkdir(parents=True, exist_ok=True)
+        # Auteur des regles PROPRE A CE PROJET (L1, red-team 2026-12-18) : avant,
+        # tous les projets partageaient `amthego_owner` et sa cle dans
+        # ~/.amthe ; qui la lisait pouvait publier des regles dans le serveur
+        # de n'importe quel projet. Le nom et la cle vivent maintenant dans
+        # data/, et seul ce nom est auteur pour ce serveur. Un projet cree
+        # avant : ses regles sont republiees sous le nouvel auteur (celles de
+        # l'ancien ne comptent plus), totaux conserves.
+        id_file = self.data / "owner.id"
+        migrate = have is not None and not id_file.is_file()
+        if not id_file.is_file():
+            id_file.write_text(secrets.token_hex(8) + "\n")
+        self.owner = f"{OWNER}_{id_file.read_text().strip()}"
+        self._owner_key = self.data / "owner.key"
         # La base contient la cle PRIVEE du serveur : jamais dans git.
         ignore = self.home / ".gitignore"
         if not ignore.exists():
@@ -140,7 +154,7 @@ class Gate:
         self._start_server(binary)
         try:
             self.server_key = (self.data / "amthe_adn.db.server_key.pub").read_text().strip()
-            if have is None:
+            if have is None or migrate:
                 if rels:
                     self._publish(rels)
                 stamp.write_text(want + "\n")
@@ -162,7 +176,7 @@ class Gate:
         env.update({
             "AMTHE_PORT": str(self.port), "AMTHE_REST_PORT": str(self.rest_port),
             "AMTHE_BIND_HOST": "127.0.0.1",
-            "AMTHE_POLICY_AUTHORS": OWNER,          # seul l'auteur de start() fait les regles
+            "AMTHE_POLICY_AUTHORS": self.owner,     # seul l'auteur de CE projet fait les regles
             "AMTHE_ACTION_DEFAULT": "deny",         # une action sans regle est refusee
             "AMTHE_KB_VERIFY": "off",
         })
@@ -189,7 +203,7 @@ class Gate:
         for w in amthe_local.split_risks(rels):
             warnings.warn("amthego: " + w, SplitRisk, stacklevel=4)
         with contextlib.redirect_stdout(io.StringIO()):
-            owner = m.AmtheAgent(OWNER, "none", host="127.0.0.1", port=self.port)
+            owner = m.AmtheAgent(self.owner, "none", host="127.0.0.1", port=self.port, keyfile=self._owner_key)
             if not owner.register():
                 raise RuntimeError("the rules author could not register with the server")
             try:

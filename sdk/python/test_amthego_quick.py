@@ -5,6 +5,7 @@
 Les tests de `amthe_bin` n'utilisent pas le reseau (telechargement simule).
 Les tests en direct sautent si target/debug/amthe_parser n'est pas compile.
 """
+import contextlib
 import hashlib
 import io
 import sys
@@ -337,3 +338,67 @@ def test_start_guards_are_single_use_across_processes(live):
     other = AmtheGuard(gate.server_key, require_proof=False, online=("127.0.0.1", gate.port))
     with pytest.raises(Unauthorized, match="used"):
         other.run(token, "pay", lambda: "paid twice", **run)
+
+
+def _try_publish(gate, name, keyfile, rule):
+    import amthe_llm_agent as m
+    with contextlib.redirect_stdout(io.StringIO()):
+        intruder = m.AmtheAgent(name, "none", host="127.0.0.1", port=gate.port, keyfile=keyfile)
+        intruder.register()
+        try:
+            intruder.publish_policy([rule], gate.server_key)
+        except Exception:
+            pass
+
+
+def test_another_projects_key_cannot_change_the_rules(monkeypatch, tmp_path):
+    """L1 (red-team 2026-12-18) : la cle d'auteur etait la meme pour tous les
+    projets (~/.amthe/agent_amthego_owner.key). Qui la lisait publiait
+    `MAY delete_all` dans le serveur de n'importe quel projet."""
+    if not BINARY.exists():
+        pytest.skip("cargo build --bin amthe_parser requis")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AMTHE_NO_DOWNLOAD", "1")
+    a = amthego.start("MAY pay <=10", home=tmp_path / "a", binary=str(BINARY))
+    b = amthego.start("MAY pay <=10", home=tmp_path / "b", binary=str(BINARY))
+    try:
+        assert a.owner != b.owner and (tmp_path / "a/data/owner.key").is_file()
+        assert not (tmp_path / "home/.amthe/agent_amthego_owner.key").exists()
+        rule = {"type": "PERFORM", "subject": "agent", "object": "delete_all", "modality": "MAY"}
+        _try_publish(b, a.owner, tmp_path / "a/data/owner.key", rule)      # la cle d'un autre projet
+        _try_publish(b, "amthego_owner", None, rule)                       # l'ancienne cle partagee
+        with pytest.raises(amthego.Denied):
+            b.authorize("delete_all")
+        assert b.authorize("pay", 5)
+    finally:
+        a.stop()
+        b.stop()
+
+
+def test_a_project_from_before_gets_its_own_author(monkeypatch, tmp_path):
+    """Un projet cree avant (sans data/owner.id) : au demarrage, ses regles sont
+    republiees sous un auteur propre au projet, et l'ancien auteur ne compte
+    plus. Les totaux sont conserves."""
+    if not BINARY.exists():
+        pytest.skip("cargo build --bin amthe_parser requis")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AMTHE_NO_DOWNLOAD", "1")
+    rules = "MAY pay <=100 total<=150 window=86400"
+    g = amthego.start(rules, home=tmp_path / "app", binary=str(BINARY))
+    g.authorize("pay", 100)
+    old_name, old_key = g.owner, tmp_path / "old.key"
+    (tmp_path / "app/data/owner.key").rename(old_key)
+    (tmp_path / "app/data/owner.id").unlink()
+    g.stop()
+    g = amthego.start(rules, home=tmp_path / "app", binary=str(BINARY))
+    try:
+        assert g.owner != old_name
+        with pytest.raises(amthego.Denied):
+            g.authorize("pay", 100)                      # 100 + 100 > 150 : total conserve
+        assert g.authorize("pay", 50)
+        _try_publish(g, old_name, old_key, {"type": "PERFORM", "subject": "agent", "object": "delete_all",
+                                            "modality": "MAY"})
+        with pytest.raises(amthego.Denied):
+            g.authorize("delete_all")
+    finally:
+        g.stop()

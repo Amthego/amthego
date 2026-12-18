@@ -30,7 +30,8 @@ def pay_invoice(supplier_id: str, amount: float): ...
   release's `SHA256SUMS` (`sdk/python/amthe_bin.py`; `amthe install-server`
   does only that; `AMTHE_NO_DOWNLOAD=1` forbids it).
 - It starts the server on 127.0.0.1 with `AMTHE_ACTION_DEFAULT=deny` and
-  `AMTHE_POLICY_AUTHORS=amthego_owner`, data in `./.amthego/data`, publishes
+  `AMTHE_POLICY_AUTHORS=amthego_owner_<project id>` (name in `data/owner.id`, key in
+  `data/owner.key`, one per project), data in `./.amthego/data`, publishes
   the rules signed by that author (receipt checked), and returns a `Gate`.
   `gate.guard(...)` is `amthe_connect.Connector.guarded`: token bound to the
   exact arguments, checked and consumed in process. Refusal:
