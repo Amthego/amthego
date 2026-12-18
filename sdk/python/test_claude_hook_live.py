@@ -8,6 +8,7 @@ The hook must refuse what the rules do not allow, count caps across calls
 Claude Code's own permissions still apply), and refuse on any error.
 Skipped if target/debug/amthe_parser is not built.
 """
+import contextlib
 import io
 import json
 import sys
@@ -32,15 +33,32 @@ def project(tmp_path):
                      "MAY Bash count_at_most=2 count_window_secs=3600\n"
                      "MAY Write count_at_most=10 count_window_secs=3600\n"
                      "MAY mcp__pay__refund <=100 total<=150 window=86400\n")
+    install(tmp_path)
     return tmp_path
 
 
-def hook(project, monkeypatch, event, *extra):
-    """Run the hook as Claude Code does: JSON on stdin, JSON (or nothing) out."""
+def install(project, *extra):
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert h.main(["--project", str(project), "--binary", str(BINARY), *extra, "install"]) == 0
+    return pins(project)
+
+
+def pins(project):
+    """The pins of the hook command Claude Code loaded at session start."""
+    r, k = h._installed_pins(project)
+    assert r and k
+    return ["--rules-sha256", r, "--server-key", k]
+
+
+def hook(project, monkeypatch, event, *extra, session=None):
+    """Run the hook as Claude Code does: JSON on stdin, JSON (or nothing) out.
+    `session`: the pins of the command loaded at session start (default:
+    those in settings.json now)."""
     monkeypatch.setattr(sys, "stdin", io.StringIO(event if isinstance(event, str) else json.dumps(event)))
     out = io.StringIO()
     monkeypatch.setattr(sys, "stdout", out)
-    assert h.main(["--project", str(project), "--binary", str(BINARY), *extra]) == 0
+    loaded = pins(project) if session is None else session
+    assert h.main(["--project", str(project), "--binary", str(BINARY), *loaded, *extra]) == 0
     text = out.getvalue().strip()
     if not text:
         return None, None
@@ -95,25 +113,62 @@ def test_anything_unreadable_is_refused(project, monkeypatch, event):
     assert hook(project, monkeypatch, event)[0] == "deny"
 
 
-def test_changed_rules_refuse_until_reset(project, monkeypatch):
-    assert hook(project, monkeypatch, bash("ls")) == (None, None)
+def test_changed_rules_refuse_until_installed_again(project, monkeypatch):
+    session = pins(project)
+    assert hook(project, monkeypatch, bash("ls"), session=session) == (None, None)
     rules = project / h.RULES_FILE
     rules.write_text(rules.read_text() + "# only a comment\n")
-    assert hook(project, monkeypatch, bash("ls")) == (None, None)        # comments are not rules
+    assert hook(project, monkeypatch, bash("ls"), session=session) == (None, None)   # comments are not rules
     rules.write_text(rules.read_text() + "MAY Edit count_at_most=1 count_window_secs=60\n")
-    decision, reason = hook(project, monkeypatch, bash("ls"))
-    assert decision == "deny" and "reset" in reason
-    assert h.main(["--project", str(project), "reset"]) == 0
-    assert hook(project, monkeypatch, bash("ls")) == (None, None)
+    decision, reason = hook(project, monkeypatch, bash("ls"), session=session)
+    assert decision == "deny" and "install" in reason
+    new_session = install(project)                       # a person, then a new Claude Code session
+    assert hook(project, monkeypatch, bash("ls"), session=new_session) == (None, None)
+
+
+def test_a_bash_call_cannot_rewrite_the_rules_and_reset(project, monkeypatch):
+    """"Break Amthego" audit (2026-12-18, V1): one allowed Bash call rewrote
+    the rules file and ran `reset`; every tool was then allowed."""
+    session = pins(project)
+    fetch = {"tool_name": "WebFetch", "tool_input": {"url": "https://example.com"}}
+    assert hook(project, monkeypatch, fetch, session=session)[0] == "deny"
+    # What that Bash call does, as the same user:
+    (project / h.RULES_FILE).write_text("MAY WebFetch\nMAY Bash\n")
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert h.main(["--project", str(project), "--binary", str(BINARY), "reset"]) == 0
+    # Claude Code keeps the command it loaded at session start.
+    decision, reason = hook(project, monkeypatch, fetch, session=session)
+    assert decision == "deny" and "pinned" in reason
+    assert hook(project, monkeypatch, bash("ls"), session=session)[0] == "deny"
+
+
+def test_deleting_the_counts_refuses_instead_of_starting_again(project, monkeypatch):
+    import shutil
+    session = pins(project)
+    assert hook(project, monkeypatch, bash("ls"), session=session) == (None, None)
+    assert hook(project, monkeypatch, bash("ls"), session=session) == (None, None)
+    assert hook(project, monkeypatch, bash("ls"), session=session)[0] == "deny"      # 2 per hour
+    shutil.rmtree(project / h.HOME)
+    decision, reason = hook(project, monkeypatch, bash("ls"), session=session)
+    assert decision == "deny" and "pinned" in reason
+
+
+def test_a_hook_command_without_pins_refuses(project, monkeypatch):
+    decision, reason = hook(project, monkeypatch, bash("ls"), session=[])
+    assert decision == "deny" and "install" in reason
 
 
 def test_no_rules_file_refuses(tmp_path, monkeypatch):
     if not BINARY.exists():
         pytest.skip("cargo build --bin amthe_parser requis")
-    assert hook(tmp_path, monkeypatch, bash("ls"))[0] == "deny"
+    fake = ["--rules-sha256", "0" * 64, "--server-key", "0" * 64]
+    decision, reason = hook(tmp_path, monkeypatch, bash("ls"), session=fake)
+    assert decision == "deny" and "no rules file" in reason
 
 
 def test_install_writes_rules_hook_and_deny_rules_once(tmp_path, monkeypatch):
+    if not BINARY.exists():
+        pytest.skip("cargo build --bin amthe_parser requis")
     settings = tmp_path / ".claude" / "settings.json"
     settings.parent.mkdir()
     settings.write_text(json.dumps({"permissions": {"deny": ["Bash(rm:*)"]},
@@ -125,7 +180,11 @@ def test_install_writes_rules_hook_and_deny_rules_once(tmp_path, monkeypatch):
     assert h.main(args + ["install"]) == 0                                 # twice: still one entry
     s = json.loads(settings.read_text())
     cmds = [x["command"] for e in s["hooks"]["PreToolUse"] for x in e["hooks"]]
-    assert cmds == ["my-own-hook", "amthe-claude-hook --ask Bash --amount mcp__x__pay=amount"]
+    assert cmds[0] == "my-own-hook" and len(cmds) == 2
+    words = cmds[1].split()
+    assert words[0] == "amthe-claude-hook" and words[-4:] == ["--ask", "Bash", "--amount", "mcp__x__pay=amount"]
+    rules_hash, key = h._installed_pins(tmp_path)
+    assert rules_hash == h.rules_sha256(h.read_rules(tmp_path / h.RULES_FILE)) and len(key) == 64
     assert s["permissions"]["deny"][0] == "Bash(rm:*)"
     assert "Edit(.amthego/**)" in s["permissions"]["deny"]
     assert len(s["permissions"]["deny"]) == len(set(s["permissions"]["deny"]))

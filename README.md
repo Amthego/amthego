@@ -107,6 +107,13 @@ after the rules allow; an allowed call leaves Claude Code's own permissions
 in charge, so the hook never widens them. For a person's signed approval
 on chosen actions, see `amthe-approve` below.
 
+The rules and the counts are pinned in the hook command at install: a
+command run during the session (rewriting the rules, deleting the counts)
+makes the hook refuse every call, until you run `amthe-claude-hook install`
+again and restart Claude Code. It stops a manipulated model within a
+session, not code that runs under your account between sessions: keep
+`.claude/settings.json` in git, and Bash behind Claude Code's confirmation.
+
 **Questions, attacks that get through, use cases:** post them in
 [Discussions](https://github.com/oliviergoyette30-commits/amthego/discussions/89).
 A failing case is the most useful contribution there is.

@@ -30,14 +30,27 @@ Only the tools the hook's matcher names go through it (`--matcher`, default
 `Bash|Write|Edit|mcp__.*`). A tool it matches with no rule is refused: the
 server denies by default.
 
-Changing the rules: the counts are kept in `.amthego/claude/`. After you edit
-the rules file, run `amthe-claude-hook reset` (the counts start again from 0).
+Pinned at install (2026-12-18, "Break Amthego" audit, V1): the hook command
+written to `.claude/settings.json` carries the rules' sha256 and the server's
+public key. Claude Code reads its hooks when a session starts, so a command
+run during the session (a `Bash` call that rewrites the rules file, deletes
+the counts or runs `reset`) cannot change them: the hook then refuses every
+call until a person runs `amthe-claude-hook install` again and restarts
+Claude Code. Before, one allowed Bash call could rewrite the rules and run
+`reset`, and every tool was allowed.
+
+Changing the rules: edit `.amthego/claude-rules.amthe`, run
+`amthe-claude-hook install` (the counts start again from 0), and restart
+Claude Code (or review the change in /hooks).
 
 Limits of this mode: the server runs under your account, for the length of
 one call. It stops a model that was manipulated (prompt injection, a bad
-plan) from going past the rules; it does not stop code that can edit
-`.amthego/` or `.claude/settings.json`. Add both to Claude Code's deny rules
-for Edit and Write if the model must not touch them.
+plan) from going past the rules during a session. It does not stop code
+that runs under your account between sessions: a command that rewrites
+`.claude/settings.json` takes effect at the NEXT session, and a copy of
+`.amthego/claude/` put back later brings back older counts. Keep
+`.claude/settings.json` in git to see such a change, and keep `Bash` behind
+Claude Code's own confirmation (or `--ask Bash`).
 """
 import argparse
 import contextlib
@@ -56,7 +69,7 @@ DEFAULT_MATCHER = "Bash|Write|Edit|mcp__.*"
 DEFAULT_RULES = """\
 # Amthego rules for Claude Code: one per line, `MAY <tool> <conditions>`.
 # A tool the hook sees with no rule here is refused.
-# After editing this file: amthe-claude-hook reset
+# After editing this file: amthe-claude-hook install, then restart Claude Code
 MAY Bash count_at_most=300 count_window_secs=3600
 MAY Write count_at_most=200 count_window_secs=3600
 MAY Edit count_at_most=500 count_window_secs=3600
@@ -114,9 +127,25 @@ def _amount_map(pairs):
     return out
 
 
-def decide(event, *, root, rules_file, ask=(), amounts=None, binary=None):
+REINSTALL = "a person must run `amthe-claude-hook install` again, then restart Claude Code"
+
+
+def read_rules(path):
+    """The rules without comments or blank lines, as the server gets them."""
+    return "\n".join(ln for ln in path.read_text(encoding="utf-8").splitlines()
+                     if ln.strip() and not ln.lstrip().startswith("#"))
+
+
+def rules_sha256(rules):
+    import hashlib
+    return hashlib.sha256(rules.encode("utf-8")).hexdigest()
+
+
+def decide(event, *, root, rules_file, ask=(), amounts=None, binary=None, pinned_rules=None, pinned_key=None):
     """(decision, reason) for one PreToolUse event: decision is "deny",
-    "ask", or None (allowed, Claude Code's own permissions apply)."""
+    "ask", or None (allowed, Claude Code's own permissions apply).
+    `pinned_rules` / `pinned_key`: the rules' sha256 and the server's public
+    key written in the hook command at install; anything else refuses."""
     import amthego
     tool = event.get("tool_name")
     args = event.get("tool_input")
@@ -127,8 +156,11 @@ def decide(event, *, root, rules_file, ask=(), amounts=None, binary=None):
     rules_path = root / rules_file
     if not rules_path.is_file():
         return "deny", f"Amthego: no rules file at {rules_path} (run amthe-claude-hook install)"
-    rules = "\n".join(ln for ln in rules_path.read_text(encoding="utf-8").splitlines()
-                      if ln.strip() and not ln.lstrip().startswith("#"))
+    if not pinned_rules or not pinned_key:
+        return "deny", f"Amthego: this hook command has no pinned rules (installed before 0.2.12); {REINSTALL}"
+    rules = read_rules(rules_path)
+    if rules_sha256(rules) != pinned_rules:
+        return "deny", f"Amthego: the rules file is not the one pinned at install; {REINSTALL}"
     amount = None
     field = (amounts or {}).get(tool)
     if field is not None:
@@ -142,8 +174,11 @@ def decide(event, *, root, rules_file, ask=(), amounts=None, binary=None):
             with contextlib.redirect_stdout(io.StringIO()):
                 gate = amthego.start(rules, agent=AGENT, home=str(home), binary=binary)
         except amthego.RulesChanged:
-            return "deny", "Amthego: the rules file changed; run `amthe-claude-hook reset` (counts start again)"
+            return "deny", f"Amthego: the counts were made under other rules; {REINSTALL}"
         try:
+            if gate.server_key != pinned_key:
+                # Counts deleted or replaced: a new server key was made.
+                return "deny", f"Amthego: the counts in {home} are not the ones pinned at install; {REINSTALL}"
             token = gate.authorize(tool, amount, args)
             gate._connector._execute(token, tool, amount, args)
         except amthego.Denied as e:
@@ -162,7 +197,8 @@ def run_hook(a):
         # The project root, not the folder the model has `cd`-ed into.
         root = Path(a.project or os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or ".")
         decision, reason = decide(event, root=root.resolve(), rules_file=RULES_FILE,
-                                  ask=set(a.ask or ()), amounts=_amount_map(a.amount), binary=a.binary)
+                                  ask=set(a.ask or ()), amounts=_amount_map(a.amount), binary=a.binary,
+                                  pinned_rules=a.rules_sha256, pinned_key=a.server_key)
     except Exception as e:  # noqa: BLE001 -- closed on any error
         decision, reason = "deny", f"Amthego could not decide ({type(e).__name__}: {e})"
     if decision is not None:
@@ -170,8 +206,8 @@ def run_hook(a):
     return 0
 
 
-def _hook_command(a):
-    cmd = ["amthe-claude-hook"]
+def _hook_command(a, rules_hash, server_key):
+    cmd = ["amthe-claude-hook", "--rules-sha256", rules_hash, "--server-key", server_key]
     for t in a.ask or ():
         cmd += ["--ask", t]
     for p in a.amount or ():
@@ -179,7 +215,24 @@ def _hook_command(a):
     return " ".join(cmd)
 
 
-def install(a):
+def _pin(root, a, reset):
+    """Start the server once on the rules: (rules sha256, server public key).
+    `reset`, or rules that differ from the counts kept: the counts restart."""
+    import amthego
+    rules = read_rules(root / RULES_FILE)
+    home = root / HOME
+    with _locked(home.parent / "claude.lock"), contextlib.redirect_stdout(io.StringIO()):
+        try:
+            gate = amthego.start(rules, agent=AGENT, home=str(home), binary=a.binary, reset=reset)
+        except amthego.RulesChanged:
+            gate = amthego.start(rules, agent=AGENT, home=str(home), binary=a.binary, reset=True)
+        try:
+            return rules_sha256(rules), gate.server_key
+        finally:
+            gate.stop()
+
+
+def install(a, reset=False):
     root = Path(a.project or ".").resolve()
     _amount_map(a.amount)  # check the syntax before writing anything
     rules = root / RULES_FILE
@@ -197,8 +250,14 @@ def install(a):
     settings = {}
     if settings_path.is_file():
         settings = json.loads(settings_path.read_text(encoding="utf-8") or "{}")
+    try:
+        rules_hash, server_key = _pin(root, a, reset)
+    except Exception as e:  # noqa: BLE001
+        print(f"error: the Amthego server could not start ({type(e).__name__}: {e}); "
+              f"{settings_path} was not changed", file=sys.stderr)
+        return 1
     hooks = settings.setdefault("hooks", {}).setdefault("PreToolUse", [])
-    command = _hook_command(a)
+    command = _hook_command(a, rules_hash, server_key)
     # Replace an earlier Amthego entry rather than add a second one.
     hooks[:] = [h for h in hooks
                 if not any(str(x.get("command", "")).startswith("amthe-claude-hook") for x in h.get("hooks", []))]
@@ -210,31 +269,41 @@ def install(a):
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     settings_path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
     print(f"hook added: {settings_path} (matcher {a.matcher!r}, command {command!r})")
-    try:
-        import amthe_bin
-        amthe_bin.server_binary(a.binary)
-    except Exception as e:  # noqa: BLE001
-        print(f"warning: the Amthego server is not available yet ({e}); the hook will refuse until it is")
-    print("Restart Claude Code (or run /hooks) so it loads the hook.")
+    print("Rules and counts pinned. Restart Claude Code (or review the change in /hooks) so it loads them.")
     return 0
 
 
 def reset(a):
-    import shutil
-    root = Path(a.project or ".").resolve()
-    home = root / HOME
-    with _locked(home.parent / "claude.lock"):
-        shutil.rmtree(home, ignore_errors=True)
-    print(f"counts cleared: {home} (the next tool call loads the rules again)")
-    return 0
+    """Counts back to 0: a new install of the same rules (new pins)."""
+    if not hasattr(a, "matcher"):
+        a.matcher = DEFAULT_MATCHER
+    return install(a, reset=True)
+
+
+def _installed_pins(root):
+    """The pins written in `.claude/settings.json`, for `check`."""
+    try:
+        settings = json.loads((root / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        for h in settings["hooks"]["PreToolUse"]:
+            for x in h.get("hooks", []):
+                words = str(x.get("command", "")).split()
+                if words[:1] == ["amthe-claude-hook"] and "--rules-sha256" in words and "--server-key" in words:
+                    return words[words.index("--rules-sha256") + 1], words[words.index("--server-key") + 1]
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        pass
+    return None, None
 
 
 def check(a):
     """Try one tool call by hand: amthe-claude-hook check Bash '{"command": "ls"}'."""
     event = {"tool_name": a.tool, "tool_input": json.loads(a.input)}
     root = Path(a.project or ".").resolve()
+    pins = a.rules_sha256, a.server_key
+    if not all(pins):
+        pins = _installed_pins(root)
     decision, reason = decide(event, root=root, rules_file=RULES_FILE, ask=set(a.ask or ()),
-                              amounts=_amount_map(a.amount), binary=a.binary)
+                              amounts=_amount_map(a.amount), binary=a.binary,
+                              pinned_rules=pins[0], pinned_key=pins[1])
     print(f"{decision or 'allow'}: {reason}")
     return 0 if decision is None else 1
 
@@ -245,10 +314,13 @@ def main(argv=None):
     p.add_argument("--ask", action="append", metavar="TOOL", help="tool that also needs your own confirmation")
     p.add_argument("--amount", action="append", metavar="TOOL=FIELD", help="input field holding the amount")
     p.add_argument("--binary", help="path to amthe_parser (default: found or downloaded)")
+    p.add_argument("--rules-sha256", help=argparse.SUPPRESS)   # written by install
+    p.add_argument("--server-key", help=argparse.SUPPRESS)     # written by install
     sub = p.add_subparsers(dest="cmd")
     i = sub.add_parser("install", help="write the rules file and add the hook to .claude/settings.json")
     i.add_argument("--matcher", default=DEFAULT_MATCHER, help=f"tools the hook sees (default {DEFAULT_MATCHER!r})")
-    sub.add_parser("reset", help="clear the counts after editing the rules")
+    r = sub.add_parser("reset", help="counts back to 0 (a new install of the same rules)")
+    r.add_argument("--matcher", default=DEFAULT_MATCHER, help=f"tools the hook sees (default {DEFAULT_MATCHER!r})")
     c = sub.add_parser("check", help="try one tool call by hand")
     c.add_argument("tool")
     c.add_argument("input", nargs="?", default="{}")
