@@ -1222,6 +1222,12 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // la meme action). Avant, chaque garde tenait son propre registre :
                         // un meme jeton passait une fois sur CHACUN.
                         let consume = payload.intent.get("consume").is_some_and(|v| v == "true");
+                        // Audit 2 (2026-12-18) : consommer demande l'empreinte de la
+                        // SIGNATURE du jeton (`token_proof`), que seul son detenteur
+                        // connait. Avant, l'audit_hash suffisait : il figure dans le
+                        // journal d'audit, et n'importe qui pouvait « bruler » un jeton
+                        // valide avant que le systeme vise l'utilise.
+                        let token_proof = payload.intent.get("token_proof").cloned().unwrap_or_default();
                         let response = if !hash_ok || !nonce_ok {
                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
                              INTENT_PAYLOAD [purpose=token_status_rejected, reason=invalid_audit_hash_or_nonce]\n---END---\n".to_string()
@@ -1273,6 +1279,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                             "stopped"
                                         } else if policy_now_differs {
                                             "policy_changed"
+                                        } else if consume && !store.token_sig_matches(&audit_hash, &token_proof).unwrap_or(false) {
+                                            "proof_required"
                                         } else if consume {
                                             // Erreur de stockage -> pas de « valid » (ferme par defaut).
                                             match store.mark_token_used(&audit_hash, now) {
@@ -3596,6 +3604,9 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     auth.policy_hash.as_deref(), auth.amount.as_deref(), auth.mandate.as_deref(), Some(auth.request_id.as_str()),
                                 ) {
                                     error!("[Handler] record_issued_token failed: {}", e);
+                                } else if let Err(e) = store.set_issued_token_sig(&auth.audit_hash, &super::server_key::consume_proof(&sig)) {
+                                    // Sans empreinte, `consume=true` sera refuse : ferme par defaut.
+                                    error!("[Handler] set_issued_token_sig failed: {}", e);
                                 } else if let Some(b) = args_b64.as_deref() {
                                     // Arguments exacts, pour le rapprochement avec le grand livre.
                                     if let Err(e) = store.set_issued_token_args(&auth.audit_hash, b) {

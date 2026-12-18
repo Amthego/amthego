@@ -289,3 +289,36 @@ def test_limits_hold_on_a_live_server(live):
     assert pay_invoice("d", 1) == "ok"               # 4e appel accepte (les refus ne comptent pas)
     with pytest.raises(amthego.Denied):
         pay_invoice("e", 1)                          # quota de 4 appels par heure atteint
+
+
+def _raw_consume(port, audit_hash, proof=None):
+    import re
+    import secrets
+    import socket
+    extra = f", token_proof={proof}" if proof is not None else ""
+    text = ("#!AMTHE v5.0.0 MODE=A\nMETA [encoder=x, produced_by=x]\nINTENT_PAYLOAD [purpose=token_status, sender=x, "
+            f"receiver=server, audit_hash={audit_hash}, nonce={secrets.token_hex(8)}, consume=true{extra}]\n---END---\n")
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+        s.sendall(text.encode())
+        buf = b""
+        while b"---END---" not in buf:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+    return re.search(r"INTENT_PAYLOAD.*?[ ,]status=(\w+)", buf.decode()).group(1)
+
+
+def test_a_token_cannot_be_burned_with_its_audit_hash_alone(live):
+    """Audit 2 (2026-12-18) : `consume=true` avec le seul audit_hash (il figure
+    dans le journal d'audit) marquait le jeton utilise ; le vrai systeme vise
+    le refusait ensuite (`already_used`). Il faut maintenant l'empreinte de la
+    signature du jeton."""
+    from amthe_guard import AmtheGuard, consume_proof
+    gate = live("MAY pay <=100 total<=1000 window=86400")
+    token = gate.authorize("pay", 10, {"amount": 10})
+    assert _raw_consume(gate.port, token.audit_hash) == "proof_required"
+    assert _raw_consume(gate.port, token.audit_hash, "0" * 64) == "proof_required"
+    guard = AmtheGuard(gate.server_key, require_proof=False, online=("127.0.0.1", gate.port))
+    assert guard.run(token, "pay", lambda: "paid", agent="agent", amount="10", call_args={"amount": 10}) == "paid"
+    assert _raw_consume(gate.port, token.audit_hash, consume_proof(token.signature)) == "used"

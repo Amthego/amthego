@@ -1002,3 +1002,21 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+/// Preuve qu'un garde detient le jeton (2026-12-18, audit 2) : sha256 hex de
+/// la signature hex du jeton. Envoyee avec `consume=true` (`token_proof`).
+pub fn consume_proof(signature_hex: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(signature_hex.trim().to_ascii_lowercase().as_bytes()))
+}
+
+
+#[cfg(test)]
+mod consume_proof_tests {
+    /// Meme valeur dans les SDK Python, TypeScript, Go et Java (2026-12-18).
+    #[test]
+    fn consume_proof_matches_the_sdks() {
+        assert_eq!(super::consume_proof(" ABcd01ef "),
+                   "a6577914522fbc9dc6c85d7bc0c0149f83bbb5c96456629287607e91e4738064");
+    }
+}

@@ -172,6 +172,17 @@ public final class Guard {
     }
 
     /** Live state of the token (spec 7.6), signed by the server with a fresh nonce; "status_unavailable" otherwise. */
+    /** sha256 hex of the token's hex signature (2026-12-18, audit 2), sent with consume=true. */
+    public static String consumeProof(String signatureHex) {
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+                .digest((signatureHex == null ? "" : signatureHex.trim().toLowerCase()).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(d);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     public String liveStatus(Token t, boolean consume) {
         if (onlineHost == null) return "valid";
         byte[] nb = new byte[16];
@@ -179,7 +190,7 @@ public final class Guard {
         String nonce = HexFormat.of().formatHex(nb);
         String text = "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=amthe_guard, produced_by=amthe_guard]\n"
             + "INTENT_PAYLOAD [purpose=token_status, sender=amthe_guard, receiver=server, audit_hash=" + t.auditHash
-            + ", nonce=" + nonce + (consume ? ", consume=true" : "") + "]\n---END---\n";
+            + ", nonce=" + nonce + (consume ? ", consume=true, token_proof=" + consumeProof(t.signature) : "") + "]\n---END---\n";
         String raw;
         try {
             raw = Agent.sendRaw(text, onlineHost, onlinePort, 5000);

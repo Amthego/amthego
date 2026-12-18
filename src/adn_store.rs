@@ -1043,7 +1043,9 @@ impl AdnStore {
         // Version de la politique dans le jeton (2026-12-05), meme patron.
         // + mandat et request_id (2026-12-06) : revocation en vol, idempotence.
         // + arguments (2026-12-14) : le grand livre compare le beneficiaire.
-        for col in ["policy_hash", "amount", "mandate", "request_id", "args_b64"] {
+        // + empreinte de la signature (2026-12-18, audit 2) : `consume=true` doit la
+        //   presenter, l'audit_hash seul (visible dans le journal) ne suffit plus.
+        for col in ["policy_hash", "amount", "mandate", "request_id", "args_b64", "sig_sha256"] {
             if let Err(e) = conn.execute(&format!("ALTER TABLE issued_tokens ADD COLUMN {col} TEXT"), []) {
                 let msg = e.to_string();
                 if !msg.contains("duplicate column name") && !msg.contains("no such table") {
@@ -2983,6 +2985,25 @@ impl AdnStore {
             params![audit_hash, at],
         )?;
         Ok(n == 1)
+    }
+
+    /// Empreinte de la signature d'un jeton delivre (2026-12-18, audit 2) :
+    /// sha256 hex de la signature hex. Seul le detenteur du jeton la connait ;
+    /// `consume=true` doit la presenter.
+    pub fn set_issued_token_sig(&self, audit_hash: &str, sig_sha256: &str) -> Result<(), rusqlite::Error> {
+        self.conn.execute("UPDATE issued_tokens SET sig_sha256 = ?2 WHERE audit_hash = ?1", params![audit_hash, sig_sha256])?;
+        Ok(())
+    }
+
+    /// Vrai si `proof` est l'empreinte de la signature de ce jeton. Faux pour
+    /// un jeton inconnu ou delivre avant le 2026-12-18 (aucune empreinte).
+    pub fn token_sig_matches(&self, audit_hash: &str, proof: &str) -> Result<bool, rusqlite::Error> {
+        let stored: Option<String> = self.conn
+            .query_row("SELECT sig_sha256 FROM issued_tokens WHERE audit_hash = ?1", [audit_hash],
+                       |r| r.get::<_, Option<String>>(0))
+            .optional()?
+            .flatten();
+        Ok(stored.is_some_and(|s| s.len() == 64 && s.eq_ignore_ascii_case(proof.trim())))
     }
 
     /// Vrai si le jeton a deja ete marque utilise (2026-12-05).

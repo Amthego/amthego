@@ -541,6 +541,13 @@ func (g *Guard) Run(t *Token, action string, fn func() error, o CheckOptions) er
 
 // LiveStatus asks the server whether the token still holds (spec 7.6); the
 // answer must be signed by the server key and carry a fresh nonce.
+// ConsumeProof is the sha256 hex of the token's hex signature (2026-12-18,
+// audit 2), sent with consume=true: the audit_hash alone no longer burns a token.
+func ConsumeProof(signatureHex string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(signatureHex))))
+	return hex.EncodeToString(sum[:])
+}
+
 func (g *Guard) LiveStatus(t *Token, consume bool) string {
 	if g.Online == nil {
 		return "valid"
@@ -552,7 +559,8 @@ func (g *Guard) LiveStatus(t *Token, consume bool) string {
 	nonce := hex.EncodeToString(nb)
 	extra := ""
 	if consume {
-		extra = ", consume=true"
+		// Audit 2 (2026-12-18): consuming needs the hash of the token's signature.
+		extra = ", consume=true, token_proof=" + ConsumeProof(t.Signature)
 	}
 	text := "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=amthe_guard, produced_by=amthe_guard]\n" +
 		fmt.Sprintf("INTENT_PAYLOAD [purpose=token_status, sender=amthe_guard, receiver=server, audit_hash=%s, nonce=%s%s]\n---END---\n",

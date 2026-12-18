@@ -5,6 +5,12 @@ import { openConnection } from "./agent.js";
 import { randomBytes, createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 
+/** Preuve qu'un garde detient le jeton (2026-12-18, audit 2) : sha256 hex de sa
+ *  signature hex, envoyee avec `consume=true`. L'audit_hash seul ne suffit plus. */
+export function consumeProof(signatureHex: string): string {
+  return createHash("sha256").update(String(signatureHex ?? "").trim().toLowerCase()).digest("hex");
+}
+
 export const AUTHZ_VERSION = "amthe-authz-v1";
 
 export interface AuthorizationToken {
@@ -359,7 +365,7 @@ export class AmtheGuard {
     if (!this.online) return "valid";
     const nonce = randomBytes(16).toString("hex");
     const text = "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=amthe_guard, produced_by=amthe_guard]\n" +
-      `INTENT_PAYLOAD [purpose=token_status, sender=amthe_guard, receiver=server, audit_hash=${t.audit_hash}, nonce=${nonce}${consume ? ", consume=true" : ""}]\n---END---\n`;
+      `INTENT_PAYLOAD [purpose=token_status, sender=amthe_guard, receiver=server, audit_hash=${t.audit_hash}, nonce=${nonce}${consume ? `, consume=true, token_proof=${consumeProof(t.signature)}` : ""}]\n---END---\n`;
     const { host, port, timeoutMs = 5000 } = this.online;
     const raw = await new Promise<string | null>((resolve) => {
       let buf = "";

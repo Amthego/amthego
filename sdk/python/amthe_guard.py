@@ -407,6 +407,13 @@ def _header(headers, name: str) -> Optional[str]:
     return None
 
 
+def consume_proof(signature_hex: str) -> str:
+    """Preuve qu'un garde detient le jeton (2026-12-18, audit 2) : sha256 hex de
+    sa signature hex. Envoyee avec `consume=true` ; le serveur la compare a
+    celle qu'il a gardee en delivrant le jeton."""
+    return hashlib.sha256(str(signature_hex or "").strip().lower().encode()).hexdigest()
+
+
 class AmtheGuard:
     def __init__(self, server_public_key_hex: str, *, skew: int = 5,
                  replay_db: Optional[str] = None, clock: Callable[[], float] = time.time,
@@ -541,7 +548,10 @@ class AmtheGuard:
         nonce = secrets.token_hex(16)
         text = ("#!AMTHE v5.0.0 MODE=A\nMETA [encoder=amthe_guard, produced_by=amthe_guard]\n"
                 f"INTENT_PAYLOAD [purpose=token_status, sender=amthe_guard, receiver=server, "
-                f"audit_hash={token.audit_hash}, nonce={nonce}{', consume=true' if consume else ''}]\n---END---\n")
+                f"audit_hash={token.audit_hash}, nonce={nonce}{', consume=true' if consume else ''}"
+                # Audit 2 (2026-12-18) : consommer demande l'empreinte de la signature
+                # du jeton ; l'audit_hash seul (dans le journal) ne suffit plus.
+                f"{', token_proof=' + consume_proof(token.signature) if consume else ''}]\n---END---\n")
         try:
             with socket.create_connection(self.online, timeout=self.online_timeout) as s:
                 s.sendall(text.encode())
