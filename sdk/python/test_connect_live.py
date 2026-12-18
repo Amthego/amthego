@@ -291,7 +291,12 @@ def test_a2a_guard_middleware(server):
         await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
         await send({"type": "http.response.body", "body": data})
 
-    app = cc.A2AGuard(agent_app, name="billing", server_key=key)
+    with pytest.warns(cc.ReplayScope):                   # L2 : registre limite a ce processus
+        app = cc.A2AGuard(agent_app, name="billing", server_key=key)
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cc.A2AGuard(agent_app, name="billing", server_key=key, online=("127.0.0.1", PORT))
     caller = m.AmtheAgent(f"caller_{uuid.uuid4().hex[:6]}", "none", port=PORT)
     assert caller.register()
     rules(caller.name, [{"object": "a2a.billing.CancelTask", "modality": "MUST_NOT"}])

@@ -348,6 +348,10 @@ def check_a2a(headers, body, name, guard):
     return 200, None, caller
 
 
+class ReplayScope(UserWarning):
+    """Le registre des jetons utilises ne couvre que ce processus."""
+
+
 class A2AGuard:
     """Middleware ASGI : AMTHE devant VOTRE agent A2A, dans le meme processus."""
 
@@ -361,6 +365,14 @@ class A2AGuard:
         if require_proof is None:
             require_proof = env_flag("AMTHE_REQUIRE_PROOF", True)
         self.guard = _guard(server_key, online, replay_db, require_proof)
+        if self.guard.online is None and self.guard._db is None:
+            # L2 (red-team 2026-12-18) : les jetons arrivent par le reseau ; avec
+            # plusieurs processus (gunicorn, plusieurs conteneurs), un jeton
+            # rejoue dans un autre processus serait accepte.
+            import warnings
+            warnings.warn("A2AGuard: single use holds in this process only; with several workers, pass "
+                          "online=(host, port) or replay_db=..., or set AMTHE_GUARD_ONLINE / AMTHE_REPLAY_DB",
+                          ReplayScope, stacklevel=2)
         # 2026-12-05 : jetons lies aux params exacts exiges (AMTHE_REQUIRE_ARGS=0 sinon).
         self.guard.require_args = env_flag("AMTHE_REQUIRE_ARGS", True)
         self.header = amthe_a2a.HEADER.lower().encode()
