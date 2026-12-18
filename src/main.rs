@@ -49,6 +49,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // sans regle est permise. `amthe serve`, `amthe cloud` et compose.yaml
     // refusent par defaut ; le binaire lance seul garde l'ancien comportement,
     // mais le dit.
+    if let Err(e) = amthe_parser::server::action_authorization::DefaultPolicy::check_env() {
+        eprintln!("❌ Demarrage impossible : {e}");
+        std::process::exit(1);
+    }
     if amthe_parser::server::action_authorization::DefaultPolicy::from_env()
         == amthe_parser::server::action_authorization::DefaultPolicy::Allow
     {

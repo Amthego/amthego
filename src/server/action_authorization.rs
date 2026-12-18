@@ -52,10 +52,34 @@ pub enum DefaultPolicy {
 }
 
 impl DefaultPolicy {
+    /// Audit 2 (2026-12-18) : seule l'absence de la variable donne `Allow`
+    /// (l'ancien comportement, signale au demarrage). Toute valeur autre que
+    /// `allow` ou `deny` -- `denied`, `Deny `, `refuse` -- donne `Deny` ; avant,
+    /// une faute de frappe rendait le serveur permissif sans rien dire. Le
+    /// serveur refuse en plus de demarrer avec une telle valeur (`check_env`).
     pub fn from_env() -> Self {
-        match std::env::var("AMTHE_ACTION_DEFAULT") {
-            Ok(v) if v.eq_ignore_ascii_case("deny") => DefaultPolicy::Deny,
-            _ => DefaultPolicy::Allow,
+        Self::parse(std::env::var("AMTHE_ACTION_DEFAULT").ok().as_deref())
+    }
+
+    pub fn parse(v: Option<&str>) -> Self {
+        match v {
+            None => DefaultPolicy::Allow,
+            Some(v) if v.trim().eq_ignore_ascii_case("allow") => DefaultPolicy::Allow,
+            Some(_) => DefaultPolicy::Deny,
+        }
+    }
+
+    /// Erreur si `AMTHE_ACTION_DEFAULT` est donnee avec une autre valeur que
+    /// `allow` ou `deny` (casse et espaces autour ignores).
+    pub fn check_env() -> Result<(), String> {
+        Self::check(std::env::var("AMTHE_ACTION_DEFAULT").ok().as_deref())
+    }
+
+    pub fn check(v: Option<&str>) -> Result<(), String> {
+        match v {
+            None => Ok(()),
+            Some(v) if ["allow", "deny"].iter().any(|w| v.trim().eq_ignore_ascii_case(w)) => Ok(()),
+            Some(v) => Err(format!("AMTHE_ACTION_DEFAULT={v:?} : seules les valeurs allow et deny sont acceptees")),
         }
     }
 }
@@ -1510,4 +1534,18 @@ mod tests {
         assert!(p.includes("policy_owner") && p.includes("redacteur_c1") && !p.includes("ops_bot"));
         assert!(!p.includes("policy_owner2"));
     }
+
+    #[test]
+    fn a_misspelled_default_policy_denies_and_stops_the_server() {
+        for (v, policy, ok) in [("deny", DefaultPolicy::Deny, true), (" DENY ", DefaultPolicy::Deny, true),
+                                ("allow", DefaultPolicy::Allow, true), ("Allow", DefaultPolicy::Allow, true),
+                                ("denied", DefaultPolicy::Deny, false), ("refuse", DefaultPolicy::Deny, false),
+                                ("", DefaultPolicy::Deny, false), ("allow,deny", DefaultPolicy::Deny, false)] {
+            assert_eq!(DefaultPolicy::parse(Some(v)), policy, "{v:?}");
+            assert_eq!(DefaultPolicy::check(Some(v)).is_ok(), ok, "{v:?}");
+        }
+        assert_eq!(DefaultPolicy::parse(None), DefaultPolicy::Allow);
+        assert!(DefaultPolicy::check(None).is_ok());
+    }
+
 }
