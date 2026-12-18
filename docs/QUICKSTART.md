@@ -76,6 +76,12 @@ Put the proxy in front of it, in your MCP client's configuration:
 
 Each `tools/call` asks the server first, with the tool name as the action.
 A refused call never reaches the MCP server; the model reads the reason.
+Other methods with possible effects (`resources/read`, `prompts/get`, any
+unknown method) are asked too, as `mcp.<method>` (`mcp.resources_read`);
+listing methods and notifications pass. `--pass-method resources/read` lets
+one pass without asking. Invalid JSON, duplicate keys and `params` that are
+not an object are refused by the proxy, and what reaches the MCP server is
+exactly what the proxy read.
 Optional: `--amount-arg amount`, `--config amthe.yaml` for argument bounds,
 `--injection mark`, `--redact-secrets`.
 

@@ -100,6 +100,7 @@ Test en direct : test_mcp_proxy_live.py.
 """
 import argparse
 import json
+import re
 import os
 import subprocess
 import sys
@@ -128,16 +129,25 @@ class Gate:
             # pas de preuve de possession ; les arguments, eux, sont toujours lies.
             self.guard = AmtheGuard(server_key, require_proof=False, require_args=True)
 
-    def decide(self, tool, arguments, taint=None, prov=None, upstream=None):
+    def decide(self, tool, arguments, taint=None, prov=None, upstream=None, internal=False):
         """(autorise, raison, regle). Toute erreur refuse. Si la session est
         contaminee, un outil `$taint: deny` est refuse et un outil
         `$taint: ask` est demande sous le nom `tainted.<action>`.
         `upstream(outil, arguments)` : appelle un outil du serveur MCP et rend
         son resultat (pour `$resolve`)."""
+        if arguments is not None and not isinstance(arguments, dict):
+            # Audit 3 (2026-12-18) : le jeton etait lie a {} et le serveur MCP
+            # recevait la liste ou le texte tel quel.
+            return False, "argument_refuse:arguments_pas_un_objet", None
+        if not internal and (tool.startswith(RESERVED) or f"{self.prefix}{tool}".startswith(RESERVED)):
+            return False, "nom_reserve", None
         problem = check_arguments(self.schema, tool, arguments)
         if problem:
             return False, f"argument_refuse:{problem}", None
         action = f"{self.prefix}{tool}"
+        # Le nom d'outil vient du client : un outil nomme `flow.x` ou
+        # `tainted.x` ne doit pas passer pour une demande marquee par le proxy.
+        marked = None
         # Flux (2026-12-05) : un identifiant lu dans un resultat non fiable
         # (adresse, IBAN, URL...) passe dans les arguments de cet outil.
         flow_mode = tool_flag(self.schema, tool, "$flow", "allow")
@@ -146,10 +156,10 @@ class Gate:
             if hits and flow_mode == "deny":
                 return False, "flux_non_fiable:" + ",".join(f"{i}<-{t}" for i, t in hits[:3]), None
             if hits:
-                action = f"flow.{action}"
+                action, marked = f"flow.{action}", "flow"
         # Provenance positive (2026-12-11) : sans source de confiance, refus ou prov.<action>.
         pspec = provenance_spec(self.schema, tool)
-        if pspec and not action.startswith("flow."):
+        if pspec and marked is None:
             if prov is None:
                 from amthe_shield import Provenance
                 prov = Provenance()             # aucune source : tout manque (ferme)
@@ -161,13 +171,13 @@ class Gate:
             if miss:
                 if pspec["on_missing"] == "deny":
                     return False, "provenance_manquante:" + ",".join(miss[:3]), None
-                action = f"prov.{action}"
-        if taint is not None and taint.tainted and not action.startswith(("flow.", "prov.")):
+                action, marked = f"prov.{action}", "prov"
+        if taint is not None and taint.tainted and marked is None:
             mode = tool_flag(self.schema, tool, "$taint", "allow")
             if mode == "deny":
                 return False, f"session_contaminee:{taint.describe()}", None
             if mode == "ask":
-                action = f"tainted.{action}"
+                action, marked = f"tainted.{action}", "tainted"
         amount = None
         if self.amount_arg and isinstance(arguments, dict) and self.amount_arg in arguments:
             amount = arguments[self.amount_arg]
@@ -193,11 +203,11 @@ class Gate:
             f = resp.fields
             if not allowed:
                 reason = f.get("reason") or resp.purpose or "refuse"
-                if action.startswith("flow."):
+                if marked == "flow":
                     reason += f" (demande sous {action} : arguments venus d'un resultat non fiable)"
-                if action.startswith("prov."):
+                if marked == "prov":
                     reason += f" (demande sous {action} : valeurs sans source de confiance)"
-                if action.startswith("tainted."):
+                if marked == "tainted":
                     reason += f" (demande sous {action} : session contaminee par {taint.describe()})"
                 return False, reason, f.get("rule")
             if self.guard is not None:
@@ -528,6 +538,50 @@ def compact_result(result, min_gain=0.10):
     return {**result, "content": out}, saved
 
 
+# Prefixes que le proxy donne lui-meme aux demandes marquees, et ceux des
+# methodes MCP autres que tools/call : un nom d'outil ne peut pas les porter.
+RESERVED = ("flow.", "prov.", "tainted.", "mcp.")
+
+# Methodes sans effet de bord, transmises sans demande (audit 3, 2026-12-18).
+# Toute autre methode (resources/read, prompts/get, methodes inconnues) est
+# demandee a AMTHE sous le nom `mcp.<methode>` (`mcp.resources_read`...),
+# parametres lies au jeton ; `--pass-method` en laisse passer une, explicitement.
+PASS_METHODS = {"initialize", "ping", "tools/list", "resources/list", "resources/templates/list",
+                "prompts/list", "logging/setLevel", "completion/complete"}
+
+
+def method_action(method):
+    return "mcp." + re.sub(r"[^A-Za-z0-9_-]", "_", method)[:100]
+
+
+def strict_json(line):
+    """Le message JSON-RPC, ou ValueError. Refuse les cles en double et
+    NaN/Infinity : le serveur MCP pourrait les lire autrement que le proxy
+    (premiere cle au lieu de la derniere) et executer un appel que le proxy
+    n'a pas vu (audit 3, 2026-12-18)."""
+    def pairs(items):
+        d = {}
+        for k, v in items:
+            if k in d:
+                raise ValueError(f"cle en double : {k}")
+            d[k] = v
+        return d
+
+    def bad_constant(c):
+        raise ValueError(f"constante JSON invalide : {c}")
+
+    def finite(s):
+        x = float(s)
+        if x in (float("inf"), float("-inf")):
+            raise ValueError(f"nombre hors limites : {s}")
+        return x
+    return json.loads(line, object_pairs_hook=pairs, parse_constant=bad_constant, parse_float=finite)
+
+
+def error_reply(mid, code, message):
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": code, "message": message}}
+
+
 def denial(mid, tool, reason, rule):
     text = f"Refuse par AMTHE : outil {tool!r}, raison {reason}" + (f", regle {rule}" if rule else "")
     return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
@@ -554,6 +608,10 @@ def main(argv=None):
     ap.add_argument("--trusted", action="append", default=[],
                     help="fichier de confiance pour $provenance (demande de l'humain, annuaire...), repetable ; "
                          "aussi AMTHE_TRUSTED_FILES (separes par " + os.pathsep + ")")
+    ap.add_argument("--pass-method", action="append", default=[],
+                    help="methode MCP transmise sans demande a AMTHE (par exemple resources/read), repetable ; "
+                         "par defaut, toute methode autre que tools/call, la lecture des listes et les "
+                         "notifications est demandee sous le nom mcp.<methode>")
     ap.add_argument("command", nargs=argparse.REMAINDER, help="-- commande du serveur MCP")
     args = ap.parse_args(argv)
     cmd = args.command[1:] if args.command[:1] == ["--"] else args.command
@@ -688,47 +746,99 @@ def main(argv=None):
     threading.Thread(target=pump, daemon=True).start()
 
     def forward(line):
-        child.stdin.write(line.rstrip("\n") + "\n")
-        child.stdin.flush()
+        try:
+            child.stdin.write(line.rstrip("\n") + "\n")
+            child.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            # Le serveur MCP s'est arrete : plus rien ne peut passer.
+            sys.stderr.write(f"[amthe-mcp-proxy] le serveur MCP s'est arrete (code {child.poll()})\n")
+            raise SystemExit(child.poll() or 1)
+
+    def canonical(msg):
+        # Ce qui est transmis est ce que le proxy a lu, reecrit : pas de
+        # difference d'interpretation possible avec le serveur MCP.
+        return json.dumps(msg, ensure_ascii=False)
 
     def screen(msg):
         """Le message s'il peut passer, sinon None (la reponse de refus est
-        emise ici)."""
-        if not isinstance(msg, dict) or msg.get("method") != "tools/call":
-            return msg
-        params = msg.get("params") or {}
-        tool = params.get("name")
-        if not isinstance(tool, str):
-            if "id" in msg:
-                emit({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "nom d'outil manquant"}})
+        emise ici). Toute erreur refuse, sans arreter le proxy."""
+        if not isinstance(msg, dict):
+            emit(error_reply(None, -32600, "requete invalide : un objet JSON-RPC est attendu"))
             return None
-        ok, reason, rule = gate.decide(tool, params.get("arguments"), taint, sources.provenance(), upstream)
-        if ok:
-            if rewrite and "id" in msg:
-                with calls_lock:
-                    calls[msg["id"]] = tool
+        mid = msg.get("id")
+        reply = (lambda r: emit(r) if "id" in msg else None)
+        method = msg.get("method")
+        if "method" not in msg:
+            return msg                   # reponse du client a une requete du serveur MCP
+        if not isinstance(method, str):
+            reply(error_reply(mid, -32600, "methode invalide"))
+            return None
+        params = msg.get("params")
+        if params is not None and not isinstance(params, dict):
+            # R1 (red-team 2026-12-18) : `"params": [...]` arretait le proxy.
+            reply(error_reply(mid, -32602, "params : un objet est attendu"))
+            return None
+        params = params or {}
+        if method == "tools/call":
+            tool = params.get("name")
+            if not isinstance(tool, str):
+                reply(error_reply(mid, -32602, "nom d'outil manquant"))
+                return None
+            try:
+                ok, reason, rule = gate.decide(tool, params.get("arguments"), taint, sources.provenance(), upstream)
+            except Exception as e:  # noqa: BLE001 -- ferme par defaut
+                ok, reason, rule = False, f"amthe_indisponible:{type(e).__name__}", None
+            if ok:
+                if rewrite and "id" in msg:
+                    with calls_lock:
+                        calls[mid] = tool
+                return msg
+            reply(denial(mid, tool, reason, rule))
+            return None
+        if method in PASS_METHODS or method in args.pass_method or method.startswith("notifications/"):
             return msg
-        if "id" in msg:
-            emit(denial(msg["id"], tool, reason, rule))
+        # C7 (red-team 2026-12-18) : resources/read, prompts/get et toute autre
+        # methode passaient sans controle.
+        action = method_action(method)
+        try:
+            ok, reason, rule = gate.decide(action, params, None, None, None, internal=True)
+        except Exception as e:  # noqa: BLE001
+            ok, reason, rule = False, f"amthe_indisponible:{type(e).__name__}", None
+        if ok:
+            return msg
+        reply(error_reply(mid, -32001, f"Refuse par AMTHE : methode {method!r} (action {action}), raison {reason}"
+                          + (f", regle {rule}" if rule else "")))
         return None
 
     for line in sys.stdin:
         if not line.strip():
             continue
         try:
-            msg = json.loads(line)
-        except ValueError:
-            forward(line)          # le serveur MCP repondra lui-meme par une erreur
+            msg = strict_json(line)
+        except (ValueError, RecursionError):
+            # C4 (red-team 2026-12-18) : la ligne etait transmise telle quelle ;
+            # un serveur MCP au parseur laxiste pouvait y lire un appel.
+            emit(error_reply(None, -32700, "JSON invalide : ligne refusee par le proxy"))
             continue
         if isinstance(msg, list):  # lot JSON-RPC : seuls les elements autorises passent
+            if not msg:
+                emit(error_reply(None, -32600, "lot vide"))
+                continue
             kept = [x for x in (screen(m) for m in msg) if x is not None]
             if kept:
-                forward(json.dumps(kept, ensure_ascii=False))
+                forward(canonical(kept))
             continue
         if screen(msg) is not None:
-            forward(line)
-    child.stdin.close()
-    child.wait()
+            forward(canonical(msg))
+    try:
+        child.stdin.close()
+    except OSError:
+        pass
+    try:
+        child.wait(timeout=float(os.environ.get("AMTHE_PROXY_EXIT_TIMEOUT", "10")))
+    except subprocess.TimeoutExpired:
+        child.terminate()
+        child.wait()
 
 
 def cli():

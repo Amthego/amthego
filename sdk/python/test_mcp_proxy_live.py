@@ -33,7 +33,11 @@ log = open(os.environ["FAKE_MCP_LOG"], "a")
 seen = []
 TOOLS = [{"name": n, "description": n, "inputSchema": {"type": "object"}} for n in ("read_logs", "wipe_db", "refund")]
 for line in sys.stdin:
+    with open(os.environ["FAKE_MCP_LOG"] + ".raw", "a") as raw:
+        raw.write(line)
     m = json.loads(line)
+    if isinstance(m, list):
+        continue
     if "id" not in m:
         continue
     if m["method"] == "initialize":
@@ -147,6 +151,17 @@ class Session:
         reply = json.loads(self.p.stdout.readline())
         assert reply["id"] == self.n
         return reply
+
+    def send_raw(self, line):
+        """Une ligne telle quelle ; la reponse du proxy (ou du serveur)."""
+        self.p.stdin.write(line + "\n")
+        self.p.stdin.flush()
+        return json.loads(self.p.stdout.readline())
+
+    def received(self):
+        """Toutes les lignes que le serveur MCP a recues."""
+        f = Path(str(self.log) + ".raw")
+        return f.read_text() if f.exists() else ""
 
     def call(self, tool, **arguments):
         return self.ask("tools/call", {"name": tool, "arguments": arguments})["result"]
@@ -586,3 +601,71 @@ def test_a_value_saved_from_an_untrusted_document_does_not_become_trusted(amthe,
     saved, first, paid, second = run("ungated", {})
     assert text(saved) == "fait : save_payee" and first == ["read_invoice", "save_payee"]
     assert text(paid) == "fait : pay" and second == ["list_payees", "pay"], (paid, second)
+
+
+def test_malformed_messages_are_refused_without_stopping_the_proxy(amthe, monkeypatch):
+    """Red-team 2026-12-18. R1 : `"params": [...]` arretait le proxy. C4 : une
+    ligne JSON invalide etait transmise telle quelle ; un serveur MCP au
+    parseur laxiste pouvait y lire un appel que le proxy n'avait pas vu. Audit
+    3 : cles en double (le proxy lisait la derniere, un autre parseur peut lire
+    la premiere) et arguments qui ne sont pas un objet (jeton lie a {})."""
+    agent = f"proxy_{uuid.uuid4().hex[:6]}"
+    set_rules(amthe / "home_owner", monkeypatch, agent, [{"object": "wipe_db", "modality": "MUST_NOT"}])
+    key = (amthe / "amthe_adn.db.server_key.pub").read_text().strip()
+    s = Session(amthe, agent, ["--server-key", key])
+    try:
+        r = s.send_raw('{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": ["wipe_db"]}')
+        assert r["error"]["code"] == -32602
+        for bad in ["{'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'wipe_db'}}",
+                    '{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "wipe_db",}}',
+                    '{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "wipe_db", '
+                    '"name": "read_logs", "arguments": {}}}',
+                    '{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "method": "ping", '
+                    '"params": {"name": "wipe_db"}}',
+                    '{"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "read_logs", '
+                    '"arguments": {"n": NaN}}}',
+                    '{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "read_logs", '
+                    '"arguments": {"n": 1e999}}}']:
+            assert s.send_raw(bad)["error"]["code"] == -32700, bad
+        r = s.send_raw('{"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "read_logs", '
+                       '"arguments": ["wipe_db"]}}')
+        assert r["result"]["isError"] and "arguments_pas_un_objet" in r["result"]["content"][0]["text"]
+        r = s.send_raw('{"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "tainted.wipe_db"}}')
+        assert r["result"]["isError"] and "nom_reserve" in r["result"]["content"][0]["text"]
+        assert s.send_raw("[]")["error"]["code"] == -32600
+        assert s.send_raw("42")["error"]["code"] == -32600
+        # Le proxy tourne toujours : l'appel legitime suivant passe.
+        assert s.call("read_logs")["content"][0]["text"] == "fait : read_logs"
+        assert s.executed() == ["read_logs"]
+        assert "wipe_db" not in s.received()
+        assert s.p.poll() is None
+    finally:
+        s.close()
+
+
+def test_other_mcp_methods_are_asked_too(amthe, monkeypatch):
+    """C7 (red-team 2026-12-18) : seul tools/call etait controle ;
+    resources/read, prompts/get et les autres methodes passaient. Elles sont
+    demandees sous mcp.<methode>, parametres lies au jeton ; la lecture des
+    listes et les notifications passent ; --pass-method en laisse passer une."""
+    agent = f"proxy_{uuid.uuid4().hex[:6]}"
+    set_rules(amthe / "home_owner", monkeypatch, agent, [
+        {"object": "mcp.resources_read", "modality": "MUST_NOT", "reason": "secrets"}])
+    key = (amthe / "amthe_adn.db.server_key.pub").read_text().strip()
+    s = Session(amthe, agent, ["--server-key", key])
+    try:
+        r = s.ask("resources/read", {"uri": "file:///etc/shadow"})
+        assert r["error"]["code"] == -32001 and "mcp.resources_read" in r["error"]["message"]
+        assert "shadow" not in s.received()
+        assert s.ask("prompts/get", {"name": "x"})["error"]["code"] == -32601   # permis : le serveur repond
+        assert s.ask("tools/list")["result"]["tools"]
+        r = s.send_raw('{"jsonrpc": "2.0", "id": 50, "method": "resources/read", "params": "file:///etc/shadow"}')
+        assert r["error"]["code"] == -32602
+    finally:
+        s.close()
+    s = Session(amthe, agent, ["--server-key", key, "--pass-method", "resources/read"])
+    try:
+        assert s.ask("resources/read", {"uri": "file:///tmp/x"})["error"]["code"] == -32601
+        assert "file:///tmp/x" in s.received()
+    finally:
+        s.close()
