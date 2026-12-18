@@ -45,12 +45,15 @@ def wait_port(port, proc=None, tries=120):
     return False
 
 
-def start_server(workdir, witness=True):
+def start_server(workdir, witness=True, enroll=False, url=None):
     # Messages de demonstration non signes (alice) : mode developpement.
     env = {**os.environ, "AMTHE_PORT": str(PORT), "AMTHE_REST_PORT": str(REST), "AMTHE_DEV_MODE": "1"}
     env.pop("AMTHE_WITNESS_URL", None)
+    env.pop("AMTHE_WITNESS_ENROLL", None)
     if witness:
-        env["AMTHE_WITNESS_URL"] = f"http://127.0.0.1:{WPORT}"
+        env["AMTHE_WITNESS_URL"] = url or f"http://127.0.0.1:{WPORT}"
+    if enroll:
+        env["AMTHE_WITNESS_ENROLL"] = "1"     # premier contact avec le temoin (2026-12-18)
     log = open(workdir / "server.log", "a")
     proc = subprocess.Popen([str(BINARY)], cwd=workdir, env=env, stdout=log, stderr=subprocess.STDOUT)
     return proc, wait_port(PORT, proc)
@@ -79,7 +82,7 @@ def witnessed_seq(key):
 
 
 def run_scenario(workdir, witness):
-    proc, up = start_server(workdir, witness)
+    proc, up = start_server(workdir, witness, enroll=witness)
     assert up, (workdir / "server.log").read_text()[-2000:]
     try:
         send(0)
@@ -176,3 +179,41 @@ def test_witness_refuses_to_move_backwards_or_fork(witness):
     assert post(5, "autre") == 409       # fourche refusee
     assert post(6, "h6", Ed25519PrivateKey.generate()) == 403   # mauvaise signature
     assert post(7, "h7") == 200 and witnessed_seq(key) == 7
+
+
+def test_an_unknown_key_at_the_witness_needs_explicit_enrollment(witness):
+    """Audit 2 (2026-12-18) : un 404 du temoin valait toujours « premier
+    contact ». Un temoin vide, remplace ou imite laissait donc demarrer une
+    base revenue en arriere. Il faut maintenant AMTHE_WITNESS_ENROLL=1."""
+    workdir = Path(tempfile.mkdtemp(prefix="amthe_enroll_"))
+    proc, up = start_server(workdir)
+    if up:
+        stop(proc)
+    assert not up and proc.wait(timeout=10) != 0
+    assert "AMTHE_WITNESS_ENROLL=1" in (workdir / "server.log").read_text()
+    proc, up = start_server(workdir, enroll=True)
+    assert up, (workdir / "server.log").read_text()[-2000:]
+    try:
+        send(0)
+        key = (workdir / "amthe_adn.db.server_key.pub").read_text().strip()
+        for _ in range(40):
+            if witnessed_seq(key) is not None:
+                break
+            time.sleep(0.25)
+    finally:
+        stop(proc)
+    proc, up = start_server(workdir)                 # enrole : plus besoin de l'option
+    assert up, (workdir / "server.log").read_text()[-2000:]
+    stop(proc)
+
+
+@pytest.mark.parametrize("url", ["http://10.0.0.1:9", "http://127.0.0.1.attacker.example:9", "http://127.0.0.1@evil.example"])
+def test_a_witness_over_plain_http_elsewhere_is_refused(url):
+    if not BINARY.exists():
+        pytest.skip("cargo build --bin amthe_parser requis")
+    workdir = Path(tempfile.mkdtemp(prefix="amthe_witness_url_"))
+    proc, up = start_server(workdir, url=url, enroll=True)
+    if up:
+        stop(proc)
+    assert not up and proc.wait(timeout=10) != 0
+    assert "AMTHE_WITNESS_URL" in (workdir / "server.log").read_text()

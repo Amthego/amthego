@@ -197,7 +197,12 @@ Fichiers : `src/adn_store.rs` (4 600 lignes, le plus gros module),
     maillons.
 - **Témoin :** avec `AMTHE_WITNESS_URL`, le serveur envoie chaque maillon
   au témoin et refuse de démarrer sur un historique plus ancien que celui
-  qu'il a vu.
+  qu'il a vu. Depuis le 2026-12-18 : le témoin est joint en https (http
+  seulement vers la machine elle-même), sans redirection, et un témoin qui
+  ne connaît pas la clé du serveur n'est accepté qu'avec
+  `AMTHE_WITNESS_ENROLL=1`, le temps du premier démarrage. Avant, cette
+  réponse valait toujours « premier contact » : un témoin vide ou imité
+  laissait démarrer une base revenue en arrière.
 
 ### 6. Gouvernance et humain
 

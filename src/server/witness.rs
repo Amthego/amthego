@@ -95,17 +95,23 @@ pub struct WitnessClient {
 }
 
 impl WitnessClient {
-    pub fn from_env() -> Option<Self> {
+    /// `None` sans `AMTHE_WITNESS_URL` ; `Some(Err)` pour une adresse refusee
+    /// (audit 2, 2026-12-18 : https, ou http vers la machine elle-meme
+    /// seulement -- un intermediaire ne peut plus repondre a la place du temoin).
+    pub fn from_env() -> Option<Result<Self, String>> {
         let url = std::env::var("AMTHE_WITNESS_URL").ok()?;
-        let base = url.trim().trim_end_matches('/').to_string();
-        if base.is_empty() {
+        if url.trim().is_empty() {
             return None;
         }
-        let http = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(5))
-            .build()
-            .ok()?;
-        Some(WitnessClient { base, http })
+        Some((|| {
+            let base = super::service_url::check(&url, "AMTHE_WITNESS_URL")?;
+            let http = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(5))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|e| format!("client du temoin : {e}"))?;
+            Ok(WitnessClient { base, http })
+        })())
     }
 
     pub fn base(&self) -> &str {

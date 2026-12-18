@@ -12,6 +12,7 @@ pub mod listener;
 pub mod connection_limits;
 pub mod registration_limit;
 pub mod handler;
+pub mod service_url;
 pub mod quorum;
 pub mod quorum_wire;
 pub mod action_authorization;
@@ -248,7 +249,17 @@ impl AmtheNativeServer {
     }
 
     pub async fn check_with_witness(&self) -> Result<(), String> {
-        let Some(client) = witness::WitnessClient::from_env() else { return Ok(()) };
+        let client = match witness::WitnessClient::from_env() {
+            None => return Ok(()),
+            Some(Ok(c)) => c,
+            Some(Err(e)) => return Err(format!("{e} -- demarrage refuse")),
+        };
+        // Premier contact explicite (audit 2, 2026-12-18) : un temoin qui ne
+        // connait pas la cle (404) n'est accepte qu'avec AMTHE_WITNESS_ENROLL=1.
+        // Avant, un 404 valait toujours « premier contact » : un temoin vide,
+        // remplace ou imite suffisait pour qu'une base revenue en arriere
+        // demarre sans verification.
+        let enroll = std::env::var("AMTHE_WITNESS_ENROLL").map(|v| v.trim() == "1").unwrap_or(false);
         let accept_broken = std::env::var("AMTHE_ACCEPT_BROKEN_CHAIN").map(|v| v == "1").unwrap_or(false);
         let entries = self.chain.lock().await.entries.clone();
         // Temoin configure mais injoignable : refus aussi. Demarrer sans lui
@@ -277,7 +288,13 @@ impl AmtheNativeServer {
                 Err(e) if accept_broken => eprintln!("[Temoin] ⚠️  {e} -- demarrage FORCE (AMTHE_ACCEPT_BROKEN_CHAIN=1)"),
                 Err(e) => return Err(format!("{e} -- demarrage refuse")),
             },
-            None => eprintln!("[Temoin] {} : aucun maillon connu pour cette cle (premier contact)", client.base()),
+            None if enroll => eprintln!("[Temoin] {} : aucun maillon connu pour cette cle -- premier contact \
+                                         (AMTHE_WITNESS_ENROLL=1 ; retirez-le apres ce demarrage)", client.base()),
+            None if accept_broken => eprintln!("[Temoin] ⚠️  {} ne connait pas cette cle -- demarrage FORCE \
+                                                (AMTHE_ACCEPT_BROKEN_CHAIN=1)", client.base()),
+            None => return Err(format!("le temoin {} ne connait pas cette cle de serveur : premier contact ? \
+                                        Alors AMTHE_WITNESS_ENROLL=1 pour ce demarrage seulement -- demarrage refuse",
+                                       client.base())),
         }
         let (tx, rx) = tokio::sync::watch::channel(None);
         {

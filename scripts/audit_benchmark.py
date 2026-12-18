@@ -253,6 +253,7 @@ class Server:
         env.pop("AMTHE_WITNESS_URL", None)
         if self.witness_port:
             env["AMTHE_WITNESS_URL"] = f"http://127.0.0.1:{self.witness_port}"
+            env["AMTHE_WITNESS_ENROLL"] = "1"   # temoin neuf a chaque essai (2026-12-18)
         log = open(self.workdir / "server.log", "a")
         self.proc = subprocess.Popen([str(BINARY)], cwd=self.workdir, env=env, stdout=log, stderr=subprocess.STDOUT)
         return wait_port(self.port, self.proc)

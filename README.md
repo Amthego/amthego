@@ -857,7 +857,7 @@ since.
 | `AMTHE_VAULT_TRANSIT_KEY` / `AMTHE_VAULT_ADDR` / `AMTHE_VAULT_TOKEN` | The server's private key stays in HashiCorp Vault (Transit, ed25519); the server asks Vault for every signature and stops rather than sign without it. `--rotate-server-key` moves an existing local key there. |
 | `AMTHE_TLS_CERT_PATH` / `AMTHE_TLS_KEY_PATH` / `AMTHE_TLS_REQUIRE_MUTUAL_AUTH` | TLS 1.3, optionally mutual. Since 2026-12-02, a server that listens beyond the local machine uses TLS even without them: it creates `amthe_adn.db.tls_ca.crt` for clients to pin (`AMTHE_TLS_CA_PATH`). `AMTHE_ALLOW_PLAINTEXT=1` keeps raw TCP, explicitly. |
 | `AMTHE_SPIFFE_TRUST_DOMAIN` / `AMTHE_OIDC_ISSUER` / `AMTHE_FEDERATION_PEERS` | Standard identities and federation. |
-| `AMTHE_WITNESS_URL` / `AMTHE_SERVER_PUBLIC_KEY` | External witness of the audit, pinned server key. |
+| `AMTHE_WITNESS_URL` / `AMTHE_SERVER_PUBLIC_KEY` | External witness of the audit (https, or http to this machine only; `AMTHE_WITNESS_ENROLL=1` for the first start with a new witness), pinned server key. |
 | `AMTHE_BIND_HOST` | Listen address (`127.0.0.1` by default). |
 | `AMTHE_DEV_MODE=1` | Local trials only: unsigned messages and demo agents. |
 

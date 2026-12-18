@@ -47,10 +47,8 @@ impl VaultConfig {
         let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
         let key = get("AMTHE_VAULT_TRANSIT_KEY")?;
         Some((|| {
-            let addr = get("AMTHE_VAULT_ADDR").ok_or("AMTHE_VAULT_ADDR manquant")?.trim_end_matches('/').to_string();
-            if !(addr.starts_with("https://") || addr.starts_with("http://127.0.0.1") || addr.starts_with("http://localhost")) {
-                return Err("AMTHE_VAULT_ADDR doit etre en https (sauf vers la machine elle-meme)".to_string());
-            }
+            // Audit 2 (2026-12-18) : URL analysee, hote exact (service_url.rs).
+            let addr = super::service_url::check(&get("AMTHE_VAULT_ADDR").ok_or("AMTHE_VAULT_ADDR manquant")?, "AMTHE_VAULT_ADDR")?;
             let token = match (get("AMTHE_VAULT_TOKEN"), get("AMTHE_VAULT_TOKEN_FILE")) {
                 (Some(t), _) => t,
                 (None, Some(f)) => std::fs::read_to_string(&f).map_err(|e| format!("{f} : {e}"))?.trim().to_string(),
@@ -74,7 +72,10 @@ pub struct VaultSigner {
 }
 
 fn client(cfg: &VaultConfig) -> Result<reqwest::blocking::Client, String> {
-    let mut b = reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(10));
+    // Pas de redirection (audit 2, 2026-12-18) : `X-Vault-Token` n'est pas un en-tete
+    // que reqwest retire en changeant d'hote ; une redirection l'emporterait ailleurs.
+    let mut b = reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none());
     if let Some(ca) = &cfg.cacert {
         let pem = std::fs::read(ca).map_err(|e| format!("{ca} : {e}"))?;
         b = b.add_root_certificate(reqwest::Certificate::from_pem(&pem).map_err(|e| format!("{ca} : {e}"))?);
