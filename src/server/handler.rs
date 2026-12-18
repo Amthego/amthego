@@ -1534,7 +1534,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
                                  INTENT_PAYLOAD [purpose=policy_verified, sender=server, receiver={sender}, agent={agent}, action={action}, \
                                  verdict={}, complete={}, cases={}, allowed_cases={}{max}{}{}{}]\n---END---\n",
-                                if a.complete || a.cases > 0 { a.verdict() } else { "unknown" }, a.complete, a.cases, a.allowed,
+                                a.verdict(), a.complete, a.cases, a.allowed,
                                 a.allowed_example.map(|c| format!(", allowed_example={}", c.describe())).unwrap_or_default(),
                                 a.denied_example.map(|c| format!(", denied_example={}", c.describe())).unwrap_or_default(),
                                 a.why_incomplete.map(|w| format!(", why_incomplete={w}")).unwrap_or_default(),
@@ -1612,14 +1612,18 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 with.extend(candidates.iter().cloned());
                                 let before = super::policy_verify::analyse(agent, action, &current, &authors, default, &base, any_roles);
                                 let after = super::policy_verify::analyse(agent, action, &with, &authors, default, &base, any_roles);
-                                let verdict = |a: &super::policy_verify::Analysis| if a.complete || a.cases > 0 { a.verdict() } else { "unknown" };
-                                let changed = verdict(&before) != verdict(&after) || before.allowed != after.allowed
+                                let verdict = |a: &super::policy_verify::Analysis| a.verdict();
+                                let complete = before.complete && after.complete;
+                                let differs = verdict(&before) != verdict(&after) || before.allowed != after.allowed
                                     || before.max_allowed_amount != after.max_allowed_amount;
+                                // Incomplet (audit 2, 2026-12-18) : « rien ne change » n'est pas prouve.
+                                let changed = if differs && (complete || verdict(&before) != verdict(&after)) { "true" }
+                                    else if complete { "false" } else { "unknown" };
                                 out.push_str(&format!(
                                     "SIMULATION [agent={agent}, action={action}, before={}, after={}, changed={changed}, \
                                      allowed_cases_before={}, allowed_cases_after={}, cases={}, max_amount_before={}, max_amount_after={}, complete={}{}{}]\n",
                                     verdict(&before), verdict(&after), before.allowed, after.allowed, after.cases,
-                                    max(before.max_allowed_amount), max(after.max_allowed_amount), before.complete && after.complete,
+                                    max(before.max_allowed_amount), max(after.max_allowed_amount), complete,
                                     after.allowed_example.map(|c| format!(", allowed_example_after={}", c.describe())).unwrap_or_default(),
                                     after.denied_example.map(|c| format!(", denied_example_after={}", c.describe())).unwrap_or_default(),
                                 ));

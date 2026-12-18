@@ -443,6 +443,10 @@ export class AmtheAgent {
     if (opts.anyRoles) intent.any_roles = "true";
     const r = await this.send("policy_verify", [], intent);
     if (r.intent.purpose !== "policy_verified") throw new ControlDenied("policy_verify", r.intent.reason ?? r.intent.purpose ?? "?", r);
+    // Audit 2 (2026-12-18) : une enumeration incomplete ne prouve ni never ni always.
+    if (r.intent.complete !== "true" && (r.intent.verdict === "never" || r.intent.verdict === "always")) {
+      return { ...r.intent, verdict: "unknown" };
+    }
     return r.intent;
   }
 

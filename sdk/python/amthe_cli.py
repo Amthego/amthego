@@ -599,7 +599,7 @@ def cmd_policy_simulate(args):
         raise CliError(f"simulation refusee : {e.reason}") from None
     changed = 0
     for x in sims:
-        mark = "CHANGE" if x.get("changed") == "true" else "  =   "
+        mark = {"true": "CHANGE", "false": "  =   "}.get(x.get("changed"), "  ?   ")
         changed += x.get("changed") == "true"
         amount = ""
         if x.get("max_amount_before") != x.get("max_amount_after"):

@@ -1153,11 +1153,15 @@ dates ; les séquences et quotas ; avec `any_roles=true`, chaque combinaison
 des rôles cités. Un agent interroge pour lui-même ; un auteur de politique,
 pour n'importe quel agent.
 
-Réponse : `purpose=policy_verified, agent, action, verdict=never|always|sometimes,
+Réponse : `purpose=policy_verified, agent, action, verdict=never|always|sometimes|unknown,
 complete=true|false, cases, allowed_cases`, avec `max_allowed_amount` (ou
 `unbounded`), `allowed_example`, `denied_example` (`clé:valeur/...`) et
-`why_incomplete` quand il y a lieu. `complete=false` (par exemple plusieurs
-fenêtres de quota différentes) : le verdict ne vaut que pour les cas essayés.
+`why_incomplete` quand il y a lieu. `complete=false` (plusieurs fenêtres de
+quota différentes, `too_many_cases`, ou plus de 8 rôles avec `any_roles`,
+`too_many_roles`) : seul `sometimes` reste prouvé (un cas permis et un cas
+refusé ont été vus) ; sinon le verdict est `unknown`, jamais `never` ni
+`always` (depuis le 2026-12-18). Le simulateur (8.2) répond alors
+`changed=unknown` plutôt que `false`.
 Refus : `control_denied` avec `signature_required`,
 `invalid_agent_or_action` ou `not_authorized`.
 

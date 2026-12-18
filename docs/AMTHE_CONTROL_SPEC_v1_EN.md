@@ -1140,11 +1140,15 @@ each cited fact true, false or unknown; date limits; sequences and quotas;
 with `any_roles=true`, each combination of the cited roles. An agent asks
 for itself; a policy author, for any agent.
 
-Answer: `purpose=policy_verified, agent, action, verdict=never|always|sometimes,
+Answer: `purpose=policy_verified, agent, action, verdict=never|always|sometimes|unknown,
 complete=true|false, cases, allowed_cases`, with `max_allowed_amount` (or
 `unbounded`), `allowed_example`, `denied_example` (`key:value/...`) and
-`why_incomplete` where relevant. `complete=false` (for example several
-different quota windows): the verdict holds only for the cases tried.
+`why_incomplete` where relevant. `complete=false` (several different quota
+windows, `too_many_cases`, or more than 8 roles with `any_roles`,
+`too_many_roles`): only `sometimes` is still proven (an allowed and a denied
+case were seen); otherwise the verdict is `unknown`, never `never` or
+`always` (since 2026-12-18). The simulator (8.2) then answers
+`changed=unknown` rather than `false`.
 Refusals: `control_denied` with `signature_required`,
 `invalid_agent_or_action` or `not_authorized`.
 

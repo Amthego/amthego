@@ -75,11 +75,18 @@ pub struct Analysis {
 }
 
 impl Analysis {
+    /// Verdict de l'enumeration. Incomplete (audit 2, 2026-12-18) : seul
+    /// `sometimes` reste prouve (un cas permis ET un cas refuse ont ete vus) ;
+    /// `never` ou `always` tires d'une partie des cas deviennent `unknown`.
+    /// Avant, le serveur renvoyait `verdict=never` avec `complete=false`, et un
+    /// lecteur qui ne regardait que le verdict prenait un echantillon pour une
+    /// preuve.
     pub fn verdict(&self) -> &'static str {
-        match (self.allowed, self.cases - self.allowed) {
-            (0, _) => "never",
-            (_, 0) => "always",
-            _ => "sometimes",
+        match (self.allowed, self.cases - self.allowed, self.complete) {
+            (a, d, _) if a > 0 && d > 0 => "sometimes",
+            (_, _, false) => "unknown",
+            (0, _, true) => "never",
+            (_, _, true) => "always",
         }
     }
 }
@@ -195,6 +202,11 @@ pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAutho
     let role_sets: Vec<Vec<String>> = if any_roles && !role_names.is_empty() && role_names.len() <= 8 {
         (0..(1u32 << role_names.len())).map(|m| role_names.iter().enumerate().filter(|(i, _)| m >> i & 1 == 1).map(|(_, r)| r.clone()).collect()).collect()
     } else {
+        if any_roles && role_names.len() > 8 {
+            // Audit 2 (2026-12-18) : les combinaisons de roles n'etaient pas
+            // essayees, et la reponse se disait pourtant complete.
+            why_incomplete = Some("too_many_roles");
+        }
         vec![Vec::new()]
     };
 
@@ -361,4 +373,22 @@ mod tests {
         assert_eq!(any.verdict(), "sometimes");
         assert_eq!(any.allowed_example.unwrap().roles, vec!["admin".to_string()]);
     }
+
+    #[test]
+    fn an_incomplete_enumeration_never_claims_never_or_always() {
+        // Audit 2 (2026-12-18) : `verdict=never` sortait avec `complete=false`.
+        let quotas = vec![rule("bot", "send", "MUST_NOT", &[]),
+                          rule("bot", "send", "MUST_NOT", &[("count_above", "5"), ("count_window_secs", "3600")]),
+                          rule("bot", "send", "MUST_NOT", &[("count_above", "50"), ("count_window_secs", "86400")])];
+        let a = analyse("bot", "send", &quotas, &ONLY(), DefaultPolicy::Deny, &ctx(), false);
+        assert!(!a.complete && a.allowed == 0, "{a:?}");
+        assert_eq!(a.verdict(), "unknown");
+        // Neuf roles : leurs combinaisons ne sont pas essayees, donc incomplet.
+        let roles: Vec<Rule> = (1..=9).map(|n| rule(&format!("role:r{n}"), "deploy", "MAY", &[])).collect();
+        let b = analyse("bot", "deploy", &roles, &ONLY(), DefaultPolicy::Deny, &ctx(), true);
+        assert_eq!((b.complete, b.why_incomplete, b.verdict()), (false, Some("too_many_roles"), "unknown"), "{b:?}");
+        let few = analyse("bot", "deploy", &roles[..3], &ONLY(), DefaultPolicy::Deny, &ctx(), true);
+        assert_eq!((few.complete, few.verdict()), (true, "sometimes"), "{few:?}");
+    }
+
 }

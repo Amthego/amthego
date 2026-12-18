@@ -695,3 +695,19 @@ def test_role_rule_and_validity_period(authority_server, monkeypatch, tmp_path):
     assert role in p["roles"] and any(r.get("via_role") == role for r in p["forbidden"]), p
     assert bot.request_action("old_freeze")[0], "regle expiree"
     assert bot.request_action("future_freeze")[0], "regle pas encore en vigueur"
+
+
+def test_an_incomplete_policy_proof_says_unknown(servers, monkeypatch, tmp_path):
+    """Audit 2 (2026-12-18) : avec deux fenetres de quota, l'enumeration est
+    incomplete ; le serveur disait pourtant `verdict=never`."""
+    m, bot = agent(monkeypatch, tmp_path, 5353)
+    owner = named_agent(m, f"owner_{uuid.uuid4().hex[:8]}", 5353)
+    act = f"send_{uuid.uuid4().hex[:6]}"
+    rule = lambda **kw: {"type": "PERFORM", "subject": bot.name, "object": act, "modality": "MUST_NOT", **kw}
+    owner.send_relations("server", [rule(), rule(count_above="5", count_window_secs="3600"),
+                                     rule(count_above="50", count_window_secs="86400")])
+    v = bot.verify_policy(act)
+    assert (v["complete"], v["why_incomplete"], v["verdict"]) == ("false", "several_count_windows", "unknown"), v
+    sims = owner.simulate_policy([{"type": "PERFORM", "subject": bot.name, "object": act, "modality": "MUST_NOT",
+                                   "amount_above": "10"}])
+    assert [s["changed"] for s in sims] == ["unknown"], sims

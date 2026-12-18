@@ -965,7 +965,12 @@ class AmtheAgent:
         resp = self._send_signed("policy_verify", "server", [], intent)
         if resp.purpose != "policy_verified":
             raise ControlDenied("policy_verify", resp.fields.get("reason", resp.purpose), resp)
-        return dict(resp.fields)
+        out = dict(resp.fields)
+        # Audit 2 (2026-12-18) : une enumeration incomplete ne prouve ni
+        # `never` ni `always` (un serveur plus ancien les renvoyait quand meme).
+        if out.get("complete") != "true" and out.get("verdict") in ("never", "always"):
+            out["verdict"] = "unknown"
+        return out
 
     def policy_bundle(self, agent: Optional[str] = None) -> tuple:
         """Mode integre (2026-12-05) : le paquet de politique SIGNE de `agent`
