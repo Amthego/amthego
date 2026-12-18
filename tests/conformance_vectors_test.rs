@@ -79,6 +79,7 @@ fn token_vectors_match_the_server() {
             Err(AuthzError::AlreadyUsed) => "already_used",
             Err(AuthzError::WrongArgs) => "wrong_args",
             Err(AuthzError::UnboundArgs) => "unbound_args",
+            Err(AuthzError::Live(s)) => s,
         };
         assert_eq!(got, c["expect"].as_str().unwrap(), "verdict : {}", c["case"]);
     }
