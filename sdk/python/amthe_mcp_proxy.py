@@ -554,28 +554,7 @@ def method_action(method):
     return "mcp." + re.sub(r"[^A-Za-z0-9_-]", "_", method)[:100]
 
 
-def strict_json(line):
-    """Le message JSON-RPC, ou ValueError. Refuse les cles en double et
-    NaN/Infinity : le serveur MCP pourrait les lire autrement que le proxy
-    (premiere cle au lieu de la derniere) et executer un appel que le proxy
-    n'a pas vu (audit 3, 2026-12-18)."""
-    def pairs(items):
-        d = {}
-        for k, v in items:
-            if k in d:
-                raise ValueError(f"cle en double : {k}")
-            d[k] = v
-        return d
-
-    def bad_constant(c):
-        raise ValueError(f"constante JSON invalide : {c}")
-
-    def finite(s):
-        x = float(s)
-        if x in (float("inf"), float("-inf")):
-            raise ValueError(f"nombre hors limites : {s}")
-        return x
-    return json.loads(line, object_pairs_hook=pairs, parse_constant=bad_constant, parse_float=finite)
+from amthe_guard import strict_json  # noqa: E402  (audit 3 : partage avec A2A)
 
 
 def error_reply(mid, code, message):

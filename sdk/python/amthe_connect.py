@@ -330,9 +330,10 @@ def check_a2a(headers, body, name, guard):
     appelant verifie). `headers` : dict (cles quelconques en casse)."""
     import amthe_a2a
     h = {str(k).lower(): v for k, v in headers.items()}
+    from amthe_guard import strict_json
     try:
-        msg = json.loads(body)
-    except ValueError:
+        msg = strict_json(body)                 # cles en double, NaN : refuses (audit 3)
+    except (ValueError, RecursionError):
         return 400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid JSON payload"}}, None
     calls = msg if isinstance(msg, list) else [msg]
     if (not calls or len(calls) > amthe_a2a.MAX_BATCH

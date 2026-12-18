@@ -267,3 +267,27 @@ def test_batch_needs_one_token_per_call_and_is_all_or_nothing(env, monkeypatch):
     with pytest.raises(m.ActionDenied):
         amthe_a2a.call_batch(bob, env["url"], "billing", [("GetTask", {}), ("CancelTask", {})])
     assert CALLS == []
+
+
+def test_duplicate_keys_are_refused_before_any_token_check(env, monkeypatch):
+    """Audit 3 (2026-12-18) : le proxy lisait la derniere cle `method` en double
+    et transmettait le corps tel quel ; un agent dont le parseur lit la premiere
+    aurait execute une autre methode que celle du jeton."""
+    m, eve = make_agent(env, monkeypatch, f"eve_{uuid.uuid4().hex[:6]}")
+    CALLS.clear()
+    tok = eve.authorize(amthe_a2a_action("GetTask"), bind_key=True)
+    import amthe_a2a
+    for raw in (b'{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "method": "GetTask", "params": {}}',
+                b'{"jsonrpc": "2.0", "id": 2, "method": "GetTask", "params": {"n": NaN}}'):
+        headers = {"Content-Type": "application/json", amthe_a2a.HEADER: amthe_a2a.encode_token(tok),
+                   amthe_a2a.PROOF_HEADER: eve.prove(tok, raw)}
+        req = urllib.request.Request(env["url"], data=raw, headers=headers, method="POST")
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req, timeout=30)
+        assert e.value.code == 400 and json.loads(e.value.read())["error"]["code"] == -32700
+    assert CALLS == []
+
+
+def amthe_a2a_action(method):
+    import amthe_a2a
+    return amthe_a2a.action_for("billing", method)

@@ -266,9 +266,10 @@ def make_handler(upstream, target, guard, public_url):
                 self.close_connection = True
                 return self._send(413, {"jsonrpc": "2.0", "id": None,
                                         "error": {"code": -32600, "message": f"body missing or above {MAX_BODY} bytes"}})
+            from amthe_guard import strict_json
             try:
-                msg = json.loads(body)
-            except ValueError:
+                msg = strict_json(body)         # cles en double, NaN : refuses (audit 3)
+            except (ValueError, RecursionError):
                 return self._send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid JSON payload"}})
             # Lot JSON-RPC (2026-11-25) : un jeton par appel, dans l'ordre ; tout
             # ou rien -- un seul jeton refuse et l'agent ne recoit aucun appel.

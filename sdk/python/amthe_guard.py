@@ -693,3 +693,27 @@ class AmtheGuard:
         return self.run(token, action, lambda: func(**plain), agent=agent, amount=amount,
                         proof=_header(headers, PROOF_HEADER), proof_body=body, call_args=args,
                         resolvers=resolvers)
+
+
+def strict_json(text):
+    """Le message JSON-RPC, ou ValueError. Refuse les cles en double et
+    NaN/Infinity : le serveur MCP pourrait les lire autrement que le proxy
+    (premiere cle au lieu de la derniere) et executer un appel que le proxy
+    n'a pas vu (audit 3, 2026-12-18)."""
+    def pairs(items):
+        d = {}
+        for k, v in items:
+            if k in d:
+                raise ValueError(f"cle en double : {k}")
+            d[k] = v
+        return d
+
+    def bad_constant(c):
+        raise ValueError(f"constante JSON invalide : {c}")
+
+    def finite(s):
+        x = float(s)
+        if x in (float("inf"), float("-inf")):
+            raise ValueError(f"nombre hors limites : {s}")
+        return x
+    return json.loads(text, object_pairs_hook=pairs, parse_constant=bad_constant, parse_float=finite)
