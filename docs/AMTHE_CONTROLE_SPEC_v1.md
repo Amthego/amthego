@@ -340,7 +340,9 @@ enforces » :
   le total compte les montants déjà permis pour la **même valeur** de cet
   argument de l'appel (le même client, la même commande), **tous agents
   confondus**, au lieu de ceux de l'agent. Les valeurs se comparent comme
-  pour `AMTHE_APPROVAL_NEW_VALUES` (casse, espaces et tirets ignorés).
+  pour `AMTHE_APPROVAL_NEW_VALUES` (casse, espaces et tirets ignorés) ; de
+  plus (2026-12-18), un nombre, en JSON ou écrit en texte, se compare par sa
+  valeur, sans signe (`7`, `7.0`, `"07"`, `"+7"` et `"7e0"` sont la même valeur).
   L'argument doit partir dans `args_b64` ; absent ou illisible (objet,
   liste), une interdiction s'applique et une permission non ;
 - `total_scope=all` (2026-12-14), avec `total_above` / `total_at_most` : le

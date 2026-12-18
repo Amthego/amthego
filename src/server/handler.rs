@@ -2887,7 +2887,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 if !per_args.is_empty() {
                                     let args = call_args();
                                     for arg in per_args {
-                                        let Some(n) = args.as_ref().and_then(|v| v.get(arg)).and_then(super::approval::normalize_value) else { continue };
+                                        let Some(n) = args.as_ref().and_then(|v| v.get(arg)).and_then(super::approval::cap_value) else { continue };
                                         let key = super::approval::value_key(arg, &n);
                                         match store.authorized_amounts_for_value(a, &key) {
                                             Ok(v) => { req_ctx.spent_per.insert(arg.to_string(), v); per_keys.push((arg.to_string(), key)); }

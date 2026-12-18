@@ -160,6 +160,27 @@ def test_split_payments_to_one_payee_hit_the_cap(live):
         pay_invoice("priya@okicici", 80000)          # au-dela du plafond par appel
 
 
+def test_numeric_spellings_of_one_payee_share_one_cap(live):
+    """Audit « Break Amthego » (2026-12-18, V2) : 7, 7.0, "07" et "+7" etaient
+    quatre fournisseurs, chacun avec son plafond. 1996 passaient pour un
+    plafond de 1000 par fournisseur."""
+    gate = live(amthego.limits("pay_invoice", per_call=500, per_day=5000, per_payee_per_day=1000,
+                               payee_arg="supplier_id"))
+
+    @gate.guard(amount_arg="amount")
+    def pay_invoice(supplier_id, amount: int):
+        return "ok"
+
+    passed = 0
+    for sid in (7, 7.0, "7", "07", "+7", "7.0", "7e0", "007", "70e-1"):
+        try:
+            passed += pay_invoice(sid, 499) == "ok"
+        except amthego.Denied:
+            pass
+    assert passed == 2, f"{passed} paiements de 499 au fournisseur 7, plafond 1000"
+    assert pay_invoice(70, 499) == "ok"              # un autre fournisseur garde son plafond
+
+
 def test_an_action_without_rule_is_refused(live):
     gate = live(RULES)
 

@@ -335,7 +335,9 @@ The details are in `AGENTS.md`, section "Conditions the server enforces":
   the total counts the amounts already allowed for the **same value** of
   that call argument (the same customer, the same order), across **all**
   agents, instead of the agent's own. Values compare like
-  `AMTHE_APPROVAL_NEW_VALUES` (case, spaces and hyphens ignored). The
+  `AMTHE_APPROVAL_NEW_VALUES` (case, spaces and hyphens ignored); also
+  (2026-12-18), a number, in JSON or written as text, compares by its value,
+  without sign (`7`, `7.0`, `"07"`, `"+7"` and `"7e0"` are the same value). The
   argument must be sent in `args_b64`; missing or unreadable (an object, a
   list), a prohibition applies and a permission does not;
 - `total_scope=all` (2026-12-14), with `total_above` / `total_at_most`: the

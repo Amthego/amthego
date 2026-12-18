@@ -48,7 +48,10 @@ Toutes sont des attributs d'une règle
   confondus**, au lieu de ceux de l'agent.
 - La valeur est lue dans les arguments liés au jeton (`args_b64`, dont le
   hachage doit être `args_sha256`). Elle est normalisée (NFKC, minuscules,
-  sans espaces, tirets ni caractères invisibles).
+  sans espaces, tirets ni caractères invisibles). Depuis le 2026-12-18, un
+  nombre (JSON ou texte) est ramené à sa valeur, sans signe : `7`, `7.0`,
+  `"07"`, `"+7"` et `"7e0"` partagent un seul plafond (audit « Break
+  Amthego », V2 : avant, 1996 passaient pour un plafond de 1000).
 - Argument absent ou illisible (objet, liste) : **prudence** (§4).
 
 ### 2.3 Quota en nombre

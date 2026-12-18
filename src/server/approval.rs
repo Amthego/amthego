@@ -296,6 +296,70 @@ fn is_dash(c: char) -> bool {
     matches!(c, '-' | '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE58}' | '\u{FE63}' | '\u{FF0D}')
 }
 
+/// Forme decimale canonique d'un nombre ecrit en texte (2026-12-18, audit
+/// « Break Amthego », V2) : `7`, `7.0`, `07`, `+7`, `7e0` et `0.7e1` donnent
+/// tous `7` ; `-0` donne `0`. `None` si ce n'est pas un nombre decimal simple
+/// (chiffres, point, exposant) ou si l'exposant depasse 40.
+pub fn canonical_decimal(s: &str) -> Option<String> {
+    let (neg, body) = match s.as_bytes().first()? {
+        b'+' => (false, &s[1..]),
+        b'-' => (true, &s[1..]),
+        _ => (false, s),
+    };
+    let (mant, exp) = match body.find(['e', 'E']) {
+        Some(i) => (&body[..i], body[i + 1..].parse::<i32>().ok().filter(|e| e.abs() <= 40)?),
+        None => (body, 0),
+    };
+    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    if (int.is_empty() && frac.is_empty()) || !int.bytes().chain(frac.bytes()).all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Tous les chiffres, et la place du point apres eux.
+    let digits = format!("{int}{frac}");
+    let point = int.len() as i64 + i64::from(exp);
+    let lead = digits.bytes().take_while(|&b| b == b'0').count();
+    let digits = &digits[lead..];
+    let point = point - lead as i64;
+    let digits = digits.trim_end_matches('0');
+    if digits.is_empty() {
+        return Some("0".to_string());
+    }
+    let out = if point <= 0 {
+        format!("0.{}{digits}", "0".repeat((-point) as usize))
+    } else if point as usize >= digits.len() {
+        format!("{digits}{}", "0".repeat(point as usize - digits.len()))
+    } else {
+        format!("{}.{}", &digits[..point as usize], &digits[point as usize..])
+    };
+    Some(if neg { format!("-{out}") } else { out })
+}
+
+/// Valeur qui designe le destinataire d'un plafond `total_per` (2026-12-18,
+/// audit « Break Amthego », V2). Comme `normalize_value`, et un nombre -- en
+/// JSON ou ecrit en texte -- sous sa forme canonique, sans signe : sinon `7`,
+/// `7.0`, `"07"` et `"+7"` etaient quatre fournisseurs, chacun avec son propre
+/// plafond, alors qu'un systeme de paiement y lit le meme. Regrouper davantage
+/// ne peut que faire refuser plus tot. Seulement pour les plafonds : la regle
+/// des nouvelles valeurs garde `normalize_value`, ou regrouper laisserait
+/// passer sans accord une valeur jamais vue.
+pub fn cap_value(v: &serde_json::Value) -> Option<String> {
+    let n = normalize_value(v)?;
+    let num = match v {
+        serde_json::Value::Number(x) => canonical_decimal(&x.to_string()),
+        // Avant le retrait des tirets, qui ferait de `70e-1` le nombre `70e1`.
+        serde_json::Value::String(s) => {
+            use unicode_normalization::UnicodeNormalization;
+            let t: String = s.nfkc().filter(|c| !c.is_whitespace() && !is_invisible(*c)).collect();
+            canonical_decimal(&t.replace('\u{2212}', "-"))
+        }
+        _ => None,
+    };
+    Some(match num {
+        Some(d) => d.trim_start_matches('-').to_string(),
+        None => n,
+    })
+}
+
 /// Forme comparee d'une valeur : texte en NFKC (les chiffres et lettres
 /// pleine largeur redeviennent ASCII), sans espaces, tirets ni caracteres
 /// invisibles, en minuscules (`FR76 3000-6000`, `fr7630006000` et
@@ -850,4 +914,28 @@ mod tests {
         let shown = String::from_utf8(base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(masked).unwrap()).unwrap();
         assert!(shown.contains("500") && !shown.contains("0189"), "{shown}");
     }
+
+    #[test]
+    fn cap_value_merges_numeric_spellings_of_one_payee() {
+        use serde_json::json;
+        let seven: Vec<_> = [json!(7), json!(7.0), json!("7"), json!("07"), json!("+7"), json!("7.0"), json!("7e0"),
+                             json!("007"), json!(0.7e1), json!("７"), json!(-7), json!("70e-1"), json!(" 7 ")]
+            .iter().map(|v| cap_value(v).unwrap()).collect();
+        assert!(seven.iter().all(|k| k == "7"), "{seven:?}");
+        assert_eq!(cap_value(&json!("1.50")).as_deref(), Some("1.5"));
+        assert_eq!(cap_value(&json!("0.0")).as_deref(), Some("0"));
+        assert_eq!(cap_value(&json!(12345678901234567890u64)).as_deref(), Some("12345678901234567890"));
+        assert_eq!(cap_value(&json!("1e99")).as_deref(), Some("1e99"), "exposant trop grand : texte normalise");
+        assert_eq!(cap_value(&json!("ACME")).as_deref(), Some("acme"));
+        assert_eq!(cap_value(&json!("7a")).as_deref(), Some("7a"));
+        assert_ne!(cap_value(&json!(7)), cap_value(&json!(70)));
+        assert_ne!(cap_value(&json!("0.7")), cap_value(&json!("7")));
+        assert_eq!(cap_value(&json!(null)), None);
+        assert_eq!(canonical_decimal("."), None);
+        assert_eq!(canonical_decimal("1.2.3"), None);
+        assert_eq!(canonical_decimal("-0"), Some("0".to_string()));
+        // La regle des nouvelles valeurs ne regroupe pas.
+        assert_ne!(normalize_value(&json!("07")), normalize_value(&json!(7)));
+    }
+
 }
