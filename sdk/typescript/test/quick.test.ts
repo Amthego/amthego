@@ -4,12 +4,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync, deflateRawSync } from "node:zlib";
-import { start, limits, ActionDenied, RulesChanged, rulesToRelations, splitRisks, platformTag, findLocal } from "../src/index.js";
+import { start, limits, AmtheAgent, ActionDenied, RulesChanged, rulesToRelations, splitRisks, platformTag, findLocal } from "../src/index.js";
 import { fingerprint, extractBinary, expectedSha, SERVER_VERSION } from "../src/quick.js";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
@@ -211,6 +211,59 @@ test("totals survive a restart; changed rules refuse to start until reset", { sk
   assert.equal(await pay(gate)({ amount: 100 }), "ok");
   await gate.stop();
   assert.match(readFileSync(join(h, ".gitignore"), "utf8"), /\*/);
+});
+
+// L1 (red-team 2026-12-18) : un auteur de regles et une cle par projet, comme amthego.start() en Python.
+async function tryPublish(gate: Awaited<ReturnType<typeof start>>, name: string, keyFile: string | undefined) {
+  const intruder = new AmtheAgent(name, { host: "127.0.0.1", port: gate.port, ...(keyFile ? { keyFile } : {}) });
+  try {
+    await intruder.register();
+    await intruder.publishPolicy([{ type: "PERFORM", subject: "agent", object: "delete_all", modality: "MAY" }], gate.serverKey);
+  } catch { /* refus attendu */ }
+}
+
+test("another project's key cannot change the rules; the shared key is gone", { skip }, async () => {
+  const homeDir = mkdtempSync(join(tmpdir(), "amthego_home_"));
+  const saved = process.env.HOME;
+  process.env.HOME = homeDir;
+  const ha = home(), hb = home();
+  const a = await start("MAY pay <=10 total<=100 window=86400", { home: ha, ...quiet });
+  const b = await start("MAY pay <=10 total<=100 window=86400", { home: hb, ...quiet });
+  try {
+    assert.notEqual(a.owner, b.owner);
+    assert.match(a.owner, /^amthego_owner_[0-9a-f]{16}$/);
+    assert.ok(existsSync(join(ha, "data", "owner.key")));
+    assert.ok(!existsSync(join(homeDir, ".amthe", "agent_amthego_owner.key")));
+    await tryPublish(b, a.owner, join(ha, "data", "owner.key"));   // la cle d'un autre projet
+    await tryPublish(b, "amthego_owner", undefined);                // l'ancienne cle partagee
+    await assert.rejects(b.authorize("delete_all"), ActionDenied);
+    assert.ok(await b.authorize("pay", 5));
+  } finally {
+    await a.stop();
+    await b.stop();
+    process.env.HOME = saved;
+  }
+});
+
+test("a project from before gets its own author; totals are kept", { skip }, async () => {
+  const h = home();
+  const rules = "MAY pay <=100 total<=150 window=86400";
+  let gate = await start(rules, { home: h, ...quiet });
+  await gate.authorize("pay", 100);
+  const old = gate.owner;
+  await gate.stop();
+  rmSync(join(h, "data", "owner.id"));
+  renameSync(join(h, "data", "owner.key"), join(h, "old.key"));
+  gate = await start(rules, { home: h, ...quiet });
+  try {
+    assert.notEqual(gate.owner, old);
+    await assert.rejects(gate.authorize("pay", 100), ActionDenied);   // 100 + 100 > 150
+    assert.ok(await gate.authorize("pay", 50));
+    await tryPublish(gate, old, join(h, "old.key"));
+    await assert.rejects(gate.authorize("delete_all"), ActionDenied);
+  } finally {
+    await gate.stop();
+  }
 });
 
 test("rules the server refuses fail start() with the reason, and the server is stopped", { skip }, async () => {

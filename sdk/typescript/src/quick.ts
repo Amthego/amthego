@@ -37,7 +37,7 @@
 // `./.amthego/`. Pour une vraie separation : `amthe serve` sous un autre
 // utilisateur, ou sur une autre machine.
 import { spawn, type ChildProcess } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { accessSync, chmodSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync,
          statSync, writeFileSync } from "node:fs";
 import { createServer, connect } from "node:net";
@@ -53,7 +53,7 @@ import type { Fields } from "./wire.js";
 
 /** Version du serveur telecharge : celle de la release GitHub avec laquelle ce
  *  SDK a ete teste (AMTHE_SERVER_VERSION pour une autre). A monter a chaque release. */
-export const SERVER_VERSION = "0.2.11";
+export const SERVER_VERSION = "0.2.14";
 export const REPO = "oliviergoyette30-commits/amthego";
 const OWNER = "amthego_owner";
 const EXE = process.platform === "win32" ? "amthe_parser.exe" : "amthe_parser";
@@ -366,6 +366,8 @@ export interface GuardOpts {
 /** Un serveur AMTHE local et l'agent qui lui demande ses autorisations. */
 export class Gate {
   readonly serverKey: string;
+  /** Auteur des regles de ce projet (`amthego_owner_<id>`, data/owner.id). */
+  owner = "";
   private readonly guardian: AmtheGuard;
   private readonly agentClient: AmtheAgent;
 
@@ -395,6 +397,13 @@ export class Gate {
         + "the new ones. start(..., { reset: true }) starts from an empty database (totals included).");
     }
     mkdirSync(data, { recursive: true });
+    // Auteur des regles PROPRE A CE PROJET (L1, red-team 2026-12-18), memes
+    // fichiers que amthego.start() en Python : data/owner.id et data/owner.key.
+    // Un projet cree avant : ses regles sont republiees sous ce nouvel auteur.
+    const idFile = join(data, "owner.id");
+    const migrate = have !== null && !existsSync(idFile);
+    if (!existsSync(idFile)) writeFileSync(idFile, randomBytes(8).toString("hex") + "\n");
+    const ownerName = `${OWNER}_${readFileSync(idFile, "utf8").trim()}`;
     // La base contient la cle PRIVEE du serveur : jamais dans git.
     const ignore = join(root, ".gitignore");
     if (!existsSync(ignore)) writeFileSync(ignore, "# cree par amthego : cle privee du serveur et base, a ne pas versionner\n*\n");
@@ -403,7 +412,7 @@ export class Gate {
     for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("AMTHE_")) env[k] = v;
     Object.assign(env, {
       AMTHE_PORT: String(port), AMTHE_REST_PORT: String(restPort), AMTHE_BIND_HOST: "127.0.0.1",
-      AMTHE_POLICY_AUTHORS: OWNER,        // seul l'auteur de start() fait les regles
+      AMTHE_POLICY_AUTHORS: ownerName,    // seul l'auteur de CE projet fait les regles
       AMTHE_ACTION_DEFAULT: "deny",       // une action sans regle est refusee
       AMTHE_KB_VERIFY: "off",
     });
@@ -429,10 +438,10 @@ export class Gate {
     if (!up) throw fail(`the AMTHE server does not answer; see ${join(root, "server.log")}`);
     try {
       const serverKey = readFileSync(join(data, "amthe_adn.db.server_key.pub"), "utf8").trim();
-      if (have === null) {
+      if (have === null || migrate) {
         if (rels.length) {
           for (const w of splitRisks(rels)) onWarning("amthego: " + w);
-          const owner = new AmtheAgent(OWNER, { host: "127.0.0.1", port });
+          const owner = new AmtheAgent(ownerName, { host: "127.0.0.1", port, keyFile: join(data, "owner.key") });
           if (!(await owner.register())) throw new Error("the rules author could not register with the server");
           try {
             await owner.publishPolicy(rels, serverKey);
@@ -447,6 +456,7 @@ export class Gate {
         writeFileSync(stamp, want + "\n");
       }
       const gate = new Gate(root, agent, port, proc, serverKey);
+      gate.owner = ownerName;
       gate.unhook = () => process.removeListener("exit", kill);
       return gate;
     } catch (e) {
