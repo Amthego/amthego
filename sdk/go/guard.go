@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -389,8 +390,14 @@ type Guard struct {
 	// expiry do not run the action twice. 86400 by default
 	// (AMTHE_STEP_MEMORY_SECS). See Forget.
 	StepMemory float64
-	mu         sync.Mutex
-	used       map[string]int64
+	// ReplayDir (2026-12-18, audit 2): a directory where every run step is
+	// also recorded as a file created exclusively, so single use holds across
+	// processes on this machine and after a restart. AMTHE_REPLAY_DIR sets it.
+	// For several machines, use Online (the server consumes the token).
+	ReplayDir string
+	mu        sync.Mutex
+	used      map[string]int64
+	runs      int
 }
 
 // envFlag: 1/true/yes/on -> true, 0/false/no/off -> false, otherwise dflt.
@@ -416,7 +423,84 @@ func NewGuard(serverPublicKeyHex string) (*Guard, error) {
 		// (unbound_args) is refused. Set RequireProof/RequireArgs to false, or
 		// AMTHE_REQUIRE_PROOF=0 / AMTHE_REQUIRE_ARGS=0, to turn them off.
 		RequireProof: envFlag("AMTHE_REQUIRE_PROOF", true), RequireArgs: envFlag("AMTHE_REQUIRE_ARGS", true),
-		StepMemory: stepMemoryFromEnv(), used: map[string]int64{}}, nil
+		StepMemory: stepMemoryFromEnv(), ReplayDir: strings.TrimSpace(os.Getenv("AMTHE_REPLAY_DIR")),
+		Online: onlineFromEnv(), used: map[string]int64{}}, nil
+}
+
+// onlineFromEnv reads AMTHE_GUARD_ONLINE=host:port, like the Python guard.
+func onlineFromEnv() *Online {
+	v := strings.TrimSpace(os.Getenv("AMTHE_GUARD_ONLINE"))
+	if v == "" {
+		return nil
+	}
+	i := strings.LastIndex(v, ":")
+	host, port := "127.0.0.1", v
+	if i >= 0 {
+		port = v[i+1:]
+		if i > 0 {
+			host = v[:i]
+		}
+	}
+	p, err := strconv.Atoi(port)
+	if err != nil || p <= 0 || p > 65535 {
+		// Fail closed: a guard told to check online never runs offline.
+		return &Online{Host: "invalid-AMTHE_GUARD_ONLINE.invalid", Port: 1}
+	}
+	return &Online{Host: host, Port: p}
+}
+
+func replayFile(dir, key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return filepath.Join(dir, hex.EncodeToString(sum[:]))
+}
+
+// claimStep records a run step in ReplayDir; "" when it is new.
+func (g *Guard) claimStep(key string, keep int64, now float64) string {
+	if err := os.MkdirAll(g.ReplayDir, 0o700); err != nil {
+		return "replay_store_unavailable"
+	}
+	path := replayFile(g.ReplayDir, key)
+	for attempt := 0; attempt < 2; attempt++ {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, werr := f.WriteString(strconv.FormatInt(keep, 10))
+			if cerr := f.Close(); werr != nil || cerr != nil {
+				return "replay_store_unavailable"
+			}
+			return ""
+		}
+		if !os.IsExist(err) {
+			return "replay_store_unavailable"
+		}
+		// Already there: refused, unless its memory has run out (its token
+		// expired long ago, so Check refuses that token anyway).
+		b, rerr := os.ReadFile(path)
+		exp, perr := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+		if rerr != nil || perr != nil || float64(exp)+g.Skew >= now {
+			return "already_used"
+		}
+		_ = os.Remove(path)
+	}
+	return "already_used"
+}
+
+// pruneReplayDir drops step files whose memory has run out.
+func (g *Guard) pruneReplayDir(now float64) {
+	entries, err := os.ReadDir(g.ReplayDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if len(e.Name()) != 64 {
+			continue
+		}
+		p := filepath.Join(g.ReplayDir, e.Name())
+		if b, err := os.ReadFile(p); err == nil {
+			if exp, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil && float64(exp)+g.Skew < now {
+				_ = os.Remove(p)
+			}
+		}
+	}
 }
 
 func stepMemoryFromEnv() float64 {
@@ -431,6 +515,9 @@ func stepMemoryFromEnv() float64 {
 func (g *Guard) Forget(agent, requestID string) {
 	g.mu.Lock()
 	delete(g.used, agent+"\n"+requestID)
+	if g.ReplayDir != "" {
+		_ = os.Remove(replayFile(g.ReplayDir, agent+"\n"+requestID))
+	}
 	g.mu.Unlock()
 }
 
@@ -511,6 +598,15 @@ func (g *Guard) Run(t *Token, action string, fn func() error, o CheckOptions) er
 	keep := t.ExpiresAt
 	if m := int64(now + g.StepMemory); m > keep {
 		keep = m
+	}
+	if g.ReplayDir != "" {
+		if g.runs++; g.runs%1024 == 0 {
+			g.pruneReplayDir(now)
+		}
+		if r := g.claimStep(key, keep, now); r != "" {
+			g.mu.Unlock()
+			return &Unauthorized{r}
+		}
 	}
 	g.used[key] = keep
 	g.mu.Unlock()

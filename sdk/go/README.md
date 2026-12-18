@@ -22,6 +22,14 @@ err = guard.Run(tok, "refund_order", doIt, amthe.CheckOptions{Amount: "80",
     Args: args, HasArgs: true, Proof: bot.Prove(tok, body), Body: body})   // body: the request sent
 ```
 
+Single use beyond one process (2026-12-18): by default the guard remembers
+used tokens in memory, so another process, or a restart, would accept the same
+token again. Set `guard.ReplayDir` (or `AMTHE_REPLAY_DIR`) to a directory to
+share it between processes on one machine and keep it across restarts, and
+`guard.Online` (or `AMTHE_GUARD_ONLINE=host:port`) to have the server consume
+each token, shared by every guard on every machine, and refuse tokens revoked
+or under an emergency stop after they were issued.
+
 Tests: `go test ./...` — the conformance vectors (same bytes and verdicts as
 Python, TypeScript and Rust), then live tests against
 `target/debug/amthe_parser` (skipped if it is not built).

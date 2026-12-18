@@ -77,7 +77,7 @@ Pick **one** of these, depending on how the action runs today:
 privilege. Remove the agent's direct access, so the gate becomes the only
 way in.
 
-Add `AMTHE_GUARD_ONLINE=host:5050` to the gate. A revocation or an emergency
+Add `AMTHE_GUARD_ONLINE=host:5050` to the gate (read by the Python, Rust and Go guards). A revocation or an emergency
 stop then also stops the tokens already issued.
 
 ## 5. Run for two to four weeks

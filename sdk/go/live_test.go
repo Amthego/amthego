@@ -227,3 +227,62 @@ func TestLiveTLS(t *testing.T) {
 		t.Fatal("autorite inconnue acceptee")
 	}
 }
+
+// Audit 2 (2026-12-18): the registry of used tokens lived in memory only; a
+// second process, or a restart, accepted the same token again.
+func TestLiveReplayDirAcrossGuards(t *testing.T) {
+	dir, port := startServer(t)
+	pub, _ := os.ReadFile(filepath.Join(dir, "amthe_adn.db.server_key.pub"))
+	owner, bot := newTestAgent(t, dir, "owner_rd", port), newTestAgent(t, dir, "bot_rd", port)
+	mustRegister(t, owner)
+	mustRegister(t, bot)
+	if r, err := owner.SendRelations([]Fields{{"type": "PERFORM", "subject": "bot_rd", "object": "read_logs", "modality": "MAY"}}); err != nil || r.Meta["status"] == "error" {
+		t.Fatalf("politique refusee : %v", err)
+	}
+	replay := filepath.Join(t.TempDir(), "used")
+	mk := func() *Guard {
+		g, err := NewGuard(string(pub))
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.RequireProof, g.RequireArgs, g.ReplayDir = false, false, replay
+		return g
+	}
+	tok, err := bot.Authorize("read_logs", AuthorizeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := 0
+	run := func() error { ran++; return nil }
+	if err := mk().Run(tok, "read_logs", run, CheckOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	other := mk() // another process, or the same one after a restart
+	if got := reason(other.Run(tok, "read_logs", run, CheckOptions{})); got != "already_used" {
+		t.Fatal(got)
+	}
+	other.Forget(tok.Agent, tok.RequestID)
+	if err := mk().Run(tok, "read_logs", run, CheckOptions{}); err != nil {
+		t.Fatal("Forget must free the step for every guard:", err)
+	}
+	if ran != 2 {
+		t.Fatalf("%d executions", ran)
+	}
+	// A replay directory that cannot be written: closed.
+	bad := mk()
+	bad.ReplayDir = filepath.Join(dir, "amthe_adn.db.server_key.pub", "x")
+	t2, _ := bot.Authorize("read_logs", AuthorizeOptions{})
+	if got := reason(bad.Run(t2, "read_logs", run, CheckOptions{})); got != "replay_store_unavailable" {
+		t.Fatal(got)
+	}
+	// AMTHE_GUARD_ONLINE: consumed on the server too.
+	t.Setenv("AMTHE_GUARD_ONLINE", "127.0.0.1:"+strconv.Itoa(port))
+	g := mk()
+	if g.Online == nil || g.Online.Port != port {
+		t.Fatal("AMTHE_GUARD_ONLINE ignored")
+	}
+	t.Setenv("AMTHE_GUARD_ONLINE", "127.0.0.1:nope")
+	if g2, _ := NewGuard(string(pub)); g2.Online == nil {
+		t.Fatal("a bad AMTHE_GUARD_ONLINE must not fall back to offline")
+	}
+}

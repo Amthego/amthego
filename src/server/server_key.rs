@@ -644,6 +644,11 @@ pub enum AuthzError {
     WrongArgs,
     /// Le systeme vise exige des jetons lies aux arguments ; celui-ci ne l'est pas.
     UnboundArgs,
+    /// Refus du serveur en direct ou du registre durable (`Guard::online`,
+    /// `Guard::replay_db`, audit 2, 2026-12-18) : `revoked`, `stopped`,
+    /// `unknown`, `expired`, `policy_changed`, `status_unavailable`,
+    /// `replay_db_unavailable`.
+    Live(&'static str),
 }
 
 /// Vrai si `h` est une empreinte sha256 hex minuscule (64 caracteres).

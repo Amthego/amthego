@@ -322,3 +322,18 @@ def test_a_token_cannot_be_burned_with_its_audit_hash_alone(live):
     guard = AmtheGuard(gate.server_key, require_proof=False, online=("127.0.0.1", gate.port))
     assert guard.run(token, "pay", lambda: "paid", agent="agent", amount="10", call_args={"amount": 10}) == "paid"
     assert _raw_consume(gate.port, token.audit_hash, consume_proof(token.signature)) == "used"
+
+
+def test_start_guards_are_single_use_across_processes(live):
+    """Audit 2 (2026-12-18) : le garde de start() consomme aussi chaque jeton
+    aupres du serveur. Un autre garde (autre processus, ou apres redemarrage,
+    registre local vide) refuse donc un jeton deja execute."""
+    from amthe_guard import AmtheGuard, Unauthorized
+    gate = live("MAY pay <=100 total<=1000 window=86400")
+    assert gate._connector.guard.online == ("127.0.0.1", gate.port)
+    token = gate.authorize("pay", 10, {"amount": 10})
+    run = dict(agent="agent", amount="10", call_args={"amount": 10})
+    assert gate._connector.guard.run(token, "pay", lambda: "paid", **run) == "paid"
+    other = AmtheGuard(gate.server_key, require_proof=False, online=("127.0.0.1", gate.port))
+    with pytest.raises(Unauthorized, match="used"):
+        other.run(token, "pay", lambda: "paid twice", **run)

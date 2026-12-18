@@ -23,8 +23,10 @@
 //! ```
 
 use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use sha2::{Digest, Sha256};
@@ -79,12 +81,23 @@ impl<'a> Call<'a> {
 /// Garde complet. Le registre d'usage unique vit dans ce processus ; pour le
 /// partager entre plusieurs systemes, ou survivre a un redemarrage, ajoutez
 /// la verification en direct du serveur (`token_status`, `consume=true`).
+///
+/// Usage unique au-dela d'un processus (audit 2, 2026-12-18) : `replay_db`
+/// (ou `AMTHE_REPLAY_DB`) garde les jetons executes dans un fichier SQLite,
+/// le meme format que le garde Python, donc partage entre processus et apres
+/// un redemarrage ; `online` (ou `AMTHE_GUARD_ONLINE=hote:port`) consomme
+/// aussi chaque jeton aupres du serveur, partage entre machines, et refuse un
+/// jeton revoque ou sous arret d'urgence.
 pub struct Guard {
     key: VerifyingKey,
     require_proof: bool,
     require_args: bool,
     skew: u64,
+    step_memory: u64,
     used: Mutex<UsedTokens>,
+    replay: Option<Mutex<rusqlite::Connection>>,
+    online: Option<(String, u16)>,
+    online_timeout: Duration,
 }
 
 impl Guard {
@@ -94,7 +107,55 @@ impl Guard {
         let bytes: [u8; 32] = hex::decode(server_public_hex.trim()).ok()
             .and_then(|b| b.try_into().ok()).ok_or(AuthzError::BadKey)?;
         let key = VerifyingKey::from_bytes(&bytes).map_err(|_| AuthzError::BadKey)?;
-        Ok(Guard { key, require_proof: true, require_args: true, skew: 5, used: Mutex::new(UsedTokens::new()) })
+        let mut g = Guard { key, require_proof: true, require_args: true, skew: 5, step_memory: 86_400,
+                            used: Mutex::new(UsedTokens::new()), replay: None, online: None,
+                            online_timeout: Duration::from_secs(5) };
+        // Comme les gardes Python et Go : durable ou en ligne sans toucher au code.
+        if let Some(p) = std::env::var("AMTHE_REPLAY_DB").ok().filter(|p| !p.is_empty() && p != "none" && p != ":memory:") {
+            g = g.replay_db(&p)?;
+        }
+        if let Ok(addr) = std::env::var("AMTHE_GUARD_ONLINE") {
+            if !addr.trim().is_empty() {
+                let (host, port) = addr.trim().rsplit_once(':').ok_or(AuthzError::Live("bad_online_address"))?;
+                let port = port.parse().map_err(|_| AuthzError::Live("bad_online_address"))?;
+                g = g.online(if host.is_empty() { "127.0.0.1" } else { host }, port);
+            }
+        }
+        Ok(g)
+    }
+
+    /// Registre durable des jetons executes (fichier SQLite, table
+    /// `used_tokens_v2` du garde Python). Ouverture impossible :
+    /// `replay_db_unavailable`.
+    pub fn replay_db(mut self, path: &str) -> Result<Self, AuthzError> {
+        let c = rusqlite::Connection::open(path).map_err(|_| AuthzError::Live("replay_db_unavailable"))?;
+        c.busy_timeout(Duration::from_secs(5)).map_err(|_| AuthzError::Live("replay_db_unavailable"))?;
+        c.execute_batch("CREATE TABLE IF NOT EXISTS used_tokens_v2 (key TEXT PRIMARY KEY, expires_at INTEGER)")
+            .map_err(|_| AuthzError::Live("replay_db_unavailable"))?;
+        self.replay = Some(Mutex::new(c));
+        Ok(self)
+    }
+
+    /// Avant d'executer, consommer aussi le jeton aupres du serveur AMTHE
+    /// (`purpose=token_status`, `consume=true`), reponse signee et nonce neuf.
+    /// Serveur muet ou reponse douteuse : `status_unavailable` (ferme).
+    pub fn online(mut self, host: &str, port: u16) -> Self {
+        self.online = Some((host.to_string(), port));
+        self
+    }
+
+    /// Delai d'attente du serveur en direct (5 s par defaut).
+    pub fn online_timeout(mut self, d: Duration) -> Self {
+        self.online_timeout = d;
+        self
+    }
+
+    /// Duree du souvenir d'une etape executee, au-dela de l'expiration de son
+    /// jeton (86400 s par defaut).
+    pub fn step_memory(mut self, secs: u64) -> Self {
+        self.step_memory = secs;
+        self.used = Mutex::new(UsedTokens::new().with_step_memory(secs));
+        self
     }
 
     /// Accepte un jeton non lie a la cle de l'agent (meme processus que
@@ -185,7 +246,69 @@ impl Guard {
     /// Verifie puis consomme le jeton (usage unique), a l'instant `now`.
     pub fn admit_at(&self, t: &Token, call: &Call, now: u64) -> Result<(), AuthzError> {
         self.check_at(t, call, now)?;
-        self.used.lock().unwrap_or_else(|e| e.into_inner()).consume(&t.auth, now, self.skew)
+        self.used.lock().unwrap_or_else(|e| e.into_inner()).consume(&t.auth, now, self.skew)?;
+        if let Some(db) = &self.replay {
+            let db = db.lock().unwrap_or_else(|e| e.into_inner());
+            let key = format!("{}\n{}", t.auth.agent, t.auth.request_id);
+            let keep = t.auth.expires_at.max(now.saturating_add(self.step_memory)) as i64;
+            let _ = db.execute("DELETE FROM used_tokens_v2 WHERE expires_at < ?1", [now.saturating_sub(self.skew) as i64]);
+            match db.execute("INSERT INTO used_tokens_v2 VALUES (?1, ?2)", rusqlite::params![key, keep]) {
+                Ok(_) => {}
+                Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == rusqlite::ErrorCode::ConstraintViolation => {
+                    return Err(AuthzError::AlreadyUsed)
+                }
+                Err(_) => return Err(AuthzError::Live("replay_db_unavailable")),
+            }
+        }
+        if self.online.is_some() {
+            match self.live_status(t, true) {
+                "valid" => {}
+                "used" => return Err(AuthzError::AlreadyUsed),
+                s => return Err(AuthzError::Live(s)),
+            }
+        }
+        Ok(())
+    }
+
+    /// Demande au serveur si le jeton vaut encore (spec 7.6), et le consomme
+    /// avec `consume`. Sans `online` : `valid`.
+    pub fn live_status(&self, t: &Token, consume: bool) -> &'static str {
+        let Some((host, port)) = &self.online else { return "valid" };
+        let nonce = hex::encode(rand::random::<[u8; 16]>());
+        let extra = if consume {
+            format!(", consume=true, token_proof={}", super::server_key::consume_proof(&t.signature))
+        } else {
+            String::new()
+        };
+        let text = format!("#!AMTHE v5.0.0 MODE=A\nMETA [encoder=amthe_guard, produced_by=amthe_guard]\n\
+                            INTENT_PAYLOAD [purpose=token_status, sender=amthe_guard, receiver=server, audit_hash={}, nonce={nonce}{extra}]\n---END---\n",
+                           t.auth.audit_hash);
+        let Some(raw) = send_raw(host, *port, &text, self.online_timeout) else { return "status_unavailable" };
+        let Some(line) = raw.lines().find(|l| l.starts_with("INTENT_PAYLOAD [")) else { return "status_unavailable" };
+        let body = line.trim_start_matches("INTENT_PAYLOAD [").trim_end_matches(']');
+        let f: HashMap<&str, &str> = body.split(", ")
+            .filter_map(|p| p.split_once('=').map(|(k, v)| (k.trim(), v.trim()))).collect();
+        let get = |k: &str| f.get(k).copied().unwrap_or("");
+        if get("purpose") != "token_status" || get("nonce") != nonce || get("audit_hash") != t.auth.audit_hash
+            || (consume && get("consume") != "true") {
+            return "status_unavailable";
+        }
+        let msg = format!("amthe-token-status-v1\naudit_hash={}\nstatus={}\nnonce={nonce}\nchecked_at={}{}",
+                          t.auth.audit_hash, get("status"), get("checked_at"), if consume { "\nconsume=true" } else { "" });
+        let sig: Option<[u8; 64]> = hex::decode(get("signature")).ok().and_then(|b| b.try_into().ok());
+        if !sig.is_some_and(|s| self.key.verify(msg.as_bytes(), &Signature::from_bytes(&s)).is_ok()) {
+            return "status_unavailable";
+        }
+        match get("status") {
+            "valid" => "valid",
+            "used" => "used",
+            "expired" => "expired",
+            "revoked" => "revoked",
+            "stopped" => "stopped",
+            "unknown" => "unknown",
+            "policy_changed" => "policy_changed",
+            _ => "status_unavailable",
+        }
     }
 
     /// Verifie puis consomme le jeton, maintenant.
@@ -198,6 +321,24 @@ impl Guard {
         self.admit(t, call)?;
         Ok(f())
     }
+}
+
+fn send_raw(host: &str, port: u16, text: &str, timeout: Duration) -> Option<String> {
+    let addr = (host, port).to_socket_addrs().ok()?.next()?;
+    let mut s = TcpStream::connect_timeout(&addr, timeout).ok()?;
+    s.set_read_timeout(Some(timeout)).ok()?;
+    s.set_write_timeout(Some(timeout)).ok()?;
+    s.write_all(text.as_bytes()).ok()?;
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 16384];
+    while !buf.windows(9).any(|w| w == b"---END---") {
+        let n = s.read(&mut chunk).ok()?;
+        if n == 0 || buf.len() > 1 << 20 {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+    }
+    String::from_utf8(buf).ok()
 }
 
 fn unix_now() -> u64 {
@@ -221,6 +362,7 @@ impl AuthzError {
             AuthzError::AlreadyUsed => "already_used",
             AuthzError::WrongArgs => "wrong_args",
             AuthzError::UnboundArgs => "unbound_args",
+            AuthzError::Live(s) => s,
         }
     }
 }
@@ -530,4 +672,70 @@ mod tests {
         f.remove("authorization");
         assert_eq!(Guard::token_from_fields(&f), None, "allowed sans signature ne permet rien");
     }
+
+    /// Faux serveur AMTHE : repond `status` a une demande token_status, signe
+    /// par `key` (celle du serveur, ou une autre pour une fausse reponse).
+    fn fake_server(key: SigningKey, status: &'static str) -> u16 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let mut buf = vec![0u8; 8192];
+                let n = c.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let field = |k: &str| req.split(&format!("{k}=")).nth(1)
+                    .map(|r| r.split([',', ']']).next().unwrap().to_string()).unwrap_or_default();
+                let (ah, nonce, consume) = (field("audit_hash"), field("nonce"), req.contains("consume=true"));
+                let msg = format!("amthe-token-status-v1\naudit_hash={ah}\nstatus={status}\nnonce={nonce}\nchecked_at=1010{}",
+                                  if consume { "\nconsume=true" } else { "" });
+                let sig = hex::encode(key.sign(msg.as_bytes()).to_bytes());
+                let _ = c.write_all(format!("META [status=processed]\nINTENT_PAYLOAD [purpose=token_status, sender=server, audit_hash={ah}, \
+                     status={status}, nonce={nonce}, checked_at=1010{}, signature={sig}]\n---END---\n",
+                     if consume { ", consume=true" } else { "" }).as_bytes());
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn single_use_holds_across_guards_with_a_replay_db_or_online() {
+        // Audit 2 (2026-12-18) : le registre etait en memoire ; un second
+        // processus, ou un redemarrage, acceptait de nouveau le meme jeton.
+        let fx = Fixture::new();
+        let args = json!({"order_id": 42, "amount": 80});
+        let t = fx.token("r9", Some(&args), true);
+        let body = b"x";
+        let p = fx.proof(&t, body);
+        let ok = Call::new("refund_order").amount("80").args(&args).proof(&p, body);
+
+        let dir = std::env::temp_dir().join(format!("amthe_replay_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("used.db");
+        let _ = std::fs::remove_file(&db);
+        let a = fx.guard().replay_db(db.to_str().unwrap()).unwrap();
+        let b = fx.guard().replay_db(db.to_str().unwrap()).unwrap();
+        assert!(a.admit_at(&t, &ok, 1010).is_ok());
+        assert_eq!(b.admit_at(&t, &ok, 1010).unwrap_err().as_str(), "already_used", "autre processus");
+        drop((a, b));
+        let restarted = fx.guard().replay_db(db.to_str().unwrap()).unwrap();
+        assert_eq!(restarted.admit_at(&t, &ok, 1011).unwrap_err().as_str(), "already_used", "apres redemarrage");
+        assert_eq!(fx.guard().replay_db(dir.join("absent/x.db").to_str().unwrap()).err().map(|e| e.as_str()),
+                   Some("replay_db_unavailable"));
+
+        let at = |status: &'static str, key: SigningKey| {
+            let g = fx.guard().online("127.0.0.1", fake_server(key, status));
+            g.admit_at(&t, &ok, 1010).err().map(|e| e.as_str())
+        };
+        let server = || SigningKey::from_bytes(&[7; 32]);
+        assert_eq!(at("valid", server()), None);
+        assert_eq!(at("used", server()), Some("already_used"), "consomme par un autre garde");
+        assert_eq!(at("stopped", server()), Some("stopped"), "arret d'urgence apres emission");
+        assert_eq!(at("revoked", server()), Some("revoked"));
+        assert_eq!(at("valid", SigningKey::from_bytes(&[8; 32])), Some("status_unavailable"), "fausse reponse");
+        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let g = fx.guard().online("127.0.0.1", dead).online_timeout(Duration::from_millis(300));
+        assert_eq!(g.admit_at(&t, &ok, 1010).unwrap_err().as_str(), "status_unavailable", "serveur muet : ferme");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

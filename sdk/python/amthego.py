@@ -145,7 +145,12 @@ class Gate:
                     self._publish(rels)
                 stamp.write_text(want + "\n")
             from amthe_connect import Connector
-            self._connector = Connector(agent=agent, server_key=self.server_key, host="127.0.0.1", port=self.port)
+            # En ligne par defaut (audit 2, 2026-12-18) : chaque jeton est aussi
+            # consomme aupres du serveur, donc a usage unique entre processus et
+            # apres un redemarrage, et un arret d'urgence vaut aussi pour les
+            # jetons deja emis. Le serveur est local : c'est un aller-retour.
+            self._connector = Connector(agent=agent, server_key=self.server_key, host="127.0.0.1", port=self.port,
+                                        online=("127.0.0.1", self.port))
         except BaseException:
             self.stop()
             raise
