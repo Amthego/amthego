@@ -58,7 +58,10 @@ INTENT_PAYLOAD [purpose=ledger_entry, sender=<source>, receiver=server,
   source n'est inscrite qu'une fois (`ledger_entry_exists`) : un webhook
   renvoyé ne compte pas deux fois.
 - `amount` est obligatoire pour `settled` quand le jeton porte un montant
-  (`missing_amount`).
+  (`missing_amount`). C'est un décimal positif d'au plus 15 chiffres
+  significatifs (`499`, `12.50`, `1e2`), comparé **exactement** au montant du
+  jeton : `100.0000000001` payé pour `100` permis est un `mismatch_amount`
+  (avant le 2026-12-18 : nombres à virgule et tolérance de 1e-9).
 - `payee_arg` et `payee_b64` vont ensemble. Le bénéficiaire est comparé à
   l'argument du même nom dans les arguments exacts du jeton, après la même
   normalisation que partout ailleurs (espaces, tirets, casse, caractères
@@ -128,7 +131,8 @@ audit_hash=<...>          (si un jeton est connu)
 agent=<...>               (si un jeton est connu)
 action=<...>
 status=<settled|failed|reversed>
-amount=<...>              (si donné, sans zéros inutiles)
+amount=<...>              (si donné, forme décimale canonique exacte : sans
+                           zéros inutiles ni exposant, jamais arrondie)
 currency=<...>            (si donnée, en majuscules)
 payee_arg=<...>           (si donné, avec les deux lignes suivantes)
 payee_sha256=<hex>        (SHA-256 de la valeur normalisée)

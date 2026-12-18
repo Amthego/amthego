@@ -97,9 +97,12 @@ impl Backlog {
 }
 
 /// Ce que le jeton permettait.
+/// Montants (audit 2, 2026-12-18) : texte decimal canonique (`amount`), compare
+/// exactement (`cmp_amount`). Avant : des `f64` et une tolerance de 1e-9, si
+/// bien qu'un paiement de `100.0000000001` passait pour les `100` autorises.
 pub struct Token<'a> {
     pub action: &'a str,
-    pub amount: Option<f64>,
+    pub amount: Option<String>,
     pub args: Option<serde_json::Value>,
 }
 
@@ -107,10 +110,31 @@ pub struct Token<'a> {
 pub struct Entry<'a> {
     pub status: &'a str,
     pub action: &'a str,
-    pub amount: Option<f64>,
+    pub amount: Option<String>,
     pub currency: Option<&'a str>,
     pub payee_arg: Option<&'a str>,
     pub payee: Option<&'a str>,
+}
+
+/// Montant du grand livre ou d'un jeton, sous forme decimale canonique exacte
+/// (`499`, `12.5`, `0.000001`), ou `None` : illisible, negatif, ou plus de 15
+/// chiffres significatifs (la meme limite que les regles).
+pub fn amount(raw: &str) -> Option<String> {
+    super::action_authorization::parse_amount(raw)?;
+    super::approval::canonical_decimal(raw.trim()).filter(|d| !d.starts_with('-'))
+}
+
+/// Compare deux montants canoniques (`amount`) exactement, chiffre a chiffre.
+pub fn cmp_amount(a: &str, b: &str) -> std::cmp::Ordering {
+    let split = |s: &str| {
+        let (i, f) = s.split_once('.').unwrap_or((s, ""));
+        (i.trim_start_matches('0').to_string(), f.to_string())
+    };
+    let ((ai, af), (bi, bf)) = (split(a), split(b));
+    let w = af.len().max(bf.len());
+    ai.len().cmp(&bi.len())
+        .then_with(|| ai.cmp(&bi))
+        .then_with(|| format!("{af:0<w$}").cmp(&format!("{bf:0<w$}")))
 }
 
 /// Verdict et beneficiaire verifie (`false` : le serveur n'avait pas les
@@ -130,8 +154,8 @@ pub fn verdict(token: Option<&Token>, e: &Entry, receipt_status: Option<&str>, o
     if other_settled > 0 {
         return ("duplicate", false);
     }
-    if let (Some(allowed), Some(paid)) = (t.amount, e.amount) {
-        if paid > allowed + 1e-9 {
+    if let (Some(allowed), Some(paid)) = (t.amount.as_deref(), e.amount.as_deref()) {
+        if cmp_amount(paid, allowed) == std::cmp::Ordering::Greater {
             return ("mismatch_amount", false);
         }
     }
@@ -176,7 +200,8 @@ pub struct Record<'a> {
     pub agent: Option<&'a str>,
     pub action: &'a str,
     pub status: &'a str,
-    pub amount: Option<f64>,
+    /// Texte decimal canonique (`amount`) : signe tel quel, sans arrondi.
+    pub amount: Option<&'a str>,
     pub currency: Option<&'a str>,
     pub payee_arg: Option<&'a str>,
     /// sha256 hex de la valeur normalisee : le beneficiaire en clair ne sort pas.
@@ -194,7 +219,7 @@ impl Record<'_> {
         if let Some(h) = self.audit_hash { m.push_str(&format!("\naudit_hash={h}")); }
         if let Some(a) = self.agent { m.push_str(&format!("\nagent={a}")); }
         m.push_str(&format!("\naction={}\nstatus={}", self.action, self.status));
-        if let Some(x) = self.amount { m.push_str(&format!("\namount={}", fmt_amount(x))); }
+        if let Some(x) = self.amount { m.push_str(&format!("\namount={x}")); }
         if let Some(c) = self.currency { m.push_str(&format!("\ncurrency={}", c.to_ascii_uppercase())); }
         if let (Some(a), Some(p)) = (self.payee_arg, self.payee_sha256) {
             m.push_str(&format!("\npayee_arg={a}\npayee_sha256={p}\npayee_checked={}", self.payee_checked));
@@ -202,13 +227,6 @@ impl Record<'_> {
         m.push_str(&format!("\nverdict={}\nrecorded_at={}", self.verdict, self.recorded_at));
         m
     }
-}
-
-/// Montant sans zeros inutiles (`12.5`, `40`).
-pub fn fmt_amount(x: f64) -> String {
-    let s = format!("{x:.6}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s.is_empty() || s == "-0" { "0".to_string() } else { s.to_string() }
 }
 
 pub fn hash(message: &str) -> String {
@@ -226,11 +244,12 @@ mod tests {
     use serde_json::json;
 
     fn tok(amount: Option<f64>, args: serde_json::Value) -> Token<'static> {
-        Token { action: "pay_invoice", amount, args: Some(args) }
+        Token { action: "pay_invoice", amount: amount.map(|a| super::amount(&a.to_string()).unwrap()), args: Some(args) }
     }
 
     fn entry<'a>(status: &'a str, amount: Option<f64>, payee: Option<&'a str>) -> Entry<'a> {
-        Entry { status, action: "pay_invoice", amount, currency: None, payee_arg: payee.map(|_| "iban"), payee }
+        Entry { status, action: "pay_invoice", amount: amount.map(|a| super::amount(&a.to_string()).unwrap()), currency: None,
+                payee_arg: payee.map(|_| "iban"), payee }
     }
 
     #[test]
@@ -268,10 +287,35 @@ mod tests {
     #[test]
     fn message_is_stable() {
         let r = Record { ledger_ref: "pi_1", source: "bank", audit_hash: Some("sha256:ab"), agent: Some("bot"), action: "pay",
-                         status: "settled", amount: Some(12.5), currency: Some("eur"), payee_arg: Some("iban"),
+                         status: "settled", amount: Some("12.5"), currency: Some("eur"), payee_arg: Some("iban"),
                          payee_sha256: Some("cd"), payee_checked: true, verdict: "verified", recorded_at: 7 };
         assert_eq!(r.message(), "amthe-ledger-entry-v1\nledger_ref=pi_1\nsource=bank\naudit_hash=sha256:ab\nagent=bot\naction=pay\nstatus=settled\namount=12.5\ncurrency=EUR\npayee_arg=iban\npayee_sha256=cd\npayee_checked=true\nverdict=verified\nrecorded_at=7");
-        assert_eq!(fmt_amount(40.0), "40");
+        assert_eq!(amount("40.00").as_deref(), Some("40"));
         assert!(valid_ref("pi_3Nx:abc-1.2") && !valid_ref("a b") && valid_currency("eur") && !valid_currency("eu1"));
     }
+
+    #[test]
+    fn amounts_compare_exactly() {
+        use std::cmp::Ordering::*;
+        // Audit 2 (2026-12-18) : la tolerance de 1e-9 laissait passer ces depassements.
+        let paid = |p: &str| Entry { amount: amount(p), ..entry("settled", None, None) };
+        let t = Token { action: "pay_invoice", amount: amount("100"), args: None };
+        assert_eq!(verdict(Some(&t), &paid("100.0000000001"), Some("ok"), 0).0, "mismatch_amount");
+        assert_eq!(verdict(Some(&t), &paid("100.00000000000"), Some("ok"), 0).0, "verified");
+        assert_eq!(verdict(Some(&t), &paid("1e2"), Some("ok"), 0).0, "verified");
+        assert_eq!(verdict(Some(&t), &paid("99.999999999999"), Some("ok"), 0).0, "verified");
+        let big = Token { action: "pay_invoice", amount: amount("99999999999999.9"), args: None };
+        assert_eq!(verdict(Some(&big), &Entry { amount: amount("99999999999999.91"), ..entry("settled", None, None) }, None, 0).0,
+                   "verified", "16 chiffres : refuse a la lecture, donc pas de montant");
+        assert_eq!(amount("99999999999999.91"), None);
+        assert_eq!(cmp_amount("0.1", "0.10"), Equal);
+        assert_eq!(cmp_amount("10", "9.99"), Greater);
+        assert_eq!(cmp_amount("0.000001", "0.0000009"), Greater);
+        assert_eq!(cmp_amount("0", "0.0"), Equal);
+        for bad in ["-1", "NaN", "inf", "1e400", "abc", ""] {
+            assert_eq!(amount(bad), None, "{bad}");
+        }
+        assert_eq!(amount("0.0000001").as_deref(), Some("0.0000001"), "plus d'arrondi a 6 decimales");
+    }
+
 }

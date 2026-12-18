@@ -157,6 +157,31 @@ def test_ghost_duplicate_amount_and_payee_stop(env):
             assert bot.execution_status(tok, server_key=key)["ledger"] == want
 
 
+def test_ledger_amounts_are_exact(env):
+    """Audit 2 (2026-12-18) : plus de nombres a virgule ni d'arrondi.
+
+    Avant, 100.0000000001 paye pour 100 permis passait (tolerance de 1e-9), et
+    0.0000001 etait signe comme "0".
+    """
+    m, key, make, owner = env
+    bank = make("ledger")
+    with redirect_stdout(io.StringIO()):
+        for paid, want in [("100.0000000001", "mismatch_amount"), ("100.000", "verified"),
+                           ("1e2", "verified"), ("99.9999999999", "verified")]:
+            bot = make("bot")
+            allow(owner, bot, "pay_invoice")
+            tok = bot.authorize("pay_invoice", amount=100)
+            out = bank.report_ledger(ref(), "pay_invoice", "settled", token=tok, amount=paid, server_key=key)
+            assert out["verdict"] == want, paid
+            assert out["amount"] == {"100.000": "100", "1e2": "100"}.get(paid, paid)
+        bot = make("bot")
+        allow(owner, bot, "pay_invoice")
+        tok = bot.authorize("pay_invoice", amount="0.000001")
+        out = bank.report_ledger(ref(), "pay_invoice", "settled", token=tok, amount=0.0000001, server_key=key)
+        assert out["verdict"] == "verified" and out["amount"] == "0.0000001"
+    assert m._fmt_amount(0.1) == "0.1" and m._fmt_amount("100.0000000001") == "100.0000000001"
+
+
 def test_unverified_backlog_blocks_new_tokens(env):
     m, key, make, owner = env
     bot, gate, bank = make("bot"), make("gate"), make("ledger")

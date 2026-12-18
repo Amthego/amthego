@@ -2084,7 +2084,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // Grand livre (2026-12-14, ledger.rs) : ce que la banque ou le
                             // prestataire a VRAIMENT fait, compare au jeton.
                             let status = get("status").unwrap_or_default();
-                            let amount = get("amount").map(|a| a.trim().parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0));
+                            // Texte decimal exact (audit 2, 2026-12-18), pas un f64.
+                            let amount = get("amount").map(|a| super::ledger::amount(&a));
                             let currency = get("currency");
                             let payee = get("payee_b64").map(|b| {
                                 use base64::Engine;
@@ -2123,7 +2124,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                             Err(why) => Err(why),
                                             Ok(()) => {
                                                 let (tok_amount, tok_args) = token.as_ref().and_then(|t| t.3.clone()).unwrap_or((None, None));
-                                                let tok_amount = tok_amount.and_then(|a| a.trim().parse::<f64>().ok());
+                                                let tok_amount = tok_amount.and_then(|a| super::ledger::amount(&a));
                                                 if status == "settled" && tok_amount.is_some() && amount.is_none() {
                                                     Err("missing_amount")
                                                 } else {
@@ -2131,21 +2132,21 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                                         use base64::Engine;
                                                         base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
                                                     }).and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-                                                    let t = token.as_ref().map(|t| super::ledger::Token { action: t.2.as_str(), amount: tok_amount, args });
+                                                    let t = token.as_ref().map(|t| super::ledger::Token { action: t.2.as_str(), amount: tok_amount.clone(), args });
                                                     let receipt_status = token.as_ref().and_then(|t| store.receipt(&t.0).ok().flatten()).map(|r| r.status);
                                                     let others = token.as_ref().map(|t| store.ledger_settled_count(&t.0, &lref)).transpose();
                                                     match others {
                                                         Err(e) => { error!("[Handler] ledger_settled_count failed: {}", e); Err("store_error") }
                                                         Ok(others) => {
                                                             let e = super::ledger::Entry {
-                                                                status: &status, action: &action, amount, currency: currency.as_deref(),
+                                                                status: &status, action: &action, amount: amount.clone(), currency: currency.as_deref(),
                                                                 payee_arg: payee_arg.as_deref(), payee: payee.as_deref(),
                                                             };
                                                             let (verdict, payee_checked) = super::ledger::verdict(t.as_ref(), &e, receipt_status.as_deref(), others.unwrap_or(0));
                                                             let payee_hash = payee.as_deref().map(super::ledger::payee_sha256);
                                                             let rec = super::ledger::Record {
                                                                 ledger_ref: &lref, source: &sender, audit_hash: token.as_ref().map(|t| t.0.as_str()),
-                                                                agent: token.as_ref().map(|t| t.1.as_str()), action: &action, status: &status, amount,
+                                                                agent: token.as_ref().map(|t| t.1.as_str()), action: &action, status: &status, amount: amount.as_deref(),
                                                                 currency: currency.as_deref(), payee_arg: payee_arg.as_deref(),
                                                                 payee_sha256: payee_hash.as_deref(), payee_checked, verdict, recorded_at: now,
                                                             };
@@ -2156,7 +2157,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                                                 Err(e) => { error!("[Handler] record_ledger_entry failed: {}", e); Err("store_error") }
                                                                 Ok(true) => {
                                                                     // Depassement : ce qui est vraiment parti compte dans les totaux.
-                                                                    if let (Some(tk), "mismatch_amount", Some(paid), Some(allowed)) = (token.as_ref(), verdict, amount, tok_amount) {
+                                                                    let as_f64 = |s: &Option<String>| s.as_deref().and_then(|x| x.parse::<f64>().ok());
+                                                                    if let (Some(tk), "mismatch_amount", Some(paid), Some(allowed)) = (token.as_ref(), verdict, as_f64(&amount), as_f64(&tok_amount)) {
                                                                         if let Err(e) = store.record_authorization(&tk.1, &tk.2, paid - allowed, now.max(0) as u64, &tk.0) {
                                                                             error!("[Handler] ledger overrun record failed: {}", e);
                                                                         }
@@ -2176,7 +2178,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                                                         "ledger_ref={lref}, source={sender}{}{}, action={action}, status={status}{}{}{}, verdict={verdict}, recorded_at={now}, entry_hash={eh}, server_signature={}",
                                                                         rec.audit_hash.map(|h| format!(", audit_hash={h}")).unwrap_or_default(),
                                                                         rec.agent.map(|a| format!(", agent={a}")).unwrap_or_default(),
-                                                                        amount.map(|x| format!(", amount={}", super::ledger::fmt_amount(x))).unwrap_or_default(),
+                                                                        amount.as_deref().map(|x| format!(", amount={x}")).unwrap_or_default(),
                                                                         currency.as_deref().map(|c| format!(", currency={}", c.to_ascii_uppercase())).unwrap_or_default(),
                                                                         match (payee_arg.as_deref(), payee_hash.as_deref()) {
                                                                             (Some(a), Some(p)) => format!(", payee_arg={a}, payee_sha256={p}, payee_checked={payee_checked}"),

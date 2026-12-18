@@ -2829,7 +2829,7 @@ impl AdnStore {
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO ledger_entries (source, ledger_ref, audit_hash, agent, action, status, amount, currency, \
              payee_arg, payee_sha256, verdict, at, entry_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-            params![r.source, r.ledger_ref, r.audit_hash, r.agent, r.action, r.status, r.amount,
+            params![r.source, r.ledger_ref, r.audit_hash, r.agent, r.action, r.status, r.amount.and_then(|a| a.parse::<f64>().ok()),
                     r.currency.map(|c| c.to_ascii_uppercase()), r.payee_arg, r.payee_sha256, r.verdict, r.recorded_at, entry_hash],
         )?;
         Ok(n == 1)

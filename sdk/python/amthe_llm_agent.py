@@ -561,8 +561,28 @@ def verify_receipt(fields: dict, server_key: str) -> None:
 
 
 def _fmt_amount(x) -> str:
-    s = f"{float(x):.6f}".rstrip("0").rstrip(".")
-    return s if s not in ("", "-0") else "0"
+    """Montant envoye au grand livre, sans arrondi (audit 2, 2026-12-18).
+
+    Avant : 6 decimales, si bien que 100.0000000001 partait comme "100". Le
+    serveur compare exactement et rend la forme canonique qu'il a signee.
+    """
+    if isinstance(x, bool):
+        raise ValueError("montant invalide")
+    if isinstance(x, float):
+        s = repr(x)
+    else:
+        s = str(x).strip()
+    from decimal import Decimal, InvalidOperation
+    try:
+        d = Decimal(s)
+    except InvalidOperation:
+        raise ValueError(f"montant invalide : {x!r}") from None
+    if not d.is_finite():
+        raise ValueError(f"montant invalide : {x!r}")
+    out = format(d, "f")
+    if "." in out:
+        out = out.rstrip("0").rstrip(".")
+    return "0" if out in ("", "-0") else out
 
 
 def ledger_message(f: dict) -> str:
