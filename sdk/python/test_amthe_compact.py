@@ -138,10 +138,10 @@ def test_table_written_by_hand():
 
 def test_table_wrong_count_is_caught():
     text = "RULES[3] qui modalite action au_dela si sauf_si\n  a MUST b - - -\n  a MUST_NOT c 5 - -"
-    with pytest.raises(CompactError, match=r"RULES\[3\] annonce, 2 ligne"):
+    with pytest.raises(CompactError, match=r"RULES\[3\] announced, 2 line"):
         decode(text)
     rels, problems = decode_report(text)
-    assert len(rels) == 2 and problems == ["RULES[3] annonce, 2 ligne(s) ecrite(s)"]
+    assert len(rels) == 2 and problems == ["RULES[3] announced, 2 line(s) written"]
 
 
 def test_table_and_lines_can_mix():
@@ -191,9 +191,9 @@ def test_generic_section_round_trip_and_shape():
 
 
 def test_generic_section_wrong_width_or_count_is_refused():
-    with pytest.raises(CompactError, match="attend 4 valeurs"):
+    with pytest.raises(CompactError, match="expects 4 values"):
         decode("ORDER[1] subject object amount status\n  o1 client 5")
-    with pytest.raises(CompactError, match=r"ORDER\[2\] annonce, 1 ligne"):
+    with pytest.raises(CompactError, match=r"ORDER\[2\] announced, 1 line"):
         decode("ORDER[2] subject object amount\n  o1 client 5")
 
 
@@ -278,9 +278,9 @@ def test_typed_columns_are_written_and_checked():
     assert "order_r[2] subject object amount:num date:date status" in encode(rels, table=True)
     with pytest.raises(CompactError, match="order_r.amount='beaucoup'"):
         decode("order_r[1]: amount:num\n  o1 c3 beaucoup")
-    with pytest.raises(CompactError, match="type inconnu 'money'"):
+    with pytest.raises(CompactError, match="unknown type 'money'"):
         decode("order_r[1]: amount:money\n  o1 c3 5")
-    with pytest.raises(CompactError, match="n'est pas de type num"):
+    with pytest.raises(CompactError, match="is not of type num"):
         encode_symbols([{"type": "order_r", "subject": "o1", "object": "c", "amount": "x"}], types={"order_r": {"amount": "num"}})
 
 
@@ -340,11 +340,11 @@ def test_tree_keeps_types_and_odd_values():
 
 
 def test_tree_errors_are_not_guessed():
-    with pytest.raises(CompactError, match=r"lines\[2\] annonce"):
+    with pytest.raises(CompactError, match=r"lines\[2\] announced"):
         decode_tree("orders[1]#: c\n  o0 x\nlines[2]^: item\n  o0 gpu")
-    with pytest.raises(CompactError, match="parent inconnu"):
+    with pytest.raises(CompactError, match="unknown parent"):
         decode_tree("lines[1]^: item\n  o9 gpu")
-    with pytest.raises(CompactError, match="attend 2 valeurs"):
+    with pytest.raises(CompactError, match="expects 2 values"):
         decode_tree("orders[1]#: c\n  o0")
 
 
@@ -437,11 +437,11 @@ def test_indented_tree_tags_when_a_parent_has_several_lists():
 
 
 def test_indented_tree_errors_are_not_guessed():
-    with pytest.raises(CompactError, match=r"lines\[2\] annonce, 1"):
+    with pytest.raises(CompactError, match=r"lines\[2\] announced, 1"):
         decode_tree_indented("@orders[1]: id\n@lines[2]^orders: item\no0\n  gpu")
-    with pytest.raises(CompactError, match="sans parent"):
+    with pytest.raises(CompactError, match="without a parent"):
         decode_tree_indented("@orders[1]: id\n@lines[1]^orders: item\n    gpu\no0")
-    with pytest.raises(CompactError, match="attend 2 valeurs"):
+    with pytest.raises(CompactError, match="expects 2 values"):
         decode_tree_indented("@orders[1]: id client\no0")
 
 
@@ -533,7 +533,7 @@ def test_indented_tree_lenient_mode_for_model_written_text():
     got = decode_tree_indented(text, lenient=True, warnings=warn)
     assert got == {"orders": [{"id": "o0", "client": "c5", "lines": [{"item": "gpu", "qty": 5}, {"item": "lic", "qty": 3}]},
                               {"id": "o1", "client": "c3", "note": "fragile", "lines": [{"item": "router", "qty": 1}]}]}
-    assert warn == ["ligne 3 : orders sans note (colonnes absentes)", "lines[9] annonce, 3 element(s) ecrit(s)"]
+    assert warn == ["line 3: orders without note (missing columns)", "lines[9] announced, 3 item(s) written"]
     # [N] facultatif, dans les deux modes.
     assert decode_tree_indented("@t: a\n1\n2") == {"t": [{"a": 1}, {"a": 2}]}
     # Une indentation incoherente reste refusee.
@@ -557,7 +557,7 @@ def test_indented_tree_counts_at_the_end():
             decode_tree_indented(bad)
     warn = []
     assert decode_tree_indented(text.replace("lines=3", "lines=4"), lenient=True, warnings=warn) == data
-    assert warn == ["lines[4] annonce, 3 element(s) ecrit(s)"]
+    assert warn == ["lines[4] announced, 3 item(s) written"]
 
 
 def test_indented_tree_counts_at_the_end_of_each_line():
@@ -571,11 +571,11 @@ def test_indented_tree_counts_at_the_end_of_each_line():
                                  "c1 /2", "  a /2", "    1", "    2", "  b /1", "    3", "c2", "@end"]
     assert decode_tree_indented(text) == data
     bad = text.replace("a /2", "a /3")
-    with pytest.raises(CompactError, match="ligne 6"):
+    with pytest.raises(CompactError, match="line 6"):
         decode_tree_indented(bad)
     warn = []
     assert decode_tree_indented(bad, lenient=True, warnings=warn) == data
-    assert warn == ["ligne 6 : /3 annonce, 2 enfant(s) ecrit(s)"]
+    assert warn == ["line 6: /3 announced, 2 child(ren) written"]
 
 
 def test_tree_relations_counts_are_checked_on_read():
@@ -586,7 +586,7 @@ def test_tree_relations_counts_are_checked_on_read():
     rels = tree_to_relations(data, "t1")
     assert relations_to_tree(rels, "t1") == data
     for drop in (2, 4):          # une ligne, puis une commande entiere
-        with pytest.raises(CompactError, match="arbre incomplet"):
+        with pytest.raises(CompactError, match="incomplete tree"):
             relations_to_tree(rels[:drop] + rels[drop + 1:], "t1")
 
 
@@ -650,7 +650,7 @@ def test_lenient_mode_warns_about_every_row_with_missing_columns():
         decode_tree_indented(text)
     warn = []
     decode_tree_indented(text, lenient=True, warnings=warn)
-    assert warn == ["ligne 4 : crit sans titre (colonnes absentes)"]
+    assert warn == ["line 4: crit without titre (missing columns)"]
 
 
 def test_inline_values_accept_plain_json_with_spaces():
@@ -659,7 +659,7 @@ def test_inline_values_accept_plain_json_with_spaces():
     text = '@t: id cfg\nx1 {"a": 1, "b": [1, 2], "c d": "e f"}\nx2 [] extra={"k": null}'
     assert decode_tree_indented(text) == {"t": [{"id": "x1", "cfg": {"a": 1, "b": [1, 2], "c d": "e f"}},
                                                 {"id": "x2", "cfg": [], "extra": {"k": None}}]}
-    with pytest.raises(CompactError, match="espace"):
+    with pytest.raises(CompactError, match="space"):
         decode_tree_indented("@t: v\n[hello world]")
 
 

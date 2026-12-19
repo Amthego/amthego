@@ -135,10 +135,10 @@ def test_an_agent_cannot_declare_itself_the_owner(server, mk):
 
 
 @pytest.mark.parametrize("bad,detail", [
-    ({"amount_at_mots": "100"}, "vouliez-vous amount_at_most"),
-    ({"amount_above": "beaucoup"}, "condition illisible"),
-    ({"when": "resource.owner = 'x'"}, "when illisible"),
-    ({"when": "resource.total == 'cher'", "resource_type": "invoice"}, "when mal type"),
+    ({"amount_at_mots": "100"}, "did you mean amount_at_most"),
+    ({"amount_above": "beaucoup"}, "condition cannot be read"),
+    ({"when": "resource.owner = 'x'"}, "when cannot be read"),
+    ({"when": "resource.total == 'cher'", "resource_type": "invoice"}, "when has a type error"),
     ({"when": "resource.totl > 3", "resource_type": "invoice"}, "absent du schema"),
 ])
 def test_a_badly_written_rule_is_refused_at_publication(server, mk, bad, detail):

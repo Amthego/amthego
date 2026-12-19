@@ -50,7 +50,7 @@ export function checkValue(ty: string, raw: string): boolean {
 
 function checkRule(r: Rel, n: number): Rel {
   for (const [attr, ty] of Object.entries(CONDITION_TYPES)) {
-    if (attr in r && !checkValue(ty, r[attr])) throw new CompactError(`ligne ${n} : ${attr}=${JSON.stringify(r[attr])} n'est pas de type ${ty}`);
+    if (attr in r && !checkValue(ty, r[attr])) throw new CompactError(`line ${n}: ${attr}=${JSON.stringify(r[attr])} is not of type ${ty}`);
   }
   return r;
 }
@@ -62,7 +62,7 @@ function checkTyped(rels: Rel[], types: Types): void {
     if (r.type === "PERFORM") checkRule(r, i + 1);
     for (const [col, ty] of Object.entries(types[r.type] ?? {})) {
       if (col in r && r[col] !== "" && !checkValue(ty, r[col])) {
-        throw new CompactError(`relation ${i + 1} : ${r.type}.${col}=${JSON.stringify(r[col])} n'est pas de type ${ty}`);
+        throw new CompactError(`relation ${i + 1}: ${r.type}.${col}=${JSON.stringify(r[col])} is not of type ${ty}`);
       }
     }
   });
@@ -87,7 +87,7 @@ function parseCols(names: string[], n: number): [string[], Record<string, string
     const name = i >= 0 ? raw.slice(0, i) : raw;
     if (i >= 0) {
       const ty = raw.slice(i + 1);
-      if (!TYPES.includes(ty)) throw new CompactError(`ligne ${n} : type inconnu ${JSON.stringify(ty)} pour la colonne ${name} (types : ${TYPES.join(", ")})`);
+      if (!TYPES.includes(ty)) throw new CompactError(`line ${n}: unknown type ${JSON.stringify(ty)} for column ${name} (types: ${TYPES.join(", ")})`);
       types[name] = ty;
     }
     cols.push(name);
@@ -99,7 +99,7 @@ const quote = (t: string) => '"' + String(t).replace(/\\/g, "\\\\").replace(/"/g
 const token = (v: string) => (v && !/[\s"#]/u.test(v) ? v : quote(v));
 
 function key(k: string): string {
-  if (k.includes("=")) throw new CompactError(`nom d'attribut avec « = » non representable : ${JSON.stringify(k)}`);
+  if (k.includes("=")) throw new CompactError(`an attribute name cannot contain '=': ${JSON.stringify(k)}`);
   return token(k);
 }
 
@@ -230,7 +230,7 @@ function split(l: string): Word[] {
         cur.push(ch[i]);
         i++;
       }
-      if (i >= ch.length) throw new CompactError(`guillemets mal fermes : ${JSON.stringify(l)}`);
+      if (i >= ch.length) throw new CompactError(`unclosed quotes: ${JSON.stringify(l)}`);
       i++;
       continue;
     }
@@ -258,7 +258,7 @@ function ruleFrom(toks: string[], words: Word[], n: number, base: Rel): Rel {
     const p = PREFIXES.find(([prefix]) => t.startsWith(prefix) && t.length > prefix.length);
     if (p) { r[p[1]] = t.slice(p[0].length); continue; }
     const i = t.indexOf("=");
-    if (i <= 0) throw new CompactError(`ligne ${n} : condition inconnue : ${JSON.stringify(t)}`);
+    if (i <= 0) throw new CompactError(`line ${n}: unknown condition: ${JSON.stringify(t)}`);
     r[t.slice(0, i)] = t.slice(i + 1);
   }
   return r;
@@ -295,7 +295,7 @@ export function decodeReport(text: string): [Rel[], string[]] {
   let section: Sec | null = null;
   const close = () => {
     if (section && section.count !== null && section.count !== section.seen) {
-      problems.push(`${section.kind === "GENERIC" ? section.name : section.kind}[${section.count}] annonce, ${section.seen} ligne(s) ecrite(s)`);
+      problems.push(`${section.kind === "GENERIC" ? section.name : section.kind}[${section.count}] announced, ${section.seen} line(s) written`);
     }
   };
   splitLines(text).forEach((l, idx) => {
@@ -307,29 +307,29 @@ export function decodeReport(text: string): [Rel[], string[]] {
     if (section && indented) {
       section.seen++;
       if (section.kind === "ROLES") {
-        if (toks.length !== 2) throw new CompactError(`ligne ${n} : ROLES attend <agent> <role>`);
+        if (toks.length !== 2) throw new CompactError(`line ${n}: ROLES expects <agent> <role>`);
         out.push({ type: "POSSESSES", subject: toks[0], object: `role:${toks[1]}` });
       } else if (section.kind === "FACTS") {
-        if (toks.length !== 2 || !["true", "false"].includes(toks[1])) throw new CompactError(`ligne ${n} : FACTS attend <fait> true|false`);
+        if (toks.length !== 2 || !["true", "false"].includes(toks[1])) throw new CompactError(`line ${n}: FACTS expects <fact> true|false`);
         out.push({ type: "STATE", subject: toks[0], object: toks[1] });
       } else if (section.kind === "GENERIC") {
         const cols = section.cols!;
         if (words.length !== cols.length + 2) {
-          throw new CompactError(`ligne ${n} : ${section.name} attend ${cols.length + 2} valeurs, ${words.length} lues : ${JSON.stringify(l)}`);
+          throw new CompactError(`line ${n}: ${section.name} expects ${cols.length + 2} values, ${words.length} read: ${JSON.stringify(l)}`);
         }
         const r: Rel = { type: section.name!, subject: toks[0], object: toks[1] };
         cols.forEach((c, j) => {
           const v = empty(words[j + 2]);
           if (v !== null) {
             const ty = section!.types![c];
-            if (ty && !checkValue(ty, v)) throw new CompactError(`ligne ${n} : ${section!.name}.${c}=${JSON.stringify(v)} n'est pas de type ${ty}`);
+            if (ty && !checkValue(ty, v)) throw new CompactError(`line ${n}: ${section!.name}.${c}=${JSON.stringify(v)} is not of type ${ty}`);
             r[c] = v;
           }
         });
         out.push(r);
       } else {
         if (toks.length < 6 || !MODALITIES.includes(toks[1])) {
-          throw new CompactError(`ligne ${n} : RULES attend <qui> <modalite> <action> <au_dela> <si> <sauf_si> : ${JSON.stringify(l)}`);
+          throw new CompactError(`line ${n}: RULES expects <who> <modality> <action> <above> <if> <unless>: ${JSON.stringify(l)}`);
         }
         const r: Rel = { type: "PERFORM", subject: toks[0], object: toks[2], modality: toks[1] };
         (["amount_above", "if_fact", "unless_fact"] as const).forEach((attr, j) => {
@@ -363,22 +363,22 @@ export function decodeReport(text: string): [Rel[], string[]] {
     const sym = symbolLine(toks, words, n);
     if (sym !== null) out.push(sym);
     else if (head === "ROLE") {
-      if (toks.length !== 3) throw new CompactError(`ligne ${n} : ROLE <agent> <role>`);
+      if (toks.length !== 3) throw new CompactError(`line ${n}: ROLE <agent> <role> expected`);
       out.push({ type: "POSSESSES", subject: toks[1], object: `role:${toks[2]}` });
     } else if (head === "FACT") {
-      if (toks.length !== 3 || !["true", "false"].includes(toks[2])) throw new CompactError(`ligne ${n} : FACT <fait> true|false`);
+      if (toks.length !== 3 || !["true", "false"].includes(toks[2])) throw new CompactError(`line ${n}: FACT <fact> true|false expected`);
       out.push({ type: "STATE", subject: toks[1], object: toks[2] });
     } else if (head === "REL") {
-      if (toks.length < 4) throw new CompactError(`ligne ${n} : REL <type> <subject> <object> [cle=valeur ...]`);
+      if (toks.length < 4) throw new CompactError(`line ${n}: REL <type> <subject> <object> [key=value ...] expected`);
       const r: Rel = { type: toks[1], subject: toks[2], object: toks[3] };
       for (const t of toks.slice(4)) {
         const i = t.indexOf("=");
-        if (i < 0) throw new CompactError(`ligne ${n} : attribut sans « = » : ${JSON.stringify(t)}`);
+        if (i < 0) throw new CompactError(`line ${n}: attribute without '=': ${JSON.stringify(t)}`);
         r[t.slice(0, i)] = t.slice(i + 1);
       }
       out.push(r);
     } else {
-      if (toks.length < 3 || !MODALITIES.includes(toks[1])) throw new CompactError(`ligne ${n} : <subject> <MODALITE> <action> attendu : ${JSON.stringify(l)}`);
+      if (toks.length < 3 || !MODALITIES.includes(toks[1])) throw new CompactError(`line ${n}: <subject> <MODALITY> <action> expected: ${JSON.stringify(l)}`);
       out.push(checkRule(ruleFrom(toks.slice(3), words.slice(3), n, { type: "PERFORM", subject: toks[0], object: toks[2], modality: toks[1] }), n));
     }
   });
@@ -389,7 +389,7 @@ export function decodeReport(text: string): [Rel[], string[]] {
 /** Texte compact -> relations completes ; leve CompactError sur toute ligne illisible ou un [N] faux. */
 export function decode(text: string): Rel[] {
   const [out, problems] = decodeReport(text);
-  if (problems.length) throw new CompactError("nombre de lignes faux : " + problems.join(" ; "));
+  if (problems.length) throw new CompactError("wrong line count: " + problems.join("; "));
   return out;
 }
 

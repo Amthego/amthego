@@ -62,20 +62,20 @@ pub fn near_condition(key: &str) -> Option<&'static str> {
 fn entity_problem(r: &HashMap<String, String>) -> Option<String> {
     let subject = r.get("subject").map(String::as_str).unwrap_or("");
     if !policy_expr::is_entity_id(subject) {
-        return Some(format!("entity {subject} : identifiant <type>:<id> attendu (type en minuscules)"));
+        return Some(format!("entity {subject}: identifier <type>:<id> expected (type in lowercase)"));
     }
     let etype = subject.split_once(':').map(|(t, _)| t).unwrap_or("");
     if r.get("object").map(String::as_str) != Some(etype) {
-        return Some(format!("entity {subject} : object doit etre son type ({etype})"));
+        return Some(format!("entity {subject}: object must be its type ({etype})"));
     }
     if r.contains_key("modality") {
-        return Some(format!("entity {subject} : une entite n'a pas de modalite"));
+        return Some(format!("entity {subject}: an entity has no modality"));
     }
     for k in r.keys().filter(|k| !RELATION_KEYS.contains(&k.as_str())) {
         // Ces noms ont leur propre colonne dans le stockage : ils ne
         // reviendraient pas comme attributs de l'entite.
         if ["id", "sigma", "tau", "layer", "weight", "coref_with", "reason"].contains(&k.as_str()) || !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') || k.as_bytes()[0].is_ascii_digit() {
-            return Some(format!("entity {subject} : nom d'attribut refuse : {k}"));
+            return Some(format!("entity {subject}: attribute name refused: {k}"));
         }
     }
     None
@@ -94,10 +94,10 @@ pub fn violation(relations: &[HashMap<String, String>], schemas: &EntitySchemas)
         if ty == "SCHEMA" {
             if let Some(t) = r.get("subject").and_then(|s| s.strip_prefix("entity:")) {
                 if !policy_expr::is_entity_id(&format!("{t}:x")) {
-                    return Some(format!("SCHEMA entity:{t} : type d'entite invalide"));
+                    return Some(format!("SCHEMA entity:{t}: invalid entity type"));
                 }
                 if r.contains_key("id") {
-                    return Some(format!("SCHEMA entity:{t} : id est reserve"));
+                    return Some(format!("SCHEMA entity:{t}: id is reserved"));
                 }
             }
             continue;
@@ -109,25 +109,25 @@ pub fn violation(relations: &[HashMap<String, String>], schemas: &EntitySchemas)
                           r.get("subject").map(String::as_str).unwrap_or(""), r.get("object").map(String::as_str).unwrap_or(""));
         for k in r.keys() {
             if let Some(real) = near_condition(k) {
-                return Some(format!("{who} : {k} n'est pas une condition (vouliez-vous {real} ?)"));
+                return Some(format!("{who}: {k} is not a condition (did you mean {real}?)"));
             }
         }
         if let Some(src) = r.get("when") {
             if let Err(e) = policy_expr::parse(src) {
-                return Some(format!("{who} : when illisible : {e}"));
+                return Some(format!("{who}: when cannot be read: {e}"));
             }
         }
         let c = Conditions::from_attrs(r);
         if let Some(bad) = c.invalid.first() {
-            return Some(format!("{who} : condition illisible : {bad}"));
+            return Some(format!("{who}: condition cannot be read: {bad}"));
         }
         if let Some(e) = &c.when {
             if let Err(err) = policy_expr::typecheck(e, c.resource_type.as_deref(), schemas) {
-                return Some(format!("{who} : when mal type : {err}"));
+                return Some(format!("{who}: when has a type error: {err}"));
             }
             if let Some(t) = &c.resource_type {
                 if let Some(other) = resource_type_conflict(e, t) {
-                    return Some(format!("{who} : resource_type={t} mais when exige resource.type == '{other}'"));
+                    return Some(format!("{who}: resource_type={t} but when requires resource.type == '{other}'"));
                 }
             }
         }
@@ -172,11 +172,11 @@ mod tests {
     fn typos_and_bad_values_are_refused() {
         let none = EntitySchemas::new();
         assert_eq!(violation(&[rule(&[("amount_at_most", "100"), ("reason", "ok")])], &none), None);
-        assert!(violation(&[rule(&[("amount_at_mots", "100")])], &none).unwrap().contains("vouliez-vous amount_at_most"));
+        assert!(violation(&[rule(&[("amount_at_mots", "100")])], &none).unwrap().contains("did you mean amount_at_most"));
         assert!(violation(&[rule(&[("unles_fact", "x")])], &none).unwrap().contains("unless_fact"));
-        assert!(violation(&[rule(&[("amount_below", "5")])], &none).unwrap().contains("n'est pas une condition"));
-        assert!(violation(&[rule(&[("amount_above", "beaucoup")])], &none).unwrap().contains("illisible"));
-        assert!(violation(&[rule(&[("when", "resource.owner = 'x'")])], &none).unwrap().contains("when illisible"));
+        assert!(violation(&[rule(&[("amount_below", "5")])], &none).unwrap().contains("is not a condition"));
+        assert!(violation(&[rule(&[("amount_above", "beaucoup")])], &none).unwrap().contains("cannot be read"));
+        assert!(violation(&[rule(&[("when", "resource.owner = 'x'")])], &none).unwrap().contains("when cannot be read"));
         assert!(violation(&[rule(&[("resource_type", "Order")])], &none).is_some());
         assert_eq!(violation(&[rule(&[("sigma", "0.9"), ("amends", "p1")])], &none), None, "autres attributs : permis");
         // Une relation sans modalite n'est pas une regle.
@@ -189,7 +189,7 @@ mod tests {
         let s = entity_schemas(&all);
         assert_eq!(violation(&[rule(&[("resource_type", "order"), ("when", "resource.total <= 500")])], &s), None);
         assert!(violation(&[rule(&[("resource_type", "order"), ("when", "resource.totl <= 500")])], &s).unwrap().contains("absent du schema"));
-        assert!(violation(&[rule(&[("resource_type", "order"), ("when", "resource.owner > 3")])], &s).unwrap().contains("mal type"));
+        assert!(violation(&[rule(&[("resource_type", "order"), ("when", "resource.owner > 3")])], &s).unwrap().contains("type error"));
         assert!(violation(&[rule(&[("resource_type", "order"), ("when", "resource.type == 'invoice'")])], &s).unwrap().contains("resource_type=order"));
     }
 

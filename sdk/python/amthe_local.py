@@ -217,17 +217,17 @@ def conditions(attrs):
         if not ok:
             invalid.append(f"{k}={v}")
     if c["within_secs"] is not None and c["after_action"] is None:
-        invalid.append("within_secs sans after_action")
+        invalid.append("within_secs without after_action")
     if c["total_scope"] == "all" and c["total_above"] is None and c["total_at_most"] is None:
-        invalid.append("total_scope sans total_above ni total_at_most")
+        invalid.append("total_scope without total_above or total_at_most")
     if c["total_scope"] == "all" and c["total_per"] is not None:
-        invalid.append("total_scope=all avec total_per (deja tous agents)")
+        invalid.append("total_scope=all with total_per (already all agents)")
     if c["total_per"] is not None and c["total_above"] is None and c["total_at_most"] is None:
-        invalid.append("total_per sans total_above ni total_at_most")
+        invalid.append("total_per without total_above or total_at_most")
     if c["count_window_secs"] is not None and c["count_above"] is None and c["count_at_most"] is None:
-        invalid.append("count_window_secs sans count_above ni count_at_most")
+        invalid.append("count_window_secs without count_above or count_at_most")
     if c["currency_arg"] is not None and c["currency"] is None and c["currency_not_in"] is None:
-        invalid.append("currency_arg sans currency ni currency_not_in")
+        invalid.append("currency_arg without currency or currency_not_in")
     c["invalid"] = sorted(invalid)
     return c
 

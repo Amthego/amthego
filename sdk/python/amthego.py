@@ -59,6 +59,7 @@ import io
 import json
 import os
 import secrets
+import re
 import shutil
 import socket
 import subprocess
@@ -127,7 +128,7 @@ RULE_FORM = ("A rule is [agent] MAY|MUST_NOT <action> followed by conditions suc
 
 
 def _detail(e):
-    return str(e).split(" : ", 1)[-1] if str(e).startswith("ligne ") else str(e)
+    return re.sub(r"^line \d+: ", "", str(e))
 
 
 def _fingerprint(rels):
@@ -231,7 +232,8 @@ class Gate:
             except m.PolicyNotConfirmed:
                 # La raison precise est dans le journal du serveur : la remonter.
                 self._log.flush()
-                why = [ln.split("]", 1)[-1].strip() for ln in (self.home / "server.log").read_text(errors="replace").splitlines()
+                why = [re.sub(r"^.*Policy rejected for '[^']*': ", "", ln).strip()
+                       for ln in (self.home / "server.log").read_text(errors="replace").splitlines()
                        if "Policy rejected" in ln]
                 raise ValueError("rules refused by the server: "
                                  + (why[-1] if why else f"see {self.home / 'server.log'}")) from None

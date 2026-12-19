@@ -102,7 +102,7 @@ CONDITION_TYPES = {"amount_above": "num", "amount_at_most": "num", "total_above"
 def _check_rule(r, n):
     for attr, ty in CONDITION_TYPES.items():
         if attr in r and not check_value(ty, r[attr]):
-            raise CompactError(f"ligne {n} : {attr}={r[attr]!r} n'est pas de type {ty}")
+            raise CompactError(f"line {n}: {attr}={r[attr]!r} is not of type {ty}")
     return r
 
 
@@ -114,7 +114,7 @@ def _check_typed(rels, types):
             _check_rule(r, i)
         for col, ty in (types.get(r.get("type")) or {}).items():
             if col in r and r[col] != "" and not check_value(ty, r[col]):
-                raise CompactError(f"relation {i} : {r['type']}.{col}={r[col]!r} n'est pas de type {ty}")
+                raise CompactError(f"relation {i}: {r['type']}.{col}={r[col]!r} is not of type {ty}")
 
 
 def _schema_types(rels):
@@ -137,7 +137,7 @@ def _parse_cols(names, n):
         name, sep, ty = raw.partition(":")
         if sep:
             if ty not in TYPES:
-                raise CompactError(f"ligne {n} : type inconnu {ty!r} pour la colonne {name} (types : {', '.join(TYPES)})")
+                raise CompactError(f"line {n}: unknown type {ty!r} for column {name} (types: {', '.join(TYPES)})")
             types[name] = ty
         cols.append(name)
     return cols, types
@@ -168,7 +168,7 @@ def _key(k):
     nom avec un espace n'etait pas mis entre guillemets, et la ligne devenait
     illisible (trouve par test_generic_random_round_trips)."""
     if "=" in k:
-        raise CompactError(f"nom d'attribut avec « = » non representable : {k!r}")
+        raise CompactError(f"an attribute name cannot contain '=': {k!r}")
     return _token(k)
 
 
@@ -335,7 +335,7 @@ def _split(line):
                 cur.append(line[i])
                 i += 1
             if i >= len(line):
-                raise CompactError(f"guillemets mal fermes : {line!r}")
+                raise CompactError(f"unclosed quotes: {line!r}")
             i += 1
             continue
         if ch.isspace() or ch == "#":
@@ -381,7 +381,7 @@ def _rule_from(toks, words, n, line, base):
         else:
             k, sep, v = t.partition("=")
             if not sep or not k:
-                raise CompactError(f"ligne {n} : condition inconnue : {t!r}")
+                raise CompactError(f"line {n}: unknown condition: {t!r}")
             r[k] = v
     return r
 
@@ -396,7 +396,7 @@ def decode_report(text):
     def close():
         if section and section[1] is not None and section[1] != section[2]:
             name = section[4] if section[0] == "GENERIC" else section[0]
-            problems.append(f"{name}[{section[1]}] annonce, {section[2]} ligne(s) ecrite(s)")
+            problems.append(f"{name}[{section[1]}] announced, {section[2]} line(s) written")
 
     for n, line in enumerate(text.splitlines(), 1):
         words = _split(line)
@@ -409,28 +409,28 @@ def decode_report(text):
             kind = section[0]
             if kind == "ROLES":
                 if len(toks) != 2:
-                    raise CompactError(f"ligne {n} : ROLES attend <agent> <role>")
+                    raise CompactError(f"line {n}: ROLES expects <agent> <role>")
                 out.append({"type": "POSSESSES", "subject": toks[0], "object": f"role:{toks[1]}"})
             elif kind == "FACTS":
                 if len(toks) != 2 or toks[1] not in ("true", "false"):
-                    raise CompactError(f"ligne {n} : FACTS attend <fait> true|false")
+                    raise CompactError(f"line {n}: FACTS expects <fact> true|false")
                 out.append({"type": "STATE", "subject": toks[0], "object": toks[1]})
             elif kind == "GENERIC":
                 cols = section[3]
                 if len(words) != len(cols) + 2:
-                    raise CompactError(f"ligne {n} : {section[4]} attend {len(cols) + 2} valeurs, {len(words)} lues : {line!r}")
+                    raise CompactError(f"line {n}: {section[4]} expects {len(cols) + 2} values, {len(words)} read: {line!r}")
                 r = {"type": section[4], "subject": toks[0], "object": toks[1]}
                 for c, w in zip(cols, words[2:]):
                     v = _empty(w)
                     if v is not None:
                         ty = section[5].get(c)
                         if ty and not check_value(ty, v):
-                            raise CompactError(f"ligne {n} : {section[4]}.{c}={v!r} n'est pas de type {ty}")
+                            raise CompactError(f"line {n}: {section[4]}.{c}={v!r} is not of type {ty}")
                         r[c] = v
                 out.append(r)
             else:
                 if len(toks) < 6 or toks[1] not in MODALITIES:
-                    raise CompactError(f"ligne {n} : RULES attend <qui> <modalite> <action> <au_dela> <si> <sauf_si> : {line!r}")
+                    raise CompactError(f"line {n}: RULES expects <who> <modality> <action> <above> <if> <unless>: {line!r}")
                 r = {"type": "PERFORM", "subject": toks[0], "object": toks[2], "modality": toks[1]}
                 for attr, w in zip(("amount_above", "if_fact", "unless_fact"), words[3:6]):
                     v = _empty(w)
@@ -463,25 +463,25 @@ def decode_report(text):
             out.append(sym)
         elif head == "ROLE":
             if len(toks) != 3:
-                raise CompactError(f"ligne {n} : ROLE <agent> <role>")
+                raise CompactError(f"line {n}: ROLE <agent> <role> expected")
             out.append({"type": "POSSESSES", "subject": toks[1], "object": f"role:{toks[2]}"})
         elif head == "FACT":
             if len(toks) != 3 or toks[2] not in ("true", "false"):
-                raise CompactError(f"ligne {n} : FACT <fait> true|false")
+                raise CompactError(f"line {n}: FACT <fact> true|false expected")
             out.append({"type": "STATE", "subject": toks[1], "object": toks[2]})
         elif head == "REL":
             if len(toks) < 4:
-                raise CompactError(f"ligne {n} : REL <type> <subject> <object> [cle=valeur ...]")
+                raise CompactError(f"line {n}: REL <type> <subject> <object> [key=value ...] expected")
             r = {"type": toks[1], "subject": toks[2], "object": toks[3]}
             for t in toks[4:]:
                 k, sep, v = t.partition("=")
                 if not sep:
-                    raise CompactError(f"ligne {n} : attribut sans « = » : {t!r}")
+                    raise CompactError(f"line {n}: attribute without '=': {t!r}")
                 r[k] = v
             out.append(r)
         else:
             if len(toks) < 3 or toks[1] not in MODALITIES:
-                raise CompactError(f"ligne {n} : <subject> <MODALITE> <action> attendu : {line!r}")
+                raise CompactError(f"line {n}: <subject> <MODALITY> <action> expected: {line!r}")
             base = {"type": "PERFORM", "subject": toks[0], "object": toks[2], "modality": toks[1]}
             out.append(_check_rule(_rule_from(toks[3:], words[3:], n, line, base), n))
     close()
@@ -517,7 +517,7 @@ def decode(text):
     devinette : une regle oubliee ne doit pas passer en silence)."""
     out, problems = decode_report(text)
     if problems:
-        raise CompactError("nombre de lignes faux : " + " ; ".join(problems))
+        raise CompactError("wrong line count: " + "; ".join(problems))
     return out
 
 
@@ -691,7 +691,7 @@ def _tree_value(word):
         try:
             return json.loads(text[:-1])
         except ValueError:
-            raise CompactError(f"valeur JSON illisible : {text!r}") from None
+            raise CompactError(f"unreadable JSON value: {text!r}") from None
     if text == "null":
         return None
     if text in ("true", "false"):
@@ -710,7 +710,7 @@ def encode_tree(data):
     (`decode_tree` redonne exactement `data`), y compris quand un meme nom de
     liste revient a plusieurs niveaux."""
     if not isinstance(data, dict) or not all(isinstance(v, list) for v in data.values()):
-        raise CompactError("encode_tree attend {nom: [objets]} a la racine")
+        raise CompactError("encode_tree expects {name: [objects]} at the root")
     order, own, nested, cols = [], {}, {}, {}
 
     def shape(key, objs, is_nested):
@@ -720,7 +720,7 @@ def encode_tree(data):
         nested[key] = nested[key] or is_nested
         for o in objs:
             if not isinstance(o, dict):
-                raise CompactError(f"{key} : liste d'objets attendue")
+                raise CompactError(f"{key}: a list of objects is expected")
             if not (isinstance(o.get("id"), str) and o["id"] and "." not in o["id"]):
                 own[key] = False
             kids = {k for k, _ in _child_lists(o)}
@@ -761,24 +761,24 @@ def decode_tree(text):
         if not line[:1].isspace():
             m = _TREE_HEAD.match(line.strip())
             if not m:
-                raise CompactError(f"ligne {n} : en-tete de section attendu : {line!r}")
+                raise CompactError(f"line {n}: section header expected: {line!r}")
             cur = {"key": m.group(1), "n": int(m.group(2)), "own": bool(m.group(3)), "nested": bool(m.group(4)),
                    "cols": m.group(5).split(), "rows": []}
             sections.append(cur)
             continue
         if cur is None:
-            raise CompactError(f"ligne {n} : ligne de donnees hors section")
+            raise CompactError(f"line {n}: data line outside a section")
         cur["rows"].append((n, _split(line)))
     # 1re passe : chaque element et son id ; 2e passe : rattachement au parent.
     nodes, links, root = {}, [], {}
     for sec in sections:
         if len(sec["rows"]) != sec["n"]:
-            raise CompactError(f"{sec['key']}[{sec['n']}] annonce, {len(sec['rows'])} ligne(s) ecrite(s)")
+            raise CompactError(f"{sec['key']}[{sec['n']}] announced, {len(sec['rows'])} line(s) written")
         width = len(sec["cols"]) + sec["own"] + sec["nested"]
         pos = {}
         for n, words in sec["rows"]:
             if len(words) != width:
-                raise CompactError(f"ligne {n} : {sec['key']} attend {width} valeurs, {len(words)} lues")
+                raise CompactError(f"line {n}: {sec['key']} expects {width} values, {len(words)} read")
             i, obj, parent = 0, {}, None
             if sec["own"]:
                 obj["id"] = _tree_value(words[0])
@@ -793,7 +793,7 @@ def decode_tree(text):
             pos[parent] = k + 1
             oid = str(obj["id"]) if sec["own"] else (f"{parent}.{k}" if parent is not None else str(k))
             if oid in nodes:
-                raise CompactError(f"ligne {n} : id en double {oid!r}")
+                raise CompactError(f"line {n}: duplicate id {oid!r}")
             nodes[oid] = obj
             links.append((sec["key"], obj, parent, n))
     for key, obj, parent, n in links:
@@ -802,7 +802,7 @@ def decode_tree(text):
         elif parent in nodes:
             nodes[parent].setdefault(key, []).append(obj)
         else:
-            raise CompactError(f"ligne {n} : parent inconnu {parent!r}")
+            raise CompactError(f"line {n}: unknown parent {parent!r}")
     return root
 
 
@@ -828,7 +828,7 @@ _NAME_OK = re.compile(r"^[A-Za-z0-9_.\-]{1,128}$")
 
 def _field_name(k):
     if not _NAME_OK.match(k):
-        raise CompactError(f"nom de champ non transmissible au serveur : {k!r}")
+        raise CompactError(f"field name the server cannot accept: {k!r}")
     return f"f_{k}" if k in _RESERVED_REL or k.startswith(("f_", "tree")) else k
 
 
@@ -911,7 +911,7 @@ def _get_wire(rel, name, t):
         try:
             v += "".join(rel[f"tree_c{i}_{name}"] for i in range(1, int(n)))
         except (KeyError, ValueError):
-            raise CompactError(f"valeur longue incomplete : {name} ({n} morceaux annonces)") from None
+            raise CompactError(f"incomplete long value: {name} ({n} parts announced)") from None
         if t == "str":
             t = None
     return _from_wire(v, t)
@@ -943,7 +943,7 @@ def tree_to_relations(data, tree_id, source=None, nonce=None):
     tree_root). Le serveur exige alors un engagement signe de la source
     (tree_commit) dont l'empreinte (`tree_hash`) est celle de l'arbre recu."""
     if not _NAME_OK.match(str(tree_id)):
-        raise CompactError(f"id d'arbre invalide : {tree_id!r}")
+        raise CompactError(f"invalid tree id: {tree_id!r}")
     rels, seen = [], set()
     kind, extra = None, {}
     if isinstance(data, list) and data and all(isinstance(x, dict) for x in data):
@@ -958,13 +958,13 @@ def tree_to_relations(data, tree_id, source=None, nonce=None):
     rel = {"type": "tree_root", "subject": "tree_root", "object": "-", "tree": str(tree_id), "tree_kind": kind}
     if source is not None:
         if not _NAME_OK.match(str(source)):
-            raise CompactError(f"nom de source invalide : {source!r}")
+            raise CompactError(f"invalid source name: {source!r}")
         rel["tree_source"] = str(source)
     if nonce is not None:
         # Sel de l'engagement (2026-11-23) : sans lui, l'empreinte d'un petit
         # document se devine en essayant les contenus plausibles.
         if not re.fullmatch(r"[0-9a-f]{32,128}", str(nonce)):
-            raise CompactError("nonce : 32 a 128 chiffres hexadecimaux")
+            raise CompactError("nonce: 32 to 128 hexadecimal digits")
         rel["tree_nonce"] = str(nonce)
     types = []
     for k, v in extra.items():
@@ -977,14 +977,14 @@ def tree_to_relations(data, tree_id, source=None, nonce=None):
 
     def walk(key, objs, parent):
         if not _NAME_OK.match(key):
-            raise CompactError(f"nom de liste non transmissible : {key!r}")
+            raise CompactError(f"list name the server cannot accept: {key!r}")
         for i, o in enumerate(objs):
             if not isinstance(o, dict):
-                raise CompactError(f"{key} : liste d'objets attendue")
+                raise CompactError(f"{key}: a list of objects is expected")
             own = isinstance(o.get("id"), str) and o["id"] != "" and "." not in o["id"]
             oid = o["id"] if own else (f"{parent}.{i}" if parent != "-" else f"{key}.{i}")
             if oid in seen:
-                raise CompactError(f"id en double dans l'arbre : {oid!r}")
+                raise CompactError(f"duplicate id in the tree: {oid!r}")
             seen.add(oid)
             rel = {"type": key, "subject": oid, "object": parent, "tree": str(tree_id)}
             if own:
@@ -1034,7 +1034,7 @@ def relations_to_tree(rels, tree_id=None):
         elif r["object"] in nodes:
             nodes[r["object"]].setdefault(r["type"], []).append(o)
         else:
-            raise CompactError(f"parent inconnu {r['object']!r} pour {r['subject']!r}")
+            raise CompactError(f"unknown parent {r['object']!r} for {r['subject']!r}")
     # Comptes annonces (tree_n) : verifies aussi a la relecture.
     kids = {}
     for r in rels:
@@ -1045,7 +1045,7 @@ def relations_to_tree(rels, tree_id=None):
             continue
         got = kids.get("-" if r.get("tree_kind") else r["subject"], 0)
         if str(got) != str(r["tree_n"]):
-            raise CompactError(f"arbre incomplet : {r['subject']} annonce {r['tree_n']} enfant(s), {got} relu(s)")
+            raise CompactError(f"incomplete tree: {r['subject']} announced {r['tree_n']} child(ren), {got} read")
     if kind == "value":
         return extra.get("v")
     if kind == "list":
@@ -1091,7 +1091,7 @@ def _raw_tokens(line):
             if prev in "[{,:" or nxt in "]},:":
                 i = j
                 continue
-            raise CompactError(f"espace dans une valeur en ligne (mettre le texte entre guillemets) : {line!r}")
+            raise CompactError(f"space in an inline value (put the text in quotes): {line!r}")
         if not quoted and ch in "[{" and (depth or not cur or cur[-1] in "=?"):
             depth += 1
         elif not quoted and ch in "]}" and depth:
@@ -1115,7 +1115,7 @@ def _raw_tokens(line):
             cur.append(ch)
         i += 1
     if quoted:
-        raise CompactError(f"guillemets mal fermes : {line!r}")
+        raise CompactError(f"unclosed quotes: {line!r}")
     if cur:
         out.append("".join(cur))
     return out
@@ -1173,7 +1173,7 @@ def _iscalar_out(v):
         return "true" if v else "false"
     if isinstance(v, (int, float)):
         if isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))):
-            raise CompactError(f"nombre non representable en JSON : {v!r}")
+            raise CompactError(f"number JSON cannot represent: {v!r}")
         return json.dumps(v)
     return None
 
@@ -1200,7 +1200,7 @@ def _inline(v):
 def _parse_inline(s, i=0):
     """Texte en ligne -> (valeur, position suivante)."""
     if i >= len(s):
-        raise CompactError(f"valeur en ligne incomplete : {s!r}")
+        raise CompactError(f"incomplete inline value: {s!r}")
     ch = s[i]
     if ch == "?" and (i + 1 == len(s) or s[i + 1] in ",]}{"):
         if i + 1 < len(s) and s[i + 1] == "{":
@@ -1212,11 +1212,11 @@ def _parse_inline(s, i=0):
         while j < len(s) and s[j] != '"':
             j += 2 if s[j] == "\\" else 1
         if j >= len(s):
-            raise CompactError(f"guillemets mal fermes : {s!r}")
+            raise CompactError(f"unclosed quotes: {s!r}")
         try:
             return json.loads(s[i:j + 1]), j + 1
         except ValueError:
-            raise CompactError(f"chaine illisible : {s[i:j + 1]!r}") from None
+            raise CompactError(f"unreadable string: {s[i:j + 1]!r}") from None
     if ch in "[{":
         close, out, i = ("]" if ch == "[" else "}"), ([] if ch == "[" else {}), i + 1
         if i < len(s) and s[i] == close:
@@ -1231,7 +1231,7 @@ def _parse_inline(s, i=0):
                         j += 1
                     key, i = s[i:j], j
                 if not isinstance(key, str) or i >= len(s) or s[i] != ":":
-                    raise CompactError(f"« cle:valeur » attendu : {s!r}")
+                    raise CompactError(f"'key:value' expected: {s!r}")
                 val, i = _parse_inline(s, i + 1)
                 out[key] = val
             else:
@@ -1242,13 +1242,13 @@ def _parse_inline(s, i=0):
                 continue
             if i < len(s) and s[i] == close:
                 return out, i + 1
-            raise CompactError(f"« , » ou « {close} » attendu : {s!r}")
+            raise CompactError(f"',' or '{close}' expected: {s!r}")
     j = i
     while j < len(s) and s[j] not in ",]}":
         j += 1
     word = s[i:j]
     if not word:
-        raise CompactError(f"valeur vide en ligne : {s!r}")
+        raise CompactError(f"empty inline value: {s!r}")
     return _iscalar_in(word, False), j
 
 
@@ -1294,7 +1294,7 @@ def _icell_in(raw):
     if raw[0] in "[{" or raw == "?" or raw.startswith("?{"):
         val, j = _parse_inline(raw)
         if j != len(raw):
-            raise CompactError(f"texte en trop apres la valeur en ligne : {raw!r}")
+            raise CompactError(f"extra text after the inline value: {raw!r}")
         return val, None
     words = _split(raw)
     return (_iscalar_in(*words[0]) if words else ""), None
@@ -1305,11 +1305,11 @@ def _inamed(tok):
     if tok.startswith('"'):
         name, j = _parse_inline(tok)
         if not isinstance(name, str) or tok[j:j + 1] != "=":
-            raise CompactError(f"« nom=valeur » attendu : {tok!r}")
+            raise CompactError(f"'name=value' expected: {tok!r}")
         return name, tok[j + 1:]
     name, sep, raw = tok.partition("=")
     if not sep or not name:
-        raise CompactError(f"« nom=valeur » attendu : {tok!r}")
+        raise CompactError(f"'name=value' expected: {tok!r}")
     return name, raw
 
 
@@ -1334,7 +1334,7 @@ def encode_tree_indented(data, counts="head", root_lines=False):
     prefixe stable, ce qui aide un compresseur avec dictionnaire
     (scripts/tree_dict_experiment.py)."""
     if counts not in ("head", "end", "line"):
-        raise CompactError(f"counts : head, end ou line, pas {counts!r}")
+        raise CompactError(f"counts: head, end or line, not {counts!r}")
     head = []
     if isinstance(data, list) and data and all(isinstance(x, dict) for x in data):
         head, tables, fields = ["@@list"], {"_": data}, {}
@@ -1510,7 +1510,7 @@ def _with_expected_headers(text, headers, warnings):
     for h in headers:
         h = h.strip()
         if not h.startswith("@") or h.startswith("@@"):
-            raise CompactError(f"en-tete attendu illisible : {h!r}")
+            raise CompactError(f"unreadable expected header: {h!r}")
         name = h.split(":", 1)[0].split("[", 1)[0].split("^", 1)[0]
         if name not in declared:
             missing.append(h)
@@ -1568,21 +1568,21 @@ def decode_tree_indented(text, lenient=False, warnings=None, headers=None):
             part = []
             for _ in range(count):
                 if i >= len(lines):
-                    raise CompactError(f"ligne {n} : bloc « | » incomplet")
+                    raise CompactError(f"line {n}: incomplete '|' block")
                 body = lines[i].lstrip(" ")
                 if body == "|":
                     part.append("")
                 elif body.startswith("| "):
                     part.append(body[2:])
                 else:
-                    raise CompactError(f"ligne {i + 1} : ligne de bloc « | » attendue : {lines[i]!r}")
+                    raise CompactError(f"line {i + 1}: '|' block line expected: {lines[i]!r}")
                 i += 1
             setter("\n".join(part))
 
     def close(entry):
         """Verifie le compte local `/N` d'un element dont on quitte les enfants."""
         if entry[3] is not None and entry[3] != entry[4]:
-            msg = f"ligne {entry[5]} : /{entry[3]} annonce, {entry[4]} enfant(s) ecrit(s)"
+            msg = f"line {entry[5]}: /{entry[3]} announced, {entry[4]} child(ren) written"
             if not lenient:
                 raise CompactError(msg)
             if warnings is not None:
@@ -1609,17 +1609,17 @@ def decode_tree_indented(text, lenient=False, warnings=None, headers=None):
         if not line.strip():
             continue
         if ended:
-            raise CompactError(f"ligne {n} : contenu apres « @end »")
+            raise CompactError(f"line {n}: content after '@end'")
         if re.match(r"^@end(\s|$)", line):
             ended = True
             for tok in line.split()[1:]:
                 name, sep, num = tok.partition("=")
                 if not sep or not num.isdigit():
-                    raise CompactError(f"ligne {n} : « @end nom=nombre ... » attendu : {tok!r}")
+                    raise CompactError(f"line {n}: '@end name=number ...' expected: {tok!r}")
                 if name not in heads:
-                    raise CompactError(f"ligne {n} : liste inconnue dans « @end » : {name!r}")
+                    raise CompactError(f"line {n}: unknown list in '@end': {name!r}")
                 if heads[name]["n"] is not None and heads[name]["n"] != int(num):
-                    raise CompactError(f"ligne {n} : {name} compte deux fois, differemment")
+                    raise CompactError(f"line {n}: {name} counted twice, differently")
                 heads[name]["n"] = int(num)
             continue
         if line.startswith("@@"):
@@ -1630,7 +1630,7 @@ def decode_tree_indented(text, lenient=False, warnings=None, headers=None):
                 body = rest[1:].strip()
                 value, j = _parse_inline(body) if body else (None, 0)
                 if not body or j != len(body):
-                    raise CompactError(f"ligne {n} : valeur de racine illisible : {line!r}")
+                    raise CompactError(f"line {n}: unreadable root value: {line!r}")
                 as_list = "value"
             else:
                 fill(root, _raw_tokens(rest.strip()), [], n)
@@ -1638,7 +1638,7 @@ def decode_tree_indented(text, lenient=False, warnings=None, headers=None):
         if line.startswith("@"):
             m = _TREE2_HEAD.match(line.strip())
             if not m:
-                raise CompactError(f"ligne {n} : en-tete illisible : {line!r}")
+                raise CompactError(f"line {n}: unreadable header: {line!r}")
             key = m.group(1)
             heads[key] = {"n": int(m.group(2)) if m.group(2) else None, "cols": m.group(4).split()}
             for p in (m.group(3).split(",") if m.group(3) else ["."]):
@@ -1650,7 +1650,7 @@ def decode_tree_indented(text, lenient=False, warnings=None, headers=None):
         indent = len(line) - len(line.lstrip(" "))
         if not lenient:
             if indent % 2:
-                raise CompactError(f"ligne {n} : indentation impaire")
+                raise CompactError(f"line {n}: odd indentation")
             depth = indent // 2
         else:
             popped = False
@@ -1658,16 +1658,16 @@ def decode_tree_indented(text, lenient=False, warnings=None, headers=None):
                 widths.pop()
                 popped = True
             if indent > widths[-1] and popped:
-                raise CompactError(f"ligne {n} : indentation incoherente")
+                raise CompactError(f"line {n}: inconsistent indentation")
             if indent > widths[-1]:
                 widths.append(indent)
             elif indent != widths[-1]:
-                raise CompactError(f"ligne {n} : indentation incoherente")
+                raise CompactError(f"line {n}: inconsistent indentation")
             depth = len(widths) - 1
         while stack and stack[-1][0] >= depth:
             close(stack.pop())
         if depth and (not stack or stack[-1][0] != depth - 1):
-            raise CompactError(f"ligne {n} : element sans parent (indentation)")
+            raise CompactError(f"line {n}: element without a parent (indentation)")
         cands = kids_of.get(stack[-1][2], []) if stack else root_keys
         toks = _raw_tokens(line.strip())
         expected = None
@@ -1677,17 +1677,17 @@ def decode_tree_indented(text, lenient=False, warnings=None, headers=None):
                 toks = ["."]
         if len(cands) > 1:
             if not toks or not toks[0].endswith(">") or toks[0][:-1] not in cands:
-                raise CompactError(f"ligne {n} : « nom> » attendu parmi {cands}")
+                raise CompactError(f"line {n}: 'name>' expected, one of {cands}")
             key = toks.pop(0)[:-1]
         elif len(cands) == 1:
             key = cands[0]
         else:
-            raise CompactError(f"ligne {n} : aucune liste d'enfants declaree ici")
+            raise CompactError(f"line {n}: no child list declared here")
         cols = heads[key]["cols"]
         if toks == ["."] and not cols:
             toks = []
         if not lenient and len(toks) < len(cols):
-            raise CompactError(f"ligne {n} : {key} attend {len(cols)} valeurs")
+            raise CompactError(f"line {n}: {key} expects {len(cols)} values")
         npos = next((j for j, t in enumerate(toks) if _is_named(t)), len(toks)) if lenient else len(cols)
         named = {_inamed(t)[0] for t in toks[npos:] if _is_named(t)} if lenient else set()
         if lenient and [c for c in cols[npos:] if c not in named] and warnings is not None:
@@ -1695,8 +1695,8 @@ def decode_tree_indented(text, lenient=False, warnings=None, headers=None):
             # un enfant oublie de l'indentation se lit aussi comme un parent a
             # qui il manque des colonnes (vu dans une critique ecrite par un
             # modele). L'avertissement nomme la ligne a verifier.
-            warnings.append(f"ligne {n} : {key} sans {', '.join(c for c in cols[npos:] if c not in named)} "
-                            "(colonnes absentes)")
+            warnings.append(f"line {n}: {key} without {', '.join(c for c in cols[npos:] if c not in named)} "
+                            "(missing columns)")
         obj = {}
         fill(obj, toks, cols[:npos], n)
         (stack[-1][1].setdefault(key, []) if stack else root.setdefault(key, [])).append(obj)
@@ -1708,18 +1708,18 @@ def decode_tree_indented(text, lenient=False, warnings=None, headers=None):
         close(stack.pop())
     for key, h in heads.items():
         if h["n"] is not None and seen.get(key, 0) != h["n"]:
-            msg = f"{key}[{h['n']}] annonce, {seen.get(key, 0)} element(s) ecrit(s)"
+            msg = f"{key}[{h['n']}] announced, {seen.get(key, 0)} item(s) written"
             if not lenient:
                 raise CompactError(msg)
             if warnings is not None:
                 warnings.append(msg)
     if as_list == "value":
         if root or heads:
-            raise CompactError("« @@= » : la racine est une valeur, rien d'autre n'est attendu")
+            raise CompactError("'@@=': the root is a value, nothing else is expected")
         return value
     if as_list:
         if set(root) - {"_"}:
-            raise CompactError("« @@list » : seule la liste « _ » est attendue")
+            raise CompactError("'@@list': only the list '_' is expected")
         return root.get("_", [])
     return root
 
@@ -1884,14 +1884,14 @@ def choose_format(data, task=None, forms=None):
         forms = FORMS_RELATIONS + ("arbre", "arbre_n") if kind == "relations" else FORMS_DOCUMENT
     cands = candidates(data, forms)
     if not cands:
-        raise CompactError("aucune forme AMTHE ne represente ces donnees sans perte")
+        raise CompactError("no AMTHE form represents this data without loss")
     costs = {f: estimate_tokens(t) for f, t in cands.items()}
     order = list(_ENCODERS)
     if task is None:
         best = min(costs, key=lambda f: (costs[f], order.index(f)))
         return best, cands[best], {"sorte": kind, "tache": None, "fiabilite": {}, "tokens": costs}
     if task not in ("lire", "ecrire"):
-        raise CompactError(f"tache inconnue : {task!r} (lire ou ecrire)")
+        raise CompactError(f"unknown task: {task!r} (read or write)")
     table = RELIABILITY.get((kind, task), {})
     rates = {f: _rate(table[f]) for f in cands if f in table}
     if rates:
@@ -1925,9 +1925,9 @@ def decode_auto(text, lenient=False, warnings=None):
     elif "RELATION [" in body:
         form = "complet"
     else:
-        raise CompactError("forme AMTHE inconnue : il manque « #amthe <forme> »")
+        raise CompactError("unknown AMTHE form: '#amthe <form>' is missing")
     if form not in _DECODERS:
-        raise CompactError(f"forme AMTHE inconnue : {form!r}")
+        raise CompactError(f"unknown AMTHE form: {form!r}")
     if form in ("arbre", "arbre_n"):
         return decode_tree_indented(body, lenient=lenient, warnings=warnings)
     return _DECODERS[form](body)
@@ -2109,9 +2109,9 @@ def decode_objects(text, json_values=False):
                 try:
                     details = json.loads(raw[1:]) if raw[1:].strip() else {}
                 except ValueError as e:
-                    raise CompactError(f"ligne {n} : valeur inconnue illisible : {raw[:60]!r} ({e})") from None
+                    raise CompactError(f"line {n}: unreadable unknown value: {raw[:60]!r} ({e})") from None
                 if not isinstance(details, dict):
-                    raise CompactError(f"ligne {n} : details d'une valeur inconnue : objet JSON attendu")
+                    raise CompactError(f"line {n}: details of an unknown value: JSON object expected")
                 return unknown(**details)
             if _IBLOCK.match(raw):
                 pass
@@ -2119,7 +2119,7 @@ def decode_objects(text, json_values=False):
                 try:
                     return json.loads(raw)
                 except ValueError as e:
-                    raise CompactError(f"ligne {n} : valeur JSON attendue : {raw[:60]!r} ({e})") from None
+                    raise CompactError(f"line {n}: JSON value expected: {raw[:60]!r} ({e})") from None
         if raw and raw[0] not in '"[{?|' and len(_raw_tokens(raw)) > 1:
             # Valeur sans guillemets avec des espaces : toute la fin de ligne est
             # le texte (comme en YAML). Jamais le premier mot seul en silence.
@@ -2129,14 +2129,14 @@ def decode_objects(text, json_values=False):
             part = []
             for _ in range(blk):
                 if pos >= len(lines):
-                    raise CompactError(f"ligne {n} : bloc « | » incomplet")
+                    raise CompactError(f"line {n}: incomplete '|' block")
                 body = lines[pos].lstrip(" ")
                 if body == "|":
                     part.append("")
                 elif body.startswith("| "):
                     part.append(body[2:])
                 else:
-                    raise CompactError(f"ligne {pos + 1} : ligne de bloc « | » attendue")
+                    raise CompactError(f"line {pos + 1}: '|' block line expected")
                 pos += 1
             val = "\n".join(part)
         return val
@@ -2145,11 +2145,11 @@ def decode_objects(text, json_values=False):
         if body.startswith('"'):
             key, j = _parse_inline(body)
             if not isinstance(key, str) or body[j:j + 1] != ":":
-                raise CompactError(f"ligne {n} : « cle: valeur » attendu")
+                raise CompactError(f"line {n}: 'key: value' expected")
             return key, body[j + 1:]
         m = re.match(r"(.*?):(?: |$)", body)
         if not m or not m.group(1) or m.group(1)[0] in "-\"?= \t":
-            raise CompactError(f"ligne {n} : « cle: valeur » attendu : {body!r}")
+            raise CompactError(f"line {n}: 'key: value' expected: {body!r}")
         return m.group(1), body[m.end():]
 
     def skip_blank():
@@ -2161,7 +2161,7 @@ def decode_objects(text, json_values=False):
         """Bloc a l'indentation ind : objet (cle:) ou liste (- )."""
         skip_blank()
         if pos >= len(lines) or indent(lines[pos]) != ind:
-            raise CompactError(f"ligne {pos + 1} : bloc indente de {ind} espaces attendu")
+            raise CompactError(f"line {pos + 1}: block indented by {ind} spaces expected")
         return items(ind) if lines[pos].lstrip(" ").startswith("-") else obj(ind)
 
     def obj(ind, first_body=None):
@@ -2175,7 +2175,7 @@ def decode_objects(text, json_values=False):
                 if pos >= len(lines) or indent(lines[pos]) < ind:
                     return out
                 if indent(lines[pos]) > ind:
-                    raise CompactError(f"ligne {pos + 1} : indentation inattendue")
+                    raise CompactError(f"line {pos + 1}: unexpected indentation")
                 body = lines[pos][ind:]
                 if body.startswith("-"):
                     return out
@@ -2183,7 +2183,7 @@ def decode_objects(text, json_values=False):
                 n = pos
             key, rest = split_key(body, n)
             if key in out:
-                raise CompactError(f"ligne {n} : cle en double {key!r}")
+                raise CompactError(f"line {n}: duplicate key {key!r}")
             if rest.strip():
                 out[key] = value_of(rest, ind, n)
             else:
@@ -2196,7 +2196,7 @@ def decode_objects(text, json_values=False):
             skip_blank()
             if pos >= len(lines) or indent(lines[pos]) != ind or not lines[pos][ind:].startswith("-"):
                 if pos < len(lines) and lines[pos].strip() and indent(lines[pos]) > ind:
-                    raise CompactError(f"ligne {pos + 1} : indentation inattendue")
+                    raise CompactError(f"line {pos + 1}: unexpected indentation")
                 return out
             body = lines[pos][ind + 1:]
             pos += 1
@@ -2204,7 +2204,7 @@ def decode_objects(text, json_values=False):
             if not body.strip():
                 out.append(block(ind + 2))
             elif not body.startswith(" "):
-                raise CompactError(f"ligne {n} : « - » suivi d'un espace attendu")
+                raise CompactError(f"line {n}: '-' followed by a space expected")
             else:
                 body = body[1:]
                 # Un champ « cle: valeur » ; une valeur simple non entre guillemets
@@ -2228,7 +2228,7 @@ def decode_objects(text, json_values=False):
     result = items(0) if first.startswith("-") else obj(0)
     skip_blank()
     if pos < len(lines):
-        raise CompactError(f"ligne {pos + 1} : texte en trop")
+        raise CompactError(f"line {pos + 1}: extra text")
     return result
 
 

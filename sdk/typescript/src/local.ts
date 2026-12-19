@@ -173,12 +173,12 @@ export function conditions(attrs: Record<string, string>): Cond {
     else continue;
     if (!ok) c.invalid.push(`${k}=${v}`);
   }
-  if (c.total_scope === "all" && c.total_above === null && c.total_at_most === null) c.invalid.push("total_scope sans total_above ni total_at_most");
-  if (c.total_scope === "all" && c.total_per !== null) c.invalid.push("total_scope=all avec total_per (deja tous agents)");
-  if (c.total_per !== null && c.total_above === null && c.total_at_most === null) c.invalid.push("total_per sans total_above ni total_at_most");
-  if (c.within_secs !== null && c.after_action === null) c.invalid.push("within_secs sans after_action");
-  if (c.count_window_secs !== null && c.count_above === null && c.count_at_most === null) c.invalid.push("count_window_secs sans count_above ni count_at_most");
-  if (c.currency_arg !== null && c.currency === null && c.currency_not_in === null) c.invalid.push("currency_arg sans currency ni currency_not_in");
+  if (c.total_scope === "all" && c.total_above === null && c.total_at_most === null) c.invalid.push("total_scope without total_above or total_at_most");
+  if (c.total_scope === "all" && c.total_per !== null) c.invalid.push("total_scope=all with total_per (already all agents)");
+  if (c.total_per !== null && c.total_above === null && c.total_at_most === null) c.invalid.push("total_per without total_above or total_at_most");
+  if (c.within_secs !== null && c.after_action === null) c.invalid.push("within_secs without after_action");
+  if (c.count_window_secs !== null && c.count_above === null && c.count_at_most === null) c.invalid.push("count_window_secs without count_above or count_at_most");
+  if (c.currency_arg !== null && c.currency === null && c.currency_not_in === null) c.invalid.push("currency_arg without currency or currency_not_in");
   return c;
 }
 
