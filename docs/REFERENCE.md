@@ -735,7 +735,7 @@ The full list, with each behavior explained, is in [`AGENTS.md`](../AGENTS.md).
 
 ## Known limitations
 
-Updated 2026-12-19, for 0.2.16.
+Updated 2026-12-19, for 0.2.17.
 
 **Security model**
 - A token makes an action mandatory only where the executing system demands
@@ -791,8 +791,8 @@ Updated 2026-12-19, for 0.2.16.
 - The TypeScript SDK has the indented trees but not the document forms. The
   Go and Java SDKs have the local engine (`LocalPolicy`, `when=` conditions
   included) but neither trees nor compact Amthe.
-- Published: `amthego` 0.2.16 on PyPI, and the GitHub release
-  [v0.2.16](https://github.com/Amthego/amthego/releases/tag/v0.2.16)
+- Published: `amthego` 0.2.17 on PyPI, and the GitHub release
+  [v0.2.17](https://github.com/Amthego/amthego/releases/tag/v0.2.17)
   with the server for Linux x86_64 and arm64, macOS arm64 and Intel, and
   Windows x86_64, the wheel and `SHA256SUMS`. The npm package can lag behind
   PyPI. From 0.2.16, the Go SDK is the module

@@ -8,13 +8,13 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/Amthego/amthego",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "amthego",
-      "version": "0.2.16",
+      "version": "0.2.17",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
