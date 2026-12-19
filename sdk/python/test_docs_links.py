@@ -86,3 +86,54 @@ def test_slugs_match_github():
     assert slug("7.12 OAuth bridge (added 2026-12-06)") == "712-oauth-bridge-added-2026-12-06"
     assert slug("E. SQL, a shell command or an HTTP API") == "e-sql-a-shell-command-or-an-http-api"
     assert slug("Plafonds cumulés — spécification") == "plafonds-cumulés--spécification"
+
+
+# ------------------------------------------------------------ commandes
+USER_DOCS = [ROOT / "README.md", *(ROOT / "docs" / n for n in (
+    "TUTORIAL.md", "INTEGRATIONS.md", "TROUBLESHOOTING.md", "QUICKSTART.md", "REFERENCE.md", "ARCHITECTURE_EN.md"))]
+
+
+def code_spans(text):
+    """Le code des pages : blocs ``` et `en ligne`."""
+    fenced, out = False, []
+    for line in text.splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        if fenced:
+            out.append(line)
+        else:
+            out += re.findall(r"`([^`]+)`", line)
+    return out
+
+
+def test_every_command_the_docs_name_exists():
+    """`amthe-xxx` est une commande du paquet, `amthe xxx [yyy]` une
+    sous-commande de amthe_cli : une doc ne peut pas citer une commande qui
+    n'existe pas (ou plus)."""
+    import argparse
+    import sys
+    import tomllib
+    sys.path.insert(0, str(ROOT / "sdk" / "python"))
+    import amthe_cli
+    scripts = set(tomllib.loads((ROOT / "sdk" / "python" / "pyproject.toml").read_text())["project"]["scripts"])
+    top = next(a for a in amthe_cli.parser()._actions if isinstance(a, argparse._SubParsersAction))
+    subs = {name: {n for a in p._actions if isinstance(a, argparse._SubParsersAction) for n in a.choices}
+            for name, p in top.choices.items()}
+    subs.update({name: set() for name in amthe_cli.PASSTHROUGH})
+    bad = []
+    for doc in USER_DOCS:
+        for code in code_spans(doc.read_text(encoding="utf-8")):
+            # `docker compose exec [-T] amthe amthe demo` : le premier `amthe` est le service.
+            code = re.sub(r"exec (-T )?amthe ", "exec ", code)
+            for cmd in re.findall(r"(?<![\w/.-])(amthe-[a-z0-9-]+)", code):
+                if re.search(r"-v\d+$", cmd):          # chaines signees (amthe-authz-v1...), pas des commandes
+                    continue
+                if cmd not in scripts:
+                    bad.append(f"{doc.name}: {cmd}")
+            for first, second in re.findall(r"(?<![\w/.-])amthe ([a-z][a-z0-9-]*)(?: ([a-z][a-z0-9-]*))?", code):
+                if first not in subs:
+                    bad.append(f"{doc.name}: amthe {first}")
+                elif subs[first] and second and second not in subs[first]:
+                    bad.append(f"{doc.name}: amthe {first} {second}")
+    assert not bad, "\n".join(sorted(set(bad)))
