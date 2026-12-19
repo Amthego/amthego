@@ -7,9 +7,10 @@ protection to an agent framework.
 You need Python 3.10 or later on Linux, macOS or Windows. No Rust, no Docker,
 no account.
 
-Every code block on this page marked as tested is run by
-`sdk/python/test_docs_live.py` against the real server, and the output shown
-under it is checked. If this page and the software disagree, that test fails.
+Every example on this page that shows its output is run in CI by
+`sdk/python/test_docs_live.py`, against the real server, and the output is
+compared with what is shown here. If this page and the software disagree,
+the build fails.
 
 ## 1. Install
 
