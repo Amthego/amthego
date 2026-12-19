@@ -160,3 +160,24 @@ func TestAStepStaysUsedAfterItsTokenExpires(t *testing.T) {
 		t.Fatal(err, runs)
 	}
 }
+
+// The args hash of order 42 moved into AuditHash keeps the signed text; a
+// guard that allows unbound args must still refuse it (fuzzing, 2026-12-19).
+func TestALineBreakCannotMoveASignedField(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	g, _ := NewGuard(hex.EncodeToString(pub))
+	g.RequireProof, g.RequireArgs, g.Clock = false, false, func() float64 { return 1010 }
+	h, _ := ArgsSHA256(map[string]any{"order_id": 42})
+	tk := &Token{Agent: "bot", Action: "refund_order", RequestID: "r1", IssuedAt: 1000, ExpiresAt: 1060,
+		AuditHash: "sha256:ab", Amount: "80", ArgsSHA256: h}
+	tk.Signature = hex.EncodeToString(ed25519.Sign(priv, TokenMessage(tk)))
+	moved := *tk
+	moved.AuditHash, moved.Amount, moved.ArgsSHA256 = "sha256:ab\namount=80\nargs_sha256="+h, "", ""
+	if string(TokenMessage(&moved)) != string(TokenMessage(tk)) {
+		t.Fatal("the signed text should be the same")
+	}
+	err := g.Check(&moved, "refund_order", CheckOptions{Agent: "bot", Args: map[string]any{"order_id": 43}, HasArgs: true})
+	if reasonOf(err) != "bad_signature" {
+		t.Fatalf("got %v", err)
+	}
+}

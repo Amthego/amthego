@@ -94,6 +94,10 @@ features = ["derive"]
 
 [dependencies.serde_json]
 version = "1"
+# Correctly rounded floats, as Python, JavaScript, Go and Java read them:
+# without it `999909999999.0999999999999` was read one bit off, and the args
+# hash differed from the other SDKs (found by fuzz/canonical_args, 2026-12-19).
+features = ["float_roundtrip"]
 
 [dependencies.unicode-normalization]
 version = "0.1"

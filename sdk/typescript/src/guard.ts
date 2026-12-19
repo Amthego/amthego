@@ -65,6 +65,14 @@ export function tokenMessage(t: AuthorizationToken): Buffer {
   return Buffer.from(text, "utf8");
 }
 
+/** Each field on one line. A value holding a line break could take the place
+ *  of the next field in the signed text and keep the signature valid (found
+ *  by fuzzing, 2026-12-19): such a token is refused as `bad_signature`. */
+export function isSingleLine(t: AuthorizationToken): boolean {
+  return [t.agent, t.action, t.request_id, t.audit_hash, t.amount, t.agent_key, t.args_sha256, t.policy_hash,
+    t.mandate, t.on_behalf_of].every((v) => v === undefined || v === null || !/[\r\n]/.test(String(v)));
+}
+
 export class ArgsError extends Error {}
 
 /** Corps JSON sans ambiguite (2026-12-10) : refuse une cle repetee dans un
@@ -105,6 +113,9 @@ function canon(v: unknown): string {
   if (v === null || typeof v === "boolean") return JSON.stringify(v);
   if (typeof v === "number") {
     if (!Number.isFinite(v)) throw new ArgsError("nombre non fini");
+    // Au-dela de 2^53, refuse quelle que soit l'ecriture (8e18 comme
+    // 8000000000000000000), comme les autres SDK (fuzz, 2026-12-19).
+    if (Math.abs(v) > 2 ** 53) throw new ArgsError("number beyond 2^53");
     // Un number JavaScript est deja un double (1e21 est un nombre valide) ;
     // un entier ecrit au-dela de 2^53 dans un corps est refuse par strictJsonCheck.
     return JSON.stringify(v);
@@ -237,9 +248,17 @@ export function decimal(x: string | number | null | undefined): string | null {
   if (point <= 0) { i = ""; f = "0".repeat(-point) + digits; }
   else if (point >= digits.length) { i = digits + "0".repeat(point - digits.length); f = ""; }
   else { i = digits.slice(0, point); f = digits.slice(point); }
-  i = i.replace(/^0+/, ""); f = f.replace(/0+$/, "");
+  i = i.replace(/^0+/, ""); f = trimTrailingZeros(f);
   if (i === "" && f === "") neg = false;
   return `${neg ? "-" : ""}${i || "0"}.${f}`;
+}
+
+/** Without a `/0+$/` regex: that one is quadratic on a long run of zeros
+ *  followed by another digit (CodeQL js/polynomial-redos, 2026-12-19). */
+export function trimTrailingZeros(s: string): string {
+  let n = s.length;
+  while (n > 0 && s.charCodeAt(n - 1) === 48) n--;
+  return s.slice(0, n);
 }
 
 export interface GuardOptions {
@@ -396,7 +415,7 @@ export class AmtheGuard {
   check(t: AuthorizationToken | null | undefined, action: string, agent?: string | null, amount?: string | number | null,
         proof?: string | null, body: Buffer | string = "", args?: unknown): void {
     if (!t) throw new Unauthorized("no_token");
-    if (!verifyHex(tokenMessage(t), t.signature, this.key)) throw new Unauthorized("bad_signature");
+    if (!isSingleLine(t) || !verifyHex(tokenMessage(t), t.signature, this.key)) throw new Unauthorized("bad_signature");
     if (t.action !== action) throw new Unauthorized("wrong_action");
     if (agent !== undefined && agent !== null && t.agent !== agent) throw new Unauthorized("wrong_agent");
     const tokenHas = t.amount !== undefined && t.amount !== null;

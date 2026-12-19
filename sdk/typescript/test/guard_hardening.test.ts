@@ -92,3 +92,9 @@ test("une etape executee reste refusee apres l'expiration de son jeton (2026-12-
   assert.equal(runs, 2);
   assert.throws(() => new AmtheGuard(serverHex, { stepMemory: -1 }));
 });
+
+test("a long amount is read in linear time (CodeQL js/polynomial-redos, 2026-12-19)", () => {
+  const t = Date.now();
+  assert.equal(decimal("1." + "0".repeat(1_000_000) + "1")?.length, 1_000_003);
+  assert.ok(Date.now() - t < 1000, `${Date.now() - t} ms`);
+});

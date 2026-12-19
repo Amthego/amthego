@@ -51,5 +51,16 @@ test("an ambiguous JSON body is refused: repeated key or rounded integer", () =>
   assert.throws(() => strictJsonCheck('{"amount":80,"amount":8000}'), ArgsError);
   assert.throws(() => strictJsonCheck('{"a":{"x":1,"\\u0078":2}}'), ArgsError);
   assert.throws(() => strictJsonCheck('{"order_id":9007199254740993}'), ArgsError);
+  // 8e18 written as a float is refused like 8000000000000000000.
+  for (const big of [8e18, 1e21, -Number.MAX_VALUE]) assert.throws(() => canonicalArgs({ x: big }), ArgsError);
   strictJsonCheck('{"a":[{"x":1},{"x":2}],"s":"x\\"y","b":{"x":1},"n":-1.5e3,"m":9007199254740992}');
+});
+
+test("a line break cannot move a signed field (fuzzing, 2026-12-19)", () => {
+  const h = argsSha256({ order_id: 42 });
+  const t = token({ amount: "80", args_sha256: h });
+  const moved = { ...t, audit_hash: `${t.audit_hash}\namount=80\nargs_sha256=${h}`, amount: null, args_sha256: null };
+  assert.equal(tokenMessage(moved).toString(), tokenMessage(t).toString());
+  const g = new AmtheGuard(serverHex, { clock: () => 1010, requireProof: false, requireArgs: false });
+  assert.equal(reason(() => g.check(moved, "refund_order", "bot", null, null, "", { order_id: 43 })), "bad_signature");
 });

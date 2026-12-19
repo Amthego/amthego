@@ -695,6 +695,15 @@ on_behalf_of=<humain ou agent à la racine du mandat>
 - `mandate` et `on_behalf_of` n'existent que si la demande citait un mandat
   valide (section 7.9).
 
+**Une ligne par champ (2026-12-19).** Un vérificateur répond
+`bad_signature`, avant de vérifier la signature, quand un champ du jeton
+contient un saut de ligne (`\n` ou `\r`). Sinon une valeur pourrait prendre
+la place de la ligne suivante et garder le même texte signé :
+`audit_hash=<h>\namount=80` sans `amount` se signe comme `audit_hash=<h>`
+suivi de `amount=80`, et un jeton lié à des arguments ne les porterait plus
+(trouvé par fuzzing ; vecteur de conformance « saut de ligne dans un champ »).
+Le serveur ne signe jamais un tel champ.
+
 Un système qui ne connaît pas une ligne ne peut pas vérifier la signature :
 c'est pourquoi chacune n'apparaît que si le client l'a demandée.
 
@@ -896,9 +905,10 @@ sans voir quelle commande.
 - objets : clés triées par unités de code UTF-16, sans doublon ;
 - aucun espace ;
 - nombres écrits comme `Number.prototype.toString` en ECMAScript (`80.0` →
-  `80`, `1e21` → `1e+21`, `-0` → `0`) ; NaN et infinis refusés ; un client
-  dont les entiers sont exacts (Python) refuse un entier de valeur absolue
-  supérieure à 2^53 ;
+  `80`, `1e-7` → `1e-7`, `-0` → `0`) ; NaN et infinis refusés ; un nombre de
+  valeur absolue supérieure à 2^53 est refusé **quelle que soit son
+  écriture** (`8e18` comme `8000000000000000000`, 2026-12-19 : avant, un
+  client acceptait le premier et refusait sa propre forme canonique) ;
 - textes comme `JSON.stringify` : seuls `"`, `\` et les caractères de
   contrôle sont échappés, un demi-caractère UTF-16 isolé est refusé ;
 - encodé en UTF-8.

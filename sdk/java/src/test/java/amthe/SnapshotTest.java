@@ -97,6 +97,30 @@ class SnapshotTest {
         assertEquals(1, paid[0]);
     }
 
+    /** The args hash of order 42 moved into auditHash keeps the signed text; a guard that allows unbound args
+     *  must still refuse it (fuzzing, 2026-12-19). */
+    @Test
+    void aLineBreakCannotMoveASignedField() throws Exception {
+        byte[] seed = new byte[32];
+        seed[0] = 9;
+        PrivateKey server = Signing.privateKeyFromSeed(seed);
+        Guard g = new Guard(Signing.publicHexFromSeed(seed));
+        g.requireProof = false;
+        g.requireArgs = false;
+        g.clock = () -> 1010;
+        String h = Json.argsSha256(Map.of("order_id", 42L));
+        Token t = new Token();
+        t.agent = "bot"; t.action = "refund_order"; t.requestId = "r1"; t.issuedAt = 1000; t.expiresAt = 1060;
+        t.auditHash = "sha256:ab"; t.amount = "80"; t.argsSha256 = h;
+        t.signature = Signing.sign(t.message(), server);
+        Token moved = new Token();
+        moved.agent = "bot"; moved.action = "refund_order"; moved.requestId = "r1"; moved.issuedAt = 1000; moved.expiresAt = 1060;
+        moved.auditHash = "sha256:ab\namount=80\nargs_sha256=" + h; moved.signature = t.signature;
+        assertEquals(new String(t.message(), StandardCharsets.UTF_8), new String(moved.message(), StandardCharsets.UTF_8));
+        assertEquals("bad_signature", reason(() -> g.check(moved, "refund_order",
+            new Guard.Call().agent("bot").args(Map.of("order_id", 43L)))));
+    }
+
     interface ThrowingCall { String run(Map<String, Object> args, String id, Map<String, Snapshot.Resolver> r) throws Exception; }
 
     @Test

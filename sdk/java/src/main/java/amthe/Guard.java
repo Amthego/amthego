@@ -113,7 +113,10 @@ public final class Guard {
         else if (point >= digits.length()) { i = digits + "0".repeat(point - digits.length()); f = ""; }
         else { i = digits.substring(0, point); f = digits.substring(point); }
         i = i.replaceFirst("^0+", "");
-        f = f.replaceFirst("0+$", "");
+        // A loop, not "0+$": that regex is quadratic on a long run of zeros (2026-12-19).
+        int n = f.length();
+        while (n > 0 && f.charAt(n - 1) == '0') n--;
+        f = f.substring(0, n);
         if (i.isEmpty() && f.isEmpty()) neg = false;
         return (neg ? "-" : "") + (i.isEmpty() ? "0" : i) + "." + f;
     }
@@ -122,7 +125,7 @@ public final class Guard {
     public void check(Token t, String action, Call c) throws Unauthorized {
         if (c == null) c = new Call();
         if (t == null) throw new Unauthorized("no_token");
-        if (!Signing.verifyHex(t.message(), t.signature, key)) throw new Unauthorized("bad_signature");
+        if (!t.isSingleLine() || !Signing.verifyHex(t.message(), t.signature, key)) throw new Unauthorized("bad_signature");
         if (!t.action.equals(action)) throw new Unauthorized("wrong_action");
         if (c.agent != null && !t.agent.equals(c.agent)) throw new Unauthorized("wrong_agent");
         if (t.amount != null || c.amount != null) {

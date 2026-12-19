@@ -689,6 +689,14 @@ on_behalf_of=<human or agent at the root of the mandate>
 A system that does not know a line cannot check the signature: this is why
 each appears only if the client asked for it.
 
+**One line per field (2026-12-19).** A verifier answers `bad_signature`,
+before it checks the signature, when a field of the token holds a line break
+(`\n` or `\r`). Otherwise a value could take the place of the next line and
+keep the same signed text: `audit_hash=<h>\namount=80` with no `amount`
+signs like `audit_hash=<h>` followed by `amount=80`, and a token bound to some
+arguments would no longer carry them (found by fuzzing; conformance vector
+"saut de ligne dans un champ"). The server never signs such a field.
+
 The `agent_key` line (2026-12-02) exists only if the request carried
 `bind_key=true`: the token is then **bound to the agent's key**. The
 executing system also requires a proof, signed by that key, over the exact
@@ -886,9 +894,10 @@ order.
 - objects: keys sorted by UTF-16 code units, no duplicates;
 - no whitespace;
 - numbers written like `Number.prototype.toString` in ECMAScript (`80.0` →
-  `80`, `1e21` → `1e+21`, `-0` → `0`); NaN and infinities refused; a client
-  whose integers are exact (Python) refuses an integer whose absolute value
-  is above 2^53;
+  `80`, `1e-7` → `1e-7`, `-0` → `0`); NaN and infinities refused; a number
+  whose absolute value is above 2^53 is refused **however it is written**
+  (`8e18` like `8000000000000000000`, 2026-12-19: before, a client accepted
+  the first and refused its own canonical form);
 - strings like `JSON.stringify`: only `"`, `\` and control characters are
   escaped, a lone UTF-16 surrogate is refused;
 - encoded in UTF-8.

@@ -207,6 +207,9 @@ impl Guard {
     /// SANS le consommer. Ordre de la spec, section 7.3.
     pub fn check_at(&self, t: &Token, call: &Call, now: u64) -> Result<(), AuthzError> {
         let a = &t.auth;
+        if !a.is_single_line() {
+            return Err(AuthzError::BadSignature);
+        }
         let sig: [u8; 64] = hex::decode(&t.signature).ok()
             .and_then(|b| b.try_into().ok()).ok_or(AuthzError::BadSignature)?;
         self.key.verify(a.message().as_bytes(), &Signature::from_bytes(&sig))
@@ -450,6 +453,13 @@ fn es_number(f: f64) -> Result<String, ArgsError> {
     if !f.is_finite() {
         return Err(ArgsError("nombre non fini".into()));
     }
+    // Au-dela de 2^53, tout double est un entier, et sa forme canonique
+    // (`8000000000000000000` pour `8e18`) se relirait comme un entier hors
+    // plage, refuse : meme refus quelle que soit l'ecriture, dans tous les SDK
+    // (trouve par fuzz/fuzz_targets/canonical_args.rs, 2026-12-19).
+    if f.abs() > MAX_SAFE as f64 {
+        return Err(ArgsError("number beyond 2^53".into()));
+    }
     if f == 0.0 {
         return Ok("0".into());
     }
@@ -567,6 +577,10 @@ mod tests {
             assert_eq!(args_sha256(&v["args"]).unwrap(), v["sha256"].as_str().unwrap());
         }
         assert!(canonical_args(&json!({"x": 9007199254740993u64})).is_err());
+        // 8e18 ecrit en exposant : refuse comme 8000000000000000000.
+        let big: serde_json::Value = serde_json::from_str(r#"{"x": 8e18}"#).unwrap();
+        assert!(canonical_args(&big).is_err());
+        assert_eq!(canonical_args(&json!({"x": 9007199254740992.0})).unwrap(), r#"{"x":9007199254740992}"#);
     }
 
     struct Fixture {
@@ -636,6 +650,26 @@ mod tests {
         // Usage unique.
         assert!(g.admit_at(&t, &ok, 1010).is_ok());
         assert_eq!(g.admit_at(&t, &ok, 1011).unwrap_err().as_str(), "already_used");
+    }
+
+    #[test]
+    fn a_line_break_cannot_move_a_signed_field() {
+        // The signed text joins fields with line breaks. A value holding one
+        // could swallow the next field and keep the signature valid: here the
+        // args hash moves into audit_hash, and a guard that allows unbound
+        // args would run order 43 with the token of order 42.
+        let fx = Fixture::new();
+        let args = json!({"order_id": 42});
+        let other = json!({"order_id": 43});
+        let t = fx.token("r1", Some(&args), false);
+        let mut moved = t.clone();
+        moved.auth.audit_hash = format!("{}\namount=80\nargs_sha256={}", t.auth.audit_hash, t.auth.args_sha256.clone().unwrap());
+        moved.auth.amount = None;
+        moved.auth.args_sha256 = None;
+        assert_eq!(moved.auth.message(), t.auth.message(), "same signed text");
+        let relaxed = fx.guard().allow_unbound_tokens().allow_unbound_args();
+        let call = Call::new("refund_order").agent("bot").args(&other);
+        assert_eq!(relaxed.check_at(&moved, &call, 1010).unwrap_err().as_str(), "bad_signature");
     }
 
     #[test]

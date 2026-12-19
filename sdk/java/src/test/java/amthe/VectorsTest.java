@@ -64,7 +64,9 @@ class VectorsTest {
         for (Object o : (List<Object>) tv.get("verdicts")) {
             Map<String, Object> c = (Map<String, Object>) o;
             Token t = base.copy();
-            if (c.get("token") != null) t.amount = (String) ((Map<String, Object>) c.get("token")).get("amount");
+            Map<String, Object> over = (Map<String, Object>) c.get("token");
+            if (over != null && over.containsKey("amount")) t.amount = (String) over.get("amount");
+            if (over != null && over.containsKey("audit_hash")) t.auditHash = (String) over.get("audit_hash");
             Guard g = new Guard((String) tv.get("server_public_key"));
             double now = (Double) c.get("now");
             g.skew = (Double) tv.get("skew");
@@ -94,12 +96,17 @@ class VectorsTest {
         assertThrows(Json.ArgsException.class, () -> Json.canonicalArgs(Map.of("n", 1L << 54)));
         assertThrows(Json.ArgsException.class, () -> Json.canonicalArgs("\ud800"));
         assertThrows(Json.ArgsException.class, () -> Json.canonicalArgs(Double.NaN));
+        for (double big : new double[] {8e18, 1e21, -Double.MAX_VALUE})
+            assertThrows(Json.ArgsException.class, () -> Json.canonicalArgs(Map.of("x", big)));
     }
 
     @Test
     void decimalsAndWire() {
         assertEquals("80.", Guard.decimal("80"));
         assertEquals("80.", Guard.decimal("8e1"));
+        long t0 = System.nanoTime();   // linear, not quadratic, on a long run of zeros (2026-12-19)
+        assertEquals(1_000_003, Guard.decimal("1." + "0".repeat(1_000_000) + "1").length());
+        org.junit.jupiter.api.Assertions.assertTrue(System.nanoTime() - t0 < 2_000_000_000L);
         assertEquals("0.5", Guard.decimal(".5"));
         assertEquals("0.", Guard.decimal("-0"));
         assertEquals("9007199254740993.", Guard.decimal("9007199254740993"));

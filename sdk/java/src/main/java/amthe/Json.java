@@ -132,6 +132,8 @@ public final class Json {
     // --- canonical form ---
     static String number(double d) {
         if (Double.isNaN(d) || Double.isInfinite(d)) throw new ArgsException("nombre non fini");
+        // Beyond 2^53 every double is an integer: refused however it is written, as in the other SDKs.
+        if (Math.abs(d) > MAX_SAFE) throw new ArgsException("number beyond 2^53");
         if (d == 0) return "0";
         String sign = d < 0 ? "-" : "";
         // Double.toString gives the shortest digits that read back the same (JDK 19+).

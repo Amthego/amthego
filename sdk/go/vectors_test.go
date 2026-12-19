@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -86,7 +87,10 @@ func TestTokenVectors(t *testing.T) {
 	for _, c := range v.Token.Verdicts {
 		tok := base
 		if a, ok := c.Token["amount"]; ok {
-			tok.Amount = a
+			tok.Amount = a // null reads as "", the field is absent
+		}
+		if h, ok := c.Token["audit_hash"]; ok {
+			tok.AuditHash = h
 		}
 		g, err := NewGuard(v.Token.ServerPublicKey)
 		if err != nil {
@@ -131,6 +135,11 @@ func TestCanonicalArgsVectors(t *testing.T) {
 	}
 	if _, err := CanonicalArgs(map[string]any{"n": int64(1) << 54}); err == nil {
 		t.Fatal("entier au-dela de 2^53 accepte")
+	}
+	for _, big := range []float64{8e18, 1e21, -math.MaxFloat64} {
+		if _, err := CanonicalArgs(map[string]any{"x": big}); err == nil {
+			t.Fatalf("%g accepte", big)
+		}
 	}
 	if _, err := CanonicalArgs(string([]byte{0xff})); err == nil {
 		t.Fatal("UTF-8 invalide accepte")

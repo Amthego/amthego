@@ -53,8 +53,13 @@ fn token_vectors_match_the_server() {
     let sig = t["signature"].as_str().unwrap();
     for c in t["verdicts"].as_array().unwrap() {
         let mut a = base.clone();
-        if let Some(amount) = c["token"]["amount"].as_str() {
-            a.amount = Some(amount.to_string());
+        if let Some(over) = c["token"].as_object() {
+            if let Some(amount) = over.get("amount") {
+                a.amount = amount.as_str().map(str::to_string);
+            }
+            if let Some(h) = over.get("audit_hash").and_then(|h| h.as_str()) {
+                a.audit_hash = h.to_string();
+            }
         }
         let got = verify_authorization(
             key, &a, sig,

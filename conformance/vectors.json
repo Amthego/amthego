@@ -229,6 +229,18 @@
     "amount": "8000",
     "now": 1010,
     "expect": "bad_signature"
+   },
+   {
+    "case": "saut de ligne dans un champ (montant deplace dans audit_hash)",
+    "token": {
+     "audit_hash": "sha256:abababababababababababababababababababababababababababababababab\namount=80",
+     "amount": null
+    },
+    "action": "refund_order",
+    "agent": "bot",
+    "amount": null,
+    "now": 1010,
+    "expect": "bad_signature"
    }
   ]
  }

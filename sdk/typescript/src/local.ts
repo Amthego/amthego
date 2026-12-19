@@ -9,6 +9,7 @@
 // humain donne `server_required`.
 
 import { verifyHex } from "./signing.js";
+import { trimTrailingZeros } from "./guard.js";
 
 import { parse as parseExpr, evaluate, isEntityId, entityType, ExprError, type Entity, type Env, type Expr } from "./expr.js";
 
@@ -132,7 +133,7 @@ export function parseAmount(v: string): number | null {
   if (point <= 0) [i, f] = ["", "0".repeat(-point) + digits];
   else if (point >= digits.length) [i, f] = [digits + "0".repeat(point - digits.length), ""];
   else [i, f] = [digits.slice(0, point), digits.slice(point)];
-  if ((i.replace(/^0+/, "") + f.replace(/0+$/, "")).replace(/^0+/, "").length > 15) return null;
+  if ((i.replace(/^0+/, "") + trimTrailingZeros(f)).replace(/^0+/, "").length > 15) return null;
   const a = Number(v.trim());
   if (!Number.isFinite(a) || a < 0) return null;
   return a;

@@ -32,6 +32,15 @@ public final class Token {
         return b.toString().getBytes(StandardCharsets.UTF_8);
     }
 
+    /** Each field on one line. A value holding a line break could take the place of the next field in the
+     *  signed text and keep the signature valid (found by fuzzing, 2026-12-19): refused as bad_signature. */
+    public boolean isSingleLine() {
+        for (String v : new String[] {agent, action, requestId, auditHash, amount, agentKey, argsSha256, policyHash,
+                                      mandate, onBehalfOf})
+            if (v != null && (v.indexOf('\n') >= 0 || v.indexOf('\r') >= 0)) return false;
+        return true;
+    }
+
     /** What the agent signs to present a bound token (amthe-proof-v2). */
     public byte[] proofMessage(byte[] body) {
         return ("amthe-proof-v2\nagent=" + agent + "\nrequest_id=" + requestId + "\naudit_hash=" + auditHash

@@ -113,6 +113,14 @@ class AuthorizationToken:
                 text += f"\n{k}={getattr(self, k)}"
         return text.encode()
 
+    def is_single_line(self) -> bool:
+        """Each field on one line. A value holding a line break could take the
+        place of the next field in the signed text and keep the signature
+        valid (found by fuzzing, 2026-12-19): refused as `bad_signature`."""
+        return not any(isinstance(v, str) and ("\n" in v or "\r" in v)
+                       for v in (self.agent, self.action, self.request_id, self.audit_hash, self.amount,
+                                 self.agent_key, self.args_sha256, self.policy_hash, self.mandate, self.on_behalf_of))
+
     @classmethod
     def from_response(cls, resp) -> Optional["AuthorizationToken"]:
         """Jeton d'une reponse `action_authorization` (AmtheResponse), ou None
@@ -132,7 +140,7 @@ class AuthorizationToken:
 
 def _es_number(x) -> str:
     """Un nombre JSON ecrit comme ECMAScript (Number.prototype.toString,
-    RFC 8785) : `80.0` -> `80`, `1e21` -> `1e+21`, `1e-7` -> `1e-7`. Ainsi
+    RFC 8785) : `80.0` -> `80`, `1e-7` -> `1e-7` ; au-dela de 2^53 : refuse. Ainsi
     Python et TypeScript (JSON.stringify) donnent les memes octets."""
     if isinstance(x, bool):
         raise ArgsError("booleen inattendu")
@@ -142,6 +150,10 @@ def _es_number(x) -> str:
         return str(x)
     if x != x or x in (float("inf"), float("-inf")):
         raise ArgsError("nombre non fini")
+    # Au-dela de 2^53 tout double est entier : meme refus que l'entier ecrit
+    # en chiffres, dans tous les SDK (fuzz canonical_args, 2026-12-19).
+    if abs(x) > 2 ** 53:
+        raise ArgsError("number beyond 2^53")
     if x == 0:
         return "0"
     sign = "-" if x < 0 else ""
@@ -484,6 +496,8 @@ class AmtheGuard:
         le jeton (voir `run`)."""
         if token is None:
             raise Unauthorized("no_token")
+        if not token.is_single_line():
+            raise Unauthorized("bad_signature")
         try:
             self._key.verify(bytes.fromhex(token.signature), token.message())
         except (InvalidSignature, ValueError):

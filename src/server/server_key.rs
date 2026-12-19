@@ -606,8 +606,8 @@ pub fn decimal(s: &str) -> Option<(bool, String, String)> {
 }
 
 impl Authorization {
-    /// Message canonique signe. Une ligne par champ, ordre fixe : aucun
-    /// champ ne peut contenir de saut de ligne (valeurs du wire AMTHE).
+    /// Message canonique signe. Une ligne par champ, ordre fixe ; les
+    /// verificateurs refusent un champ a saut de ligne (`is_single_line`).
     pub fn message(&self) -> String {
         format!(
             "{AUTHZ_VERSION}\nagent={}\naction={}\nrequest_id={}\nissued_at={}\nexpires_at={}\naudit_hash={}",
@@ -618,6 +618,17 @@ impl Authorization {
           + &self.policy_hash.as_deref().map(|h| format!("\npolicy_hash={h}")).unwrap_or_default()
           + &self.mandate.as_deref().map(|m| format!("\nmandate={m}")).unwrap_or_default()
           + &self.on_behalf_of.as_deref().map(|o| format!("\non_behalf_of={o}")).unwrap_or_default()
+    }
+
+    /// Each field on one line. A value holding a line break could take the
+    /// place of the next field in the signed text and keep the signature
+    /// valid (found by fuzzing, 2026-12-19): such a token is refused as
+    /// `bad_signature` by every guard.
+    pub fn is_single_line(&self) -> bool {
+        [Some(&self.agent), Some(&self.action), Some(&self.request_id), Some(&self.audit_hash), self.amount.as_ref(),
+         self.agent_key.as_ref(), self.args_sha256.as_ref(), self.policy_hash.as_ref(), self.mandate.as_ref(),
+         self.on_behalf_of.as_ref()]
+            .into_iter().flatten().all(|v| !v.contains(['\n', '\r']))
     }
 }
 
@@ -754,6 +765,9 @@ pub fn verify_authorization(
         .ok()
         .and_then(|b| b.try_into().ok())
         .ok_or(AuthzError::BadSignature)?;
+    if !auth.is_single_line() {
+        return Err(AuthzError::BadSignature);
+    }
     key.verify(auth.message().as_bytes(), &Signature::from_bytes(&sig_bytes))
         .map_err(|_| AuthzError::BadSignature)?;
     if auth.action != expected_action {

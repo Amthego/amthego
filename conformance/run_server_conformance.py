@@ -155,6 +155,10 @@ def check_token(server_key_hex, f, action, agent, amount, now, skew=5):
            f"issued_at={f['issued_at']}\nexpires_at={f['expires_at']}\naudit_hash={f['audit_hash']}")
     if f.get("amount") is not None:
         msg += f"\namount={f['amount']}"
+    # A field holding a line break could take the place of the next one in the
+    # signed text (2026-12-19): refused before the signature is checked.
+    if any(isinstance(v, str) and ("\n" in v or "\r" in v) for v in f.values()):
+        return "bad_signature"
     try:
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(server_key_hex)).verify(bytes.fromhex(f["authorization"]), msg.encode())
     except Exception:  # noqa: BLE001

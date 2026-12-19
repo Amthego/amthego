@@ -63,6 +63,20 @@ func TokenMessage(t *Token) []byte {
 	return []byte(s)
 }
 
+// IsSingleLine reports whether each field is on one line. A value holding a
+// line break could take the place of the next field in the signed text and
+// keep the signature valid (found by fuzzing, 2026-12-19): such a token is
+// refused as bad_signature.
+func IsSingleLine(t *Token) bool {
+	for _, v := range []string{t.Agent, t.Action, t.RequestID, t.AuditHash, t.Amount, t.AgentKey, t.ArgsSHA256,
+		t.PolicyHash, t.Mandate, t.OnBehalfOf} {
+		if strings.ContainsAny(v, "\r\n") {
+			return false
+		}
+	}
+	return true
+}
+
 // TokenFromFields reads the token of an action_authorization answer, or nil.
 func TokenFromFields(f Fields) *Token {
 	if f["decision"] != "allowed" {
@@ -150,6 +164,11 @@ func (e *ArgsError) Error() string { return e.Msg }
 func esNumber(f float64) (string, error) {
 	if math.IsNaN(f) || math.IsInf(f, 0) {
 		return "", &ArgsError{"nombre non fini"}
+	}
+	// Beyond 2^53 every double is an integer: refused however it is written
+	// (8e18 like 8000000000000000000), as in the other SDKs (fuzz, 2026-12-19).
+	if math.Abs(f) > maxSafe {
+		return "", &ArgsError{"number beyond 2^53"}
 	}
 	if f == 0 {
 		return "0", nil
@@ -528,7 +547,7 @@ func (g *Guard) Check(t *Token, action string, o CheckOptions) error {
 	if t == nil {
 		return deny("no_token")
 	}
-	if !VerifyHex(TokenMessage(t), t.Signature, g.key) {
+	if !IsSingleLine(t) || !VerifyHex(TokenMessage(t), t.Signature, g.key) {
 		return deny("bad_signature")
 	}
 	if t.Action != action {

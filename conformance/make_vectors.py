@@ -90,6 +90,11 @@ def main():
         {"case": "pas encore valide", "action": "refund_order", "agent": "bot", "amount": "80", "now": 990, "expect": "not_yet_valid"},
         {"case": "champ modifie (montant 8000 dans le jeton)", "token": {"amount": "8000"}, "action": "refund_order",
          "agent": "bot", "amount": "8000", "now": 1010, "expect": "bad_signature"},
+        # 2026-12-19 (fuzzing) : le montant deplace dans audit_hash par un saut de
+        # ligne garde le meme texte signe ; tout champ a saut de ligne est refuse.
+        {"case": "saut de ligne dans un champ (montant deplace dans audit_hash)",
+         "token": {"audit_hash": fields["audit_hash"] + "\namount=80", "amount": None}, "action": "refund_order",
+         "agent": "bot", "amount": None, "now": 1010, "expect": "bad_signature"},
     ]
     out = {
         "spec": "AMTHE controle v1 (docs/AMTHE_CONTROLE_SPEC_v1.md)",
