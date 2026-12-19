@@ -45,6 +45,7 @@ def setup():
 
 
 def tools_with_counter():
+    pytest.importorskip("langchain_core")
     from langchain_core.tools import tool
     done = []
 
@@ -86,6 +87,8 @@ def test_langchain_tool(setup):
 
 def test_langgraph_tool_node_in_a_graph(setup):
     from typing import Annotated, TypedDict
+    pytest.importorskip("langchain_core")
+    pytest.importorskip("langgraph")
     from langchain_core.messages import AIMessage, ToolMessage
     from langgraph.graph import END, START, StateGraph
     from langgraph.graph.message import add_messages
@@ -120,6 +123,7 @@ def test_langgraph_tool_node_in_a_graph(setup):
 
 def test_openai_agents_runner(setup):
     import asyncio
+    pytest.importorskip("agents")
     from agents import Agent, Runner, function_tool, set_tracing_disabled
     from agents.items import ModelResponse
     from agents.models.interface import Model
@@ -166,6 +170,7 @@ def test_crewai_crew(setup):
     os.environ.setdefault("CREWAI_TRACING_ENABLED", "false")
     os.environ.setdefault("CREWAI_DISABLE_TELEMETRY", "true")
     os.environ.setdefault("OTEL_SDK_DISABLED", "true")
+    pytest.importorskip("crewai")
     from crewai import Agent, Crew, Task
     from crewai.llms.base_llm import BaseLLM
     from crewai.tools import tool
@@ -207,7 +212,8 @@ def test_start_gate_plugs_into_every_adapter(tmp_path, monkeypatch):
     """Le `gate` de amthego.start() se passe tel quel aux adaptateurs."""
     import amthego
     from amthe_frameworks import guard_crewai_tool, guard_langchain_tool
-    from langchain_core.tools import tool
+    tool = pytest.importorskip("langchain_core.tools").tool
+    crew_tool = pytest.importorskip("crewai.tools").tool
     binary = Path(__file__).resolve().parents[2] / "target" / "debug" / "amthe_parser"
     if not binary.exists():
         pytest.skip("cargo build --bin amthe_parser requis")
@@ -225,8 +231,6 @@ def test_start_gate_plugs_into_every_adapter(tmp_path, monkeypatch):
         g = guard_langchain_tool(refund_order, gate, amount_arg="amount")
         assert g.invoke({"order_id": 1, "amount": 80}) == "refunded 80.0"
         assert g.invoke({"order_id": 1, "amount": 500}).startswith("Refused by Amthego")
-        from crewai.tools import tool as crew_tool
-
         @crew_tool("refund_order")
         def crew_refund(order_id: int, amount: float) -> str:
             """Refund an order."""
