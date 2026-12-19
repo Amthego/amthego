@@ -1012,8 +1012,15 @@ pub fn rule_text(r: &Rule) -> String {
             _ => format!("{k}={v}"),
         });
     }
-    let text: String = out.join(" ").chars().filter(|c| !matches!(c, ',' | '[' | ']' | '"' | '\n' | '\r')).collect();
-    text.chars().take(300).collect()
+    // Fuzzing (2026-12-19): a `when=` text may hold control characters, and
+    // the cut at 300 could end on a tab. Control characters become spaces;
+    // the result is trimmed, so it reads back the same from the wire.
+    let text: String = out.join(" ").chars()
+        .filter(|c| !matches!(c, ',' | '[' | ']' | '"' | '\n' | '\r'))
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let cut: String = text.trim().chars().take(300).collect();
+    cut.trim_end().to_string()
 }
 
 /// Plusieurs regles, separees par ` | ` (au plus 3, puis `...`).
@@ -1561,6 +1568,21 @@ mod tests {
         // Hors fenetre, les anciens montants ne comptent plus.
         assert!(decide("bot", Some("refund"), true, true, &h, DefaultPolicy::Deny, &only, &at(100.0, vec![(t - 90_000, 950.0)])).allowed);
         assert!(!decide("bot", Some("refund"), true, true, &h, DefaultPolicy::Deny, &only, &at(151.0, vec![])).allowed);
+    }
+
+    #[test]
+    fn rule_text_has_no_control_characters_and_is_trimmed() {
+        // Found by the long fuzzing run (fuzz/artifacts/rule_conditions).
+        // A cut at 300 that lands among tabs, and control characters.
+        let when = format!("'\u{1}{}{}\0'", "a".repeat(270), "\t".repeat(40));
+        let mut m = std::collections::HashMap::new();
+        m.insert("when".to_string(), when);
+        let r = Rule { subject: "role:x".into(), object: "pay".into(), modality: "MAY".into(), authorized: true,
+                       author: None, reason: None, why_ignored: None, conditions: Conditions::from_attrs(&m) };
+        let t = rule_text(&r);
+        assert_eq!(t, t.trim());
+        assert!(!t.chars().any(|c| c.is_control()), "{t:?}");
+        assert!(t.chars().count() <= 300);
     }
 
     #[test]

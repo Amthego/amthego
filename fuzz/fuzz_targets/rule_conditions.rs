@@ -1,7 +1,7 @@
 //! Les conditions d'une regle publiee (`amount_at_most=500`...) : aucune ne
 //! fait planter le serveur, et le texte de regle montre dans un refus
 //! (`rule_text`) ne peut pas casser la reponse (pas de `,` `[` `]` `"`, ni de
-//! saut de ligne).
+//! saut de ligne, ni caractere de controle : trouve le 2026-12-19).
 #![no_main]
 use amthe_parser::server::action_authorization::{rule_text, Conditions, Rule};
 use libfuzzer_sys::fuzz_target;
@@ -15,5 +15,6 @@ fuzz_target!(|attrs: Vec<(String, String)>| {
                    author: None, reason: None, why_ignored: None, conditions: c };
     let t = rule_text(&r);
     assert!(!t.contains([',', '[', ']', '"', '\n', '\r']), "{t:?}");
+    assert!(!t.chars().any(char::is_control), "{t:?}");
     assert_eq!(t, t.trim(), "{t:?}");
 });
