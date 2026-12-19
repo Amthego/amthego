@@ -177,8 +177,15 @@ export class AmtheAgent {
       } else {
         this.key = generatePrivateKey();
         mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 });
-        writeFileSync(file, encodePrivateKey(this.key), { mode: 0o600 });
-        chmodSync(file, 0o600);
+        try {
+          // "wx" (O_EXCL), as in Python: never follows a link put there since
+          // the check above, never overwrites a key (CodeQL js/file-system-race).
+          writeFileSync(file, encodePrivateKey(this.key), { mode: 0o600, flag: "wx" });
+          chmodSync(file, 0o600);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+          this.key = readPrivateKeyFile(file);
+        }
       }
     }
     this.publicKey = publicHex(this.key);

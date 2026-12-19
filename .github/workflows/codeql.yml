@@ -1,0 +1,63 @@
+# Analyse de securite CodeQL (2026-12-19), gratuite pour un depot public : le
+# serveur Rust, les SDK Python, TypeScript, Go et Java, et les workflows
+# GitHub eux-memes. Les alertes paraissent dans l'onglet Security > Code
+# scanning. Requetes `security-extended` : plus de regles que le defaut, au
+# prix de quelques faux positifs a trier.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"   # chaque lundi : de nouvelles regles sortent sans que le code change
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { language: rust, build-mode: none }
+          - { language: python, build-mode: none }
+          - { language: javascript-typescript, build-mode: none }
+          - { language: java-kotlin, build-mode: none }
+          - { language: go, build-mode: manual }
+          - { language: actions, build-mode: none }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v5
+        if: matrix.language == 'go'
+        with:
+          go-version: stable
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+          config: |
+            paths-ignore:
+              - archive
+              - "**/build/**"
+              - "**/dist/**"
+              - "**/node_modules/**"
+              - "**/target/**"
+      - name: Compile le module Go (dans sdk/go)
+        if: matrix.language == 'go'
+        working-directory: sdk/go
+        run: go build ./...
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"

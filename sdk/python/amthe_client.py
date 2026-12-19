@@ -468,6 +468,8 @@ def tls_context_from_env():
         return None
     import ssl
     ctx = ssl.create_default_context(cafile=ca)
+    # TLS 1.2 au moins, quel que soit le defaut du systeme (CodeQL, 2026-12-19).
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     cert = os.environ.get("AMTHE_TLS_CLIENT_CERT_PATH")
     if cert:
         ctx.load_cert_chain(cert, os.environ.get("AMTHE_TLS_CLIENT_KEY_PATH"))

@@ -53,6 +53,16 @@ import type { Fields } from "./wire.js";
 
 /** Version du serveur telecharge : celle de la release GitHub avec laquelle ce
  *  SDK a ete teste (AMTHE_SERVER_VERSION pour une autre). A monter a chaque release. */
+/** Creates the file only if it is not there ("wx"): a file made by another
+ *  process in the meantime is kept (CodeQL js/file-system-race). */
+function writeOnce(file: string, text: string): void {
+  try {
+    writeFileSync(file, text, { flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  }
+}
+
 export const SERVER_VERSION = "0.2.15";
 export const REPO = "oliviergoyette30-commits/amthego";
 const OWNER = "amthego_owner";
@@ -426,11 +436,11 @@ export class Gate {
     // Un projet cree avant : ses regles sont republiees sous ce nouvel auteur.
     const idFile = join(data, "owner.id");
     const migrate = have !== null && !existsSync(idFile);
-    if (!existsSync(idFile)) writeFileSync(idFile, randomBytes(8).toString("hex") + "\n");
+    if (!existsSync(idFile)) writeOnce(idFile, randomBytes(8).toString("hex") + "\n");
     const ownerName = `${OWNER}_${readFileSync(idFile, "utf8").trim()}`;
     // La base contient la cle PRIVEE du serveur : jamais dans git.
     const ignore = join(root, ".gitignore");
-    if (!existsSync(ignore)) writeFileSync(ignore, "# cree par amthego : cle privee du serveur et base, a ne pas versionner\n*\n");
+    if (!existsSync(ignore)) writeOnce(ignore, "# cree par amthego : cle privee du serveur et base, a ne pas versionner\n*\n");
     const port = await freePort(), restPort = await freePort();
     const env: NodeJS.ProcessEnv = {};
     for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("AMTHE_")) env[k] = v;

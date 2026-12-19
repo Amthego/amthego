@@ -53,6 +53,10 @@ on:
         type: boolean
         default: false
 
+# Read-only token unless a job asks for more (CodeQL actions/missing-workflow-permissions).
+permissions:
+  contents: read
+
 jobs:
   server:
     name: Serveur (${{ matrix.tag }})
@@ -72,7 +76,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
       - name: cargo build --release
         run: cargo build --release --bin amthe_parser
       - name: Test minimal du binaire
@@ -126,7 +132,7 @@ jobs:
         with:
           name: amthe-python
           path: dist
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
 
   publish-image:
     name: Image Docker sur ghcr.io (a la main)
@@ -137,14 +143,14 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v5
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Nom de l'image en minuscules
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/amthego" >> "$GITHUB_ENV"
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           push: true

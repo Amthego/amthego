@@ -33,3 +33,15 @@ Known limits are written down and are not vulnerabilities: see "Still not
 done" in `AGENTS.md`, and the attack reviews already published
 (`docs/RED_TEAM_2026-11-27.md`, `docs/RED_TEAM_2026-12-02.md`,
 `docs/RED_TEAM_2026-12-05.md`).
+
+## Automated checks
+
+- **CodeQL** (`.github/workflows/codeql.yml`) analyzes Rust, Python,
+  TypeScript, Go, Java and the workflows themselves on each push, each pull
+  request and once a week, with the `security-extended` queries.
+- **Fuzzing** (`fuzz/`, `.github/workflows/fuzz.yml`): seven targets on what
+  a third party sends (messages, tokens, arguments, rules). Each checks a
+  property, not only the absence of a crash. What it found is listed in
+  [`fuzz/README.md`](fuzz/README.md).
+- **Dependencies**: `cargo audit` in CI; Dependabot keeps the pinned
+  third-party actions up to date.

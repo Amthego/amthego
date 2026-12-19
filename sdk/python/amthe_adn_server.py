@@ -316,7 +316,8 @@ async def query_audit_trail(
             audit_query += " AND created_at <= ?"
             params.append(end_date)
 
-        audit_query += f" ORDER BY seq DESC LIMIT {limit}"
+        audit_query += " ORDER BY seq DESC LIMIT ?"
+        params.append(int(limit))
 
         audit_entries = []
         cursor = db.execute(audit_query, params)
@@ -349,7 +350,8 @@ async def query_audit_trail(
                 council_query += " AND timestamp <= ?"
                 council_params.append(end_date)
 
-            council_query += f" ORDER BY timestamp DESC LIMIT {limit}"
+            council_query += " ORDER BY timestamp DESC LIMIT ?"
+            council_params.append(int(limit))
 
             council_cursor = db.execute(council_query, council_params)
             for row in council_cursor.fetchall():

@@ -471,6 +471,13 @@ def submit_invoice(agent, invoice: Dict[str, object]) -> dict:
     return agent.submit_evidence("invoice", str(invoice["invoice_id"]), fields)
 
 
+def _masked(iban) -> str:
+    """Un IBAN dans un journal : les 4 derniers caracteres suffisent pour le
+    reconnaitre (CodeQL, 2026-12-19 : donnee privee ecrite en clair)."""
+    s = str(iban or "")
+    return ("*" * max(len(s) - 4, 0) + s[-4:]) if len(s) > 4 else "****"
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="amthe-invoice-reader",
                                 description="Verifie la signature DKIM d'une facture recue par courriel et la declare comme preuve.")
@@ -509,7 +516,7 @@ def main(argv=None) -> int:
         if pins is not None and not a.dry_run:
             pins.save()
         print(f"OK {path} : facture {inv['invoice_id']} de {inv['supplier']} ({inv['domain']}),"
-              f" {inv['amount']} vers {inv['to_iban']}" + (" (non declaree)" if agent is None else " declaree"))
+              f" {inv['amount']} vers {_masked(inv['to_iban'])}" + (" (non declaree)" if agent is None else " declaree"))
     return code
 
 
