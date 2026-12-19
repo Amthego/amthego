@@ -734,7 +734,7 @@ The full list, with each behavior explained, is in [`AGENTS.md`](../AGENTS.md).
 
 ## Known limitations
 
-Updated 2026-12-19, for 0.2.14.
+Updated 2026-12-19, for 0.2.15.
 
 **Security model**
 - A token makes an action mandatory only where the executing system demands
@@ -788,8 +788,8 @@ Updated 2026-12-19, for 0.2.14.
   limit, and it speaks for one identity under SPIFFE enforcement.
 - The TypeScript SDK has the indented trees but not the document forms. The
   Go and Java SDKs have neither trees, compact Amthe nor the local engine.
-- Published: `amthego` 0.2.14 on PyPI, and the GitHub release
-  [v0.2.14](https://github.com/oliviergoyette30-commits/amthego/releases/tag/v0.2.14)
+- Published: `amthego` 0.2.15 on PyPI, and the GitHub release
+  [v0.2.15](https://github.com/oliviergoyette30-commits/amthego/releases/tag/v0.2.15)
   with the server for Linux x86_64 and arm64, macOS arm64 and Intel, and
   Windows x86_64, the wheel and `SHA256SUMS`. The npm package can lag behind
   PyPI; the Go and Java SDKs are used from this repository (no registry

@@ -53,7 +53,7 @@ import type { Fields } from "./wire.js";
 
 /** Version du serveur telecharge : celle de la release GitHub avec laquelle ce
  *  SDK a ete teste (AMTHE_SERVER_VERSION pour une autre). A monter a chaque release. */
-export const SERVER_VERSION = "0.2.14";
+export const SERVER_VERSION = "0.2.15";
 export const REPO = "oliviergoyette30-commits/amthego";
 const OWNER = "amthego_owner";
 const EXE = process.platform === "win32" ? "amthe_parser.exe" : "amthe_parser";
