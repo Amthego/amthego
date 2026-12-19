@@ -131,14 +131,18 @@ amthe-gate --config gate.json --server-key amthe_adn.db.server_key.pub --listen 
 The agent: `amthe_gate.call(bot, "http://127.0.0.1:9300", "refund_order",
 {"order_id": 42, "amount": 80}, amount=80)`.
 
-### F. LangChain, LangGraph or the OpenAI Agents SDK
+### F. LangChain, LangGraph, the OpenAI Agents SDK or CrewAI
 
 ```python
 from amthe_connect import Connector
-from amthe_frameworks import guard_langchain_tool, guard_openai_tool
+from amthe_frameworks import guard_langchain_tool, guard_openai_tool, guard_crewai_tool
 c = Connector("agent_support")
 tools = [guard_langchain_tool(t, c, amount_arg="amount") for t in tools]
 ```
+
+Each adapter also takes the gate of `amthego.start()` in place of the
+`Connector`. Tested examples for each framework:
+[`INTEGRATIONS.md`](INTEGRATIONS.md).
 
 ## 3. Then
 
@@ -146,5 +150,6 @@ tools = [guard_langchain_tool(t, c, amount_arg="amount") for t in tools]
   `AMTHE_APPROVERS="human_*"`, and `amthe approve`.
 - Emergency stop: `amthe stop all`.
 - A stolen key: `amthe revoke agent_support`.
+- A refusal or an error you do not understand: [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md).
 - Everything else, with the tests behind each claim: [`AGENTS.md`](../AGENTS.md).
 - A two-to-four-week trial on one real action: [`PILOT.md`](PILOT.md).

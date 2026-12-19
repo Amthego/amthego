@@ -16,7 +16,7 @@ matches how your agent acts today.
 | SQL, a shell command, an HTTP API | `amthe-gate`, which alone holds the credentials | [QUICKSTART E](QUICKSTART.md#e-sql-a-shell-command-or-an-http-api) |
 | Your own HTTP service | `AmtheGuard.execute` in the service | [QUICKSTART A](QUICKSTART.md#a-your-own-service-http) |
 | Any language | `POST /v1/message` (JSON) | [below](#any-language-json-over-http), [OpenAPI](openapi.yaml) |
-| OPA or Cedar already decide | Amthego asks them, and keeps identity, tokens and audit | [REFERENCE](REFERENCE.md#external-decider-opa-or-cedar) |
+| OPA or Cedar already decide | Amthego asks them, and keeps identity, tokens and audit | [spec 7.10](AMTHE_CONTROL_SPEC_v1_EN.md#710-external-decider-opa-or-cedar-added-2026-12-06) |
 | An API that takes OAuth access tokens | the token as an RFC 9396 JWT | [spec 7.12](AMTHE_CONTROL_SPEC_v1_EN.md#712-oauth-bridge-added-2026-12-06) |
 
 Two rules hold whatever you choose:

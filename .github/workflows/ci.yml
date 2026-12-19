@@ -153,6 +153,18 @@ jobs:
           npm install --no-audit --no-fund
           npm test
 
+      # Documentation (2026-12-19) : chaque exemple marque <!-- doctest --> du
+      # README, du tutoriel, des integrations et du depannage tourne contre le
+      # vrai serveur (Python, et TypeScript avec le dist construit juste
+      # au-dessus), et sa sortie doit etre celle que la doc affiche. Chaque lien
+      # relatif mene a un fichier et a un titre existants. Strict : un cadre ou
+      # Node absent fait echouer, au lieu de sauter.
+      - name: Documentation (exemples executes, liens)
+        env:
+          AMTHE_DOCTEST_STRICT: "1"
+          CREWAI_TRACING_ENABLED: "false"
+        run: python3 -m pytest -q sdk/python/test_docs_live.py sdk/python/test_docs_links.py
+
       # SDK Go et Java (2026-12-05) : vecteurs de conformite, puis tests en
       # direct contre le serveur compile plus haut, TLS compris.
       - name: Installe Go

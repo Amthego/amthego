@@ -14,11 +14,11 @@
 >
 > **Les relations sont plus importantes que l'information.** — [Principes fondateurs](PRINCIPES.md)
 
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](../LICENSE)
 ![Tests](https://img.shields.io/badge/tests-passing-brightgreen.svg)
 ![v5.1 Features](https://img.shields.io/badge/v5.1-B1%2BA%2BB2%2BC-green.svg)
 
-> **Are you an AI agent reading this repo?** See [`AGENTS.md`](AGENTS.md) for the
+> **Are you an AI agent reading this repo?** See [`AGENTS.md`](../AGENTS.md) for the
 > fastest path to actually running Amthe — one command, zero setup, real
 > server, real output.
 

@@ -21,6 +21,8 @@ target/debug et sans telechargement. Un module absent de `requires` fait
 sauter le groupe (le nom du module est dans la raison du saut).
 
 Si la doc et le logiciel ne disent plus la meme chose, ce test echoue.
+Avec AMTHE_DOCTEST_STRICT=1 (la CI), rien ne saute : un module ou Node absent
+fait echouer.
 """
 import importlib.util
 import os
@@ -110,14 +112,23 @@ def expect_in_order(expected, actual):
     return None
 
 
+STRICT = os.environ.get("AMTHE_DOCTEST_STRICT") == "1"
+
+
+def skip(why):
+    if STRICT:
+        pytest.fail(f"AMTHE_DOCTEST_STRICT=1: {why}")
+    pytest.skip(why)
+
+
 @pytest.mark.parametrize("key", sorted(GROUPS), ids=lambda k: f"{k[0]}:{k[1]}")
 def test_doc_example_runs_and_prints_what_the_doc_says(key):
     g = GROUPS[key]
     if not BINARY.exists():
-        pytest.skip("cargo build --bin amthe_parser requis")
+        skip("cargo build --bin amthe_parser requis")
     for mod in g["requires"]:
         if importlib.util.find_spec(mod) is None:
-            pytest.skip(f"module {mod} absent")
+            skip(f"module {mod} absent")
     work = Path(tempfile.mkdtemp(prefix="amthe_doc_"))
     (work / "home").mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("AMTHE")}
@@ -132,7 +143,7 @@ def test_doc_example_runs_and_prints_what_the_doc_says(key):
     else:
         node = shutil.which("node")
         if node is None or not TS_DIST.exists():
-            pytest.skip("node et sdk/typescript/dist requis (npm run build)")
+            skip("node et sdk/typescript/dist requis (npm run build)")
         script = work / "example.mts"
         script.write_text(code.replace('from "amthego"', f'from "{TS_DIST.as_uri()}"'))
         cmd = [node, "--experimental-strip-types", "--no-warnings", str(script)]
