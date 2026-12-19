@@ -292,3 +292,52 @@ func TestLiveReplayDirAcrossGuards(t *testing.T) {
 		t.Fatal("a bad AMTHE_GUARD_ONLINE must not fall back to offline")
 	}
 }
+
+func TestLiveLocalPolicyMatchesServer(t *testing.T) {
+	dir, port := startServer(t)
+	pub, _ := os.ReadFile(filepath.Join(dir, "amthe_adn.db.server_key.pub"))
+	owner, bot := newTestAgent(t, dir, "owner_ops", port), newTestAgent(t, dir, "bot_local", port)
+	mustRegister(t, owner)
+	mustRegister(t, bot)
+	r, err := owner.SendRelations([]Fields{
+		{"type": "PERFORM", "subject": "bot_local", "object": "refund_order", "modality": "MAY", "amount_at_most": "100"},
+		{"type": "PERFORM", "subject": "bot_local", "object": "wipe_db", "modality": "MUST_NOT"},
+		{"type": "PERFORM", "subject": "bot_local", "object": "read_logs", "modality": "MAY"},
+		{"type": "PERFORM", "subject": "bot_local", "object": "pay_vendor", "modality": "MAY", "total_at_most": "1000", "total_window_secs": "86400"},
+	})
+	if err != nil || r.Meta["status"] == "error" {
+		t.Fatalf("politique refusee : %v %s", err, r.Raw)
+	}
+	lp, err := NewLocalPolicy(strings.TrimSpace(string(pub)), "bot_local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lp.Refresh(bot.PolicyBundle); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		action string
+		amount string
+	}{{"refund_order", "80"}, {"refund_order", "500"}, {"wipe_db", ""}, {"read_logs", ""}, {"delete_all", ""}} {
+		var amt *float64
+		if c.amount != "" {
+			v, _ := strconv.ParseFloat(c.amount, 64)
+			amt = &v
+		}
+		d := lp.Decide(c.action, amt, float64(time.Now().Unix()), nil)
+		_, err := bot.Authorize(c.action, AuthorizeOptions{Amount: c.amount})
+		if d.Allowed != (err == nil) {
+			t.Fatalf("%s %s : local %+v, serveur %v", c.action, c.amount, d, err)
+		}
+	}
+	if d := lp.Decide("pay_vendor", nil, float64(time.Now().Unix()), nil); d.Reason != "server_required" {
+		t.Fatalf("cumul : %+v", d)
+	}
+	b64, _, err := bot.PolicyBundle("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lp.Load(b64, strings.Repeat("00", 64), float64(time.Now().Unix())); err == nil {
+		t.Fatal("fausse signature acceptee")
+	}
+}

@@ -338,3 +338,27 @@ func (a *Agent) Policy() (Fields, []Fields, error) {
 	}
 	return r.Intent, rules, nil
 }
+
+// PolicyBundle asks the server for the signed policy bundle of this agent
+// (or of `agent`, if the server allows it), for LocalPolicy.Load:
+//
+//	lp, _ := amthe.NewLocalPolicy(serverKeyHex, "bot")
+//	lp.Refresh(a.PolicyBundle)
+func (a *Agent) PolicyBundle(agent string) (bundleB64, signatureHex string, err error) {
+	intent := Fields{"request_id": newID()}
+	if agent != "" {
+		intent["agent"] = agent
+	}
+	r, err := a.Send("policy_bundle", nil, intent)
+	if err != nil {
+		return "", "", err
+	}
+	if r.Intent["purpose"] != "policy_bundle" || r.Intent["bundle"] == "" {
+		reason := r.Intent["reason"]
+		if reason == "" {
+			reason = r.Intent["purpose"]
+		}
+		return "", "", &ControlDenied{"policy_bundle", reason, r}
+	}
+	return r.Intent["bundle"], r.Intent["bundle_sig"], nil
+}
