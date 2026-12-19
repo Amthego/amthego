@@ -63,7 +63,7 @@ function writeOnce(file: string, text: string): void {
   }
 }
 
-export const SERVER_VERSION = "0.2.15";
+export const SERVER_VERSION = "0.2.16";
 export const REPO = "oliviergoyette30-commits/amthego";
 const OWNER = "amthego_owner";
 const EXE = process.platform === "win32" ? "amthe_parser.exe" : "amthe_parser";

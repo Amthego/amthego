@@ -734,7 +734,7 @@ The full list, with each behavior explained, is in [`AGENTS.md`](../AGENTS.md).
 
 ## Known limitations
 
-Updated 2026-12-19, for 0.2.15.
+Updated 2026-12-19, for 0.2.16.
 
 **Security model**
 - A token makes an action mandatory only where the executing system demands
@@ -766,6 +766,8 @@ Updated 2026-12-19, for 0.2.15.
   an abrupt stop may be missing there.
 - No external security audit has been done yet. Internal red-team rounds
   and their fixes: `docs/RED_TEAM_*.md`, [hall of fame](BREAK_ME_HALL_OF_FAME.md).
+  CodeQL and fuzzing run in CI; what fuzzing found is in
+  [`fuzz/README.md`](../fuzz/README.md).
 
 **Product**
 - The server stores everything in SQLite. There is no PostgreSQL backend, so
@@ -786,8 +788,8 @@ Updated 2026-12-19, for 0.2.15.
   limit, and it speaks for one identity under SPIFFE enforcement.
 - The TypeScript SDK has the indented trees but not the document forms. The
   Go and Java SDKs have neither trees, compact Amthe nor the local engine.
-- Published: `amthego` 0.2.15 on PyPI, and the GitHub release
-  [v0.2.15](https://github.com/oliviergoyette30-commits/amthego/releases/tag/v0.2.15)
+- Published: `amthego` 0.2.16 on PyPI, and the GitHub release
+  [v0.2.16](https://github.com/oliviergoyette30-commits/amthego/releases/tag/v0.2.16)
   with the server for Linux x86_64 and arm64, macOS arm64 and Intel, and
   Windows x86_64, the wheel and `SHA256SUMS`. The npm package can lag behind
   PyPI. From 0.2.16, the Go SDK is the module
