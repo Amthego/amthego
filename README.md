@@ -199,6 +199,7 @@ The full list: [known limitations](docs/REFERENCE.md#known-limitations).
 | Read | To |
 |---|---|
 | [Tutorial](docs/TUTORIAL.md) | go from install to a guarded agent in 15 minutes |
+| [Invoice agent example](examples/invoice_agent/) | watch a naive agent pay seven invoices and be stopped by the limits (runs in seconds) |
 | [Integrations](docs/INTEGRATIONS.md) | plug into LangChain, OpenAI Agents, CrewAI, MCP, A2A, Claude Code, any language |
 | [Quickstart](docs/QUICKSTART.md) | put one risky action of an existing system under control |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | understand a refusal or an error message |
