@@ -1,5 +1,18 @@
 # Amthe — Java client
 
+On Maven Central from 0.2.16 (Java 17+, no runtime dependency):
+
+```xml
+<dependency>
+  <groupId>io.github.oliviergoyette30-commits</groupId>
+  <artifactId>amthego</artifactId>
+  <version>0.2.16</version>
+</dependency>
+```
+
+Gradle: `implementation("io.github.oliviergoyette30-commits:amthego:0.2.16")`.
+Under Apache-2.0 (`LICENSE` in this folder); the server is not.
+
 A Java 17+ client for the Amthe control layer (`docs/AMTHE_CONTROLE_SPEC_v1.md`),
 with no runtime dependency (Ed25519, NFC and TLS come from the JDK):
 - agent identity (Ed25519, key file `~/.amthe/agent_<name>.key`, shared with

@@ -16,6 +16,19 @@
 #   mise en attente (npm stage) ; le proprietaire l'approuve sur npmjs.com.
 # - publish_image : l'image Docker sur ghcr.io/<proprietaire>/amthego, avec le
 #   jeton GITHUB_TOKEN du workflow.
+# - publish_maven (2026-12-19) : le SDK Java sur Maven Central
+#   (io.github.oliviergoyette30-commits:amthego), signe GPG. A configurer une
+#   fois : compte central.sonatype.com (connexion GitHub : l'espace de noms
+#   io.github.<proprietaire> est verifie seul), jeton d'utilisateur, cle GPG
+#   publiee ; secrets de l'environnement `maven` : CENTRAL_USERNAME,
+#   CENTRAL_TOKEN, MAVEN_GPG_PRIVATE_KEY, MAVEN_GPG_PASSPHRASE. La version
+#   attend sur central.sonatype.com (autoPublish=false) ; le proprietaire la
+#   publie.
+#
+# SDK Go (2026-12-19) : une release vX.Y.Z publiee pose aussi l'etiquette
+# sdk/go/vX.Y.Z sur le meme commit (le module est dans sdk/go), puis la
+# demande au proxy Go : `go get github.com/<proprietaire>/amthego/sdk/go@vX.Y.Z`
+# marche, et la documentation parait sur pkg.go.dev. Rien a configurer.
 name: release
 
 on:
@@ -23,6 +36,10 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
+      publish_maven:
+        description: "Publier le SDK Java sur Maven Central"
+        type: boolean
+        default: false
       publish_pypi:
         description: "Publier amthego sur PyPI"
         type: boolean
@@ -159,6 +176,67 @@ jobs:
       # proprietaire sur npmjs.com, avec sa double authentification.
       - name: Met la version en attente
         run: npm stage publish --access public
+
+  go-module:
+    name: Module Go (etiquette sdk/go/vX.Y.Z)
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Tests du module
+        working-directory: sdk/go
+        run: go vet ./... && go test ./...
+      - name: Pose l'etiquette et la donne au proxy Go
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -eu
+          case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "etiquette $TAG : pas vX.Y.Z, rien a faire"; exit 0;; esac
+          git tag "sdk/go/$TAG" "$GITHUB_SHA"
+          git push origin "sdk/go/$TAG"
+          mod="github.com/${GITHUB_REPOSITORY}/sdk/go"
+          for i in 1 2 3 4 5; do
+            GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$mod@$TAG" && exit 0
+            sleep $((i * 20))
+          done
+          echo "le proxy Go ne voit pas encore $mod@$TAG" >&2
+          exit 1
+
+  publish-maven:
+    name: Publication Maven Central (a la main)
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_maven
+    runs-on: ubuntu-latest
+    environment: maven
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: sdk/java
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          server-id: central
+          server-username: CENTRAL_USERNAME
+          server-password: CENTRAL_TOKEN
+          gpg-private-key: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
+      - name: Tests (vecteurs de conformite)
+        run: mvn -B test
+      # La version attend sur central.sonatype.com : le proprietaire la publie.
+      - name: Envoie la version signee
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        run: mvn -B -P release -DskipTests deploy
 
   github-release:
     name: Fichiers joints a la release GitHub

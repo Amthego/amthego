@@ -1,5 +1,17 @@
 # Amthe — Go client
 
+```
+go get github.com/oliviergoyette30-commits/amthego/sdk/go@latest
+```
+
+```go
+import amthe "github.com/oliviergoyette30-commits/amthego/sdk/go"
+```
+
+Each release `vX.Y.Z` of the repository is also the module version
+`sdk/go/vX.Y.Z` (from 0.2.16), with its documentation on pkg.go.dev. The
+module is under Apache-2.0 (`LICENSE` in this folder); the server is not.
+
 A Go client for the Amthe control layer (`docs/AMTHE_CONTROLE_SPEC_v1.md`):
 - agent identity (Ed25519, key file `~/.amthe/agent_<name>.key`, shared with
   the Python and TypeScript SDKs; unencrypted keys only);

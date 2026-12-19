@@ -760,8 +760,6 @@ Updated 2026-12-19, for 0.2.15.
 - The older arbitration and emergence modules (below) accept requests from
   any registered agent. They are outside the control path: no token depends
   on them.
-- A refusal names the deciding modality (`MUST_NOT`), not the text of the
-  rule.
 - Tree counts are the author's: they prove completeness against what the
   author announced, not that the author tells the truth.
 - The external witness receives links asynchronously: the last links before
@@ -792,8 +790,10 @@ Updated 2026-12-19, for 0.2.15.
   [v0.2.15](https://github.com/oliviergoyette30-commits/amthego/releases/tag/v0.2.15)
   with the server for Linux x86_64 and arm64, macOS arm64 and Intel, and
   Windows x86_64, the wheel and `SHA256SUMS`. The npm package can lag behind
-  PyPI; the Go and Java SDKs are used from this repository (no registry
-  release yet). The image `ghcr.io/oliviergoyette30-commits/amthego` is
+  PyPI. From 0.2.16, the Go SDK is the module
+  `github.com/oliviergoyette30-commits/amthego/sdk/go` (tagged `sdk/go/vX.Y.Z`
+  at each release) and the Java SDK is
+  `io.github.oliviergoyette30-commits:amthego` on Maven Central. The image `ghcr.io/oliviergoyette30-commits/amthego` is
   published on demand and can lag behind; `docker compose up` builds from
   the current code.
 - With models, Amthe is not yet proven better than a signed, versioned policy

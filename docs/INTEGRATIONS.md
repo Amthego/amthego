@@ -60,7 +60,7 @@ print(safe_refund.invoke({"order_id": 43, "amount": 5000}))
 <!-- doctest-output: langchain -->
 ```text
 refunded 80.0 on order 42
-Refused by Amthego: action "refund_order", reason conditions_not_met. The tool was not run.
+Refused by Amthego: action "refund_order", reason conditions_not_met, rule "MAY refund_order <=100 total<=300 window=86400". The tool was not run.
 ```
 
 The guarded tool keeps the name, description and argument schema, so the
@@ -103,7 +103,7 @@ print(asyncio.run(model_calls({"order_id": 43, "amount": 5000})))
 <!-- doctest-output: openai-agents -->
 ```text
 refunded 80.0 on order 42
-Refused by Amthego: action "refund_order", reason conditions_not_met. The tool was not run.
+Refused by Amthego: action "refund_order", reason conditions_not_met, rule "MAY refund_order <=100 total<=300 window=86400". The tool was not run.
 ```
 
 Only `on_invoke_tool` is replaced: the schema, guardrails, timeout and
@@ -136,7 +136,7 @@ print(safe_refund.run(order_id=43, amount=5000))
 ...
 refunded 80 on order 42
 ...
-Refused by Amthego: action "refund_order", reason conditions_not_met. The tool was not run.
+Refused by Amthego: action "refund_order", reason conditions_not_met, rule "MAY refund_order <=100 total<=300 window=86400". The tool was not run.
 ```
 
 Give `safe_refund` to `Agent(tools=[...])`. Works with `@tool` functions and
@@ -259,13 +259,13 @@ out of band, never with the `server_key` field of the answer.
 The service that executes checks the token with the server's public key,
 offline, in the language it is written in:
 
-| Language | Guard | Docs |
-|---|---|---|
-| Python | `amthe_guard.AmtheGuard` | [`sdk/python`](../sdk/python) |
-| TypeScript (Node 20+) | `AmtheGuard` from `amthego` | [`sdk/typescript/README.md`](../sdk/typescript/README.md) |
-| Go | `amthe.NewGuard` | [`sdk/go/README.md`](../sdk/go/README.md) |
-| Java 17+ | `amthe.Guard` | [`sdk/java/README.md`](../sdk/java/README.md) |
-| Rust | `amthe_parser::server::guard` | [`src/server/guard.rs`](../src/server/guard.rs) |
+| Language | Install | Guard | Docs |
+|---|---|---|---|
+| Python | `pip install amthego` | `amthe_guard.AmtheGuard` | [`sdk/python`](../sdk/python) |
+| TypeScript (Node 20+) | `npm install amthego` | `AmtheGuard` from `amthego` | [`sdk/typescript/README.md`](../sdk/typescript/README.md) |
+| Go | `go get github.com/oliviergoyette30-commits/amthego/sdk/go` | `amthe.NewGuard` | [`sdk/go/README.md`](../sdk/go/README.md) |
+| Java 17+ | Maven Central `io.github.oliviergoyette30-commits:amthego` (from 0.2.16) | `amthe.Guard` | [`sdk/java/README.md`](../sdk/java/README.md) |
+| Rust | this repository (server crate) | `amthe_parser::server::guard` | [`src/server/guard.rs`](../src/server/guard.rs) |
 
 Each checks the server's signature, the action, the amount, the exact
 arguments, the agent's proof of possession, the time window and single use.

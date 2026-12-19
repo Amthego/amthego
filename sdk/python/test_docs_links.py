@@ -137,3 +137,30 @@ def test_every_command_the_docs_name_exists():
                 elif subs[first] and second and second not in subs[first]:
                     bad.append(f"{doc.name}: amthe {first} {second}")
     assert not bad, "\n".join(sorted(set(bad)))
+
+
+def test_every_package_has_the_same_version():
+    """Une release publie tout a la meme version (2026-12-19) : PyPI, npm,
+    Maven Central, le registre MCP. Le module Go prend l'etiquette de la
+    release. Une version oubliee ici publierait un paquet sous un vieux numero."""
+    import json
+    import re
+    import tomllib
+    py = tomllib.loads((ROOT / "sdk" / "python" / "pyproject.toml").read_text())["project"]["version"]
+    npm = json.loads((ROOT / "sdk" / "typescript" / "package.json").read_text())["version"]
+    pom = (ROOT / "sdk" / "java" / "pom.xml").read_text()
+    java = re.search(r"<artifactId>amthego</artifactId>\s*<version>([^<]+)</version>", pom).group(1)
+    server = json.loads((ROOT / "server.json").read_text())
+    ts_server = re.search(r'SERVER_VERSION = "([^"]+)"', (ROOT / "sdk" / "typescript" / "src" / "quick.ts").read_text()).group(1)
+    found = {"pyproject": py, "package.json": npm, "pom.xml": java, "server.json": server["version"],
+             "server.json packages": server["packages"][0]["version"], "quick.ts SERVER_VERSION": ts_server}
+    assert set(found.values()) == {py}, found
+
+
+def test_sdk_folders_carry_their_own_license():
+    """Le serveur est sous BUSL ; les SDK sous Apache-2.0. pkg.go.dev et les
+    archives Maven lisent la licence du dossier du module : sans elle, ils
+    prendraient celle de la racine (et pkg.go.dev cacherait la doc)."""
+    apache = (ROOT / "LICENSE-APACHE").read_text()
+    for d in ("go", "java"):
+        assert (ROOT / "sdk" / d / "LICENSE").read_text() == apache, d

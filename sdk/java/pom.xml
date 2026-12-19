@@ -3,13 +3,35 @@
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
-  <groupId>amthe</groupId>
-  <artifactId>amthe-client</artifactId>
-  <version>0.2.0</version>
+  <!-- Maven Central (2026-12-19) : espace de noms GitHub du proprietaire,
+       verifie par central.sonatype.com. La version suit le paquet Python
+       (sdk/python/test_docs_links.py le verifie). -->
+  <groupId>io.github.oliviergoyette30-commits</groupId>
+  <artifactId>amthego</artifactId>
+  <version>0.2.15</version>
   <packaging>jar</packaging>
-  <name>AMTHE Java client</name>
-  <description>Control of AI agents (AMTHE server client): Ed25519 identity, signed authorization before acting, token checks. No runtime dependency.</description>
-  <licenses><license><name>Apache-2.0</name></license></licenses>
+  <name>Amthego Java client</name>
+  <description>Control of AI agents (client of the Amthe server): Ed25519 identity, signed authorization before acting, token checks. No runtime dependency.</description>
+  <url>https://github.com/oliviergoyette30-commits/amthego</url>
+  <licenses>
+    <license>
+      <name>Apache-2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
+  <developers>
+    <developer>
+      <id>oliviergoyette30-commits</id>
+      <name>Amthego maintainers</name>
+      <url>https://github.com/oliviergoyette30-commits</url>
+    </developer>
+  </developers>
+  <scm>
+    <connection>scm:git:https://github.com/oliviergoyette30-commits/amthego.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/oliviergoyette30-commits/amthego.git</developerConnection>
+    <url>https://github.com/oliviergoyette30-commits/amthego/tree/main/sdk/java</url>
+  </scm>
 
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
@@ -34,4 +56,61 @@
       </plugin>
     </plugins>
   </build>
+
+  <!-- Publication sur Maven Central : `mvn -P release deploy`, par le workflow
+       release.yml (case publish_maven). Sources et javadoc joints, tout signe
+       (GPG). Rien n'est publie sans un clic : autoPublish=false, la version
+       attend sur central.sonatype.com que le proprietaire la publie. -->
+  <profiles>
+    <profile>
+      <id>release</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-source-plugin</artifactId>
+            <version>3.3.1</version>
+            <executions>
+              <execution><id>attach-sources</id><goals><goal>jar-no-fork</goal></goals></execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <version>3.11.2</version>
+            <configuration><doclint>none</doclint><quiet>true</quiet></configuration>
+            <executions>
+              <execution><id>attach-javadocs</id><goals><goal>jar</goal></goals></execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>3.2.7</version>
+            <executions>
+              <execution>
+                <id>sign-artifacts</id>
+                <phase>verify</phase>
+                <goals><goal>sign</goal></goals>
+                <configuration>
+                  <gpgArguments><arg>--pinentry-mode</arg><arg>loopback</arg></gpgArguments>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>0.7.0</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <autoPublish>false</autoPublish>
+              <waitUntil>validated</waitUntil>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
