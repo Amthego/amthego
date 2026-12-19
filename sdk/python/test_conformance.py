@@ -51,6 +51,31 @@ def test_sdk_guard_matches_token_verdicts():
         assert got == c["expect"], c["case"]
 
 
+def test_max_age_refuses_an_old_token_before_its_expiry(monkeypatch):
+    t = V["token"]
+    tok = AuthorizationToken(signature=t["signature"], **t["fields"])  # issued_at 1000, expires_at 1060
+
+    def verdict(now, **kw):
+        g = AmtheGuard(t["server_public_key"], skew=0, clock=lambda: now, require_proof=False, require_args=False, **kw)
+        try:
+            g.check(tok, "refund_order", "bot", "80")
+            return "ok"
+        except Unauthorized as e:
+            return e.reason
+
+    assert verdict(1010) == "ok"
+    assert verdict(1004, max_age=5) == "ok"
+    assert verdict(1010, max_age=5) == "expired"
+    assert verdict(1010, max_age=0) == "ok"
+    with pytest.raises(ValueError):
+        AmtheGuard(t["server_public_key"], max_age=-1)
+    monkeypatch.setenv("AMTHE_TOKEN_MAX_AGE_SECS", "5")
+    assert verdict(1010) == "expired"
+    monkeypatch.setenv("AMTHE_TOKEN_MAX_AGE_SECS", "abc")
+    with pytest.raises(ValueError):
+        AmtheGuard(t["server_public_key"])
+
+
 def test_black_box_runner_passes_against_the_server(tmp_path):
     if not BINARY.exists():
         pytest.skip("cargo build --bin amthe_parser requis")

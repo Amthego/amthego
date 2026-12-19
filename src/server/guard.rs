@@ -94,6 +94,10 @@ pub struct Guard {
     require_args: bool,
     skew: u64,
     step_memory: u64,
+    /// `max_age` (2026-12-19): refuse a token issued more than this many
+    /// seconds ago, whatever its expiry. Shortens the window in which an
+    /// offline guard still accepts a token after a revocation or a stop.
+    max_age: Option<u64>,
     used: Mutex<UsedTokens>,
     replay: Option<Mutex<rusqlite::Connection>>,
     online: Option<(String, u16)>,
@@ -108,8 +112,14 @@ impl Guard {
             .and_then(|b| b.try_into().ok()).ok_or(AuthzError::BadKey)?;
         let key = VerifyingKey::from_bytes(&bytes).map_err(|_| AuthzError::BadKey)?;
         let mut g = Guard { key, require_proof: true, require_args: true, skew: 5, step_memory: 86_400,
-                            used: Mutex::new(UsedTokens::new()), replay: None, online: None,
+                            max_age: None, used: Mutex::new(UsedTokens::new()), replay: None, online: None,
                             online_timeout: Duration::from_secs(5) };
+        if let Ok(v) = std::env::var("AMTHE_TOKEN_MAX_AGE_SECS") {
+            if !v.trim().is_empty() {
+                let secs: u64 = v.trim().parse().map_err(|_| AuthzError::Live("bad_max_age"))?;
+                g.max_age = (secs > 0).then_some(secs);
+            }
+        }
         // Comme les gardes Python et Go : durable ou en ligne sans toucher au code.
         if let Some(p) = std::env::var("AMTHE_REPLAY_DB").ok().filter(|p| !p.is_empty() && p != "none" && p != ":memory:") {
             g = g.replay_db(&p)?;
@@ -152,6 +162,13 @@ impl Guard {
 
     /// Duree du souvenir d'une etape executee, au-dela de l'expiration de son
     /// jeton (86400 s par defaut).
+    /// Refuse (`expired`) a token issued more than `secs` seconds ago,
+    /// whatever its expiry. 0 turns it off. AMTHE_TOKEN_MAX_AGE_SECS sets it.
+    pub fn max_age(mut self, secs: u64) -> Self {
+        self.max_age = (secs > 0).then_some(secs);
+        self
+    }
+
     pub fn step_memory(mut self, secs: u64) -> Self {
         self.step_memory = secs;
         self.used = Mutex::new(UsedTokens::new().with_step_memory(secs));
@@ -240,7 +257,7 @@ impl Guard {
         if a.issued_at > now + self.skew {
             return Err(AuthzError::NotYetValid);
         }
-        if now > a.expires_at + self.skew {
+        if now > a.expires_at + self.skew || self.max_age.is_some_and(|m| now > a.issued_at.saturating_add(m) + self.skew) {
             return Err(AuthzError::Expired);
         }
         Ok(())
@@ -650,6 +667,20 @@ mod tests {
         // Usage unique.
         assert!(g.admit_at(&t, &ok, 1010).is_ok());
         assert_eq!(g.admit_at(&t, &ok, 1011).unwrap_err().as_str(), "already_used");
+    }
+
+    #[test]
+    fn max_age_refuses_an_old_token_before_its_expiry() {
+        let fx = Fixture::new();
+        let t = fx.token("r1", None, false);
+        let call = Call::new("refund_order").agent("bot").amount("80");
+        let g = fx.guard().allow_unbound_tokens().allow_unbound_args().skew(0);
+        assert!(g.check_at(&t, &call, 1010).is_ok(), "sans max_age, valide jusqu'a expires_at");
+        let short = fx.guard().allow_unbound_tokens().allow_unbound_args().skew(0).max_age(5);
+        assert!(short.check_at(&t, &call, 1004).is_ok());
+        assert_eq!(short.check_at(&t, &call, 1010).unwrap_err().as_str(), "expired");
+        let off = fx.guard().allow_unbound_tokens().allow_unbound_args().skew(0).max_age(0);
+        assert!(off.check_at(&t, &call, 1010).is_ok(), "0 : pas de limite");
     }
 
     #[test]

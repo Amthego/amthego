@@ -3099,6 +3099,22 @@ itself. What blocks a tool call before the MCP server runs it is
 **Not code:** recognition by others (an independent audit, a listing in
 public benchmarks, users) cannot be written here.
 
+## Shorter window for offline guards (2026-12-19)
+
+- An offline guard accepts a token it has not seen until `expires_at`
+  (60 s by default), even after a revocation or a stop. The executing
+  system can shorten that itself, without changing the server:
+  `AMTHE_TOKEN_MAX_AGE_SECS`, or Python/Rust `max_age`, TypeScript/Java
+  `maxAge`, Go `MaxAge`. A token issued more than that many seconds ago
+  (plus `skew`) is refused as `expired`. `0` or unset: no limit. A negative
+  or unreadable value is an error at construction, never silently ignored.
+- For a refusal that takes effect at once, the guard must be online
+  (`online=`, `AMTHE_GUARD_ONLINE`): it then asks the server for the
+  token's status before running.
+- Tests: `max_age` in `src/server/guard.rs`, `sdk/python/test_conformance.py`,
+  `sdk/typescript/test/vectors.test.ts`, `sdk/go/vectors_test.go`,
+  `sdk/java/.../VectorsTest.java`.
+
 ## Navigating this repo without reading whole files — graphify
 
 The repo is large (~70k lines across Rust, Python, docs). Before opening a

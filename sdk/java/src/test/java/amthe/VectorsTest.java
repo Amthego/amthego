@@ -85,6 +85,38 @@ class VectorsTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void maxAgeRefusesAnOldTokenBeforeItsExpiry() throws Exception {
+        Map<String, Object> tv = (Map<String, Object>) vectors().get("token");
+        Map<String, Object> f = (Map<String, Object>) tv.get("fields");
+        Token t = new Token();
+        t.agent = (String) f.get("agent");
+        t.action = (String) f.get("action");
+        t.requestId = (String) f.get("request_id");
+        t.issuedAt = ((Double) f.get("issued_at")).longValue();   // 1000
+        t.expiresAt = ((Double) f.get("expires_at")).longValue(); // 1060
+        t.auditHash = (String) f.get("audit_hash");
+        t.amount = (String) f.get("amount");
+        t.signature = (String) tv.get("signature");
+        double[][] cases = {{0, 1010, 1}, {5, 1004, 1}, {5, 1010, 0}};
+        for (double[] c : cases) {
+            Guard g = new Guard((String) tv.get("server_public_key"));
+            g.skew = 0;
+            g.maxAge = c[0];
+            g.clock = () -> c[1];
+            g.requireProof = false;
+            g.requireArgs = false;
+            String got = "ok";
+            try {
+                g.check(t.copy(), "refund_order", new Guard.Call().agent("bot").amount("80"));
+            } catch (Unauthorized e) {
+                got = e.reason;
+            }
+            assertEquals(c[2] == 1 ? "ok" : "expired", got, "max_age " + c[0] + " a " + c[1]);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void canonicalArgsVectors() throws Exception {
         List<Object> vs = (List<Object>) Json.parse(Files.readString(REPO.resolve("sdk/typescript/test/args_vectors.json")));
         for (Object o : vs) {

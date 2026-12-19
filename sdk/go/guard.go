@@ -409,6 +409,11 @@ type Guard struct {
 	// expiry do not run the action twice. 86400 by default
 	// (AMTHE_STEP_MEMORY_SECS). See Forget.
 	StepMemory float64
+	// MaxAge (2026-12-19): refuse (expired) a token issued more than this many
+	// seconds ago, whatever its expiry. It shortens the window in which an
+	// offline guard still accepts a token after a revocation or a stop. 0: no
+	// limit (default). AMTHE_TOKEN_MAX_AGE_SECS sets it.
+	MaxAge float64
 	// ReplayDir (2026-12-18, audit 2): a directory where every run step is
 	// also recorded as a file created exclusively, so single use holds across
 	// processes on this machine and after a restart. AMTHE_REPLAY_DIR sets it.
@@ -435,7 +440,15 @@ func NewGuard(serverPublicKeyHex string) (*Guard, error) {
 	if _, err := PublicKeyFromHex(serverPublicKeyHex); err != nil {
 		return nil, err
 	}
-	return &Guard{key: strings.TrimSpace(serverPublicKeyHex), Skew: 5,
+	maxAge := 0.0
+	if v := strings.TrimSpace(os.Getenv("AMTHE_TOKEN_MAX_AGE_SECS")); v != "" {
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil || f < 0 {
+			return nil, fmt.Errorf("AMTHE_TOKEN_MAX_AGE_SECS: a number of seconds >= 0")
+		}
+		maxAge = f
+	}
+	return &Guard{MaxAge: maxAge, key: strings.TrimSpace(serverPublicKeyHex), Skew: 5,
 		Clock: func() float64 { return float64(time.Now().UnixNano()) / 1e9 },
 		// Closed by default (2026-12-08), like the Rust guard: a token not bound
 		// to the agent's key (unbound_token) or without fixed arguments
@@ -588,7 +601,7 @@ func (g *Guard) Check(t *Token, action string, o CheckOptions) error {
 	if float64(t.IssuedAt) > now+g.Skew {
 		return deny("not_yet_valid")
 	}
-	if now > float64(t.ExpiresAt)+g.Skew {
+	if now > float64(t.ExpiresAt)+g.Skew || (g.MaxAge > 0 && now > float64(t.IssuedAt)+g.MaxAge+g.Skew) {
 		return deny("expired")
 	}
 	return nil

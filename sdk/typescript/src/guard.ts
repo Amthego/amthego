@@ -274,6 +274,11 @@ export interface GuardOptions {
    * au-dela de l'expiration de son jeton (2026-12-15). 86400 par defaut
    * (AMTHE_STEP_MEMORY_SECS). Voir `forget`. */
   stepMemory?: number;
+  /** Refuse (`expired`) a token issued more than this many seconds ago, whatever
+   * its expiry (2026-12-19). Shortens the window in which an offline guard still
+   * accepts a token after a revocation or a stop. 0: no limit (default).
+   * AMTHE_TOKEN_MAX_AGE_SECS sets it. */
+  maxAge?: number;
 }
 
 /** Comme `env_flag` en Python : 1/true/yes/on -> vrai ; 0/false/no/off -> faux ; sinon `dflt`. */
@@ -344,6 +349,7 @@ function headerValue(h: HeaderSource | null | undefined, name: string): string |
 export class AmtheGuard {
   private readonly key: string;
   private readonly skew: number;
+  private readonly maxAge: number;
   private readonly clock: () => number;
   // (agent, request_id) -> expires_at ; les jetons expires sont oublies (2026-12-02).
   private used = new Map<string, number>();
@@ -362,6 +368,9 @@ export class AmtheGuard {
     const mem = opts.stepMemory ?? Number(process.env.AMTHE_STEP_MEMORY_SECS ?? 86400);
     if (!Number.isFinite(mem) || mem < 0) throw new Error("stepMemory : un nombre de secondes >= 0");
     this.stepMemory = mem;
+    const age = opts.maxAge ?? Number((process.env.AMTHE_TOKEN_MAX_AGE_SECS ?? "").trim() || 0);
+    if (!Number.isFinite(age) || age < 0) throw new Error("maxAge : un nombre de secondes >= 0");
+    this.maxAge = age;
     // Ferme par defaut (2026-12-08, 0.2.0), comme le garde Rust : un jeton non
     // lie a la cle de l'agent (unbound_token) ou qui ne fixe pas les arguments
     // exacts (unbound_args) est refuse. Pour les desactiver explicitement :
@@ -440,7 +449,9 @@ export class AmtheGuard {
     }
     const now = this.clock();
     if (t.issued_at > now + this.skew) throw new Unauthorized("not_yet_valid");
-    if (now > t.expires_at + this.skew) throw new Unauthorized("expired");
+    if (now > t.expires_at + this.skew || (this.maxAge > 0 && now > t.issued_at + this.maxAge + this.skew)) {
+      throw new Unauthorized("expired");
+    }
   }
 
   /** Execute `fn` SEULEMENT avec un jeton valide jamais utilise ; le jeton est consomme avant.

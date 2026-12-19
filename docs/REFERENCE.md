@@ -725,6 +725,7 @@ since.
 | `AMTHE_SPIFFE_TRUST_DOMAIN` / `AMTHE_OIDC_ISSUER` / `AMTHE_FEDERATION_PEERS` | Standard identities and federation. |
 | `AMTHE_WITNESS_URL` / `AMTHE_SERVER_PUBLIC_KEY` | External witness of the audit (https, or http to this machine only; `AMTHE_WITNESS_ENROLL=1` for the first start with a new witness), pinned server key. |
 | `AMTHE_GUARD_ONLINE` / `AMTHE_REPLAY_DB` / `AMTHE_REPLAY_DIR` | For the guard of the system that executes: consume each token on the server too (`host:port`, Python, Rust, Go), or keep used tokens in a SQLite file (Python, Rust, same format) or a directory (Go), so single use holds across processes and restarts. `amthego.start()` guards are online by default. |
+| `AMTHE_TOKEN_MAX_AGE_SECS` | For the guard of the system that executes (all 5 languages): refuse as `expired` a token issued more than this many seconds ago, even before its expiry. Shortens, on the executing side, the window in which an offline guard still accepts a token after a revocation or a stop. `0` or unset: no limit. Also `max_age=` (Python, Rust), `maxAge` (TypeScript, Java), `MaxAge` (Go). |
 | `AMTHE_BIND_HOST` | Listen address (`127.0.0.1` by default). |
 | `AMTHE_DEV_MODE=1` | Local trials only: unsigned messages and demo agents. |
 
@@ -752,8 +753,9 @@ Updated 2026-12-19, for 0.2.16.
   does not read the message content.
 - An offline guard (no `online=`, no shared replay store) keeps single use
   per process only, and a token it has not seen stays valid until it expires
-  (60 s by default), even after a revocation or a stop. The guards of
-  `amthego.start()` are online by default.
+  (60 s by default), even after a revocation or a stop. `max_age`
+  (`AMTHE_TOKEN_MAX_AGE_SECS`) shortens that window on the executing side,
+  for example to 10 s. The guards of `amthego.start()` are online by default.
 - Cumulative caps are summed exactly, in fixed point with 18 decimals
   (0.1 + 0.2 is 0.3). An amount above about 1.7e20, or with more than 18
   decimals, falls back to a floating point sum.

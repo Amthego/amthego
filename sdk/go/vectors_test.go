@@ -173,3 +173,44 @@ func TestWireRefusesWhatItCannotCarry(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestMaxAgeShortensTheWindow(t *testing.T) {
+	var v vectorFile
+	loadJSON(t, filepath.Join("..", "..", "conformance", "vectors.json"), &v)
+	f := v.Token.Fields
+	tok := Token{Agent: f["agent"].(string), Action: f["action"].(string), RequestID: f["request_id"].(string),
+		IssuedAt: int64(f["issued_at"].(float64)), ExpiresAt: int64(f["expires_at"].(float64)),
+		AuditHash: f["audit_hash"].(string), Amount: f["amount"].(string), Signature: v.Token.Signature}
+	for _, c := range []struct {
+		maxAge, now float64
+		expect      string
+	}{{0, 1010, "ok"}, {5, 1004, "ok"}, {5, 1010, "expired"}} {
+		g, err := NewGuard(v.Token.ServerPublicKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := c.now
+		g.Skew, g.Clock, g.MaxAge = 0, func() float64 { return now }, c.maxAge
+		g.RequireProof, g.RequireArgs = false, false
+		t2 := tok
+		err = g.Check(&t2, "refund_order", CheckOptions{Agent: "bot", Amount: "80"})
+		got := "ok"
+		var u *Unauthorized
+		if errors.As(err, &u) {
+			got = u.Reason
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if got != c.expect {
+			t.Fatalf("max_age %v a %v : %s, attendu %s", c.maxAge, c.now, got, c.expect)
+		}
+	}
+	t.Setenv("AMTHE_TOKEN_MAX_AGE_SECS", "-1")
+	if _, err := NewGuard(v.Token.ServerPublicKey); err == nil {
+		t.Fatal("AMTHE_TOKEN_MAX_AGE_SECS negatif accepte")
+	}
+	t.Setenv("AMTHE_TOKEN_MAX_AGE_SECS", "7")
+	if g, _ := NewGuard(v.Token.ServerPublicKey); g == nil || g.MaxAge != 7 {
+		t.Fatal("AMTHE_TOKEN_MAX_AGE_SECS ignore")
+	}
+}

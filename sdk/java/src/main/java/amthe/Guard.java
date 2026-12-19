@@ -33,6 +33,10 @@ public final class Guard {
 
     private final String key;
     public double skew = 5;
+    /** Refuse (expired) a token issued more than this many seconds ago, whatever its expiry (2026-12-19).
+     *  Shortens the window in which an offline guard still accepts a token after a revocation or a stop.
+     *  0: no limit (default). AMTHE_TOKEN_MAX_AGE_SECS sets it. */
+    public double maxAge = maxAgeFromEnv();
     public DoubleSupplier clock = () -> System.currentTimeMillis() / 1000.0;
     // Closed by default (2026-12-08), like the Rust guard: a token not bound to
     // the agent's key (unbound_token) or without fixed arguments (unbound_args)
@@ -48,6 +52,18 @@ public final class Guard {
      * run the action twice. 86400 by default (AMTHE_STEP_MEMORY_SECS). */
     public double stepMemory = stepMemoryFromEnv();
     private final Map<String, Long> used = new HashMap<>();
+
+    static double maxAgeFromEnv() {
+        String v = System.getenv("AMTHE_TOKEN_MAX_AGE_SECS");
+        if (v == null || v.isBlank()) return 0;
+        try {
+            double d = Double.parseDouble(v.trim());
+            if (d >= 0) return d;
+        } catch (NumberFormatException e) {
+            // falls through
+        }
+        throw new IllegalArgumentException("AMTHE_TOKEN_MAX_AGE_SECS: a number of seconds >= 0");
+    }
 
     static double stepMemoryFromEnv() {
         try {
@@ -145,7 +161,7 @@ public final class Guard {
         } else if (requireArgs) throw new Unauthorized("unbound_args");
         double now = clock.getAsDouble();
         if (t.issuedAt > now + skew) throw new Unauthorized("not_yet_valid");
-        if (now > t.expiresAt + skew) throw new Unauthorized("expired");
+        if (now > t.expiresAt + skew || (maxAge > 0 && now > t.issuedAt + maxAge + skew)) throw new Unauthorized("expired");
     }
 
     /** Runs fn ONLY with a valid token never used before; the token is consumed first. */

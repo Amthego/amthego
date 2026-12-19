@@ -431,7 +431,7 @@ class AmtheGuard:
                  replay_db: Optional[str] = None, clock: Callable[[], float] = time.time,
                  online: Optional[tuple] = None, online_timeout: float = 5.0,
                  require_proof: Optional[bool] = None, require_args: Optional[bool] = None,
-                 step_memory: Optional[int] = None):
+                 step_memory: Optional[int] = None, max_age: Optional[int] = None):
         """`step_memory` (2026-12-15) : combien de secondes le garde se souvient
         d'une etape (agent, request_id) executee, au-dela de l'expiration de son
         jeton. 86400 par defaut (AMTHE_STEP_MEMORY_SECS). Sans cela, une reponse
@@ -456,6 +456,19 @@ class AmtheGuard:
         if step_memory < 0:
             raise ValueError("step_memory : un nombre de secondes >= 0")
         self.step_memory = step_memory
+        # `max_age` (2026-12-19): refuse (`expired`) a token issued more than
+        # this many seconds ago, whatever its expiry. It shortens the window in
+        # which an offline guard still accepts a token after a revocation or a
+        # stop. None or 0: no limit. AMTHE_TOKEN_MAX_AGE_SECS sets it.
+        if max_age is None:
+            raw = os.environ.get("AMTHE_TOKEN_MAX_AGE_SECS", "").strip()
+            try:
+                max_age = int(raw) if raw else 0
+            except ValueError:
+                raise ValueError("AMTHE_TOKEN_MAX_AGE_SECS : un nombre de secondes >= 0") from None
+        if max_age < 0:
+            raise ValueError("max_age : un nombre de secondes >= 0")
+        self.max_age = max_age or None
         if online is None and os.environ.get("AMTHE_GUARD_ONLINE"):
             # Pour les proxys MCP/A2A et amthe-gate, sans changer leur code.
             host, _, port = os.environ["AMTHE_GUARD_ONLINE"].rpartition(":")
@@ -539,7 +552,7 @@ class AmtheGuard:
         now = self.clock()
         if token.issued_at > now + self.skew:
             raise Unauthorized("not_yet_valid")
-        if now > token.expires_at + self.skew:
+        if now > token.expires_at + self.skew or (self.max_age and now > token.issued_at + self.max_age + self.skew):
             raise Unauthorized("expired")
         if self.online is not None:
             status = self.live_status(token, consume=_consume)
