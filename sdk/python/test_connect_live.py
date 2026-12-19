@@ -111,7 +111,7 @@ def test_guarded_tools_run_only_with_a_verified_authorization(server):
         wipe_db()
     assert asyncio.run(refund_async(4, 50)) == "ok async"
     msg = asyncio.run(refund_async(5, 900))
-    assert msg.startswith("Refuse par AMTHE") and "forbidden" in msg
+    assert msg.startswith("Refused by Amthego") and "forbidden" in msg
     assert ran == [("refund", 1, 80), ("refund", 2, 10.0), ("refund_async", 4, 50)], ran
 
     # Arguments exacts (2026-12-05) : un jeton obtenu pour la commande 42 ne

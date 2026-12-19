@@ -76,9 +76,9 @@ def test_langchain_tool(setup):
     assert g_refund.name == "refund_order" and g_refund.args == refund.args
     assert g_refund.invoke({"order_id": 42, "amount": 80}) == "refunded 80.0 on 42"
     out = g_refund.invoke({"order_id": 42, "amount": 500})
-    assert out.startswith("Refuse par AMTHE") and ("conditions_not_met" in out or "default_deny" in out), out
+    assert out.startswith("Refused by Amthego") and ("conditions_not_met" in out or "default_deny" in out), out
     out = guard_langchain_tool(delete, setup).invoke({"customer": "c1"})
-    assert "Refuse par AMTHE" in out
+    assert "Refused by Amthego" in out
     with pytest.raises(ActionDenied):
         guard_langchain_tool(delete, setup, on_deny="raise").invoke({"customer": "c1"})
     assert done == [("refund_order", 42, 80.0)]
@@ -114,7 +114,7 @@ def test_langgraph_tool_node_in_a_graph(setup):
     out = g.compile().invoke({"messages": []})
     results = {m.tool_call_id: m.content for m in out["messages"] if isinstance(m, ToolMessage)}
     assert results["c1"] == "order 7: 80 EUR" and results["c2"] == "refunded 80.0 on 7"
-    assert results["c3"].startswith("Refuse par AMTHE") and results["c4"].startswith("Refuse par AMTHE")
+    assert results["c3"].startswith("Refused by Amthego") and results["c4"].startswith("Refused by Amthego")
     assert sorted(done) == sorted([("lookup_order", 7), ("refund_order", 7, 80.0)])
 
 
@@ -158,7 +158,7 @@ def test_openai_agents_runner(setup):
     assert result.final_output == "done"
     assert done == [(42, 80.0)]
     outputs = [o["output"] for o in seen[-1]]
-    assert any(str(o).startswith("Refuse par AMTHE") for o in outputs) and "refunded 80.0" in outputs, outputs
+    assert any(str(o).startswith("Refused by Amthego") for o in outputs) and "refunded 80.0" in outputs, outputs
 
 
 def test_crewai_crew(setup):
@@ -200,7 +200,7 @@ def test_crewai_crew(setup):
         out = Crew(agents=[agent], tasks=[task], verbose=False).kickoff()
     assert str(out) == "done"
     assert done == [(42, 80.0)]
-    assert "Refuse par AMTHE" in seen[1] and "refunded 80.0" in seen[2], seen
+    assert "Refused by Amthego" in seen[1] and "refunded 80.0" in seen[2], seen
 
 
 def test_start_gate_plugs_into_every_adapter(tmp_path, monkeypatch):
@@ -224,7 +224,7 @@ def test_start_gate_plugs_into_every_adapter(tmp_path, monkeypatch):
     with amthego.start("MAY refund_order <=100", home=tmp_path / "app", binary=str(binary)) as gate:
         g = guard_langchain_tool(refund_order, gate, amount_arg="amount")
         assert g.invoke({"order_id": 1, "amount": 80}) == "refunded 80.0"
-        assert g.invoke({"order_id": 1, "amount": 500}).startswith("Refuse par AMTHE")
+        assert g.invoke({"order_id": 1, "amount": 500}).startswith("Refused by Amthego")
         from crewai.tools import tool as crew_tool
 
         @crew_tool("refund_order")
@@ -234,7 +234,7 @@ def test_start_gate_plugs_into_every_adapter(tmp_path, monkeypatch):
             return "ok"
         c = guard_crewai_tool(crew_refund, gate, amount_arg="amount")
         assert c.run(order_id=2, amount=90) == "ok"
-        assert c.run(order_id=2, amount=101).startswith("Refuse par AMTHE")
+        assert c.run(order_id=2, amount=101).startswith("Refused by Amthego")
     assert done == [80.0, 90]
     with pytest.raises(TypeError):
         guard_langchain_tool(refund_order, object())

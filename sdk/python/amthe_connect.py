@@ -216,7 +216,7 @@ class Connector:
             def refusal(e):
                 if on_deny == "raise":
                     raise _for_sdk(e)
-                return f"Refuse par AMTHE : action {e.action!r}, raison {e.reason}" + (f", regle {e.rule}" if e.rule else "")
+                return refusal_message(e)
 
             if inspect.iscoroutinefunction(func):
                 @functools.wraps(func)
@@ -249,6 +249,13 @@ class Connector:
 
 _default = None
 _default_lock = threading.Lock()
+
+
+def refusal_message(e) -> str:
+    """Le refus tel que le lit un modele, identique dans tous les SDK
+    (TypeScript : quick.ts). Anglais : c'est le texte que voit le modele."""
+    return (f"Refused by Amthego: action {json.dumps(e.action)}, reason {e.reason}"
+            + (f", rule {e.rule}" if e.rule else ""))
 
 
 def _default_connector():

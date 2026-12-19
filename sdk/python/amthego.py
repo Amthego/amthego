@@ -98,16 +98,36 @@ def relations(rules, agent):
         return [{k: str(v) for k, v in r.items()} for r in rules]
     import amthe_compact
     lines = []
-    for raw in str(rules).splitlines():
+    for n, raw in enumerate(str(rules).splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
         if line.split()[0] in MODALITIES:
             line = f"{agent} {line}"
-        lines.append(line)
+        lines.append((n, raw.strip(), line))
     if not lines:
         return []
-    return amthe_compact.decode("\n".join(lines))
+    try:
+        return amthe_compact.decode("\n".join(line for _, _, line in lines))
+    except amthe_compact.CompactError as e:
+        # Dire QUELLE ligne de l'utilisateur, en anglais, avec la forme attendue
+        # (le detail du module compact reste tel quel).
+        for n, shown, line in lines:
+            try:
+                amthe_compact.decode(line)
+            except amthe_compact.CompactError as one:
+                raise amthe_compact.CompactError(
+                    f"rule on line {n} cannot be read: {shown!r} ({_detail(one)}). {RULE_FORM}") from None
+        raise amthe_compact.CompactError(f"rules cannot be read ({_detail(e)}). {RULE_FORM}") from None
+
+
+RULE_FORM = ("A rule is [agent] MAY|MUST_NOT <action> followed by conditions such as <=500, >100, "
+             "total<=2000 window=86400, total_per=<argument>, count_at_most=20 count_window_secs=3600 "
+             "(docs/PLAFONDS_CUMULES_SPEC.md).")
+
+
+def _detail(e):
+    return str(e).split(" : ", 1)[-1] if str(e).startswith("ligne ") else str(e)
 
 
 def _fingerprint(rels):

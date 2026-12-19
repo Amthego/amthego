@@ -47,7 +47,7 @@ import { fileURLToPath } from "node:url";
 import { gunzipSync, inflateRawSync } from "node:zlib";
 import { AmtheAgent, ActionDenied, PolicyNotConfirmed } from "./agent.js";
 import { AmtheGuard, Unauthorized } from "./guard.js";
-import { decode as decodeCompact, MODALITIES } from "./compact.js";
+import { decode as decodeCompact, MODALITIES, CompactError } from "./compact.js";
 import { conditions } from "./local.js";
 import type { Fields } from "./wire.js";
 
@@ -238,13 +238,37 @@ export function relations(rules: string | Record<string, unknown>[] | null | und
       return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, String(v)]));
     });
   }
-  const lines: string[] = [];
-  for (const raw of String(rules).split(/\r?\n/)) {
+  const lines: { n: number; shown: string; line: string }[] = [];
+  String(rules).split(/\r?\n/).forEach((raw, i) => {
     const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    lines.push(MODALITIES.includes(line.split(/\s+/)[0]) ? `${agent} ${line}` : line);
+    if (!line || line.startsWith("#")) return;
+    lines.push({ n: i + 1, shown: line, line: MODALITIES.includes(line.split(/\s+/)[0]) ? `${agent} ${line}` : line });
+  });
+  if (!lines.length) return [];
+  try {
+    return decodeCompact(lines.map((l) => l.line).join("\n"));
+  } catch (e) {
+    if (!(e instanceof CompactError)) throw e;
+    // Dire QUELLE ligne de l'utilisateur, en anglais, avec la forme attendue
+    // (le detail du module compact reste tel quel). Meme texte que Python.
+    for (const l of lines) {
+      try {
+        decodeCompact(l.line);
+      } catch (one) {
+        if (!(one instanceof CompactError)) throw one;
+        throw new CompactError(`rule on line ${l.n} cannot be read: '${l.shown}' (${detail(one)}). ${RULE_FORM}`);
+      }
+    }
+    throw new CompactError(`rules cannot be read (${detail(e)}). ${RULE_FORM}`);
   }
-  return lines.length ? decodeCompact(lines.join("\n")) : [];
+}
+
+const RULE_FORM = "A rule is [agent] MAY|MUST_NOT <action> followed by conditions such as <=500, >100, "
+  + "total<=2000 window=86400, total_per=<argument>, count_at_most=20 count_window_secs=3600 "
+  + "(docs/PLAFONDS_CUMULES_SPEC.md).";
+
+function detail(e: Error): string {
+  return e.message.startsWith("ligne ") ? e.message.split(" : ").slice(1).join(" : ") : e.message;
 }
 
 /** Empreinte des regles, la meme que le SDK Python (json.dumps trie, compact). */

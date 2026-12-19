@@ -868,7 +868,7 @@ consommé. Avant, quiconque lisait un `audit_hash` (journal d'audit, tableau
 de bord, reçu) pouvait brûler le jeton d'un autre système. Un jeton délivré
 avant le 2026-12-18 n'a pas d'empreinte gardée et ne peut plus être
 consommé. Usage : `consume_proof(signature)` (Python), `consumeProof`
-(TypeScript), `ConsumeProof` (Go), `consume_proof` (Rust).
+(TypeScript), `ConsumeProof` (Go), `Guard.consumeProof` (Java), `consume_proof` (Rust).
 
 ### 7.7 Comportement anormal (ajouté le 2026-11-25)
 

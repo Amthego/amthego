@@ -562,7 +562,7 @@ def error_reply(mid, code, message):
 
 
 def denial(mid, tool, reason, rule):
-    text = f"Refuse par AMTHE : outil {tool!r}, raison {reason}" + (f", regle {rule}" if rule else "")
+    text = f"Refused by Amthego: tool {json.dumps(tool)}, reason {reason}" + (f", rule {rule}" if rule else "")
     return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
 
 
@@ -785,8 +785,8 @@ def main(argv=None):
             ok, reason, rule = False, f"amthe_indisponible:{type(e).__name__}", None
         if ok:
             return msg
-        reply(error_reply(mid, -32001, f"Refuse par AMTHE : methode {method!r} (action {action}), raison {reason}"
-                          + (f", regle {rule}" if rule else "")))
+        reply(error_reply(mid, -32001, f"Refused by Amthego: method {json.dumps(method)} (action {action}), reason {reason}"
+                          + (f", rule {rule}" if rule else "")))
         return None
 
     for line in sys.stdin:

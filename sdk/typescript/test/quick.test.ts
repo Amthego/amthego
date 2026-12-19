@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync, deflateRawSync } from "node:zlib";
-import { start, limits, AmtheAgent, ActionDenied, RulesChanged, rulesToRelations, splitRisks, platformTag, findLocal } from "../src/index.js";
+import { start, limits, AmtheAgent, ActionDenied, RulesChanged, CompactError, rulesToRelations, splitRisks, platformTag, findLocal } from "../src/index.js";
 import { fingerprint, extractBinary, expectedSha, SERVER_VERSION } from "../src/quick.js";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
@@ -19,6 +19,12 @@ const home = () => join(mkdtempSync(join(tmpdir(), "amthego_ts_")), ".amthego");
 const quiet = { binary, onWarning: () => {} };
 
 // -- Sans serveur -----------------------------------------------------------------
+
+test("an unreadable rule names its own line, in English, like the Python SDK", () => {
+  assert.throws(() => rulesToRelations("MAY pay_invoice <=500\n\n# comment\nMAY pay_invoice under 500", "bot"),
+    (e: unknown) => e instanceof CompactError && /^rule on line 4 cannot be read: 'MAY pay_invoice under 500'/.test(e.message));
+  assert.throws(() => rulesToRelations("pay_invoice <=500", "bot"), /A rule is \[agent\] MAY\|MUST_NOT <action>/);
+});
 
 test("limits() writes the same rules as the Python SDK", () => {
   assert.equal(limits("pay_invoice", { perCall: 500, perDay: 2000, perPayeePerDay: 1000, payeeArg: "supplier_id", callsPerHour: 20, allAgentsPerDay: 10000 }),

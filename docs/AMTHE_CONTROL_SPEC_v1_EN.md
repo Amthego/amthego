@@ -858,7 +858,7 @@ Before, anyone who read an `audit_hash` (in the audit log, the dashboard, a
 receipt) could burn the token of another system. A token issued before
 2026-12-18 has no stored hash and can no longer be consumed. Usage:
 `consume_proof(signature)` (Python), `consumeProof` (TypeScript),
-`ConsumeProof` (Go), `consume_proof` (Rust).
+`ConsumeProof` (Go), `Guard.consumeProof` (Java), `consume_proof` (Rust).
 
 ### 7.7 Abnormal behavior (added 2026-11-25)
 

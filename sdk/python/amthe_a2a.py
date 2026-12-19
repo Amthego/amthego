@@ -212,7 +212,7 @@ def check_calls(guard, target, header_value, calls, proof_value=None, body=b""):
 def deny_body(mid, verdict, detail=""):
     """Corps JSON-RPC d'un refus AMTHE (code -32050, raison AMTHE_<VERDICT>)."""
     return {"jsonrpc": "2.0", "id": mid, "error": {
-        "code": ERROR_CODE, "message": f"Refuse par AMTHE : {verdict}",
+        "code": ERROR_CODE, "message": f"Refused by Amthego: {verdict}",
         "data": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": f"AMTHE_{verdict.upper()}",
                   "domain": "amthe", "metadata": {"detail": detail[:200]}}]}}
 

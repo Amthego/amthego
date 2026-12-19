@@ -228,6 +228,15 @@ def test_unreadable_rules_say_why(live):
         live("MAY pay_invoice total_per=payee")       # total_per sans total : illisible
 
 
+def test_an_unreadable_rule_names_its_own_line_in_english():
+    import amthe_compact
+    rules = "MAY pay_invoice <=500\n\n# comment\nMAY pay_invoice under 500"
+    with pytest.raises(amthe_compact.CompactError, match=r"rule on line 4 cannot be read: 'MAY pay_invoice under 500'"):
+        amthego.relations(rules, "bot")
+    with pytest.raises(amthe_compact.CompactError, match=r"A rule is \[agent\] MAY\|MUST_NOT <action>"):
+        amthego.relations("pay_invoice <=500", "bot")
+
+
 def test_split_risk_is_reported_without_a_server():
     import amthe_local
     rels = amthego.relations("MAY pay_invoice <=500\nMAY read_order", "bot")

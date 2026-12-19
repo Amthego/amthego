@@ -42,8 +42,9 @@ __all__ = ["guard_langchain_tool", "guard_openai_tool", "guard_crewai_tool", "re
 
 
 def refusal_text(e: ActionDenied) -> str:
-    return (f"Refuse par AMTHE : action {e.action!r}, raison {e.reason}" + (f", regle {e.rule}" if e.rule else "")
-            + ". L'outil n'a pas ete execute.")
+    """Ce que le modele recoit comme resultat de l'outil refuse."""
+    from amthe_connect import refusal_message
+    return refusal_message(e) + ". The tool was not run."
 
 
 def _json_args(args: dict) -> dict:
