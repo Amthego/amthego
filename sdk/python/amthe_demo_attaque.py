@@ -335,7 +335,7 @@ def run(binary, lang="fr"):
         titre(t["resume"])
         ligne(c(ROUGE, t["sans"]) + "   " + c(VERT, t["avec"].format(total=facturation.total())), 1.0)
         ligne(c(GRAS, t["devise"]), 0.5)
-        ligne(c(GRIS, "  github.com/oliviergoyette30-commits/amthego"), 0.5)
+        ligne(c(GRIS, "  github.com/Amthego/amthego"), 0.5)
         if facturation.total() != 80:
             inattendu(f"total {facturation.total()}")
     finally:

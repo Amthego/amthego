@@ -5,10 +5,10 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/oliviergoyette30-commits/amthego.git",
+    "url": "git+https://github.com/Amthego/amthego.git",
     "directory": "sdk/typescript"
   },
-  "homepage": "https://github.com/oliviergoyette30-commits/amthego#readme",
+  "homepage": "https://github.com/Amthego/amthego#readme",
   "type": "module",
   "main": "dist/src/index.js",
   "types": "dist/src/index.d.ts",

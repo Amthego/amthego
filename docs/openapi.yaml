@@ -31,7 +31,7 @@ info:
     identifier: Apache-2.0
 externalDocs:
   description: AMTHE control specification v1
-  url: https://github.com/oliviergoyette30-commits/amthego/blob/main/docs/AMTHE_CONTROL_SPEC_v1_EN.md
+  url: https://github.com/Amthego/amthego/blob/main/docs/AMTHE_CONTROL_SPEC_v1_EN.md
 servers:
   - url: http://127.0.0.1:8080
     description: Local server (default AMTHE_REST_PORT)

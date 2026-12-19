@@ -6,14 +6,14 @@ minutes. All of them share step 1.
 ## 1. Start the server and write a rule (once)
 
 ```bash
-git clone https://github.com/oliviergoyette30-commits/amthego && cd amthego
+git clone https://github.com/Amthego/amthego && cd amthego
 docker compose up -d
 docker compose exec amthe amthe demo        # "Tout est conforme : 7/7."
 docker compose exec amthe amthe status      # prints the server's public key
 ```
 
 No Docker? Take `amthe_parser` for Linux, macOS or Windows from the
-[latest release](https://github.com/oliviergoyette30-commits/amthego/releases),
+[latest release](https://github.com/Amthego/amthego/releases),
 then `pip install amthego`, `amthe init` and `amthe serve`.
 
 Write the rules in `policy.amthe`, one per line, and publish them:

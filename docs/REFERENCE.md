@@ -792,15 +792,20 @@ Updated 2026-12-19, for 0.2.16.
   Go and Java SDKs have the local engine (`LocalPolicy`, `when=` conditions
   included) but neither trees nor compact Amthe.
 - Published: `amthego` 0.2.16 on PyPI, and the GitHub release
-  [v0.2.16](https://github.com/oliviergoyette30-commits/amthego/releases/tag/v0.2.16)
+  [v0.2.16](https://github.com/Amthego/amthego/releases/tag/v0.2.16)
   with the server for Linux x86_64 and arm64, macOS arm64 and Intel, and
   Windows x86_64, the wheel and `SHA256SUMS`. The npm package can lag behind
   PyPI. From 0.2.16, the Go SDK is the module
   `github.com/oliviergoyette30-commits/amthego/sdk/go` (tagged `sdk/go/vX.Y.Z`
   at each release) and the Java SDK is
-  `io.github.oliviergoyette30-commits:amthego` on Maven Central. The image `ghcr.io/oliviergoyette30-commits/amthego` is
+  `io.github.oliviergoyette30-commits:amthego` on Maven Central. The image `ghcr.io/amthego/amthego` is
   published on demand and can lag behind; `docker compose up` builds from
   the current code.
+- The repository moved to the `Amthego` organization (2026-12-19). Old links
+  redirect. The Go module path, the Maven `groupId` and the MCP registry name
+  keep `oliviergoyette30-commits`: changing them would break existing
+  installs, so they change only with a release that says so. Images
+  published from now on are `ghcr.io/amthego/amthego`.
 - With models, Amthe is not yet proven better than a signed, versioned policy
   (see above).
 - Paid access has not been tried against a real Stripe account yet.
@@ -837,10 +842,10 @@ Their history, audit notes and measurements are in
 ## Community
 
 - **Questions, use cases, rule ideas:**
-  [GitHub Discussions](https://github.com/oliviergoyette30-commits/amthego/discussions)
-  (start with the [welcome thread](https://github.com/oliviergoyette30-commits/amthego/discussions/89)).
+  [GitHub Discussions](https://github.com/Amthego/amthego/discussions)
+  (start with the [welcome thread](https://github.com/Amthego/amthego/discussions/89)).
 - **An attack that gets through:** post it in Discussions, or open an
-  [issue](https://github.com/oliviergoyette30-commits/amthego/issues).
+  [issue](https://github.com/Amthego/amthego/issues).
   Several recent changes (#86, #87, #88) came straight from questions like
   these.
 

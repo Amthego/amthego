@@ -511,7 +511,7 @@ async fn root() -> impl IntoResponse {
     let response = json!({
         "service": "AMTHE Audit Trail Server (Rust)",
         "version": "5.1.0",
-        "openapi": "https://github.com/oliviergoyette30-commits/amthego/blob/main/docs/openapi.yaml",
+        "openapi": "https://github.com/Amthego/amthego/blob/main/docs/openapi.yaml",
         "endpoints": {
             "message": "POST /v1/message",
             "dashboard": "GET /v1/dashboard",

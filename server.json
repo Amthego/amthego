@@ -4,10 +4,10 @@
   "title": "Amthego",
   "description": "Ask before acting: signed, single-use authorization tokens, policy and audit for AI agents.",
   "repository": {
-    "url": "https://github.com/oliviergoyette30-commits/amthego",
+    "url": "https://github.com/Amthego/amthego",
     "source": "github"
   },
-  "websiteUrl": "https://github.com/oliviergoyette30-commits/amthego",
+  "websiteUrl": "https://github.com/Amthego/amthego",
   "version": "0.2.16",
   "packages": [
     {

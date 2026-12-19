@@ -45,7 +45,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-REPO = "oliviergoyette30-commits/amthego"
+REPO = "Amthego/amthego"
 SDK = Path(__file__).resolve().parent
 EXE = "amthe_parser.exe" if os.name == "nt" else "amthe_parser"
 # Taille maximale acceptee pour une archive : le binaire fait ~21 Mo.

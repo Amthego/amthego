@@ -213,5 +213,5 @@ rewrites its own rules gets nothing. Run `amthe-claude-hook install` again,
 then restart Claude Code.
 
 **Still stuck?** Ask in
-[Discussions](https://github.com/oliviergoyette30-commits/amthego/discussions/89)
+[Discussions](https://github.com/Amthego/amthego/discussions/89)
 with the message, `server.log`, and what you ran.

@@ -1,7 +1,7 @@
 # Amthego
 
-[![CI](https://github.com/oliviergoyette30-commits/amthego/actions/workflows/ci.yml/badge.svg)](https://github.com/oliviergoyette30-commits/amthego/actions/workflows/ci.yml)
-[![Formal](https://github.com/oliviergoyette30-commits/amthego/actions/workflows/formal.yml/badge.svg)](https://github.com/oliviergoyette30-commits/amthego/actions/workflows/formal.yml)
+[![CI](https://github.com/Amthego/amthego/actions/workflows/ci.yml/badge.svg)](https://github.com/Amthego/amthego/actions/workflows/ci.yml)
+[![Formal](https://github.com/Amthego/amthego/actions/workflows/formal.yml/badge.svg)](https://github.com/Amthego/amthego/actions/workflows/formal.yml)
 [![PyPI](https://img.shields.io/pypi/v/amthego)](https://pypi.org/project/amthego/)
 [![Server: BUSL-1.1](https://img.shields.io/badge/server-BUSL--1.1-blue)](LICENSING.md)
 [![SDKs and spec: Apache-2.0](https://img.shields.io/badge/SDKs%20%26%20spec-Apache--2.0-green)](LICENSING.md)
@@ -226,7 +226,7 @@ and databases from before that date are not compatible
 ([history](docs/HISTORIQUE_README_v5_1.md)).
 
 **Questions, use cases, attacks that get through:**
-[Discussions](https://github.com/oliviergoyette30-commits/amthego/discussions/89).
+[Discussions](https://github.com/Amthego/amthego/discussions/89).
 A failing case is the most useful contribution there is.
 
 > *Les relations sont plus importantes que l'information.* —

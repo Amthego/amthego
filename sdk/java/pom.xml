@@ -12,7 +12,7 @@
   <packaging>jar</packaging>
   <name>Amthego Java client</name>
   <description>Control of AI agents (client of the Amthe server): Ed25519 identity, signed authorization before acting, token checks. No runtime dependency.</description>
-  <url>https://github.com/oliviergoyette30-commits/amthego</url>
+  <url>https://github.com/Amthego/amthego</url>
   <licenses>
     <license>
       <name>Apache-2.0</name>
@@ -28,9 +28,9 @@
     </developer>
   </developers>
   <scm>
-    <connection>scm:git:https://github.com/oliviergoyette30-commits/amthego.git</connection>
-    <developerConnection>scm:git:ssh://git@github.com/oliviergoyette30-commits/amthego.git</developerConnection>
-    <url>https://github.com/oliviergoyette30-commits/amthego/tree/main/sdk/java</url>
+    <connection>scm:git:https://github.com/Amthego/amthego.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/Amthego/amthego.git</developerConnection>
+    <url>https://github.com/Amthego/amthego/tree/main/sdk/java</url>
   </scm>
 
   <properties>

@@ -18,7 +18,7 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/oliviergoyette30-commits/amthego"
+Homepage = "https://github.com/Amthego/amthego"
 
 [project.optional-dependencies]
 anthropic = ["anthropic"]

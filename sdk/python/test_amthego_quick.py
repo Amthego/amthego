@@ -68,7 +68,7 @@ def test_download_verifies_and_installs_only_the_binary(monkeypatch, tmp_path):
     assert path == tmp_path / "bin" / "9.9.9" / "amthe_parser"
     assert path.read_bytes() == b"#!binaire"
     assert [p.name for p in path.parent.iterdir()] == ["amthe_parser"], "rien d'autre de l'archive"
-    assert all(u.startswith("https://github.com/oliviergoyette30-commits/amthego/releases/download/v9.9.9/")
+    assert all(u.startswith("https://github.com/Amthego/amthego/releases/download/v9.9.9/")
                for u in seen)
 
 

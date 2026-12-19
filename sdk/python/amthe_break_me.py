@@ -376,7 +376,7 @@ def main(argv=None):
     print()
     if broken:
         print(f"{broken} attack(s) got past the limits. Please report it: "
-              "https://github.com/oliviergoyette30-commits/amthego/issues")
+              "https://github.com/Amthego/amthego/issues")
         return 1
     print("The limits held. Write your own: amthe-break-me --attack my_attack.py "
           "(see the top of amthe_break_me.py).")
