@@ -838,7 +838,8 @@ checked_at=<secondes unix>
 `status` : `valid`, `used` (déjà consommé, voir plus bas), `expired`,
 `revoked` (la clé de l'agent a été révoquée, ou depuis le 2026-12-06 le
 mandat du jeton ou l'un de ses parents, section 7.11), `stopped` (un arrêt d'urgence
-couvre l'agent ou l'action), `policy_changed` (2026-12-05 : le jeton porte
+couvre l'agent ou l'action), `proof_required` (`consume=true` sans
+`token_proof` qui correspond, voir plus bas), `policy_changed` (2026-12-05 : le jeton porte
 `policy_hash`, et la politique a changé depuis) ou `unknown`. Le système DOIT refuser tout ce qui
 n'est pas `valid` avec une signature correcte et son propre nonce, y compris
 une absence de réponse.
@@ -857,6 +858,17 @@ Un système qui a demandé `consume=true` DOIT refuser une réponse sans cette
 ligne signée : un intermédiaire qui l'aurait retirée de la demande obtient
 un `valid` sans consommation. Usage : `AmtheGuard(..., online=(hôte, port))`
 consomme ainsi chaque jeton qu'il exécute (Python et TypeScript).
+
+**Preuve de possession (2026-12-18).** Une demande avec `consume=true` DOIT
+aussi porter `token_proof` : le SHA-256, en hexadécimal minuscule, de la
+chaîne `authorization` du jeton (hexadécimal minuscule, sans espace). Le
+serveur garde cette empreinte en délivrant le jeton et compare. Sans preuve
+qui correspond, la réponse est `status=proof_required` et le jeton n'est pas
+consommé. Avant, quiconque lisait un `audit_hash` (journal d'audit, tableau
+de bord, reçu) pouvait brûler le jeton d'un autre système. Un jeton délivré
+avant le 2026-12-18 n'a pas d'empreinte gardée et ne peut plus être
+consommé. Usage : `consume_proof(signature)` (Python), `consumeProof`
+(TypeScript), `ConsumeProof` (Go), `consume_proof` (Rust).
 
 ### 7.7 Comportement anormal (ajouté le 2026-11-25)
 

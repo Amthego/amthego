@@ -828,7 +828,8 @@ checked_at=<unix seconds>
 `status`: `valid`, `used` (already consumed, see below), `expired`,
 `revoked` (the agent's key was revoked, or since 2026-12-06 the token's
 mandate or one of its parents, section 7.11), `stopped` (an emergency stop
-covers the agent or the action), `policy_changed` (2026-12-05: the token
+covers the agent or the action), `proof_required` (`consume=true` without a
+matching `token_proof`, see below), `policy_changed` (2026-12-05: the token
 carries `policy_hash`, and the policy has changed since) or `unknown`. The
 system MUST refuse anything that is not `valid` with a correct signature and
 its own nonce, including no answer.
@@ -847,6 +848,17 @@ A system that asked for `consume=true` MUST refuse an answer without this
 signed line: an intermediary that removed it from the request would get a
 `valid` without consumption. Usage: `AmtheGuard(..., online=(host, port))`
 consumes each token it executes this way (Python and TypeScript).
+
+**Proof of possession (2026-12-18).** A request with `consume=true` MUST
+also carry `token_proof`: the SHA-256, in lowercase hexadecimal, of the
+token's `authorization` string (lowercase hex, without spaces). The server
+keeps this hash when it issues the token and compares. Without a matching
+proof the answer is `status=proof_required` and the token is not consumed.
+Before, anyone who read an `audit_hash` (in the audit log, the dashboard, a
+receipt) could burn the token of another system. A token issued before
+2026-12-18 has no stored hash and can no longer be consumed. Usage:
+`consume_proof(signature)` (Python), `consumeProof` (TypeScript),
+`ConsumeProof` (Go), `consume_proof` (Rust).
 
 ### 7.7 Abnormal behavior (added 2026-11-25)
 

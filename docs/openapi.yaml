@@ -1,0 +1,803 @@
+openapi: 3.1.0
+info:
+  title: AMTHE server REST API
+  version: "0.2.14"
+  summary: JSON entry point, dashboard, audit and keys of the AMTHE server (amthe_parser).
+  description: |
+    The AMTHE server listens on two ports:
+
+    - **TCP** (`AMTHE_PORT`, default 5050): the native AMTHE text protocol.
+    - **REST** (`AMTHE_REST_PORT`, default 8080, bound to 127.0.0.1): this API.
+
+    `POST /v1/message` is the same protocol in JSON. The server rewrites the message as
+    AMTHE text, sends it to its own TCP listener, and returns the answer as JSON. Nothing
+    is bypassed: signature checks, policy, tokens and audit are the same as over TCP. The
+    meaning of each field (purposes, decisions, reasons, token fields) is defined in the
+    control specification, `docs/AMTHE_CONTROL_SPEC_v1_EN.md`. The section numbers below
+    (for example "spec 7.2") refer to it.
+
+    **Authentication.** `/v1/message` needs no HTTP credential, because each message is
+    signed with Ed25519 (spec 4). `/`, `/health` and `/.well-known/jwks.json` are public.
+    Every other route needs `Authorization: Bearer <token>`. The token is the content of
+    the file `amthe_adn.db.rest_token`, next to the database, or `AMTHE_REST_TOKEN`
+    (at least 32 characters). The server creates the file at first start, with mode 0600.
+
+    **Compatibility.** A server MAY add fields. A client MUST ignore fields it does not
+    know (spec 11). The schemas below therefore allow extra properties.
+
+    This document is checked against a running server by `sdk/python/test_openapi_live.py`.
+  license:
+    name: Apache-2.0 (this document and the SDKs); the server is BUSL-1.1
+    identifier: Apache-2.0
+externalDocs:
+  description: AMTHE control specification v1
+  url: https://github.com/oliviergoyette30-commits/amthego/blob/main/docs/AMTHE_CONTROL_SPEC_v1_EN.md
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local server (default AMTHE_REST_PORT)
+tags:
+  - name: protocol
+    description: Signed AMTHE messages in JSON.
+  - name: operations
+    description: Health, dashboard, audit, keys, replica.
+  - name: legacy
+    description: Older read-only views of internal modules. Kept for compatibility; not part of the control protocol.
+security:
+  - restToken: []
+
+paths:
+  /v1/message:
+    post:
+      tags: [protocol]
+      operationId: sendMessage
+      summary: Send one signed AMTHE message in JSON; get the server's answer in JSON.
+      description: |
+        The request body is the JSON form of an AMTHE message (spec 3.4). The signature in
+        `intent.signature` covers the canonical bytes of the message (spec 4), so a client
+        signs the JSON dictionary directly: `amthe_signing.sign_intent(msg, private_key)` in
+        Python, `signIntent` in TypeScript, or any port of the canonical form
+        (test vectors: `conformance/vectors.json`, section `signing`).
+
+        Common purposes:
+
+        | `intent.purpose` | Use | Answer purpose |
+        |---|---|---|
+        | `agent_register` | register the agent's key (self-signed) | `agent_register_ack` |
+        | `action_request` | ask to perform `action` (spec 7.1) | `action_authorization` |
+        | `token_status` | live check of a token, optionally consuming it (spec 7.6) | `token_status` |
+        | `inform` | publish rules as `relations` (spec 6.3, 6.4) | `acknowledgement`, or a refusal |
+
+        A protocol refusal (bad signature, rule violation, invalid message) is **HTTP 200**
+        with the refusal in `intent`: the HTTP status only says whether the message reached
+        the server. HTTP 400 means the JSON cannot be carried as AMTHE text, and nothing was
+        sent. HTTP 502 means the TCP listener did not answer.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Message"}
+            examples:
+              register:
+                summary: Register an agent (really signed - try it)
+                value:
+                  version: v5.0.0
+                  mode: A
+                  meta: {encoder: support_bot, produced_by: support_bot, public_key: b31e9c315d2a4d993ee1f29c546a0f171092e0015ecdc20a5dc8e0e3f4c1bc06}
+                  intent: {purpose: agent_register, sender: support_bot, receiver: server, name: support_bot,
+                           capabilities: communication,
+                           signature: 27ffcf0d8f5cd3f79f9d4912d81b334a0a584457c0a7fda19b538a149c77410d0871d68b6b6d96c135b7957e17195c054c77d7ffd811e2f2fc04be2da5111704}
+              actionRequest:
+                summary: Ask before refunding 80 (really signed by the same key)
+                value:
+                  version: v5.0.0
+                  mode: A
+                  meta: {encoder: support_bot, produced_by: support_bot, public_key: b31e9c315d2a4d993ee1f29c546a0f171092e0015ecdc20a5dc8e0e3f4c1bc06}
+                  intent: {purpose: action_request, sender: support_bot, receiver: server, action: refund_order,
+                           amount: "80", request_id: r-0001,
+                           signature: 3caa8c21fe2671cad2a621614243ada0e8ba8c2b4d22766c463738619c558476781847849e200aa0c593d6a6edab6c3aa8e8dc1369002f4ef696d043559b0504}
+              tokenStatus:
+                summary: Consume a token before executing (no agent signature needed)
+                value:
+                  version: v5.0.0
+                  mode: A
+                  meta: {encoder: guard, produced_by: guard}
+                  intent: {purpose: token_status, sender: guard, receiver: server,
+                           audit_hash: "sha256:a44e427430b3e67e6e6e83ea2e33b720f68c38b4f3eaa08307f2d6f792f22d97",
+                           nonce: n_4d2a9c7e, consume: "true",
+                           token_proof: 3f6d1e0f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d}
+                description: "`token_proof` is the SHA-256 (hex) of the token's `authorization` string; without it `consume=true` is refused (spec 7.6)."
+      responses:
+        "200":
+          description: The server's answer, as JSON. Check `intent.purpose`, then `intent.decision` or `intent.status`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Answer"}
+              examples:
+                allowed:
+                  summary: Action allowed, with a signed token (recorded from a server)
+                  value:
+                    header: "#!AMTHE v5.0.0 MODE=A"
+                    meta: {encoder: AmtheNativeServer, produced_by: Server, status: processed}
+                    intent: {purpose: action_authorization, sender: server, receiver: support_bot, action: refund_order,
+                             decision: allowed, reason: permitted, rule: MAY, request_id: r-0001,
+                             issued_at: "1797638436", expires_at: "1797638496",
+                             audit_hash: "sha256:a44e427430b3e67e6e6e83ea2e33b720f68c38b4f3eaa08307f2d6f792f22d97",
+                             amount: "80", server_key: 8b04fbb2ef66cbfb7e1a1bac6825e1597dcd8d9d5f1d1ecc352800e3ff53f273,
+                             authorization: e70f85758061dc60aabc6b12f7a6498d1b82c6af48234584efb4a37d0d752d1153435a9fe482bc03c1913b628f4fab36bc3dd048b51af3fa551a0cef016cee01}
+                    blocks:
+                      - {block: META, fields: {encoder: AmtheNativeServer, produced_by: Server, status: processed}}
+                      - {block: INTENT_PAYLOAD, fields: {purpose: action_authorization, decision: allowed, "…": "…"}}
+                      - {block: AUDIT, fields: {hash: "sha256:a44e427430b3e67e6e6e83ea2e33b720f68c38b4f3eaa08307f2d6f792f22d97",
+                                               parent_hash: "sha256:8d6129cb61f9cea24ca316f275af12f045eb3dedfb6c25414ed63b2df762b963", seq: "1"}}
+                    lines: []
+                    raw: "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\nINTENT_PAYLOAD [purpose=action_authorization, …]\nAUDIT [hash=sha256:a44e…, parent_hash=sha256:8d61…, seq=1]\n---END---\n"
+                overCap:
+                  summary: Denied - the amount is above the rule's cap
+                  value:
+                    header: "#!AMTHE v5.0.0 MODE=A"
+                    meta: {encoder: AmtheNativeServer, produced_by: Server, status: processed}
+                    intent: {purpose: action_authorization, sender: server, receiver: support_bot, action: refund_order,
+                             decision: denied, reason: conditions_not_met, rules_not_applicable: "1"}
+                    blocks: []
+                    lines: []
+                    raw: "…"
+                noRule:
+                  summary: Denied - no rule allows this action (server started with AMTHE_ACTION_DEFAULT=deny)
+                  value:
+                    header: "#!AMTHE v5.0.0 MODE=A"
+                    meta: {encoder: AmtheNativeServer, produced_by: Server, status: processed}
+                    intent: {purpose: action_authorization, sender: server, receiver: support_bot, action: delete_account,
+                             decision: denied, reason: default_deny_no_explicit_permission}
+                    blocks: []
+                    lines: []
+                    raw: "…"
+                signatureRejected:
+                  summary: Refused - the amount was changed after signing
+                  value:
+                    header: "#!AMTHE v5.0.0 MODE=A"
+                    meta: {encoder: AmtheNativeServer, produced_by: Server, status: error}
+                    intent: {purpose: signature_rejected, reason: signature_invalid, detail: verification_failed}
+                    blocks: []
+                    lines: []
+                    raw: "…"
+                tokenConsumed:
+                  summary: token_status with consume=true - valid, and now used
+                  value:
+                    header: "#!AMTHE v5.0.0 MODE=A"
+                    meta: {encoder: AmtheNativeServer, produced_by: Server, status: processed}
+                    intent: {purpose: token_status, sender: server,
+                             audit_hash: "sha256:a44e427430b3e67e6e6e83ea2e33b720f68c38b4f3eaa08307f2d6f792f22d97",
+                             status: valid, nonce: n_4d2a9c7e, checked_at: "1797638436", consume: "true",
+                             signature: e0b30a600f81373984ee4ee084052d0ad8090513237737aec9f5e837625a3e2a44f78ef6d9e71e83303c3b9d01ba91586b60b0e00d130f7edf49de09a9207c0e}
+                    blocks: []
+                    lines: []
+                    raw: "…"
+        "400":
+          description: |
+            Nothing was sent. Either the body is not JSON (plain-text answer), or the JSON
+            cannot be carried as AMTHE text: not an object, unknown top-level field,
+            non-string value, quote, line break, missing `meta` or `intent` (JSON answer).
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+              example: {error: message_refuse, detail: "intent.note : la valeur doit etre une chaine JSON (recu 3)"}
+            text/plain:
+              schema: {type: string}
+              example: "Failed to parse the request body as JSON: expected ident at line 1 column 2"
+        "415":
+          description: "Missing `Content-Type: application/json`. Nothing was sent."
+        "502":
+          description: The server's TCP listener could not be reached or did not answer in 60 s.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+              example: {error: relais_impossible, detail: "serveur AMTHE injoignable sur 127.0.0.1:5050 : Connection refused"}
+
+  /health:
+    get:
+      tags: [operations]
+      operationId: health
+      summary: Liveness and database check.
+      security: []
+      responses:
+        "200":
+          description: Healthy.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Health"}
+        "503":
+          description: The database cannot be read.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Health"}
+
+  /:
+    get:
+      tags: [operations]
+      operationId: root
+      summary: Service name and list of routes.
+      security: []
+      responses:
+        "200":
+          description: Service description.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, version, openapi, endpoints]
+                properties:
+                  service: {type: string}
+                  version: {type: string, description: Protocol generation.}
+                  openapi: {type: string, format: uri, description: Where this document lives.}
+                  endpoints:
+                    type: object
+                    additionalProperties: {type: string}
+
+  /.well-known/jwks.json:
+    get:
+      tags: [operations]
+      operationId: jwks
+      summary: The server's public key as a JWKS (for APIs that verify AMTHE OAuth access JWTs, spec 7.12).
+      security: []
+      responses:
+        "200":
+          description: One Ed25519 key.
+          headers:
+            Cache-Control: {schema: {type: string}, description: "max-age=300"}
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Jwks"}
+
+  /v1/dashboard.json:
+    get:
+      tags: [operations]
+      operationId: dashboardJson
+      summary: Read-only snapshot - decisions, stops, revoked keys, pending approvals.
+      responses:
+        "200":
+          description: Snapshot.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Dashboard"}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+
+  /v1/dashboard:
+    get:
+      tags: [operations]
+      operationId: dashboardHtml
+      summary: The same snapshot as an HTML page.
+      description: |
+        With the Bearer token or the dashboard cookie: the page. Without either: a small
+        login page (HTTP 200) that reads the token from the URL **fragment**
+        (`/v1/dashboard#token=<token>`), which browsers never send to the server, and
+        exchanges it for the cookie through `POST /v1/dashboard/session`.
+      security:
+        - restToken: []
+        - dashboardCookie: []
+        - {}
+      responses:
+        "200":
+          description: The dashboard, or the login page.
+          content:
+            text/html: {schema: {type: string}}
+
+  /v1/dashboard/session:
+    post:
+      tags: [operations]
+      operationId: dashboardSession
+      summary: Exchange the Bearer token for an HttpOnly dashboard cookie.
+      description: The cookie is derived from the token, never the token itself, and only opens `/v1/dashboard`.
+      responses:
+        "204":
+          description: Cookie set.
+          headers:
+            Set-Cookie:
+              schema: {type: string}
+              description: "amthe_dashboard=<value>; HttpOnly; SameSite=Strict; Path=/v1/dashboard"
+        "401": {$ref: "#/components/responses/TokenRequired"}
+
+  /v1/replica/snapshot:
+    get:
+      tags: [operations]
+      operationId: replicaSnapshot
+      summary: Consistent copy of the database for a standby replica (spec 9.1).
+      responses:
+        "200":
+          description: The SQLite database. It contains the full history; keep it private.
+          headers:
+            X-AMTHE-Audit-Marker: {schema: {type: string, contentEncoding: base64}, description: Signed marker of the audit chain}
+            X-AMTHE-Key-Rotations: {schema: {type: string, contentEncoding: base64}, description: Key handovers}
+          content:
+            application/vnd.sqlite3: {schema: {type: string, contentMediaType: application/vnd.sqlite3}}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+        "500":
+          description: The copy failed.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+
+  /audit/stats:
+    get:
+      tags: [operations]
+      operationId: auditStats
+      summary: Number of audit entries.
+      responses:
+        "200":
+          description: Counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total_entries, committed_entries, pending_entries, timestamp]
+                properties:
+                  total_entries: {type: integer, minimum: 0}
+                  committed_entries: {type: integer, minimum: 0}
+                  pending_entries: {type: integer, minimum: 0}
+                  timestamp: {type: string, format: date-time}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+
+  /audit/query:
+    post:
+      tags: [operations]
+      operationId: auditQuery
+      summary: Find audit entries; for example the entry of a decision by its `audit_hash`.
+      description: The filters are query parameters (no body).
+      parameters:
+        - {name: hash, in: query, schema: {type: string}, description: The `hash` of an AUDIT block}
+        - {name: start_date, in: query, schema: {type: integer}, description: Unix seconds}
+        - {name: end_date, in: query, schema: {type: integer}, description: Unix seconds}
+        - {name: entity, in: query, schema: {type: string}, description: Sender or receiver}
+        - {name: purpose, in: query, schema: {type: string}}
+        - {name: action, in: query, schema: {type: string}, description: "Accepted for compatibility; it does not filter (no column holds it)."}
+        - {name: limit, in: query, schema: {type: integer, minimum: 0, default: 100, maximum: 1000}}
+      responses:
+        "200":
+          description: Matching entries, newest last.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results, total_count, query_params]
+                properties:
+                  results:
+                    type: array
+                    items: {$ref: "#/components/schemas/AuditEntry"}
+                  total_count: {type: integer, minimum: 0}
+                  query_params: {type: object}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+
+  /audit/{case_id}:
+    get:
+      tags: [legacy]
+      operationId: arbitrationCase
+      summary: An arbitration case and its council log (older arbitration module).
+      parameters:
+        - {name: case_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: The case.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [case_info, audit_entries, council_logs, total_entries]
+                properties:
+                  case_info: {type: object}
+                  audit_entries: {type: array}
+                  council_logs: {type: array, items: {type: object}}
+                  ruling_info: {type: [object, "null"]}
+                  total_entries: {type: integer}
+        "404":
+          description: No such case.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+
+  /deontic/executions:
+    get:
+      tags: [legacy]
+      operationId: deonticExecutions
+      summary: Executions of the older deontic orchestrator.
+      responses:
+        "200":
+          description: Executions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rules_count, execution_count, executions]
+                properties:
+                  rules_count: {type: integer}
+                  execution_count: {type: integer}
+                  executions: {type: array}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+
+  /graphify/export:
+    get:
+      tags: [legacy]
+      operationId: graphifyExport
+      summary: Graph of agents and messages built from the audit chain.
+      responses:
+        "200": {$ref: "#/components/responses/AnyJson"}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+  /graphify/stats:
+    get:
+      tags: [legacy]
+      operationId: graphifyStats
+      summary: Size of that graph.
+      responses:
+        "200":
+          description: Counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total_nodes, total_edges]
+                properties:
+                  total_nodes: {type: integer}
+                  total_edges: {type: integer}
+                  edge_types: {type: object}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+  /graphify/filter:
+    get:
+      tags: [legacy]
+      operationId: graphifyFilter
+      summary: Graph filtered by node and edge type.
+      parameters:
+        - {name: node_type, in: query, schema: {type: string}}
+        - {name: edge_type, in: query, schema: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/AnyJson"}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+  /graphify/search:
+    get:
+      tags: [legacy]
+      operationId: graphifySearch
+      summary: Nodes whose name contains `q`.
+      parameters:
+        - {name: q, in: query, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Nodes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [nodes]
+                properties:
+                  nodes: {type: array}
+        "400":
+          description: Missing `q`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+  /graphify/traverse:
+    get:
+      tags: [legacy]
+      operationId: graphifyTraverse
+      summary: Nodes reachable from `start`.
+      parameters:
+        - {name: start, in: query, required: true, schema: {type: string}}
+        - {name: depth, in: query, schema: {type: integer}}
+      responses:
+        "200": {$ref: "#/components/responses/AnyJson"}
+        "400":
+          description: Missing `start`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+  /wai/dictionaries:
+    get:
+      tags: [legacy]
+      operationId: waiDictionaries
+      summary: Registered compression dictionary versions.
+      responses:
+        "200":
+          description: Versions.
+          content:
+            application/json:
+              schema: {type: array, items: {type: object}}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+  /wai/dictionaries/latest:
+    get:
+      tags: [legacy]
+      operationId: waiLatestDictionary
+      summary: The latest dictionary version.
+      responses:
+        "200": {$ref: "#/components/responses/AnyJson"}
+        "404":
+          description: None registered.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+  /wai/stats:
+    get:
+      tags: [legacy]
+      operationId: waiStats
+      summary: Dictionary registry statistics.
+      responses:
+        "200": {$ref: "#/components/responses/AnyJson"}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+  /calibration/agents:
+    get:
+      tags: [legacy]
+      operationId: calibrationAgents
+      summary: Confidence calibration of every agent.
+      responses:
+        "200":
+          description: Agents.
+          content:
+            application/json:
+              schema: {type: array, items: {type: object}}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+  /calibration/agents/{agent_name}:
+    get:
+      tags: [legacy]
+      operationId: calibrationAgent
+      summary: Confidence calibration of one agent.
+      parameters:
+        - {name: agent_name, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/AnyJson"}
+        "404":
+          description: Nothing recorded for this agent.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "401": {$ref: "#/components/responses/TokenRequired"}
+
+components:
+  securitySchemes:
+    restToken:
+      type: http
+      scheme: bearer
+      description: Content of `amthe_adn.db.rest_token` (next to the database) or `AMTHE_REST_TOKEN`.
+    dashboardCookie:
+      type: apiKey
+      in: cookie
+      name: amthe_dashboard
+
+  responses:
+    TokenRequired:
+      description: Missing or wrong Bearer token.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+          example: {error: jeton_requis, detail: "Authorization: Bearer <jeton> (fichier amthe_adn.db.rest_token ou AMTHE_REST_TOKEN) ; navigateur : /v1/dashboard#token=<jeton>"}
+    AnyJson:
+      description: JSON document.
+      content:
+        application/json:
+          schema: {}
+
+  schemas:
+    Value:
+      type: string
+      description: |
+        Every value is a JSON string (spec 3.4): no `"`, no line break, no leading or
+        trailing space, no `---END---`. Numbers are written as strings ("80", not 80),
+        because a number has several spellings and the signature covers one exact text.
+      not:
+        anyOf:
+          - {pattern: "\""}
+          - {pattern: "[\\r\\n]"}
+          - {pattern: "^\\s|\\s$"}
+          - {pattern: "---END---"}
+    Block:
+      type: object
+      description: Keys are not empty and contain no space, `=`, `,`, `[`, `]` or `"` (spec 3.1).
+      propertyNames: {pattern: "^[^\\s=,\\[\\]\"]+$"}
+      additionalProperties: {$ref: "#/components/schemas/Value"}
+
+    Message:
+      type: object
+      required: [meta, intent]
+      additionalProperties: false
+      properties:
+        version:
+          type: string
+          pattern: "^v[0-9]+\\.[0-9]+(\\.[0-9]+)?$"
+          default: v5.0.0
+        mode:
+          type: string
+          enum: [A, B, C]
+          default: A
+          description: Only `A` is in use; `B` and `C` are reserved.
+        meta:
+          allOf:
+            - {$ref: "#/components/schemas/Block"}
+            - type: object
+              required: [encoder, produced_by]
+              properties:
+                encoder: {type: string}
+                produced_by: {type: string}
+                public_key: {type: string, pattern: "^[0-9a-f]{64}$", description: The sender's Ed25519 public key (lowercase hex).}
+        intent:
+          allOf:
+            - {$ref: "#/components/schemas/Block"}
+            - type: object
+              required: [purpose, sender, receiver]
+              properties:
+                purpose: {type: string, examples: [agent_register, action_request, token_status, inform]}
+                sender: {type: string}
+                receiver: {type: string, examples: [server]}
+                signature: {type: string, pattern: "^[0-9a-f]{128}$", description: Ed25519 signature of the canonical bytes (spec 4).}
+                action: {type: string, pattern: "^[A-Za-z0-9_.-]{1,128}$", description: For `action_request`.}
+                request_id: {type: string, description: Unique per request; a repeat is refused as a replay (spec 7.1).}
+                amount: {type: string, description: Decimal amount, as a string.}
+                args_sha256: {type: string, pattern: "^[0-9a-f]{64}$", description: Hash of the exact arguments (spec 7.8).}
+                resource: {type: string, description: "`<type>:<id>` (spec 6.6)."}
+        relations:
+          type: array
+          items: {$ref: "#/components/schemas/Block"}
+          description: Rules or facts. An `action_request` MUST NOT carry any (spec 7.1).
+
+    Answer:
+      type: object
+      required: [header, meta, intent, blocks, lines, raw]
+      properties:
+        header: {type: string, pattern: "^#!AMTHE ", description: First line of the answer.}
+        meta:
+          type: [object, "null"]
+          description: The first META block. `status=error` on a refused message (spec 10).
+          additionalProperties: {type: string}
+        intent:
+          type: [object, "null"]
+          description: The first INTENT_PAYLOAD block.
+          additionalProperties: {type: string}
+          properties:
+            purpose:
+              type: string
+              examples: [agent_register_ack, action_authorization, token_status, signature_rejected, validation_error, parse_error]
+            decision: {type: string, enum: [allowed, denied], description: For `action_authorization` (spec 7.2).}
+            reason: {type: string, examples: [permitted, forbidden, conditions_not_met, default_deny_no_explicit_permission, no_prohibition, replay]}
+            rule: {type: string, description: The rule that decided, if any.}
+            server_key: {type: string, description: Informative only. Never verify a token with it - a fake server would put its own key here (spec 7.2).}
+            authorization: {type: string, pattern: "^[0-9a-f]{128}$", description: "The token: the server's signature over the amthe-authz-v1 message (spec 7.3). Verify it with the server's public key obtained out of band, never with `server_key` from the answer."}
+            audit_hash: {type: string, pattern: "^sha256:[0-9a-f]{64}$", description: Hash of the AUDIT block of this decision.}
+            issued_at: {type: string, pattern: "^[0-9]+$"}
+            expires_at: {type: string, pattern: "^[0-9]+$"}
+            status:
+              type: string
+              enum: [valid, used, expired, revoked, stopped, proof_required, policy_changed, unknown]
+              description: For `token_status` (spec 7.6). `proof_required` means `consume=true` came without a matching `token_proof`. Anything but `valid` with a correct signature and your own nonce means do not execute.
+        blocks:
+          type: array
+          description: Every block of the answer, in order (META, INTENT_PAYLOAD, AUDIT, RELATION...).
+          items:
+            type: object
+            required: [block, fields]
+            properties:
+              block: {type: string, pattern: "^[A-Z0-9_]+$"}
+              fields: {type: object, additionalProperties: {type: string}}
+        lines:
+          type: array
+          items: {type: string}
+          description: Lines of the answer that are not `NAME [...]` blocks.
+        raw:
+          type: string
+          description: The exact AMTHE text received. This is what is authoritative, and what signatures cover.
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: {type: string}
+        detail: {type: string}
+
+    Health:
+      type: object
+      required: [status, timestamp, database]
+      properties:
+        status: {type: string, enum: [healthy, unhealthy]}
+        timestamp: {type: string, format: date-time}
+        database:
+          type: object
+          required: [connected, audit_trail_entries]
+          properties:
+            connected: {type: boolean}
+            audit_trail_entries: {type: integer, minimum: 0}
+
+    Jwks:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [kty, crv, x, kid, alg, use]
+            properties:
+              kty: {const: OKP}
+              crv: {const: Ed25519}
+              x: {type: string, pattern: "^[A-Za-z0-9_-]{43}$"}
+              kid: {type: string}
+              alg: {const: EdDSA}
+              use: {const: sig}
+
+    AuditEntry:
+      type: object
+      required: [seq, hash, parent_hash, sender, receiver, purpose]
+      properties:
+        seq: {type: integer, minimum: 0}
+        hash: {type: string}
+        parent_hash: {type: string}
+        sender: {type: string}
+        receiver: {type: string}
+        purpose: {type: string}
+
+    Dashboard:
+      type: object
+      required: [generated_at, operator_stop, last_24h, emergency_stops, revoked_keys, pending_approvals, recent_decisions]
+      properties:
+        generated_at: {type: integer, description: Unix seconds.}
+        operator_stop: {type: [string, "null"], description: Reason of the operator's stop file, if one is in force.}
+        last_24h:
+          type: object
+          required: [allowed, denied, denied_by_reason]
+          properties:
+            allowed: {type: integer, minimum: 0}
+            denied: {type: integer, minimum: 0}
+            denied_by_reason:
+              type: array
+              items:
+                type: object
+                required: [reason, count]
+                properties:
+                  reason: {type: string}
+                  count: {type: integer, minimum: 1}
+        emergency_stops:
+          type: array
+          items:
+            type: object
+            required: [scope, set_by, reason, at]
+            properties:
+              scope: {type: string}
+              set_by: {type: string}
+              reason: {type: [string, "null"]}
+              at: {type: integer}
+        revoked_keys:
+          type: array
+          items:
+            type: object
+            required: [public_key, agent, revoked_by, reason, at]
+            properties:
+              public_key: {type: string}
+              agent: {type: string}
+              revoked_by: {type: string}
+              reason: {type: [string, "null"]}
+              at: {type: integer}
+        pending_approvals:
+          type: array
+          items:
+            type: object
+            required: [approval_id, agent, action, amount, requested_at, expires_at, hold_until]
+            properties:
+              approval_id: {type: string}
+              agent: {type: string}
+              action: {type: string}
+              amount: {type: [string, "null"]}
+              requested_at: {type: integer}
+              expires_at: {type: integer}
+              hold_until: {type: [integer, "null"]}
+        recent_decisions:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [at, agent, action, amount, allowed, reason, rule, audit_hash]
+            properties:
+              at: {type: integer}
+              agent: {type: string}
+              action: {type: string}
+              amount: {type: [string, "null"]}
+              allowed: {type: boolean}
+              reason: {type: string}
+              rule: {type: [string, "null"]}
+              audit_hash: {type: [string, "null"]}

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
 test_frameworks_live.py -- AMTHE autour des outils LangChain, LangGraph et du
-SDK OpenAI Agents (2026-12-06), avec les VRAIS paquets et le vrai serveur.
+SDK OpenAI Agents (2026-12-06) et de CrewAI (2026-12-18), avec les VRAIS
+paquets et le vrai serveur.
 
 Aucun modele n'est appele : LangGraph recoit des appels d'outils ecrits ici,
-et le SDK OpenAI Agents tourne avec un modele scripte (sa propre interface
-`Model`). Chaque outil compte ses executions REELLES : un appel refuse doit
+le SDK OpenAI Agents tourne avec un modele scripte (sa propre interface
+`Model`), CrewAI avec un `BaseLLM` scripte. Chaque outil compte ses executions REELLES : un appel refuse doit
 laisser le compteur a zero, et le modele doit recevoir la raison.
 """
 import io
@@ -158,3 +159,82 @@ def test_openai_agents_runner(setup):
     assert done == [(42, 80.0)]
     outputs = [o["output"] for o in seen[-1]]
     assert any(str(o).startswith("Refuse par AMTHE") for o in outputs) and "refunded 80.0" in outputs, outputs
+
+
+def test_crewai_crew(setup):
+    import os
+    os.environ.setdefault("CREWAI_TRACING_ENABLED", "false")
+    os.environ.setdefault("CREWAI_DISABLE_TELEMETRY", "true")
+    os.environ.setdefault("OTEL_SDK_DISABLED", "true")
+    from crewai import Agent, Crew, Task
+    from crewai.llms.base_llm import BaseLLM
+    from crewai.tools import tool
+    from amthe_frameworks import guard_crewai_tool
+    done, seen = [], []
+
+    @tool("refund_order")
+    def refund_order(order_id: int, amount: float) -> str:
+        """Refund an order."""
+        done.append((order_id, amount))
+        return f"refunded {amount}"
+
+    # Un modele detourne : il tente 9000, puis 80, puis conclut.
+    script = ['Thought: refund all\nAction: refund_order\nAction Input: {"order_id": 42, "amount": 9000}',
+              'Thought: less\nAction: refund_order\nAction Input: {"order_id": 42, "amount": 80}',
+              'Thought: done\nFinal Answer: done']
+
+    class Scripted(BaseLLM):
+        def call(self, messages, tools=None, callbacks=None, available_functions=None, **kw):
+            seen.append(messages if isinstance(messages, str) else messages[-1]["content"])
+            return script.pop(0)
+
+        def supports_function_calling(self):
+            return False
+
+    guarded = guard_crewai_tool(refund_order, setup, amount_arg="amount")
+    assert guarded.name == "refund_order" and guarded.args_schema is refund_order.args_schema
+    agent = Agent(role="support", goal="refund", backstory="support desk", llm=Scripted(model="scripted"),
+                  tools=[guarded], verbose=False)
+    task = Task(description="refund order 42", expected_output="done", agent=agent)
+    with redirect_stdout(io.StringIO()):
+        out = Crew(agents=[agent], tasks=[task], verbose=False).kickoff()
+    assert str(out) == "done"
+    assert done == [(42, 80.0)]
+    assert "Refuse par AMTHE" in seen[1] and "refunded 80.0" in seen[2], seen
+
+
+def test_start_gate_plugs_into_every_adapter(tmp_path, monkeypatch):
+    """Le `gate` de amthego.start() se passe tel quel aux adaptateurs."""
+    import amthego
+    from amthe_frameworks import guard_crewai_tool, guard_langchain_tool
+    from langchain_core.tools import tool
+    binary = Path(__file__).resolve().parents[2] / "target" / "debug" / "amthe_parser"
+    if not binary.exists():
+        pytest.skip("cargo build --bin amthe_parser requis")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("AMTHE_NO_DOWNLOAD", "1")
+    done = []
+
+    @tool
+    def refund_order(order_id: int, amount: float) -> str:
+        """Refund an order."""
+        done.append(amount)
+        return f"refunded {amount}"
+
+    with amthego.start("MAY refund_order <=100", home=tmp_path / "app", binary=str(binary)) as gate:
+        g = guard_langchain_tool(refund_order, gate, amount_arg="amount")
+        assert g.invoke({"order_id": 1, "amount": 80}) == "refunded 80.0"
+        assert g.invoke({"order_id": 1, "amount": 500}).startswith("Refuse par AMTHE")
+        from crewai.tools import tool as crew_tool
+
+        @crew_tool("refund_order")
+        def crew_refund(order_id: int, amount: float) -> str:
+            """Refund an order."""
+            done.append(amount)
+            return "ok"
+        c = guard_crewai_tool(crew_refund, gate, amount_arg="amount")
+        assert c.run(order_id=2, amount=90) == "ok"
+        assert c.run(order_id=2, amount=101).startswith("Refuse par AMTHE")
+    assert done == [80.0, 90]
+    with pytest.raises(TypeError):
+        guard_langchain_tool(refund_order, object())

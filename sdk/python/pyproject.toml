@@ -26,6 +26,7 @@ yaml = ["pyyaml>=6"]
 analyze = ["z3-solver>=4.12"]
 langchain = ["langchain-core>=0.3", "langgraph>=0.2"]
 openai-agents = ["openai-agents>=0.2"]
+crewai = ["crewai>=1.0"]
 
 [project.scripts]
 amthe = "amthe_cli:cli"

@@ -252,6 +252,12 @@ class Gate:
         `async def`. Voir amthe_connect.Connector.guarded."""
         return self._connector.guarded(action, amount_arg=amount_arg, on_deny=on_deny, resolve=resolve)
 
+    @property
+    def connector(self):
+        """Le amthe_connect.Connector de ce gate (pour amthe_frameworks,
+        A2AGuard...)."""
+        return self._connector
+
     def authorize(self, action, amount=None, args=None):
         """Jeton signe pour une action, sans decorateur (ou Denied)."""
         return self._connector.authorize(action, None if amount is None else str(amount), args)
