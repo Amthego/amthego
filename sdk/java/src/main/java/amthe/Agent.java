@@ -224,6 +224,22 @@ public final class Agent {
         return Signing.sign(t.proofMessage(body), key);
     }
 
+    /**
+     * The signed policy bundle of this agent (or of {@code forAgent}, if the server allows it), for
+     * {@link LocalPolicy#load}: {@code {bundle, signature}}.
+     */
+    public String[] policyBundle(String forAgent) throws Exception {
+        Map<String, String> intent = new java.util.LinkedHashMap<>();
+        intent.put("request_id", newId());
+        if (forAgent != null && !forAgent.isEmpty()) intent.put("agent", forAgent);
+        Response r = send("policy_bundle", null, intent);
+        String b = r.intent.get("bundle");
+        if (!"policy_bundle".equals(r.intent.get("purpose")) || b == null || b.isEmpty()) {
+            throw new IllegalStateException("policy_bundle refuse : " + r.intent.getOrDefault("reason", r.intent.get("purpose")));
+        }
+        return new String[] {b, r.intent.getOrDefault("bundle_sig", "")};
+    }
+
     /** Effective policy (section 8): the POLICY_RULE blocks. */
     public List<Map<String, String>> policy() throws Exception {
         Response r = send("policy_query", null, Map.of("request_id", newId()));

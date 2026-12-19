@@ -789,7 +789,8 @@ Updated 2026-12-19, for 0.2.16.
 - The JSON gateway listens on 127.0.0.1 only. All its requests share one rate
   limit, and it speaks for one identity under SPIFFE enforcement.
 - The TypeScript SDK has the indented trees but not the document forms. The
-  Go and Java SDKs have neither trees, compact Amthe nor the local engine.
+  Go and Java SDKs have the local engine (`LocalPolicy`, `when=` conditions
+  included) but neither trees nor compact Amthe.
 - Published: `amthego` 0.2.16 on PyPI, and the GitHub release
   [v0.2.16](https://github.com/oliviergoyette30-commits/amthego/releases/tag/v0.2.16)
   with the server for Linux x86_64 and arm64, macOS arm64 and Intel, and

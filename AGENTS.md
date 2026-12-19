@@ -381,8 +381,10 @@ guard.run(token, "refund_order", () -> doIt(),
 
 Tests: `cd sdk/go && go test ./...`, `cd sdk/java && mvn test` (vectors,
 then live tests against `target/debug/amthe_parser`, TLS included). Not in
-these SDKs: trees, compact Amthe, the local engine, approvals, revocation,
-mandate management, encrypted key files.
+these SDKs: trees, compact Amthe, approvals, revocation, mandate management,
+encrypted key files. Since 2026-12-19 both have the local engine
+(`LocalPolicy`, `when=` conditions included) and `PolicyBundle` /
+`policyBundle`.
 
 ## Public benchmark — attacked policy channel
 
@@ -2799,10 +2801,12 @@ d = local.decide("refund_order", 80)     # d.allowed, d.reason, d.rule
   bundle.
 - Decisions are made by the same rules as the server: Rust
   (`server::embedded::LocalDecider`, the server's own `decide`), Python
-  (`sdk/python/amthe_local.py`) and TypeScript (`LocalPolicy`).
+  (`sdk/python/amthe_local.py`), TypeScript, Go and Java (`LocalPolicy`).
 - **Same decisions:** on 5,000 random decisions (250 random policies × 20
-  requests), Python and TypeScript give exactly the decisions of the Rust
-  engine (`amthe_parser --decide-bundle`). Live, a server bundle gives the same
+  requests), Python, TypeScript, Go and Java give exactly the decisions of
+  the Rust engine (`amthe_parser --decide-bundle`); Go and Java also on 4,000
+  with `when=` conditions (`sdk/go/local_test.go`,
+  `sdk/java/.../LocalPolicyTest.java`). Live, a server bundle gives the same
   decisions as `action_request`.
 - **What a local decision does not have:** no signed token, no audit link,
   and no freshness beyond the bundle's age. Use it to filter fast (an agent
@@ -3089,8 +3093,9 @@ itself. What blocks a tool call before the MCP server runs it is
   by this environment's permissions;
 - a Lean proof of prudence and monotony in author mode for any number of
   rules (Z3 covers up to 8), and of the condition evaluator itself;
-- in Go and Java: trees, compact Amthe, the local engine, `when` and
-  resources, approvals, revocation, mandate management;
+- in Go and Java: trees, compact Amthe, approvals, revocation, mandate
+  management (the local engine, `when` and resources are there since
+  2026-12-19);
 - a test against the real OPA binary here (download refused in this
   environment; it runs in CI);
 - receipts, OAuth and the framework guards in TypeScript, Go and Java;

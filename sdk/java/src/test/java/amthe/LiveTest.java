@@ -166,4 +166,43 @@ class LiveTest {
             server.waitFor();
         }
     }
+
+    @Test
+    void localPolicyMatchesServer() throws Exception {
+        assumeTrue(Files.exists(BINARY), "cargo build --bin amthe_parser requis");
+        Path dir = Files.createTempDirectory("amthe_java_local_");
+        int port = freePort();
+        Process server = start(dir, port);
+        try {
+            String pub = Files.readString(dir.resolve("amthe_adn.db.server_key.pub")).strip();
+            Agent owner = agent(dir, "owner_ops", port), bot = agent(dir, "bot_local", port);
+            assertTrue(owner.register());
+            assertTrue(bot.register());
+            Response r = owner.sendRelations(List.of(
+                Map.of("type", "PERFORM", "subject", "bot_local", "object", "refund_order", "modality", "MAY", "amount_at_most", "100"),
+                Map.of("type", "PERFORM", "subject", "bot_local", "object", "wipe_db", "modality", "MUST_NOT"),
+                Map.of("type", "PERFORM", "subject", "bot_local", "object", "read_logs", "modality", "MAY"),
+                Map.of("type", "PERFORM", "subject", "bot_local", "object", "pay_vendor", "modality", "MAY",
+                       "total_at_most", "1000", "total_window_secs", "86400")));
+            assertFalse("error".equals(r.meta.get("status")), r.raw);
+            LocalPolicy lp = new LocalPolicy(pub, "bot_local");
+            lp.refresh(bot);
+            String[][] cases = {{"refund_order", "80"}, {"refund_order", "500"}, {"wipe_db", null}, {"read_logs", null}, {"delete_all", null}};
+            for (String[] c : cases) {
+                LocalPolicy.Decision d = lp.decide(c[0], c[1] == null ? null : Double.valueOf(c[1]));
+                boolean server_ = true;
+                try {
+                    bot.authorize(c[0], new Agent.Options().amount(c[1]));
+                } catch (ActionDenied e) {
+                    server_ = false;
+                }
+                assertEquals(server_, d.allowed(), c[0] + " " + c[1] + " " + d);
+            }
+            assertEquals("server_required", lp.decide("pay_vendor", null).reason());
+            String[] bs = bot.policyBundle(null);
+            assertThrows(LocalPolicy.BundleException.class, () -> lp.load(bs[0], "00".repeat(64), System.currentTimeMillis() / 1000.0));
+        } finally {
+            server.destroy();
+        }
+    }
 }
