@@ -754,9 +754,9 @@ Updated 2026-12-19, for 0.2.16.
   per process only, and a token it has not seen stays valid until it expires
   (60 s by default), even after a revocation or a stop. The guards of
   `amthego.start()` are online by default.
-- Cumulative caps are summed as floating point numbers: the error is around
-  1e-12 of the cap, far below a cent, but not exact. The ledger
-  reconciliation compares exact decimals.
+- Cumulative caps are summed exactly, in fixed point with 18 decimals
+  (0.1 + 0.2 is 0.3). An amount above about 1.7e20, or with more than 18
+  decimals, falls back to a floating point sum.
 - The older arbitration and emergence modules (below) accept requests from
   any registered agent. They are outside the control path: no token depends
   on them.

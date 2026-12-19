@@ -479,6 +479,67 @@ pub struct RequestContext {
     pub principal: Option<super::policy_expr::Entity>,
 }
 
+/// A cumulative total, compared to a cap exactly (2026-12-19). Each amount
+/// was read from a decimal of at most 15 significant digits
+/// (`parse_amount`), so its shortest form gives that decimal back; the sum
+/// is kept in fixed point (18 decimals, i128). Summing the f64 directly
+/// drifted: 0.1 + 0.2 > 0.3, so `total_at_most=0.3` refused 0.1 then 0.2.
+/// An amount out of that range (above about 1.7e20, or with more than 18
+/// decimals) falls back to the f64 sum.
+#[derive(Debug, Clone, Copy)]
+struct Total {
+    float: f64,
+    exact: Option<i128>,
+}
+
+const FIXED_DECIMALS: i32 = 18;
+
+/// `x` in units of 10^-18, if exact in that range.
+fn fixed(x: f64) -> Option<i128> {
+    if !x.is_finite() || x < 0.0 {
+        return None;
+    }
+    if x == 0.0 {
+        return Some(0);
+    }
+    let e = format!("{x:e}");
+    let (mant, exp) = e.split_once('e')?;
+    let digits = mant.replace('.', "");
+    let exp: i32 = exp.parse().ok()?;
+    // value = digits * 10^(exp - (len - 1)); in fixed units, add 18.
+    let shift = exp - (digits.len() as i32 - 1) + FIXED_DECIMALS;
+    if shift < 0 {
+        return None;
+    }
+    let n: i128 = digits.parse().ok()?;
+    n.checked_mul(10i128.checked_pow(shift as u32)?)
+}
+
+impl Total {
+    fn of(amount: f64, already: impl Iterator<Item = f64>) -> Self {
+        let mut float = amount;
+        let mut exact = fixed(amount);
+        for a in already {
+            float += a;
+            exact = exact.and_then(|t| t.checked_add(fixed(a)?));
+        }
+        Total { float, exact }
+    }
+
+    /// total <= cap
+    fn at_most(&self, cap: f64) -> bool {
+        match (self.exact, fixed(cap)) {
+            (Some(t), Some(c)) => t <= c,
+            _ => self.float <= cap,
+        }
+    }
+
+    /// total > cap
+    fn above(&self, cap: f64) -> bool {
+        !self.at_most(cap)
+    }
+}
+
 impl RequestContext {
     /// Somme des montants deja autorises, dans la fenetre si elle est donnee.
     pub fn spent_within(&self, window: Option<u64>) -> f64 {
@@ -492,11 +553,11 @@ impl RequestContext {
     }
 
     fn sum_within(&self, spent: &[(u64, f64)], window: Option<u64>) -> f64 {
-        spent
-            .iter()
-            .filter(|(t, _)| window.is_none_or(|w| t + w >= self.now))
-            .map(|(_, a)| a)
-            .sum()
+        self.in_window(spent, window).sum()
+    }
+
+    fn in_window<'s>(&'s self, spent: &'s [(u64, f64)], window: Option<u64>) -> impl Iterator<Item = f64> + 's {
+        spent.iter().filter(move |(t, _)| window.is_none_or(|w| t + w >= self.now)).map(|(_, a)| *a)
     }
 
     /// Combien de fois `action` a deja ete permise, dans la fenetre.
@@ -689,23 +750,23 @@ impl Rule {
         match ctx.amount {
             None => self.forbids(),
             Some(a) => {
-                let already = match &c.total_per {
+                let list: &[(u64, f64)] = match &c.total_per {
                     None if c.total_all => match &ctx.spent_all {
-                        Some(v) => ctx.sum_within(v, c.total_window_secs),
+                        Some(v) => v,
                         None => return self.forbids(),
                     },
-                    None => ctx.spent_within(c.total_window_secs),
-                    Some(arg) => match ctx.spent_per_within(arg, c.total_window_secs) {
-                        Some(x) => x,
+                    None => &ctx.spent,
+                    Some(arg) => match ctx.spent_per.get(arg) {
+                        Some(v) => v,
                         // Valeur illisible : prudence, comme un montant absent.
                         None => return self.forbids(),
                     },
                 };
-                let total = a + already;
+                let total = Total::of(a, ctx.in_window(list, c.total_window_secs));
                 !c.amount_above.is_some_and(|x| a <= x)
                     && !c.amount_at_most.is_some_and(|x| a > x)
-                    && !c.total_above.is_some_and(|x| total <= x)
-                    && !c.total_at_most.is_some_and(|x| total > x)
+                    && !c.total_above.is_some_and(|x| total.at_most(x))
+                    && !c.total_at_most.is_some_and(|x| total.above(x))
             }
         }
     }
@@ -1500,6 +1561,30 @@ mod tests {
         // Hors fenetre, les anciens montants ne comptent plus.
         assert!(decide("bot", Some("refund"), true, true, &h, DefaultPolicy::Deny, &only, &at(100.0, vec![(t - 90_000, 950.0)])).allowed);
         assert!(!decide("bot", Some("refund"), true, true, &h, DefaultPolicy::Deny, &only, &at(151.0, vec![])).allowed);
+    }
+
+    #[test]
+    fn cumulative_total_is_exact_in_decimals() {
+        // 0.1 + 0.2 is 0.30000000000000004 in f64: a cap of 0.3 refused it.
+        let h = vec![
+            with(rel("bot", "tip", "MAY"), &[("total_at_most", "0.3")]),
+            with(rel("bot", "tip", "MUST_NOT"), &[("total_above", "0.3")]),
+        ];
+        let only = PolicyAuthors::parse(Some("owner"));
+        let at = |amount: f64, spent: Vec<(u64, f64)>| RequestContext { amount: Some(amount), spent, ..now() };
+        let t = now().now;
+        let d = decide("bot", Some("tip"), true, true, &h, DefaultPolicy::Deny, &only, &at(0.2, vec![(t - 10, 0.1)]));
+        assert!(d.allowed, "0.1 + 0.2 = 0.3 is within a cap of 0.3: {d:?}");
+        assert!(!decide("bot", Some("tip"), true, true, &h, DefaultPolicy::Deny, &only, &at(0.2, vec![(t - 10, 0.11)])).allowed);
+        // Many small payments: 1000 x 0.01 is exactly 10, never 10.000000000000002.
+        let cents: Vec<(u64, f64)> = (0..999).map(|i| (t - 10 - i, 0.01)).collect();
+        let h10 = vec![with(rel("bot", "tip", "MAY"), &[("total_at_most", "10")])];
+        assert!(decide("bot", Some("tip"), true, true, &h10, DefaultPolicy::Deny, &only, &at(0.01, cents.clone())).allowed);
+        assert!(!decide("bot", Some("tip"), true, true, &h10, DefaultPolicy::Deny, &only, &at(0.02, cents)).allowed);
+        // Out of fixed-point range: the f64 sum still decides.
+        assert_eq!(fixed(1e30), None);
+        assert_eq!(fixed(0.1), Some(100_000_000_000_000_000));
+        assert_eq!(fixed(1e-19), None);
     }
 
     #[test]
