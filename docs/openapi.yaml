@@ -138,7 +138,8 @@ paths:
                     header: "#!AMTHE v5.0.0 MODE=A"
                     meta: {encoder: AmtheNativeServer, produced_by: Server, status: processed}
                     intent: {purpose: action_authorization, sender: server, receiver: support_bot, action: refund_order,
-                             decision: denied, reason: conditions_not_met, rules_not_applicable: "1"}
+                             decision: denied, reason: conditions_not_met, rule_text: "MAY refund_order <=100",
+                             rules_not_applicable: "1"}
                     blocks: []
                     lines: []
                     raw: "…"
@@ -656,7 +657,10 @@ components:
               examples: [agent_register_ack, action_authorization, token_status, signature_rejected, validation_error, parse_error]
             decision: {type: string, enum: [allowed, denied], description: For `action_authorization` (spec 7.2).}
             reason: {type: string, examples: [permitted, forbidden, conditions_not_met, default_deny_no_explicit_permission, no_prohibition, replay]}
-            rule: {type: string, description: The rule that decided, if any.}
+            rule: {type: string, description: "The modality of the rule that decided, if any (MAY, MUST_NOT...)."}
+            rule_text:
+              type: string
+              description: "With reason forbidden or conditions_not_met only (server 0.2.16 and later): the rule as written, such as `MAY refund_order <=100`. With conditions_not_met, the permissions that do not cover this request, separated by ` | `. Informative (spec 7.2)."
             server_key: {type: string, description: Informative only. Never verify a token with it - a fake server would put its own key here (spec 7.2).}
             authorization: {type: string, pattern: "^[0-9a-f]{128}$", description: "The token: the server's signature over the amthe-authz-v1 message (spec 7.3). Verify it with the server's public key obtained out of band, never with `server_key` from the answer."}
             audit_hash: {type: string, pattern: "^sha256:[0-9a-f]{64}$", description: Hash of the AUDIT block of this decision.}

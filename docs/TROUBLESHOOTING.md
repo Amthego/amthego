@@ -87,13 +87,17 @@ Add `total<=... window=...` or use `amthego.limits(..., per_day=...)`.
 
 `amthego.Denied` (Python), `ActionDenied` (TypeScript, Java), or the text
 `Refused by Amthego: action "...", reason ...` that a model receives. The
-reason is in `e.reason`, the deciding modality in `e.rule`.
+reason is in `e.reason`. With `forbidden` and `conditions_not_met`, the rule
+itself, as written, is in `e.rule_text` (`ruleText` in TypeScript and Java,
+`RuleText` in Go; server 0.2.16 and later), and the model reads it too:
+`..., rule "MAY pay_invoice <=500 total<=2000 window=86400"`. `e.rule` holds
+only the modality (`MUST_NOT`).
 
 | Reason | Meaning | What to do |
 |---|---|---|
 | `default_deny_no_explicit_permission` | no rule allows this action | add a `MAY` rule, if the agent should do it |
 | `conditions_not_met` | a `MAY` rule exists, but this call is outside it: per-call cap, total over the window, count | expected for a call over the limit; raise the limit only if the limit is wrong |
-| `forbidden` | a `MUST_NOT` rule matches (for example `total_per`) | expected; `e.rule` is `MUST_NOT` |
+| `forbidden` | a `MUST_NOT` rule matches (for example `total_per`) | expected; `e.rule_text` names the rule |
 | `emergency_stop` | an emergency stop covers this agent or action | `amthe stop <scope> --off` when the incident is over |
 | `approval_required`, `approval_pending`, `approval_waiting` | the action waits for a person's signed approval. Python raises `amthego.ApprovalRequired` (a `Denied`), with `approval_id` | give `approval_id` to the approver (`amthe approve`), then retry with it |
 | `replay` | the same signed request was sent twice | send a new `request_id` for each request |

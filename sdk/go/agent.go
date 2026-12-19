@@ -37,13 +37,22 @@ func ToResponse(raw string) *Response {
 
 // ActionDenied: the server refused (or did not give a full signed token).
 // ApprovalID is set when a human approval is required (reason approval_required).
+// RuleText is the rule as written ("MAY pay_invoice <=500"), with reasons
+// forbidden and conditions_not_met (server 0.2.16 and later).
 type ActionDenied struct {
-	Action, Reason, Rule, ApprovalID string
-	Response                         *Response
+	Action, Reason, Rule, RuleText, ApprovalID string
+	Response                                   *Response
 }
 
 func (e *ActionDenied) Error() string {
-	return fmt.Sprintf("action %s refusee : %s (%s)", e.Action, e.Reason, e.Rule)
+	shown := e.RuleText
+	if shown == "" {
+		shown = e.Rule
+	}
+	if shown == "" {
+		return fmt.Sprintf("action %s refused: %s", e.Action, e.Reason)
+	}
+	return fmt.Sprintf("action %s refused: %s (%s)", e.Action, e.Reason, shown)
 }
 
 // ControlDenied: a control request (policy query...) was refused.
@@ -302,7 +311,7 @@ func (a *Agent) Authorize(action string, o AuthorizeOptions) (*Token, error) {
 		if reason == "" {
 			reason = r.Intent["purpose"]
 		}
-		return nil, &ActionDenied{Action: action, Reason: reason, Rule: r.Intent["rule"], ApprovalID: r.Intent["approval_id"], Response: r}
+		return nil, &ActionDenied{Action: action, Reason: reason, Rule: r.Intent["rule"], RuleText: r.Intent["rule_text"], ApprovalID: r.Intent["approval_id"], Response: r}
 	}
 	return t, nil
 }

@@ -626,7 +626,14 @@ restart, believing its audit was forged.
 - `decision`: `allowed` or `denied`;
 - `reason`: for example `forbidden`, `no_prohibition` or
   `default_deny_no_explicit_permission`;
-- `rule`, if a rule decided;
+- `rule`, if a rule decided: its modality (`MUST_NOT`...);
+- `rule_text` (2026-12-19), with `reason=forbidden` or
+  `reason=conditions_not_met` only: the rule as it is written
+  (`MAY pay_invoice <=500 total<=2000 window=86400`). With `forbidden`, the
+  rule that decided; with `conditions_not_met`, the permissions that exist
+  but do not cover this request, separated by ` | ` (at most 3, then `...`).
+  It contains no `,`, `[`, `]` or `"`. It is informative: a client MUST NOT
+  decide anything from it;
 - `decider` (2026-12-06), when an external decider was consulted (section
   7.10).
 

@@ -210,7 +210,7 @@ public final class Agent {
         Token t = "allowed".equals(r.intent.get("decision")) && r.intent.get("authorization") != null ? Token.fromFields(r.intent) : null;
         if (t == null) {
             String reason = r.intent.getOrDefault("reason", r.intent.getOrDefault("purpose", "refuse"));
-            throw new ActionDenied(action, reason, r.intent.get("rule"), r.intent.get("approval_id"), r);
+            throw new ActionDenied(action, reason, r.intent.get("rule"), r.intent.get("rule_text"), r.intent.get("approval_id"), r);
         }
         return t;
     }

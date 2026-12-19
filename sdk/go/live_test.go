@@ -139,6 +139,12 @@ func TestLiveAuthorizeThenGuard(t *testing.T) {
 	}
 	if _, err := bot.Authorize("refund_order", AuthorizeOptions{Amount: "500"}); err == nil {
 		t.Fatal("500 permis")
+	} else if d, ok := err.(*ActionDenied); !ok || d.Reason != "conditions_not_met" || d.RuleText != "MAY refund_order <=100" {
+		t.Fatalf("rule text: %v", err)
+	}
+	if _, err := bot.Authorize("wipe_db", AuthorizeOptions{}); err == nil || err.(*ActionDenied).RuleText != "MUST_NOT wipe_db" ||
+		err.Error() != "action wipe_db refused: forbidden (MUST_NOT wipe_db)" {
+		t.Fatalf("rule text: %v", err)
 	}
 	// Amount and exact arguments bound in the token.
 	args := map[string]any{"order_id": 42, "amount": 80}

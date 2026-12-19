@@ -615,7 +615,12 @@ class ActionDenied(Exception):
         self.action, self.reason, self.rule = action, reason, rule
         # Champs de la reponse (2026-12-06) : `executed_audit_hash`, `decider`...
         self.fields = dict(fields or {})
-        super().__init__(f"action '{action}' refused: {reason}" + (f" ({rule})" if rule else ""))
+        # Texte des regles en cause (2026-12-19, serveur 0.2.16) :
+        # `MAY pay_invoice <=500 total<=2000 window=86400`, avec `forbidden` et
+        # `conditions_not_met` seulement ; None sinon, ou avec un serveur plus ancien.
+        self.rule_text = self.fields.get("rule_text") or None
+        shown = self.rule_text or rule
+        super().__init__(f"action '{action}' refused: {reason}" + (f" ({shown})" if shown else ""))
 
 
 class ApprovalRequired(ActionDenied):

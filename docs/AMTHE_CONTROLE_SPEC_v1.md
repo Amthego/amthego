@@ -634,7 +634,14 @@ redémarrer, en croyant son audit falsifié.
 - `decision` : `allowed` ou `denied` ;
 - `reason` : par exemple `forbidden`, `no_prohibition` ou
   `default_deny_no_explicit_permission` ;
-- `rule`, si une règle a décidé ;
+- `rule`, si une règle a décidé : sa modalité (`MUST_NOT`...) ;
+- `rule_text` (2026-12-19), avec `reason=forbidden` ou
+  `reason=conditions_not_met` seulement : la règle telle qu'on l'écrit
+  (`MAY pay_invoice <=500 total<=2000 window=86400`). Avec `forbidden`, la
+  règle qui a décidé ; avec `conditions_not_met`, les permissions qui
+  existent sans couvrir cette demande, séparées par ` | ` (au plus 3, puis
+  `...`). Sans `,`, `[`, `]` ni `"`. Indicatif : un client NE DOIT RIEN en
+  décider ;
 - `decider` (2026-12-06), quand un décideur externe a été consulté (section
   7.10).
 

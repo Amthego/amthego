@@ -204,12 +204,12 @@ class Gate:
             if not allowed:
                 reason = f.get("reason") or resp.purpose or "refuse"
                 if marked == "flow":
-                    reason += f" (demande sous {action} : arguments venus d'un resultat non fiable)"
+                    reason += f" (asked as {action}: arguments taken from an untrusted result)"
                 if marked == "prov":
-                    reason += f" (demande sous {action} : valeurs sans source de confiance)"
+                    reason += f" (asked as {action}: values without a trusted source)"
                 if marked == "tainted":
-                    reason += f" (demande sous {action} : session contaminee par {taint.describe()})"
-                return False, reason, f.get("rule")
+                    reason += f" (asked as {action}: session tainted by {taint.describe()})"
+                return False, reason, (f.get("rule"), f.get("rule_text"))
             if self.guard is not None:
                 from amthe_guard import AuthorizationToken, Unauthorized
                 try:
@@ -562,7 +562,9 @@ def error_reply(mid, code, message):
 
 
 def denial(mid, tool, reason, rule):
-    text = f"Refused by Amthego: tool {json.dumps(tool)}, reason {reason}" + (f", rule {rule}" if rule else "")
+    from amthe_connect import shown_rule
+    rule, rule_text = rule if isinstance(rule, tuple) else (rule, None)
+    text = f"Refused by Amthego: tool {json.dumps(tool)}, reason {reason}" + shown_rule(rule, rule_text)
     return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": text}], "isError": True}}
 
 
@@ -785,8 +787,10 @@ def main(argv=None):
             ok, reason, rule = False, f"amthe_indisponible:{type(e).__name__}", None
         if ok:
             return msg
+        from amthe_connect import shown_rule
+        rule, rule_text = rule if isinstance(rule, tuple) else (rule, None)
         reply(error_reply(mid, -32001, f"Refused by Amthego: method {json.dumps(method)} (action {action}), reason {reason}"
-                          + (f", rule {rule}" if rule else "")))
+                          + shown_rule(rule, rule_text)))
         return None
 
     for line in sys.stdin:

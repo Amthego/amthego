@@ -360,22 +360,22 @@ impl Conditions {
         }
         // Une fenetre sans la condition qu'elle borne n'a pas de sens : illisible.
         if c.within_secs.is_some() && c.after_action.is_none() {
-            c.invalid.push("within_secs sans after_action".to_string());
+            c.invalid.push("within_secs without after_action".to_string());
         }
         if c.total_all && !c.has_total() {
-            c.invalid.push("total_scope sans total_above ni total_at_most".to_string());
+            c.invalid.push("total_scope without total_above or total_at_most".to_string());
         }
         if c.total_all && c.total_per.is_some() {
-            c.invalid.push("total_scope=all avec total_per (deja tous agents)".to_string());
+            c.invalid.push("total_scope=all with total_per (already all agents)".to_string());
         }
         if c.total_per.is_some() && !c.has_total() {
-            c.invalid.push("total_per sans total_above ni total_at_most".to_string());
+            c.invalid.push("total_per without total_above or total_at_most".to_string());
         }
         if c.count_window_secs.is_some() && c.count_above.is_none() && c.count_at_most.is_none() {
-            c.invalid.push("count_window_secs sans count_above ni count_at_most".to_string());
+            c.invalid.push("count_window_secs without count_above or count_at_most".to_string());
         }
         if c.currency_arg.is_some() && !c.has_currency() {
-            c.invalid.push("currency_arg sans currency ni currency_not_in".to_string());
+            c.invalid.push("currency_arg without currency or currency_not_in".to_string());
         }
         c.invalid.sort();
         c
@@ -892,11 +892,17 @@ pub struct Decision {
     /// Regles sur cette action qui existent mais ne s'appliquent pas a cette
     /// demande (hors periode, fait absent, montant hors limite).
     pub not_applicable: usize,
+    /// Texte de la regle qui a tranche (`forbidden`), ou des regles qui
+    /// existent sans s'appliquer (`conditions_not_met`), sous la forme ou on
+    /// les ecrit : `MAY pay_invoice <=500 total<=2000 window=86400`
+    /// (2026-12-19). Montre seulement avec ces deux raisons : une decision
+    /// reprise plus loin (`..d`) avec une autre raison ne le montre pas.
+    pub rule_text: Option<String>,
 }
 
 impl Decision {
     fn deny(reason: &'static str) -> Self {
-        Decision { allowed: false, reason, rule: None, conflict: false, superseded: false, ignored: 0, not_applicable: 0 }
+        Decision { allowed: false, reason, rule: None, conflict: false, superseded: false, ignored: 0, not_applicable: 0, rule_text: None }
     }
 
     fn from_rule(modality: String, conflict: bool, superseded: bool, ignored: usize, not_applicable: usize) -> Self {
@@ -908,8 +914,57 @@ impl Decision {
         } else {
             "required"
         };
-        Decision { allowed, reason, rule: Some(modality), conflict, superseded, ignored, not_applicable }
+        Decision { allowed, reason, rule: Some(modality), conflict, superseded, ignored, not_applicable, rule_text: None }
     }
+
+    /// Le texte de regle a montrer avec cette decision, s'il y en a un.
+    pub fn shown_rule_text(&self) -> Option<&str> {
+        match self.reason {
+            "forbidden" | "conditions_not_met" => self.rule_text.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+/// Une regle sous la forme ou on l'ecrit (`docs/PLAFONDS_CUMULES_SPEC.md`) :
+/// `[role:x] MAY pay_invoice <=500 total<=2000 window=86400`. Sans `,`, `[`,
+/// `]` ni `"` : la valeur passe telle quelle dans une reponse `k=v`.
+pub fn rule_text(r: &Rule) -> String {
+    let mut out = Vec::new();
+    if r.subject.starts_with("role:") {
+        out.push(r.subject.clone());
+    }
+    out.push(r.modality.clone());
+    out.push(r.object.clone());
+    for (k, v) in r.conditions.describe() {
+        out.push(match k {
+            "amount_above" => format!(">{v}"),
+            "amount_at_most" => format!("<={v}"),
+            "total_above" => format!("total>{v}"),
+            "total_at_most" => format!("total<={v}"),
+            "total_window_secs" => format!("window={v}"),
+            "if_fact" => format!("if:{v}"),
+            "unless_fact" => format!("unless:{v}"),
+            "valid_from" => format!("from:{v}"),
+            "valid_until" => format!("until:{v}"),
+            "invalid_conditions" => continue,
+            _ => format!("{k}={v}"),
+        });
+    }
+    let text: String = out.join(" ").chars().filter(|c| !matches!(c, ',' | '[' | ']' | '"' | '\n' | '\r')).collect();
+    text.chars().take(300).collect()
+}
+
+/// Plusieurs regles, separees par ` | ` (au plus 3, puis `...`).
+fn rules_text(rules: &[&Rule]) -> Option<String> {
+    if rules.is_empty() {
+        return None;
+    }
+    let mut shown: Vec<String> = rules.iter().take(3).map(|r| rule_text(r)).collect();
+    if rules.len() > 3 {
+        shown.push("...".into());
+    }
+    Some(shown.join(" | "))
 }
 
 fn is_deontic(modality: &str) -> bool {
@@ -961,6 +1016,7 @@ pub fn decide(
     };
     let (applicable, skipped): (Vec<&Rule>, Vec<&Rule>) = counted.into_iter().partition(|r| r.applies(ctx));
     let (ignored, not_applicable) = (ignored.len(), skipped.len());
+    let with_text = |d: Decision, r: &Rule| Decision { rule_text: Some(rule_text(r)), ..d };
 
     let fallback = |conflict| {
         let (allowed, reason) = match default {
@@ -968,20 +1024,29 @@ pub fn decide(
             DefaultPolicy::Deny if not_applicable > 0 => (false, "conditions_not_met"),
             DefaultPolicy::Deny => (false, "default_deny_no_explicit_permission"),
         };
-        Decision { allowed, reason, rule: None, conflict, superseded: false, ignored, not_applicable }
+        // Les permissions qui existent sans couvrir cette demande : c'est ce
+        // qu'il faut changer pour qu'elle passe (une interdiction hors de
+        // ses conditions n'explique rien).
+        let rule_text = if reason == "conditions_not_met" {
+            let permits: Vec<&Rule> = skipped.iter().copied().filter(|r| !r.forbids()).collect();
+            rules_text(if permits.is_empty() { &skipped } else { &permits })
+        } else {
+            None
+        };
+        Decision { allowed, reason, rule: None, conflict, superseded: false, ignored, not_applicable, rule_text }
     };
 
     match authors {
         PolicyAuthors::Anyone => {
-            let forbidden = applicable.iter().find(|r| r.forbids()).map(|r| r.modality.clone());
+            let forbidden = applicable.iter().find(|r| r.forbids()).copied();
             let required = applicable
                 .iter()
                 .find(|r| REQUIRED_MODALITIES.contains(&r.modality.as_str()))
                 .or_else(|| applicable.iter().find(|r| !r.forbids()))
-                .map(|r| r.modality.clone());
+                .copied();
             let conflict = forbidden.is_some() && required.is_some();
             match forbidden.or(required) {
-                Some(m) => Decision::from_rule(m, conflict, false, 0, not_applicable),
+                Some(r) => with_text(Decision::from_rule(r.modality.clone(), conflict, false, 0, not_applicable), r),
                 None => fallback(conflict),
             }
         }
@@ -991,7 +1056,7 @@ pub fn decide(
             applicable.sort_by_key(|r| r.conditions.priority.unwrap_or(0));
             let Some(latest) = applicable.last() else { return fallback(false) };
             let superseded = applicable.iter().any(|r| r.forbids() != latest.forbids());
-            Decision::from_rule(latest.modality.clone(), false, superseded, ignored, not_applicable)
+            with_text(Decision::from_rule(latest.modality.clone(), false, superseded, ignored, not_applicable), latest)
         }
     }
 }
@@ -1043,6 +1108,34 @@ mod tests {
         let none = GovernedActions::default();
         assert!(govern(decide("bot", Some("refund_order"), true, true, &[], DefaultPolicy::Allow, &only, &now()),
                        Some("refund_order"), &none).allowed);
+    }
+
+    #[test]
+    fn refusal_names_the_rule_text() {
+        let cap = with(rel("bot", "pay_invoice", "MAY"), &[("amount_at_most", "500"), ("total_at_most", "2000"), ("total_window_secs", "86400")]);
+        let per = with(rel("bot", "pay_invoice", "MUST_NOT"), &[("amount_above", "900")]);
+        let h = vec![cap.clone(), per];
+        let at = |amount: f64| decide("bot", Some("pay_invoice"), true, true, &h, DefaultPolicy::Deny, &ANY,
+                                      &RequestContext { amount: Some(amount), ..now() });
+        // Hors de la permission : les regles qui existent, telles qu'on les ecrit.
+        let d = at(600.0);
+        assert_eq!(d.reason, "conditions_not_met");
+        assert_eq!(d.shown_rule_text(), Some("MAY pay_invoice <=500 total<=2000 window=86400"));
+        // Interdite : la regle qui a tranche.
+        let d = at(1000.0);
+        assert_eq!((d.reason, d.shown_rule_text()), ("forbidden", Some("MUST_NOT pay_invoice >900")));
+        // Permise : rien a montrer ; repris avec une autre raison : rien non plus.
+        assert_eq!(at(100.0).shown_rule_text(), None);
+        let other = Decision { allowed: false, reason: "emergency_stop", ..at(1000.0) };
+        assert_eq!(other.shown_rule_text(), None);
+        // Aucune regle : refus par defaut, sans texte.
+        let d = decide("bot", Some("wipe_db"), true, true, &h, DefaultPolicy::Deny, &ANY, &now());
+        assert_eq!((d.reason, d.shown_rule_text()), ("default_deny_no_explicit_permission", None));
+        // Role, et caracteres qui casseraient une reponse k=v retires.
+        let r = with(rel("role:finance", "pay", "MUST_NOT"), &[("if_fact", "frozen"), ("note", "a, [b] \"c\"")]);
+        let t = rule_text(&r);
+        assert!(t.starts_with("role:finance MUST_NOT pay if:frozen"), "{t}");
+        assert!(!t.contains([',', '[', ']', '"']), "{t}");
     }
 
     #[test]

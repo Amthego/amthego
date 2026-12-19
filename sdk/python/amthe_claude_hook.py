@@ -182,7 +182,8 @@ def decide(event, *, root, rules_file, ask=(), amounts=None, binary=None, pinned
             token = gate.authorize(tool, amount, args)
             gate._connector._execute(token, tool, amount, args)
         except amthego.Denied as e:
-            rule = f" (rule {e.rule})" if getattr(e, "rule", None) else ""
+            shown = getattr(e, "rule_text", None) or getattr(e, "rule", None)
+            rule = f" (rule {shown})" if shown else ""
             return "deny", f"Amthego refused {tool}: {e.reason}{rule}"
         finally:
             gate.stop()

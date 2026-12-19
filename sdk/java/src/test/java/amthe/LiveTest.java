@@ -95,7 +95,12 @@ class LiveTest {
 
             assertEquals("forbidden", reason(assertThrows(ActionDenied.class, () -> bot.authorize("wipe_db"))));
             assertEquals("default_deny_no_explicit_permission", reason(assertThrows(ActionDenied.class, () -> bot.authorize("drop_table"))));
-            assertThrows(ActionDenied.class, () -> bot.authorize("refund_order", new Agent.Options().amount("500")));
+            ActionDenied over = assertThrows(ActionDenied.class, () -> bot.authorize("refund_order", new Agent.Options().amount("500")));
+            assertEquals("conditions_not_met", over.reason);
+            assertEquals("MAY refund_order <=100", over.ruleText);
+            ActionDenied wipe = assertThrows(ActionDenied.class, () -> bot.authorize("wipe_db"));
+            assertEquals("MUST_NOT wipe_db", wipe.ruleText);
+            assertEquals("action wipe_db refused: forbidden (MUST_NOT wipe_db)", wipe.getMessage());
 
             Map<String, Object> args = Map.of("order_id", 42, "amount", 80);
             Token t80 = bot.authorize("refund_order", new Agent.Options().amount("80").args(args));

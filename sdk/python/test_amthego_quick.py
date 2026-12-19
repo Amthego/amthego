@@ -161,6 +161,35 @@ def test_split_payments_to_one_payee_hit_the_cap(live):
         pay_invoice("priya@okicici", 80000)          # au-dela du plafond par appel
 
 
+def test_a_refusal_names_the_rule_as_written(live):
+    """Un refus dit quelle regle, telle qu'on l'a ecrite (2026-12-19)."""
+    from amthe_connect import refusal_message
+    gate = live(RULES)
+
+    @gate.guard(amount_arg="amount")
+    def pay_invoice(payee: str, amount: int):
+        return "ok"
+
+    with pytest.raises(amthego.Denied) as e:
+        pay_invoice("acme", 55000)                    # au-dela de la permission, sous le total
+    assert e.value.reason == "conditions_not_met"
+    assert e.value.rule_text.startswith("MAY pay_invoice <=50000"), e.value.rule_text
+    assert 'rule "MAY pay_invoice <=50000' in refusal_message(e.value)
+    assert pay_invoice("acme", 45000) == "ok"
+    with pytest.raises(amthego.Denied) as e:
+        pay_invoice("acme", 20000)                    # total du beneficiaire depasse
+    assert (e.value.reason, e.value.rule) == ("forbidden", "MUST_NOT")
+    assert e.value.rule_text == "MUST_NOT pay_invoice total>60000 window=86400 total_per=payee", e.value.rule_text
+
+    @gate.guard()
+    def delete_everything():
+        return "supprime"
+
+    with pytest.raises(amthego.Denied) as e:
+        delete_everything()
+    assert e.value.rule_text is None                  # aucune regle : rien a citer
+
+
 def test_numeric_spellings_of_one_payee_share_one_cap(live):
     """Audit « Break Amthego » (2026-12-18, V2) : 7, 7.0, "07" et "+7" etaient
     quatre fournisseurs, chacun avec son plafond. 1996 passaient pour un

@@ -248,8 +248,9 @@ def test_v1_message_answers_match_the_document_in_every_case(server):
 
     _, over = send(a.message("action_request", action="refund_order", amount="500", request_id=uuid.uuid4().hex))
     assert (over["intent"]["decision"], over["intent"]["reason"]) == ("denied", "conditions_not_met")
+    assert over["intent"]["rule_text"] == "MAY refund_order <=100"
     _, none = send(a.message("action_request", action="delete_account", request_id=uuid.uuid4().hex))
-    assert none["intent"]["reason"] == "default_deny_no_explicit_permission"
+    assert none["intent"]["reason"] == "default_deny_no_explicit_permission" and "rule_text" not in none["intent"]
 
     forged = a.message("action_request", action="refund_order", amount="80", request_id=uuid.uuid4().hex)
     forged["intent"]["amount"] = "90"

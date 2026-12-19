@@ -388,7 +388,7 @@ mod tests {
     use super::super::action_authorization::Decision;
 
     fn dec(allowed: bool, reason: &'static str) -> Decision {
-        Decision { allowed, reason, rule: None, conflict: false, superseded: false, ignored: 0, not_applicable: 0 }
+        Decision { allowed, reason, rule: None, conflict: false, superseded: false, ignored: 0, not_applicable: 0, rule_text: None }
     }
 
     fn input<'a>(agent: &'a str, action: &'a str, amount: Option<&'a str>, resource: Option<&'a str>) -> Input<'a> {

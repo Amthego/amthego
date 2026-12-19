@@ -45,7 +45,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, inflateRawSync } from "node:zlib";
-import { AmtheAgent, ActionDenied, PolicyNotConfirmed } from "./agent.js";
+import { AmtheAgent, ActionDenied, PolicyNotConfirmed, shownRule } from "./agent.js";
 import { AmtheGuard, Unauthorized } from "./guard.js";
 import { decode as decodeCompact, MODALITIES, CompactError } from "./compact.js";
 import { conditions } from "./local.js";
@@ -268,7 +268,7 @@ const RULE_FORM = "A rule is [agent] MAY|MUST_NOT <action> followed by condition
   + "(docs/PLAFONDS_CUMULES_SPEC.md).";
 
 function detail(e: Error): string {
-  return e.message.startsWith("ligne ") ? e.message.split(" : ").slice(1).join(" : ") : e.message;
+  return e.message.replace(/^line \d+: /, "");
 }
 
 /** Empreinte des regles, la meme que le SDK Python (json.dumps trie, compact). */
@@ -473,7 +473,7 @@ export class Gate {
             if (!(e instanceof PolicyNotConfirmed)) throw e;
             // La raison precise est dans le journal du serveur : la remonter.
             const why = readFileSync(join(root, "server.log"), "utf8").split("\n").filter((l) => l.includes("Policy rejected"))
-              .map((l) => l.split("]").pop()!.trim());
+              .map((l) => l.replace(/^.*Policy rejected for '[^']*': /, "").trim());
             throw new Error("rules refused by the server: " + (why.length ? why[why.length - 1] : `see ${join(root, "server.log")}`));
           }
         }
@@ -512,7 +512,7 @@ export class Gate {
     if (onDeny !== "raise" && onDeny !== "message") throw new Error('onDeny is "raise" or "message"');
     const refuse = (e: ActionDenied) => {
       if (onDeny === "raise") throw e;
-      return `Refused by Amthego: action ${JSON.stringify(e.action)}, reason ${e.reason}` + (e.rule ? `, rule ${e.rule}` : "");
+      return `Refused by Amthego: action ${JSON.stringify(e.action)}, reason ${e.reason}` + shownRule(e.rule, e.ruleText);
     };
     const wrapped = async (args: A): Promise<R | string> => {
       let amount: string | undefined;

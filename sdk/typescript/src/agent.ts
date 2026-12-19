@@ -54,9 +54,21 @@ export interface Response {
 }
 
 export class ActionDenied extends Error {
-  constructor(public readonly action: string, public readonly reason: string, public readonly rule?: string) {
-    super(`action '${action}' refusee : ${reason}`);
+  /** Texte des regles en cause, tel qu'on les ecrit (`MAY pay_invoice <=500`),
+   *  avec `forbidden` et `conditions_not_met` (serveur 0.2.16 et plus). */
+  public readonly ruleText?: string;
+  constructor(public readonly action: string, public readonly reason: string, public readonly rule?: string, ruleText?: string) {
+    const shown = ruleText || rule;
+    super(`action '${action}' refused: ${reason}` + (shown ? ` (${shown})` : ""));
+    this.ruleText = ruleText || undefined;
   }
+}
+
+/** `, rule "MAY pay_invoice <=500"` (le texte, quand le serveur le donne),
+ *  sinon `, rule MUST_NOT`, sinon rien. Identique dans tous les SDK. */
+export function shownRule(rule?: string, ruleText?: string): string {
+  if (ruleText) return `, rule ${JSON.stringify(ruleText)}`;
+  return rule ? `, rule ${rule}` : "";
 }
 
 /** La politique publiee n'a pas de recu valide : elle n'est peut-etre pas en vigueur. */
@@ -243,7 +255,7 @@ export class AmtheAgent {
     if (!token) {
       const reason = response.intent.reason ?? response.intent.purpose ?? "refuse";
       if (waiting()) throw new ApprovalRequired(action, reason, response.intent.approval_id ?? approvalId);
-      throw new ActionDenied(action, reason, response.intent.rule);
+      throw new ActionDenied(action, reason, response.intent.rule, response.intent.rule_text);
     }
     return token;
   }

@@ -159,6 +159,24 @@ test("start(): caps per call, per payee and in total; the function runs only whe
   } finally { await gate.stop(); }
 });
 
+test("a refusal names the rule as written (server 0.2.16)", { skip }, async () => {
+  const rules = "MAY pay_invoice <=50000\nMUST_NOT pay_invoice total>60000 window=86400 total_per=payee";
+  const gate = await start(rules, { home: home(), ...quiet });
+  try {
+    const pay = gate.guard("pay_invoice", async () => "ok", { amountArg: "amount" });
+    const denied = async (p: Promise<unknown>) => { try { await p; } catch (e) { return e as ActionDenied; } assert.fail("not refused"); };
+    let e = await denied(pay({ payee: "acme", amount: 55000 }));
+    assert.equal(e.reason, "conditions_not_met");
+    assert.equal(e.ruleText, "MAY pay_invoice <=50000");
+    assert.equal(await pay({ payee: "acme", amount: 45000 }), "ok");
+    e = await denied(pay({ payee: "acme", amount: 20000 }));
+    assert.deepEqual([e.reason, e.rule, e.ruleText], ["forbidden", "MUST_NOT", "MUST_NOT pay_invoice total>60000 window=86400 total_per=payee"]);
+    const msg = gate.guard("pay_invoice", async () => "ok", { amountArg: "amount", onDeny: "message" });
+    assert.equal(await msg({ payee: "globex", amount: 55000 }),
+      'Refused by Amthego: action "pay_invoice", reason conditions_not_met, rule "MAY pay_invoice <=50000"');
+  } finally { await gate.stop(); }
+});
+
 test("an action without a rule is refused; onDeny: message returns the reason", { skip }, async () => {
   const gate = await start("MAY ping count_at_most=2 count_window_secs=3600", { home: home(), ...quiet });
   try {

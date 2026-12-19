@@ -151,8 +151,10 @@ else runs. The reasons you will meet most:
 | `default_deny_no_explicit_permission` | no rule allows this action |
 | `amthe_indisponible` | the server could not be reached: refused, never allowed |
 
-`e.rule` holds the modality that decided (`MUST_NOT` for `forbidden`) when a rule
-decided. More reasons, and what to do about each: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+`e.rule_text` (`ruleText` in TypeScript) holds the rule as you wrote it: the
+one that decided for `forbidden`, the permission that this call is outside of for
+`conditions_not_met` (server 0.2.16 and later). `e.rule` holds only its modality
+(`MUST_NOT`). More reasons, and what to do about each: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 When the caller is a language model, an exception is not what you want: the
 model should read the refusal and continue. `on_deny="message"` returns the
@@ -242,7 +244,7 @@ print(safe_refund.invoke({"order_id": 43, "amount": 5000}))
 <!-- doctest-output: framework -->
 ```text
 refunded 80.0 on order 42
-Refused by Amthego: action "refund_order", reason conditions_not_met. The tool was not run.
+Refused by Amthego: action "refund_order", reason conditions_not_met, rule "MAY refund_order <=100 total<=300 window=86400". The tool was not run.
 ```
 
 Give `safe_refund` to your agent instead of `refund_order`. The refusal

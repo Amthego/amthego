@@ -2814,17 +2814,17 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         let decision = if let Some(scope) = stopped {
                             super::action_authorization::Decision {
                                 allowed: false, reason: "emergency_stop", rule: Some(scope), conflict: false,
-                                superseded: false, ignored: 0, not_applicable: 0,
+                                superseded: false, ignored: 0, not_applicable: 0, rule_text: None,
                             }
                         } else if matches!(amount, Some(None)) {
                             super::action_authorization::Decision {
                                 allowed: false, reason: "invalid_amount", rule: None, conflict: false,
-                                superseded: false, ignored: 0, not_applicable: 0,
+                                superseded: false, ignored: 0, not_applicable: 0, rule_text: None,
                             }
                         } else if !resource_ok {
                             super::action_authorization::Decision {
                                 allowed: false, reason: "invalid_resource", rule: None, conflict: false,
-                                superseded: false, ignored: 0, not_applicable: 0,
+                                superseded: false, ignored: 0, not_applicable: 0, rule_text: None,
                             }
                         } else {
                             // Totaux cumules (2026-11-21) : lire ce qui a deja ete
@@ -3642,7 +3642,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             shown_action,
                             if decision.allowed { "allowed" } else { "denied" },
                             decision.reason,
-                            decision.rule.as_ref().map(|r| format!(", rule={r}")).unwrap_or_default(),
+                            decision.rule.as_ref().map(|r| format!(", rule={r}")).unwrap_or_default()
+                                + &decision.shown_rule_text().map(|t| format!(", rule_text={t}")).unwrap_or_default(),
                             if decision.conflict { ", conflict=true" } else { "" },
                             if decision.superseded { ", superseded=true" } else { "" },
                             if decision.ignored > 0 { format!(", ignored_rules={}", decision.ignored) } else { String::new() },

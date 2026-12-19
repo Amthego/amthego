@@ -251,11 +251,20 @@ _default = None
 _default_lock = threading.Lock()
 
 
+def shown_rule(rule=None, rule_text=None) -> str:
+    """`, rule "MAY pay_invoice <=500"` (le texte de la regle, quand le serveur
+    le donne), sinon `, rule MUST_NOT` (la modalite), sinon rien. Identique
+    dans tous les SDK."""
+    if rule_text:
+        return f", rule {json.dumps(rule_text)}"
+    return f", rule {rule}" if rule else ""
+
+
 def refusal_message(e) -> str:
     """Le refus tel que le lit un modele, identique dans tous les SDK
     (TypeScript : quick.ts). Anglais : c'est le texte que voit le modele."""
     return (f"Refused by Amthego: action {json.dumps(e.action)}, reason {e.reason}"
-            + (f", rule {e.rule}" if e.rule else ""))
+            + shown_rule(e.rule, getattr(e, "rule_text", None)))
 
 
 def _default_connector():
@@ -286,7 +295,7 @@ def _for_sdk(e):
     if key not in _SDK_ERRORS:
         _SDK_ERRORS[key] = type("ActionDeniedToolError", (ActionDenied, *bases), {})
     err = _SDK_ERRORS[key].__new__(_SDK_ERRORS[key])
-    ActionDenied.__init__(err, e.action, e.reason, e.rule)
+    ActionDenied.__init__(err, e.action, e.reason, e.rule, getattr(e, "fields", None))
     return err
 
 
