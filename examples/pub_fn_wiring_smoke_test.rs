@@ -45,7 +45,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -65,7 +67,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -97,7 +103,9 @@ fn make_test_server(tcp_port: u16) -> AmtheNativeServer {
 }
 
 fn arbitrage_channel_payload(action: &str, case_id: Option<&str>, extra: &str) -> String {
-    let case_field = case_id.map(|c| format!(", case_id={c}")).unwrap_or_default();
+    let case_field = case_id
+        .map(|c| format!(", case_id={c}"))
+        .unwrap_or_default();
     format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=PubFnSmokeTest, produced_by=PubFnSmokeTest]\n\
@@ -164,8 +172,13 @@ async fn main() {
 
     let mut failures = Vec::new();
     let http = reqwest::Client::builder()
-        .default_headers(std::iter::once((reqwest::header::AUTHORIZATION,
-            reqwest::header::HeaderValue::from_str(&format!("Bearer {REST_TOKEN}")).unwrap())).collect())
+        .default_headers(
+            std::iter::once((
+                reqwest::header::AUTHORIZATION,
+                reqwest::header::HeaderValue::from_str(&format!("Bearer {REST_TOKEN}")).unwrap(),
+            ))
+            .collect(),
+        )
         .build()
         .unwrap();
     let base = format!("http://127.0.0.1:{}", rest_port);
@@ -177,9 +190,17 @@ async fn main() {
 
     let arbiter_key = amthe_parser::signing::generate_signing_key();
     let arbiter_id = "pubfn_smoke_arbiter";
-    let resp_arbiter = send(tcp_port, &register_arbiter_payload(&arbiter_key, arbiter_id)).await;
-    if extract_field(&resp_arbiter, "INTENT_PAYLOAD", "purpose").as_deref() != Some("arbiter_register_ack") {
-        failures.push(format!("1: arbiter_register (arbitre principal) aurait du reussir, recu: {resp_arbiter}"));
+    let resp_arbiter = send(
+        tcp_port,
+        &register_arbiter_payload(&arbiter_key, arbiter_id),
+    )
+    .await;
+    if extract_field(&resp_arbiter, "INTENT_PAYLOAD", "purpose").as_deref()
+        != Some("arbiter_register_ack")
+    {
+        failures.push(format!(
+            "1: arbiter_register (arbitre principal) aurait du reussir, recu: {resp_arbiter}"
+        ));
     }
 
     // Deuxieme arbitre: c'est LUI qui va signer la revue par les pairs
@@ -188,9 +209,17 @@ async fn main() {
     // ici -- choix de test volontairement realiste).
     let reviewer_key = amthe_parser::signing::generate_signing_key();
     let reviewer_id = "pubfn_smoke_reviewer";
-    let resp_reviewer = send(tcp_port, &register_arbiter_payload(&reviewer_key, reviewer_id)).await;
-    if extract_field(&resp_reviewer, "INTENT_PAYLOAD", "purpose").as_deref() != Some("arbiter_register_ack") {
-        failures.push(format!("1: arbiter_register (reviewer) aurait du reussir, recu: {resp_reviewer}"));
+    let resp_reviewer = send(
+        tcp_port,
+        &register_arbiter_payload(&reviewer_key, reviewer_id),
+    )
+    .await;
+    if extract_field(&resp_reviewer, "INTENT_PAYLOAD", "purpose").as_deref()
+        != Some("arbiter_register_ack")
+    {
+        failures.push(format!(
+            "1: arbiter_register (reviewer) aurait du reussir, recu: {resp_reviewer}"
+        ));
     }
 
     let resp_open = send(tcp_port, &arbitrage_channel_payload(
@@ -200,17 +229,28 @@ async fn main() {
     println!("      case_id={:?}", case_id);
 
     let Some(cid) = case_id else {
-        failures.push("1: open_case aurait du retourner un case_id -- reste du cluster 1 saute".to_string());
+        failures.push(
+            "1: open_case aurait du retourner un case_id -- reste du cluster 1 saute".to_string(),
+        );
         println!();
-        for f in &failures { println!("   - {f}"); }
+        for f in &failures {
+            println!("   - {f}");
+        }
         std::process::exit(1);
     };
 
-    let resp_assign = send(tcp_port, &arbitrage_channel_payload("assign_arbiters", Some(&cid), ", arbiter_count=2")).await;
-    let assigned = extract_field(&resp_assign, "INTENT_PAYLOAD", "assigned_arbiters").unwrap_or_default();
+    let resp_assign = send(
+        tcp_port,
+        &arbitrage_channel_payload("assign_arbiters", Some(&cid), ", arbiter_count=2"),
+    )
+    .await;
+    let assigned =
+        extract_field(&resp_assign, "INTENT_PAYLOAD", "assigned_arbiters").unwrap_or_default();
     println!("      assigned_arbiters={:?}", assigned);
     if !assigned.split(';').any(|a| a == arbiter_id) {
-        failures.push(format!("1: l'arbitre principal ({arbiter_id}) aurait du etre assigne, recu {assigned}"));
+        failures.push(format!(
+            "1: l'arbitre principal ({arbiter_id}) aurait du etre assigne, recu {assigned}"
+        ));
     }
 
     let ruling_id = "ruling_pubfn_smoke_1";
@@ -227,16 +267,27 @@ async fn main() {
          ---END---\n"
     );
     let resp_ruling = send(tcp_port, &submit_ruling_payload).await;
-    if extract_field(&resp_ruling, "INTENT_PAYLOAD", "purpose").as_deref() != Some("ruling_submitted") {
-        failures.push(format!("1: submit_ruling aurait du reussir, recu: {resp_ruling}"));
+    if extract_field(&resp_ruling, "INTENT_PAYLOAD", "purpose").as_deref()
+        != Some("ruling_submitted")
+    {
+        failures.push(format!(
+            "1: submit_ruling aurait du reussir, recu: {resp_ruling}"
+        ));
     }
 
     // AVANT tout peer review: finalize_case DOIT echouer (quorum=1 non
     // atteint, 0 revue par les pairs) -- confirme la trouvaille de l'audit
     // (le gap etait reel, pas suppose).
-    let resp_finalize_too_early = send(tcp_port, &arbitrage_channel_payload("finalize_case", Some(&cid), "")).await;
+    let resp_finalize_too_early = send(
+        tcp_port,
+        &arbitrage_channel_payload("finalize_case", Some(&cid), ""),
+    )
+    .await;
     let purpose_too_early = extract_field(&resp_finalize_too_early, "INTENT_PAYLOAD", "purpose");
-    println!("      finalize_case AVANT peer_review -> purpose={:?} (doit etre arbitrage_rejected)", purpose_too_early);
+    println!(
+        "      finalize_case AVANT peer_review -> purpose={:?} (doit etre arbitrage_rejected)",
+        purpose_too_early
+    );
     if purpose_too_early.as_deref() != Some("arbitrage_rejected") {
         failures.push(format!("1: finalize_case avant tout peer review aurait du echouer (quorum non atteint), recu purpose={:?}", purpose_too_early));
     }
@@ -263,18 +314,35 @@ async fn main() {
     // persiste reellement (statut EscalatedToCouncil en DB) -- n'empeche
     // pas la finalisation normale juste apres (pas de garde croisee dans
     // escalate_to_council_async lui-meme, voir arbitrage.rs).
-    let resp_escalate = send(tcp_port, &arbitrage_channel_payload("escalate_to_council", Some(&cid), "")).await;
+    let resp_escalate = send(
+        tcp_port,
+        &arbitrage_channel_payload("escalate_to_council", Some(&cid), ""),
+    )
+    .await;
     let purpose_escalate = extract_field(&resp_escalate, "INTENT_PAYLOAD", "purpose");
-    println!("      escalate_to_council -> purpose={:?}", purpose_escalate);
+    println!(
+        "      escalate_to_council -> purpose={:?}",
+        purpose_escalate
+    );
     if purpose_escalate.as_deref() != Some("case_escalated") {
-        failures.push(format!("1: escalate_to_council aurait du reussir, recu purpose={:?} ({resp_escalate})", purpose_escalate));
+        failures.push(format!(
+            "1: escalate_to_council aurait du reussir, recu purpose={:?} ({resp_escalate})",
+            purpose_escalate
+        ));
     }
 
     // finalize_case APRES le peer review: quorum=1 maintenant atteint ->
     // doit reussir cette fois.
-    let resp_finalize = send(tcp_port, &arbitrage_channel_payload("finalize_case", Some(&cid), "")).await;
+    let resp_finalize = send(
+        tcp_port,
+        &arbitrage_channel_payload("finalize_case", Some(&cid), ""),
+    )
+    .await;
     let purpose_finalize = extract_field(&resp_finalize, "INTENT_PAYLOAD", "purpose");
-    println!("      finalize_case APRES peer_review -> purpose={:?}", purpose_finalize);
+    println!(
+        "      finalize_case APRES peer_review -> purpose={:?}",
+        purpose_finalize
+    );
     if purpose_finalize.as_deref() != Some("case_finalized") {
         failures.push(format!("1: finalize_case apres peer_review (quorum=1 atteint) aurait du reussir, recu purpose={:?} ({resp_finalize})", purpose_finalize));
     }
@@ -289,7 +357,10 @@ async fn main() {
             let status = resp.status();
             let body: serde_json::Value = resp.json().await.unwrap_or_default();
             let versions = body.as_array().map(|a| a.len()).unwrap_or(0);
-            println!("      /wai/dictionaries -> status={} versions={}", status, versions);
+            println!(
+                "      /wai/dictionaries -> status={} versions={}",
+                status, versions
+            );
             if !status.is_success() || versions == 0 {
                 failures.push(format!("2: /wai/dictionaries devait repondre 2xx avec >=1 version enregistree au demarrage, recu status={status} versions={versions}"));
             }
@@ -297,7 +368,11 @@ async fn main() {
         Err(e) => failures.push(format!("2: /wai/dictionaries requete echouee: {e}")),
     }
 
-    match http.get(format!("{base}/wai/dictionaries/latest")).send().await {
+    match http
+        .get(format!("{base}/wai/dictionaries/latest"))
+        .send()
+        .await
+    {
         Ok(resp) => {
             let status = resp.status();
             println!("      /wai/dictionaries/latest -> status={}", status);
@@ -313,7 +388,10 @@ async fn main() {
             let status = resp.status();
             let body: serde_json::Value = resp.json().await.unwrap_or_default();
             let total_versions = body["total_versions"].as_u64();
-            println!("      /wai/stats -> status={} total_versions={:?}", status, total_versions);
+            println!(
+                "      /wai/stats -> status={} total_versions={:?}",
+                status, total_versions
+            );
             if !status.is_success() || total_versions != Some(1) {
                 failures.push(format!("2: /wai/stats devait rapporter total_versions=1, recu status={status} total_versions={:?}", total_versions));
             }
@@ -342,14 +420,24 @@ async fn main() {
          ---END---\n"
     );
     let resp_normal = send(tcp_port, &normal_payload).await;
-    println!("      payload normal envoye pour peupler la chaine d'audit (purpose={:?})", extract_field(&resp_normal, "INTENT_PAYLOAD", "purpose"));
+    println!(
+        "      payload normal envoye pour peupler la chaine d'audit (purpose={:?})",
+        extract_field(&resp_normal, "INTENT_PAYLOAD", "purpose")
+    );
 
-    match http.get(format!("{base}/graphify/filter?node_type=agent")).send().await {
+    match http
+        .get(format!("{base}/graphify/filter?node_type=agent"))
+        .send()
+        .await
+    {
         Ok(resp) => {
             let status = resp.status();
             let body: serde_json::Value = resp.json().await.unwrap_or_default();
             let node_count = body["nodes"].as_array().map(|a| a.len()).unwrap_or(0);
-            println!("      /graphify/filter?node_type=agent -> status={} nodes={}", status, node_count);
+            println!(
+                "      /graphify/filter?node_type=agent -> status={} nodes={}",
+                status, node_count
+            );
             if !status.is_success() || node_count == 0 {
                 failures.push(format!("3: /graphify/filter?node_type=agent devait retourner >=1 noeud agent, recu status={status} nodes={node_count}"));
             }
@@ -357,12 +445,19 @@ async fn main() {
         Err(e) => failures.push(format!("3: /graphify/filter requete echouee: {e}")),
     }
 
-    match http.get(format!("{base}/graphify/search?q=pubfn_smoke")).send().await {
+    match http
+        .get(format!("{base}/graphify/search?q=pubfn_smoke"))
+        .send()
+        .await
+    {
         Ok(resp) => {
             let status = resp.status();
             let body: serde_json::Value = resp.json().await.unwrap_or_default();
             let node_count = body["nodes"].as_array().map(|a| a.len()).unwrap_or(0);
-            println!("      /graphify/search?q=pubfn_smoke -> status={} nodes={}", status, node_count);
+            println!(
+                "      /graphify/search?q=pubfn_smoke -> status={} nodes={}",
+                status, node_count
+            );
             if !status.is_success() || node_count == 0 {
                 failures.push(format!("3: /graphify/search?q=pubfn_smoke devait trouver >=1 noeud (agents nommes pubfn_smoke_*), recu status={status} nodes={node_count}"));
             }
@@ -373,7 +468,10 @@ async fn main() {
     match http.get(format!("{base}/graphify/search")).send().await {
         Ok(resp) => {
             let status = resp.status();
-            println!("      /graphify/search (sans q) -> status={} (doit etre 400)", status);
+            println!(
+                "      /graphify/search (sans q) -> status={} (doit etre 400)",
+                status
+            );
             if status.as_u16() != 400 {
                 failures.push(format!("3: /graphify/search sans parametre 'q' devait repondre 400, recu status={status}"));
             }
@@ -381,12 +479,21 @@ async fn main() {
         Err(e) => failures.push(format!("3: /graphify/search (sans q) requete echouee: {e}")),
     }
 
-    match http.get(format!("{base}/graphify/traverse?start={arbiter_id}&depth=2")).send().await {
+    match http
+        .get(format!(
+            "{base}/graphify/traverse?start={arbiter_id}&depth=2"
+        ))
+        .send()
+        .await
+    {
         Ok(resp) => {
             let status = resp.status();
             let body: serde_json::Value = resp.json().await.unwrap_or_default();
             let node_count = body["nodes"].as_array().map(|a| a.len()).unwrap_or(0);
-            println!("      /graphify/traverse?start={}&depth=2 -> status={} nodes={}", arbiter_id, status, node_count);
+            println!(
+                "      /graphify/traverse?start={}&depth=2 -> status={} nodes={}",
+                arbiter_id, status, node_count
+            );
             if !status.is_success() || node_count == 0 {
                 failures.push(format!("3: /graphify/traverse depuis l'arbitre principal devait retourner >=1 noeud, recu status={status} nodes={node_count}"));
             }
@@ -411,15 +518,28 @@ async fn main() {
         Err(e) => failures.push(format!("4: /calibration/agents requete echouee: {e}")),
     }
 
-    match http.get(format!("{base}/calibration/agents/unknown_agent_never_seen")).send().await {
+    match http
+        .get(format!(
+            "{base}/calibration/agents/unknown_agent_never_seen"
+        ))
+        .send()
+        .await
+    {
         Ok(resp) => {
             let status = resp.status();
-            println!("      /calibration/agents/unknown_agent_never_seen -> status={} (doit etre 404)", status);
+            println!(
+                "      /calibration/agents/unknown_agent_never_seen -> status={} (doit etre 404)",
+                status
+            );
             if status.as_u16() != 404 {
-                failures.push(format!("4: /calibration/agents/<inconnu> devait repondre 404, recu status={status}"));
+                failures.push(format!(
+                    "4: /calibration/agents/<inconnu> devait repondre 404, recu status={status}"
+                ));
             }
         }
-        Err(e) => failures.push(format!("4: /calibration/agents/<inconnu> requete echouee: {e}")),
+        Err(e) => failures.push(format!(
+            "4: /calibration/agents/<inconnu> requete echouee: {e}"
+        )),
     }
 
     println!();

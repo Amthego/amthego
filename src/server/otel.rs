@@ -49,15 +49,33 @@ fn local(host: &str) -> bool {
 /// `AMTHE_OTEL_ENDPOINT` valide -> URL des traces ; `Err` si refuse.
 pub fn traces_url(endpoint: &str) -> Result<String, String> {
     let e = endpoint.trim().trim_end_matches('/');
-    let (scheme, rest) = e.split_once("://").ok_or("AMTHE_OTEL_ENDPOINT : URL attendue")?;
+    let (scheme, rest) = e
+        .split_once("://")
+        .ok_or("AMTHE_OTEL_ENDPOINT : URL attendue")?;
     let host = rest.split('/').next().unwrap_or("");
-    let host = if host.starts_with('[') { host.split(']').next().map(|h| format!("{h}]")).unwrap_or_default() } else { host.split(':').next().unwrap_or("").to_string() };
+    let host = if host.starts_with('[') {
+        host.split(']')
+            .next()
+            .map(|h| format!("{h}]"))
+            .unwrap_or_default()
+    } else {
+        host.split(':').next().unwrap_or("").to_string()
+    };
     match scheme {
         "https" => {}
         "http" if local(&host) => {}
-        _ => return Err("AMTHE_OTEL_ENDPOINT doit etre https (http seulement vers la machine elle-meme)".into()),
+        _ => {
+            return Err(
+                "AMTHE_OTEL_ENDPOINT doit etre https (http seulement vers la machine elle-meme)"
+                    .into(),
+            )
+        }
     }
-    Ok(if e.ends_with("/v1/traces") { e.to_string() } else { format!("{e}/v1/traces") })
+    Ok(if e.ends_with("/v1/traces") {
+        e.to_string()
+    } else {
+        format!("{e}/v1/traces")
+    })
 }
 
 pub fn parse_headers(v: &str) -> Vec<(String, String)> {
@@ -81,7 +99,10 @@ pub fn span(d: &Decision) -> Value {
     let mut attrs = vec![
         attr("amthe.agent", json!({"stringValue": d.agent})),
         attr("amthe.action", json!({"stringValue": d.action})),
-        attr("amthe.decision", json!({"stringValue": if d.allowed { "allowed" } else { "denied" }})),
+        attr(
+            "amthe.decision",
+            json!({"stringValue": if d.allowed { "allowed" } else { "denied" }}),
+        ),
         attr("amthe.reason", json!({"stringValue": d.reason})),
         attr("amthe.audit_hash", json!({"stringValue": d.audit_hash})),
     ];
@@ -110,14 +131,19 @@ pub fn envelope(service: &str, spans: Vec<Value>) -> Value {
 /// Demarre l'exportateur si `AMTHE_OTEL_ENDPOINT` est defini. A appeler une
 /// fois, dans le runtime tokio. `Err` : reglage refuse (le serveur s'arrete).
 pub fn init_from_env() -> Result<(), String> {
-    let Ok(endpoint) = std::env::var("AMTHE_OTEL_ENDPOINT") else { return Ok(()) };
+    let Ok(endpoint) = std::env::var("AMTHE_OTEL_ENDPOINT") else {
+        return Ok(());
+    };
     if endpoint.trim().is_empty() {
         return Ok(());
     }
     let url = traces_url(&endpoint)?;
     let headers = parse_headers(&std::env::var("AMTHE_OTEL_HEADERS").unwrap_or_default());
     let service = std::env::var("AMTHE_OTEL_SERVICE_NAME").unwrap_or_else(|_| "amthe".into());
-    let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
     let (tx, mut rx) = mpsc::channel::<Value>(MAX_QUEUE);
     if SENDER.set(tx).is_err() {
         return Ok(());
@@ -165,7 +191,10 @@ pub fn record(d: &Decision) {
 }
 
 pub fn now_ns() -> u128 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -174,8 +203,14 @@ mod tests {
 
     #[test]
     fn endpoint_rules() {
-        assert_eq!(traces_url("http://127.0.0.1:4318").unwrap(), "http://127.0.0.1:4318/v1/traces");
-        assert_eq!(traces_url("https://otel.example.com/v1/traces").unwrap(), "https://otel.example.com/v1/traces");
+        assert_eq!(
+            traces_url("http://127.0.0.1:4318").unwrap(),
+            "http://127.0.0.1:4318/v1/traces"
+        );
+        assert_eq!(
+            traces_url("https://otel.example.com/v1/traces").unwrap(),
+            "https://otel.example.com/v1/traces"
+        );
         assert!(traces_url("http://otel.example.com:4318").is_err());
         assert!(traces_url("otel.example.com").is_err());
         assert!(traces_url("http://localhost.evil.com").is_err());
@@ -183,14 +218,31 @@ mod tests {
 
     #[test]
     fn span_shape() {
-        let d = Decision { agent: "a", action: "x", allowed: false, reason: "r", rule: Some("k"), amount: Some(5.0),
-                           audit_hash: "sha256:00", start_ns: 1, end_ns: 2 };
+        let d = Decision {
+            agent: "a",
+            action: "x",
+            allowed: false,
+            reason: "r",
+            rule: Some("k"),
+            amount: Some(5.0),
+            audit_hash: "sha256:00",
+            start_ns: 1,
+            end_ns: 2,
+        };
         let s = span(&d);
         assert_eq!(s["name"], "amthe.decision");
         assert_eq!(s["traceId"].as_str().unwrap().len(), 32);
         assert_eq!(s["status"]["code"], 2);
-        let keys: Vec<&str> = s["attributes"].as_array().unwrap().iter().map(|a| a["key"].as_str().unwrap()).collect();
+        let keys: Vec<&str> = s["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["key"].as_str().unwrap())
+            .collect();
         assert!(keys.contains(&"amthe.rule") && keys.contains(&"amthe.amount"));
-        assert_eq!(parse_headers("a=1, b = 2,bad"), vec![("a".into(), "1".into()), ("b".into(), "2".into())]);
+        assert_eq!(
+            parse_headers("a=1, b = 2,bad"),
+            vec![("a".into(), "1".into()), ("b".into(), "2".into())]
+        );
     }
 }

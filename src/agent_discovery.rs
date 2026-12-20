@@ -97,9 +97,17 @@ mod tests {
             trust_score: 0.6,
             public_key: Some("bbbb".to_string()),
         });
-        assert_eq!(registry.agents.len(), 1, "un reenregistrement ne doit pas dupliquer l'entree");
+        assert_eq!(
+            registry.agents.len(),
+            1,
+            "un reenregistrement ne doit pas dupliquer l'entree"
+        );
         let entry = registry.agents.iter().find(|a| a.name == "carol").unwrap();
-        assert_eq!(entry.public_key.as_deref(), Some("bbbb"), "la derniere version doit gagner (rotation de cle)");
+        assert_eq!(
+            entry.public_key.as_deref(),
+            Some("bbbb"),
+            "la derniere version doit gagner (rotation de cle)"
+        );
         assert_eq!(entry.trust_score, 0.6);
     }
 
@@ -107,12 +115,18 @@ mod tests {
     fn test_register_distinct_names_coexist() {
         let mut registry = AgentRegistry::new();
         registry.register(AgentCard {
-            name: "dave".to_string(), version: "1.0.0".to_string(),
-            capabilities: vec![], trust_score: 0.5, public_key: None,
+            name: "dave".to_string(),
+            version: "1.0.0".to_string(),
+            capabilities: vec![],
+            trust_score: 0.5,
+            public_key: None,
         });
         registry.register(AgentCard {
-            name: "erin".to_string(), version: "1.0.0".to_string(),
-            capabilities: vec![], trust_score: 0.5, public_key: None,
+            name: "erin".to_string(),
+            version: "1.0.0".to_string(),
+            capabilities: vec![],
+            trust_score: 0.5,
+            public_key: None,
         });
         assert_eq!(registry.agents.len(), 2);
     }

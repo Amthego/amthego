@@ -1,8 +1,8 @@
 #[cfg(test)]
 mod arbitrage_comprehensive_tests {
-    use chrono::Utc;
-    use amthe_parser::server::arbitrage::*;
     use amthe_parser::restricted_council::RestrictedCouncil;
+    use amthe_parser::server::arbitrage::*;
+    use chrono::Utc;
 
     // Unit tests for core structs
     #[test]
@@ -32,10 +32,12 @@ mod arbitrage_comprehensive_tests {
 
     #[test]
     fn test_all_contradiction_types() {
-        let types = [ContradictionType::MutuallyExclusive,
+        let types = [
+            ContradictionType::MutuallyExclusive,
             ContradictionType::LogicalBreak,
             ContradictionType::RefusalToComply,
-            ContradictionType::InvalidProof];
+            ContradictionType::InvalidProof,
+        ];
         assert_eq!(types.len(), 4);
     }
 
@@ -104,13 +106,11 @@ mod arbitrage_comprehensive_tests {
             ruled_at: Utc::now(),
         };
 
-        let reviews = vec![
-            PeerReviewSignature {
-                reviewing_arbiter_id: "arbiter_bob".to_string(),
-                review_signature: "review_sig_1".to_string(),
-                reviewed_at: Utc::now(),
-            },
-        ];
+        let reviews = vec![PeerReviewSignature {
+            reviewing_arbiter_id: "arbiter_bob".to_string(),
+            review_signature: "review_sig_1".to_string(),
+            reviewed_at: Utc::now(),
+        }];
 
         let final_ruling = ArbitrationRulingFinal {
             ruling,
@@ -172,15 +172,26 @@ mod arbitrage_comprehensive_tests {
         ));
         let signing_key = amthe_parser::signing::generate_signing_key();
         let public_key_hex = hex::encode(signing_key.verifying_key().to_bytes());
-        register_arbiter_async(&adn_store, "arbiter_1", &public_key_hex, AuthorityLevel::Senior, 100_000)
-            .await
-            .unwrap();
+        register_arbiter_async(
+            &adn_store,
+            "arbiter_1",
+            &public_key_hex,
+            AuthorityLevel::Senior,
+            100_000,
+        )
+        .await
+        .unwrap();
 
         let payload = "payload";
         let signature_hex = hex::encode(signing_key.sign(payload.as_bytes()).to_bytes());
 
-        let result = verify_ruling_signatures(&adn_store, "arbiter_1", payload, &signature_hex).await;
-        assert!(result.is_ok(), "vraie signature Ed25519 d'un arbitre enregistre doit passer: {:?}", result);
+        let result =
+            verify_ruling_signatures(&adn_store, "arbiter_1", payload, &signature_hex).await;
+        assert!(
+            result.is_ok(),
+            "vraie signature Ed25519 d'un arbitre enregistre doit passer: {:?}",
+            result
+        );
     }
 
     #[tokio::test]
@@ -204,22 +215,16 @@ mod arbitrage_comprehensive_tests {
 
     #[test]
     fn test_check_finality_multi_member_pass() {
-        let council = RestrictedCouncil::new(vec![
-            "a".to_string(),
-            "b".to_string(),
-            "c".to_string(),
-        ]);
+        let council =
+            RestrictedCouncil::new(vec!["a".to_string(), "b".to_string(), "c".to_string()]);
         let result = check_finality_threshold(2, &council);
         assert!(result.is_ok());
     }
 
     #[test]
     fn test_check_finality_multi_member_fail() {
-        let council = RestrictedCouncil::new(vec![
-            "a".to_string(),
-            "b".to_string(),
-            "c".to_string(),
-        ]);
+        let council =
+            RestrictedCouncil::new(vec!["a".to_string(), "b".to_string(), "c".to_string()]);
         let result = check_finality_threshold(1, &council);
         assert!(result.is_err());
     }
@@ -254,7 +259,8 @@ mod arbitrage_comprehensive_tests {
 
     #[test]
     fn test_arbiter_stake_hierarchy() {
-        let arbiters = [Arbiter {
+        let arbiters = [
+            Arbiter {
                 arbiter_id: "arbiter_1".to_string(),
                 public_key: "key1".to_string(),
                 authority_level: AuthorityLevel::Trainee,
@@ -277,7 +283,8 @@ mod arbitrage_comprehensive_tests {
                 stake_amount: 1_000_000,
                 registered_at: Utc::now(),
                 is_active: true,
-            }];
+            },
+        ];
 
         let total_stake: u64 = arbiters.iter().map(|a| a.stake_amount).sum();
         assert_eq!(total_stake, 1_600_000);

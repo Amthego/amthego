@@ -47,7 +47,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -114,16 +116,25 @@ async fn main() {
 
     // ---- Scenario 2: deuxieme message, payload different -> delta reel ----
     println!("[2/3] Deuxieme message (payload different) -> ADN_DELTA reel, une seule ligne...");
-    let resp2 = send(port, &payload_with_subject("adn_delta_smoke_subject_B_completely_different")).await;
+    let resp2 = send(
+        port,
+        &payload_with_subject("adn_delta_smoke_subject_B_completely_different"),
+    )
+    .await;
     let has_delta_2 = resp2.contains("ADN_DELTA");
     println!("      ADN_DELTA present={}", has_delta_2);
     if !has_delta_2 {
         failures.push(format!("scenario 2: une ligne ADN_DELTA etait attendue (payload different du parent), reponse: {resp2}"));
     } else {
-        let delta_line = resp2.lines().find(|l| l.starts_with("ADN_DELTA")).unwrap_or("");
+        let delta_line = resp2
+            .lines()
+            .find(|l| l.starts_with("ADN_DELTA"))
+            .unwrap_or("");
         println!("      {}", delta_line);
         if !delta_line.contains("payload_changed=true") {
-            failures.push(format!("scenario 2: payload_changed=true attendu dans la ligne ADN_DELTA: {delta_line}"));
+            failures.push(format!(
+                "scenario 2: payload_changed=true attendu dans la ligne ADN_DELTA: {delta_line}"
+            ));
         }
         if !delta_line.contains("delta_old_ref=") || !delta_line.contains("delta_new_ref=") {
             failures.push(format!("scenario 2: delta_old_ref=/delta_new_ref= attendus (pas old_hash=/new_hash=, collision de sous-chaine avec AUDIT hash=): {delta_line}"));
@@ -131,13 +142,20 @@ async fn main() {
         // Conformite wire: un seul bloc ADN_DELTA sur sa propre ligne (pas de
         // bloc multi-lignes -- voir le commentaire en tete de fichier).
         if resp2.matches("ADN_DELTA").count() != 1 {
-            failures.push(format!("scenario 2: exactement 1 occurrence de \"ADN_DELTA\" attendue, recu {}", resp2.matches("ADN_DELTA").count()));
+            failures.push(format!(
+                "scenario 2: exactement 1 occurrence de \"ADN_DELTA\" attendue, recu {}",
+                resp2.matches("ADN_DELTA").count()
+            ));
         }
     }
 
     // ---- Scenario 3: troisieme message, payload identique au deuxieme ----
     println!("[3/3] Troisieme message (payload identique au precedent) -> pas de ADN_DELTA (NoChange)...");
-    let resp3 = send(port, &payload_with_subject("adn_delta_smoke_subject_B_completely_different")).await;
+    let resp3 = send(
+        port,
+        &payload_with_subject("adn_delta_smoke_subject_B_completely_different"),
+    )
+    .await;
     let has_delta_3 = resp3.contains("ADN_DELTA");
     println!("      ADN_DELTA present={}", has_delta_3);
     if has_delta_3 {

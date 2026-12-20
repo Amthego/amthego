@@ -39,11 +39,23 @@ impl Receipt<'_> {
     /// Octets signes par le serveur. Une ligne par champ, dans cet ordre ;
     /// un champ absent n'a pas de ligne.
     pub fn message(&self) -> String {
-        let mut m = format!("amthe-execution-receipt-v1\naudit_hash={}\nagent={}\naction={}", self.audit_hash, self.agent, self.action);
-        if let Some(r) = self.request_id { m.push_str(&format!("\nrequest_id={r}")); }
-        m.push_str(&format!("\nexecutor={}\nstatus={}", self.executor, self.status));
-        if let Some(r) = self.result_sha256 { m.push_str(&format!("\nresult_sha256={}", r.to_ascii_lowercase())); }
-        if let Some(d) = self.detail { m.push_str(&format!("\ndetail={d}")); }
+        let mut m = format!(
+            "amthe-execution-receipt-v1\naudit_hash={}\nagent={}\naction={}",
+            self.audit_hash, self.agent, self.action
+        );
+        if let Some(r) = self.request_id {
+            m.push_str(&format!("\nrequest_id={r}"));
+        }
+        m.push_str(&format!(
+            "\nexecutor={}\nstatus={}",
+            self.executor, self.status
+        ));
+        if let Some(r) = self.result_sha256 {
+            m.push_str(&format!("\nresult_sha256={}", r.to_ascii_lowercase()));
+        }
+        if let Some(d) = self.detail {
+            m.push_str(&format!("\ndetail={d}"));
+        }
         m.push_str(&format!("\nrecorded_at={}", self.recorded_at));
         m
     }
@@ -54,8 +66,13 @@ pub fn hash(message: &str) -> String {
 }
 
 fn executors() -> Vec<String> {
-    std::env::var("AMTHE_EXECUTORS").ok().unwrap_or_default()
-        .split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+    std::env::var("AMTHE_EXECUTORS")
+        .ok()
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 fn matches(p: &str, name: &str) -> bool {
@@ -90,8 +107,17 @@ mod tests {
 
     #[test]
     fn message_is_stable_and_optional_lines_are_absent() {
-        let r = Receipt { audit_hash: "sha256:ab", agent: "bot", action: "refund", request_id: Some("r1"), executor: "gate",
-                          status: "ok", result_sha256: None, detail: None, recorded_at: 7 };
+        let r = Receipt {
+            audit_hash: "sha256:ab",
+            agent: "bot",
+            action: "refund",
+            request_id: Some("r1"),
+            executor: "gate",
+            status: "ok",
+            result_sha256: None,
+            detail: None,
+            recorded_at: 7,
+        };
         assert_eq!(r.message(), "amthe-execution-receipt-v1\naudit_hash=sha256:ab\nagent=bot\naction=refund\nrequest_id=r1\nexecutor=gate\nstatus=ok\nrecorded_at=7");
         assert!(hash(&r.message()).starts_with("sha256:"));
     }
@@ -104,7 +130,10 @@ mod tests {
         std::env::set_var("AMTHE_EXECUTORS", "gate_*");
         assert_eq!(may_report("gate_billing", "bot"), Ok(()));
         assert_eq!(may_report("other", "bot"), Err("not_an_executor"));
-        assert_eq!(may_report("gate_billing", "gate_billing"), Err("self_receipt"));
+        assert_eq!(
+            may_report("gate_billing", "gate_billing"),
+            Err("self_receipt")
+        );
         std::env::remove_var("AMTHE_EXECUTORS");
     }
 }

@@ -1,3 +1,4 @@
+use amthe_parser::semantic::official_operators as official_operators_fn;
 /// examples/parser_coverage_n100.rs -- reponse directe a la demande d'Olivier
 /// (2026-11-03) "regle tout jusqu'a ce que ce soit regle", item #3 de la
 /// liste identifiee dans ANALYSE_COMPLETE_FRANCHE_AMTHE_2026-10-11.md /
@@ -18,7 +19,6 @@
 /// operateurs depuis un texte en langage naturel". Le volet kappa (juges
 /// externes, conversations videes) reste l'instrument KAPPA_V2.
 use amthe_parser::server::parser::parse_payload;
-use amthe_parser::semantic::official_operators as official_operators_fn;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use serde::Serialize;
@@ -32,9 +32,16 @@ fn gzip_size(data: &[u8]) -> usize {
 }
 
 #[derive(Serialize)]
-struct JsonRel { subject: String, operator: String, object: String }
+struct JsonRel {
+    subject: String,
+    operator: String,
+    object: String,
+}
 #[derive(Serialize)]
-struct JsonDefine { name: String, entity_type: String }
+struct JsonDefine {
+    name: String,
+    entity_type: String,
+}
 #[derive(Serialize)]
 struct JsonItem {
     sender: String,
@@ -45,10 +52,41 @@ struct JsonItem {
 }
 
 const DOMAINS: &[(&str, &[&str], &[&str])] = &[
-    ("legal", &["Party", "Obligation", "Document", "Clause"], &["contract_alpha", "nda_beta", "clause_gamma", "waiver_delta"]),
-    ("medical", &["Patient", "Treatment", "Symptom", "Protocol"], &["recovery_plan", "dosage_schedule", "diagnosis_note", "consent_form"]),
-    ("business", &["Company", "Deal", "Report", "Stakeholder"], &["quarterly_report", "merger_case", "budget_plan", "vendor_contract"]),
-    ("technical", &["System", "Component", "Process", "Config"], &["filtration_stage", "deploy_pipeline", "auth_module", "cache_layer"]),
+    (
+        "legal",
+        &["Party", "Obligation", "Document", "Clause"],
+        &["contract_alpha", "nda_beta", "clause_gamma", "waiver_delta"],
+    ),
+    (
+        "medical",
+        &["Patient", "Treatment", "Symptom", "Protocol"],
+        &[
+            "recovery_plan",
+            "dosage_schedule",
+            "diagnosis_note",
+            "consent_form",
+        ],
+    ),
+    (
+        "business",
+        &["Company", "Deal", "Report", "Stakeholder"],
+        &[
+            "quarterly_report",
+            "merger_case",
+            "budget_plan",
+            "vendor_contract",
+        ],
+    ),
+    (
+        "technical",
+        &["System", "Component", "Process", "Config"],
+        &[
+            "filtration_stage",
+            "deploy_pipeline",
+            "auth_module",
+            "cache_layer",
+        ],
+    ),
 ];
 
 fn build_item(seed: usize) -> (String, Vec<String>, Vec<String>, JsonItem, String) {
@@ -61,8 +99,10 @@ fn build_item(seed: usize) -> (String, Vec<String>, Vec<String>, JsonItem, Strin
     for i in 0..n_entities {
         let ename = format!("{domain_name}_e{seed:03}_{i}");
         let etype = entity_types[(i + seed) % entity_types.len()];
-        define_lines.push_str(&format!("DEFINE {ename} AS {etype} [id=e{seed:03}{i:02}]
-"));
+        define_lines.push_str(&format!(
+            "DEFINE {ename} AS {etype} [id=e{seed:03}{i:02}]
+"
+        ));
         defines.push(ename);
     }
 
@@ -101,8 +141,13 @@ fn build_item(seed: usize) -> (String, Vec<String>, Vec<String>, JsonItem, Strin
 "
     );
 
-    let json_defines: Vec<JsonDefine> = defines.iter().enumerate()
-        .map(|(i, n)| JsonDefine { name: n.clone(), entity_type: entity_types[(i + seed) % entity_types.len()].to_string() })
+    let json_defines: Vec<JsonDefine> = defines
+        .iter()
+        .enumerate()
+        .map(|(i, n)| JsonDefine {
+            name: n.clone(),
+            entity_type: entity_types[(i + seed) % entity_types.len()].to_string(),
+        })
         .collect();
     let json_relations: Vec<JsonRel> = (0..n_relations)
         .map(|i| JsonRel {
@@ -122,10 +167,19 @@ fn build_item(seed: usize) -> (String, Vec<String>, Vec<String>, JsonItem, Strin
     let natural_text = {
         let mut s = format!("Message de coverage_agent_{seed} a server, a titre informatif, sujet {subject_topic}. ");
         for i in 0..n_entities {
-            s.push_str(&format!("{} est un(e) {}. ", defines[i], entity_types[(i + seed) % entity_types.len()]));
+            s.push_str(&format!(
+                "{} est un(e) {}. ",
+                defines[i],
+                entity_types[(i + seed) % entity_types.len()]
+            ));
         }
         for i in 0..n_relations {
-            s.push_str(&format!("{} {} {}. ", defines[i % defines.len()], operators_used[i], defines[(i + 1) % defines.len()]));
+            s.push_str(&format!(
+                "{} {} {}. ",
+                defines[i % defines.len()],
+                operators_used[i],
+                defines[(i + 1) % defines.len()]
+            ));
         }
         s
     };
@@ -163,10 +217,14 @@ fn main() {
                 if parsed.defines.len() != defines.len() {
                     n_parse_failed += 1;
                     n_parsed_ok -= 1;
-                    failures.push((seed, format!(
-                        "DEFINE perdus en silence: {} generes, {} extraits",
-                        defines.len(), parsed.defines.len()
-                    )));
+                    failures.push((
+                        seed,
+                        format!(
+                            "DEFINE perdus en silence: {} generes, {} extraits",
+                            defines.len(),
+                            parsed.defines.len()
+                        ),
+                    ));
                 }
             }
             Err(e) => {
@@ -184,39 +242,73 @@ fn main() {
         total_natural_gz += gzip_size(natural_text.as_bytes());
     }
 
-    println!("=== Couverture parser reel a N={N}, vocabulaire contraint au catalogue officiel ===
-");
-    println!("Payloads structurellement valides (parse_payload + DEFINE count exact): {n_parsed_ok}/{N}");
+    println!(
+        "=== Couverture parser reel a N={N}, vocabulaire contraint au catalogue officiel ===
+"
+    );
+    println!(
+        "Payloads structurellement valides (parse_payload + DEFINE count exact): {n_parsed_ok}/{N}"
+    );
     println!("Payloads en echec ou avec perte silencieuse: {n_parse_failed}/{N}");
     if !failures.is_empty() {
-        println!("
-Detail des echecs:");
+        println!(
+            "
+Detail des echecs:"
+        );
         for (seed, reason) in &failures {
             println!("  seed={seed}: {reason}");
         }
     }
-    println!("
+    println!(
+        "
 Operateurs officiels exerces: {}/{} ({})",
-        operators_seen.len(), official_operators_fn().len(),
-        if operators_seen.len() == official_operators_fn().len() { "catalogue complet couvert" } else { "catalogue partiel" }
+        operators_seen.len(),
+        official_operators_fn().len(),
+        if operators_seen.len() == official_operators_fn().len() {
+            "catalogue complet couvert"
+        } else {
+            "catalogue partiel"
+        }
     );
-    let not_covered: Vec<&str> = official_operators_fn().iter().filter(|op| !operators_seen.contains(**op)).copied().collect();
+    let not_covered: Vec<&str> = official_operators_fn()
+        .iter()
+        .filter(|op| !operators_seen.contains(**op))
+        .copied()
+        .collect();
     if !not_covered.is_empty() {
-        println!("Operateurs jamais exerces sur ce run: {}", not_covered.join(", "));
+        println!(
+            "Operateurs jamais exerces sur ce run: {}",
+            not_covered.join(", ")
+        );
     }
-    println!("
-Total DEFINE extraits par le vrai parser: {total_defines_extracted}");
-    println!("Total RELATIONS/CONSTRAINTS extraits par le vrai parser: {total_relations_extracted}");
+    println!(
+        "
+Total DEFINE extraits par le vrai parser: {total_defines_extracted}"
+    );
+    println!(
+        "Total RELATIONS/CONSTRAINTS extraits par le vrai parser: {total_relations_extracted}"
+    );
 
-    println!("
---- Tailles agregees sur les {N} items (AMTHE vs JSON vs texte naturel, meme contenu) ---");
+    println!(
+        "
+--- Tailles agregees sur les {N} items (AMTHE vs JSON vs texte naturel, meme contenu) ---"
+    );
     println!("  AMTHE          : {total_amthe_bytes:>8}o brut, {total_amthe_gz:>7}o gzip");
     println!("  JSON          : {total_json_bytes:>8}o brut, {total_json_gz:>7}o gzip");
     println!("  Texte naturel : {total_natural_bytes:>8}o brut, {total_natural_gz:>7}o gzip");
-    println!("
-  AMTHE vs JSON (brut)   : {:+.1}%", 100.0 * (total_amthe_bytes as f64 / total_json_bytes as f64 - 1.0));
-    println!("  AMTHE vs JSON (gzip)   : {:+.1}%", 100.0 * (total_amthe_gz as f64 / total_json_gz as f64 - 1.0));
-    println!("  AMTHE vs naturel (brut): {:+.1}%", 100.0 * (total_amthe_bytes as f64 / total_natural_bytes as f64 - 1.0));
+    println!(
+        "
+  AMTHE vs JSON (brut)   : {:+.1}%",
+        100.0 * (total_amthe_bytes as f64 / total_json_bytes as f64 - 1.0)
+    );
+    println!(
+        "  AMTHE vs JSON (gzip)   : {:+.1}%",
+        100.0 * (total_amthe_gz as f64 / total_json_gz as f64 - 1.0)
+    );
+    println!(
+        "  AMTHE vs naturel (brut): {:+.1}%",
+        100.0 * (total_amthe_bytes as f64 / total_natural_bytes as f64 - 1.0)
+    );
 
     if n_parse_failed > 0 {
         std::process::exit(1);

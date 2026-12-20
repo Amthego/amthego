@@ -26,8 +26,16 @@ fn signing_vectors_match_the_server() {
         let name = case["name"].as_str().unwrap();
         let payload = parse_payload(&json_to_wire(&case["message"]).unwrap()).unwrap();
         let canon = String::from_utf8(signing_bytes(&payload)).unwrap();
-        assert_eq!(canon, case["canonical"].as_str().unwrap(), "octets canoniques, vecteur {name}");
-        assert_eq!(check_signature(&payload), SignatureCheck::Valid, "signature, vecteur {name}");
+        assert_eq!(
+            canon,
+            case["canonical"].as_str().unwrap(),
+            "octets canoniques, vecteur {name}"
+        );
+        assert_eq!(
+            check_signature(&payload),
+            SignatureCheck::Valid,
+            "signature, vecteur {name}"
+        );
     }
 }
 
@@ -46,7 +54,10 @@ fn token_vectors_match_the_server() {
         audit_hash: s("audit_hash"),
         amount: f["amount"].as_str().map(String::from),
         agent_key: None,
-        args_sha256: None, policy_hash: None, mandate: None, on_behalf_of: None,
+        args_sha256: None,
+        policy_hash: None,
+        mandate: None,
+        on_behalf_of: None,
     };
     assert_eq!(base.message(), t["message"].as_str().unwrap());
     let key = t["server_public_key"].as_str().unwrap();
@@ -62,7 +73,9 @@ fn token_vectors_match_the_server() {
             }
         }
         let got = verify_authorization(
-            key, &a, sig,
+            key,
+            &a,
+            sig,
             c["action"].as_str().unwrap(),
             c["agent"].as_str(),
             c["amount"].as_str(),
@@ -86,6 +99,11 @@ fn token_vectors_match_the_server() {
             Err(AuthzError::UnboundArgs) => "unbound_args",
             Err(AuthzError::Live(s)) => s,
         };
-        assert_eq!(got, c["expect"].as_str().unwrap(), "verdict : {}", c["case"]);
+        assert_eq!(
+            got,
+            c["expect"].as_str().unwrap(),
+            "verdict : {}",
+            c["case"]
+        );
     }
 }

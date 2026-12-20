@@ -1,16 +1,16 @@
 //! Test example for REST API server integration
 //! This tests compilation of the REST API module independently
 
-use std::sync::Arc;
-use tokio::sync::Mutex;
 use amthe_parser::adn_store::AdnStore;
+use amthe_parser::calibration::SigmaCalibrator;
+use amthe_parser::governance::GovernanceTracker;
+use amthe_parser::restricted_council::RestrictedCouncil;
 use amthe_parser::server::audit::HashChain;
 use amthe_parser::server::deontic_orchestration::DeonticOrchestrator;
 use amthe_parser::server::rest_api;
-use amthe_parser::governance::GovernanceTracker;
-use amthe_parser::restricted_council::RestrictedCouncil;
 use amthe_parser::server::wai::DictionaryRegistry;
-use amthe_parser::calibration::SigmaCalibrator;
+use std::sync::Arc;
+use tokio::sync::Mutex;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -30,7 +30,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Test that router can be created
     eprintln!("Creating REST API router...");
-    let _router = rest_api::create_router(adn_store.clone(), chain.clone(), deontic.clone(), wai_registry.clone(), sigma_calibrator.clone());
+    let _router = rest_api::create_router(
+        adn_store.clone(),
+        chain.clone(),
+        deontic.clone(),
+        wai_registry.clone(),
+        sigma_calibrator.clone(),
+    );
 
     eprintln!("✅ REST API compilation test passed");
     Ok(())

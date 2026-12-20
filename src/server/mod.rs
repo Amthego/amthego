@@ -8,67 +8,67 @@
 //! 4. Router (finds destination agent)
 //! 5. Audit Trail (immutable SHA-256 record)
 
-pub mod listener;
-pub mod connection_limits;
-pub mod registration_limit;
-pub mod handler;
-pub mod service_url;
-pub mod quorum;
-pub mod quorum_wire;
 pub mod action_authorization;
-pub mod server_key;
-pub mod guard;
-pub mod external_decider;
-pub mod receipt;
-pub mod ledger;
-pub mod oauth;
-pub mod vault_signer;
-pub mod signed_config;
-pub mod schema;
-pub mod tree_check;
-pub mod emergency;
 pub mod approval;
-pub mod device;
-pub mod evidence;
-pub mod mandate;
-pub mod policy_verify;
-pub mod policy_expr;
-pub mod policy_check;
-pub mod dashboard;
-pub mod workload_identity;
-pub mod oidc;
-pub mod federation;
-pub mod witness;
-pub mod replica;
-pub mod embedded;
-pub mod otel;
 pub mod arbitrage;
+pub mod audit;
 pub mod castle;
 pub mod castle_wire;
-pub mod wai;
-pub mod parser;
-pub mod validator;
-pub mod audit;
-pub mod tls;
-pub mod rest_api;
-pub mod json_gateway;
+pub mod connection_limits;
+pub mod dashboard;
 pub mod deontic_orchestration;
-pub mod graphify_server;
+pub mod device;
+pub mod embedded;
+pub mod emergency;
 pub mod evaluated_payload;
+pub mod evidence;
+pub mod external_decider;
+pub mod federation;
+pub mod graphify_server;
+pub mod guard;
+pub mod handler;
+pub mod json_gateway;
+pub mod ledger;
+pub mod listener;
+pub mod mandate;
+pub mod oauth;
+pub mod oidc;
+pub mod otel;
+pub mod parser;
+pub mod policy_check;
+pub mod policy_expr;
+pub mod policy_verify;
+pub mod quorum;
+pub mod quorum_wire;
+pub mod receipt;
+pub mod registration_limit;
+pub mod replica;
 pub mod response_compression;
+pub mod rest_api;
+pub mod schema;
+pub mod server_key;
+pub mod service_url;
+pub mod signed_config;
+pub mod tls;
+pub mod tree_check;
+pub mod validator;
+pub mod vault_signer;
+pub mod wai;
+pub mod witness;
+pub mod workload_identity;
 
+use serde_json;
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
-use serde_json;
 
-use crate::agent_discovery::{AgentCard, AgentRegistry};
-use crate::kb_verify::KbVerifier;
 use crate::adn_store::AdnStore;
+use crate::agent_discovery::{AgentCard, AgentRegistry};
+use crate::calibration::SigmaCalibrator;
+use crate::governance::GovernanceTracker;
+use crate::kb_verify::KbVerifier;
+use crate::obsidian_escalation::ObsidianEscalation;
 use crate::restricted_council::RestrictedCouncil;
 use crate::telegram_council::TelegramNotifier;
-use crate::obsidian_escalation::ObsidianEscalation;
-use crate::governance::GovernanceTracker;
-use crate::calibration::SigmaCalibrator;
 
 /// Contexte serveur partagé — regroupe tous les sous-systèmes accessibles
 /// par une connexion (registre, chaîne d'audit, ADN store, conseil, etc.)
@@ -129,7 +129,9 @@ pub struct ServerContext {
 /// accepte des messages non signes par defaut et cree les agents de
 /// demonstration `alice`/`bob` sans cle. Refuse hors ecoute locale.
 pub fn dev_mode() -> bool {
-    std::env::var("AMTHE_DEV_MODE").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false)
+    std::env::var("AMTHE_DEV_MODE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
 }
 
 /// Signatures obligatoires : la valeur explicite de `AMTHE_REQUIRE_SIGNATURES`
@@ -235,11 +237,17 @@ impl AmtheNativeServer {
         }
         let approvals = approval::ApprovalPolicy::from_env();
         if approvals.separate_authors {
-            if std::env::var("AMTHE_APPROVERS").map(|v| v.trim().is_empty()).unwrap_or(true) {
+            if std::env::var("AMTHE_APPROVERS")
+                .map(|v| v.trim().is_empty())
+                .unwrap_or(true)
+            {
                 eprintln!("[Paiements] ⚠️  AMTHE_APPROVERS absent : les auteurs de politique ne sont plus approbateurs \
                            par defaut, aucune approbation n'est possible");
             }
-            if std::env::var("AMTHE_WITNESS_URL").map(|v| v.trim().is_empty()).unwrap_or(true) {
+            if std::env::var("AMTHE_WITNESS_URL")
+                .map(|v| v.trim().is_empty())
+                .unwrap_or(true)
+            {
                 eprintln!("[Paiements] ⚠️  des paiements sont proteges sans temoin externe (AMTHE_WITNESS_URL) : \
                            le serveur ne verifie que son propre journal ; un retour a une ancienne copie \
                            de la base ne serait pas detecte");
@@ -259,8 +267,12 @@ impl AmtheNativeServer {
         // Avant, un 404 valait toujours « premier contact » : un temoin vide,
         // remplace ou imite suffisait pour qu'une base revenue en arriere
         // demarre sans verification.
-        let enroll = std::env::var("AMTHE_WITNESS_ENROLL").map(|v| v.trim() == "1").unwrap_or(false);
-        let accept_broken = std::env::var("AMTHE_ACCEPT_BROKEN_CHAIN").map(|v| v == "1").unwrap_or(false);
+        let enroll = std::env::var("AMTHE_WITNESS_ENROLL")
+            .map(|v| v.trim() == "1")
+            .unwrap_or(false);
+        let accept_broken = std::env::var("AMTHE_ACCEPT_BROKEN_CHAIN")
+            .map(|v| v == "1")
+            .unwrap_or(false);
         let entries = self.chain.lock().await.entries.clone();
         // Temoin configure mais injoignable : refus aussi. Demarrer sans lui
         // reviendrait a ne plus rien verifier, en silence.
@@ -280,7 +292,11 @@ impl AmtheNativeServer {
                 eprintln!("[Temoin] ⚠️  {e} -- demarrage FORCE (AMTHE_ACCEPT_BROKEN_CHAIN=1)");
                 None
             }
-            Err(e) => return Err(format!("{e} -- demarrage refuse (temoin configure par AMTHE_WITNESS_URL)")),
+            Err(e) => {
+                return Err(format!(
+                    "{e} -- demarrage refuse (temoin configure par AMTHE_WITNESS_URL)"
+                ))
+            }
         };
         match witnessed {
             Some(cp) => match witness::check_against_witness(&self.server_key, &entries, &cp) {
@@ -349,16 +365,18 @@ impl AmtheNativeServer {
         // contenait deja des payloads avec leur propre lignee de parent_hash.
         // Un redemarrage rompait donc silencieusement la continuite de la
         // chaine de hachage.
-        let chain = adn_store
-            .load_chain()
-            .map_err(|e| format!("impossible de charger la chaine d'audit persistee depuis '{data_path}': {e}"))?;
+        let chain = adn_store.load_chain().map_err(|e| {
+            format!("impossible de charger la chaine d'audit persistee depuis '{data_path}': {e}")
+        })?;
 
         // Cle du serveur (server_key.rs) : signe les jetons d'autorisation ET,
         // depuis le 2026-11-20, chaque maillon de la chaine d'audit. Chargee
         // AVANT la verification d'integrite, qui en a besoin.
         let server_key = server_key::ServerKey::for_data_path(data_path)?;
         if let Ok(pinned) = std::env::var("AMTHE_SERVER_PUBLIC_KEY") {
-            if !pinned.trim().is_empty() && !pinned.trim().eq_ignore_ascii_case(&server_key.public_hex()) {
+            if !pinned.trim().is_empty()
+                && !pinned.trim().eq_ignore_ascii_case(&server_key.public_hex())
+            {
                 return Err(format!(
                     "la cle du serveur ({}) n'est pas celle attendue par AMTHE_SERVER_PUBLIC_KEY ({}) -- cle remplacee ? demarrage refuse",
                     server_key.public_hex(), pinned.trim()
@@ -367,9 +385,9 @@ impl AmtheNativeServer {
         }
         oauth::set_public_key(&server_key.public_hex());
         let server_key = Arc::new(server_key);
-        let has_signed = adn_store
-            .has_signed_audit_entries()
-            .map_err(|e| format!("lecture des signatures d'audit impossible sur '{data_path}': {e}"))?;
+        let has_signed = adn_store.has_signed_audit_entries().map_err(|e| {
+            format!("lecture des signatures d'audit impossible sur '{data_path}': {e}")
+        })?;
         let last = chain.entries.last().map(|e| (e.seq, e.hash.clone()));
         let marker = server_key.init_audit_marker(chain.entries.len() as u64, last, has_signed)?;
         adn_store.set_audit_signer(server_key.clone(), marker);
@@ -391,7 +409,9 @@ impl AmtheNativeServer {
             for p in &integrity.problems {
                 eprintln!("[AdnStore] INTEGRITE COMPROMISE : {p}");
             }
-            let accepted = std::env::var("AMTHE_ACCEPT_BROKEN_CHAIN").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+            let accepted = std::env::var("AMTHE_ACCEPT_BROKEN_CHAIN")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
             if !accepted {
                 return Err(format!(
                     "historique d'audit compromis dans '{data_path}' ({} probleme(s), detail ci-dessus) -- demarrage refuse. \
@@ -399,7 +419,9 @@ impl AmtheNativeServer {
                     integrity.problems.len()
                 ));
             }
-            eprintln!("[AdnStore] AMTHE_ACCEPT_BROKEN_CHAIN=1 : demarrage malgre un historique compromis");
+            eprintln!(
+                "[AdnStore] AMTHE_ACCEPT_BROKEN_CHAIN=1 : demarrage malgre un historique compromis"
+            );
         }
 
         // Seed la Couche 2 (gouvernance) depuis ce qui est deja persiste --
@@ -419,7 +441,8 @@ impl AmtheNativeServer {
         let governance_alerts = adn_store
             .load_governance_alerts()
             .map_err(|e| format!("impossible de charger les alertes de gouvernance persistees depuis '{data_path}': {e}"))?;
-        let governance = GovernanceTracker::with_defaults_restored(&governance_events, &governance_alerts);
+        let governance =
+            GovernanceTracker::with_defaults_restored(&governance_events, &governance_alerts);
 
         // Initialise SigmaCalibrator pour standardisation EWMA inter-LLM
         // (Couche 5, Double Livre v5.2). Alpha = 0.2 pour adaptation rapide.
@@ -430,8 +453,7 @@ impl AmtheNativeServer {
         let standard_dict = wai::DictionaryVersion::new_standard_amthe_v5_0_0();
         let dict_hash = standard_dict.version_hash.clone();
         let dict_timestamp = standard_dict.timestamp;
-        let dict_symbols_json = serde_json::to_string(&standard_dict.symbols)
-            .unwrap_or_default();
+        let dict_symbols_json = serde_json::to_string(&standard_dict.symbols).unwrap_or_default();
         let dict_size = standard_dict.size_bytes;
 
         // Enregistre le dictionnaire dans la memoire du serveur
@@ -451,12 +473,18 @@ impl AmtheNativeServer {
         // laissait donc n'importe qui reprendre un nom deja pris sans
         // prouver la possession de l'ancienne cle. Meme logique que
         // `chain`/`governance_events` juste au-dessus dans cette fonction.
-        let loaded_agents = adn_store
-            .load_agents()
-            .map_err(|e| format!("impossible de charger les agents persistes depuis '{data_path}': {e}"))?;
+        let loaded_agents = adn_store.load_agents().map_err(|e| {
+            format!("impossible de charger les agents persistes depuis '{data_path}': {e}")
+        })?;
         let mut agent_registry = AgentRegistry::new();
         for (name, version, capabilities, trust_score, public_key) in loaded_agents {
-            agent_registry.register(AgentCard { name, version, capabilities, trust_score, public_key });
+            agent_registry.register(AgentCard {
+                name,
+                version,
+                capabilities,
+                trust_score,
+                public_key,
+            });
         }
 
         let adn_store_arc = Arc::new(Mutex::new(adn_store));
@@ -526,16 +554,31 @@ impl AmtheNativeServer {
         // pas de bloquer quoi que ce soit (voir le commentaire sur le champ
         // `deontic` de `ServerContext` pour la limite honnete de ce
         // cablage: observation/audit, pas garde preventive).
-        self.deontic.register_rule(deontic_orchestration::DeonticRule::new_must(
-            "agent_register", "all_agents", "log_agent_registration",
-        )).await;
-        self.deontic.register_rule(deontic_orchestration::DeonticRule::new_must(
-            "arbitration_ruling", "all_rulings", "log_ruling_applied",
-        )).await;
-        self.deontic.register_rule(deontic_orchestration::DeonticRule::new_may(
-            "governance_breach", "all_breaches", "log_governance_breach",
-        )).await;
-        eprintln!("[AMTHE-Native Server] Deontic orchestrator actif ({} regles par defaut)", self.deontic.rules_count().await);
+        self.deontic
+            .register_rule(deontic_orchestration::DeonticRule::new_must(
+                "agent_register",
+                "all_agents",
+                "log_agent_registration",
+            ))
+            .await;
+        self.deontic
+            .register_rule(deontic_orchestration::DeonticRule::new_must(
+                "arbitration_ruling",
+                "all_rulings",
+                "log_ruling_applied",
+            ))
+            .await;
+        self.deontic
+            .register_rule(deontic_orchestration::DeonticRule::new_may(
+                "governance_breach",
+                "all_breaches",
+                "log_governance_breach",
+            ))
+            .await;
+        eprintln!(
+            "[AMTHE-Native Server] Deontic orchestrator actif ({} regles par defaut)",
+            self.deontic.rules_count().await
+        );
 
         if let Some(telegram) = &self.telegram {
             eprintln!("[AMTHE-Native Server] Telegram poller actif");
@@ -543,7 +586,12 @@ impl AmtheNativeServer {
             let adn_store = self.adn_store.clone();
             let restricted_council = self.restricted_council.clone();
             tokio::spawn(async move {
-                crate::telegram_council::run_telegram_poller(telegram, adn_store, restricted_council).await;
+                crate::telegram_council::run_telegram_poller(
+                    telegram,
+                    adn_store,
+                    restricted_council,
+                )
+                .await;
             });
         } else {
             eprintln!("[AMTHE-Native Server] Telegram desactive (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID absents)");
@@ -583,20 +631,33 @@ impl AmtheNativeServer {
             eprintln!("[AMTHE-Native Server] TLS 1.3 actif (configure directement sur AmtheNativeServer.tls)");
             Some(tls.clone())
         } else {
-            match (std::env::var("AMTHE_TLS_CERT_PATH"), std::env::var("AMTHE_TLS_KEY_PATH")) {
+            match (
+                std::env::var("AMTHE_TLS_CERT_PATH"),
+                std::env::var("AMTHE_TLS_KEY_PATH"),
+            ) {
                 (Ok(cert_path), Ok(key_path)) => {
-                    let cert_chain_pem = std::fs::read(&cert_path)
-                        .map_err(|e| format!("lecture de AMTHE_TLS_CERT_PATH='{}' echouee: {}", cert_path, e))?;
-                    let private_key_pem = std::fs::read(&key_path)
-                        .map_err(|e| format!("lecture de AMTHE_TLS_KEY_PATH='{}' echouee: {}", key_path, e))?;
+                    let cert_chain_pem = std::fs::read(&cert_path).map_err(|e| {
+                        format!(
+                            "lecture de AMTHE_TLS_CERT_PATH='{}' echouee: {}",
+                            cert_path, e
+                        )
+                    })?;
+                    let private_key_pem = std::fs::read(&key_path).map_err(|e| {
+                        format!(
+                            "lecture de AMTHE_TLS_KEY_PATH='{}' echouee: {}",
+                            key_path, e
+                        )
+                    })?;
                     let require_mutual_auth = std::env::var("AMTHE_TLS_REQUIRE_MUTUAL_AUTH")
                         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                         .unwrap_or(false);
                     let client_ca_pem = match std::env::var("AMTHE_TLS_CLIENT_CA_PATH") {
-                        Ok(ca_path) => Some(
-                            std::fs::read(&ca_path)
-                                .map_err(|e| format!("lecture de AMTHE_TLS_CLIENT_CA_PATH='{}' echouee: {}", ca_path, e))?,
-                        ),
+                        Ok(ca_path) => Some(std::fs::read(&ca_path).map_err(|e| {
+                            format!(
+                                "lecture de AMTHE_TLS_CLIENT_CA_PATH='{}' echouee: {}",
+                                ca_path, e
+                            )
+                        })?),
                         Err(_) => None,
                     };
                     let tls_config = tls::TlsConfig {
@@ -617,15 +678,25 @@ impl AmtheNativeServer {
                     // TLS par defaut hors de la machine locale (2026-12-02).
                     // `AMTHE_ALLOW_PLAINTEXT=1` garde le TCP brut, explicitement ;
                     // `AMTHE_TLS_AUTO=1` active aussi le certificat automatique en local.
-                    let plaintext_ok = std::env::var("AMTHE_ALLOW_PLAINTEXT").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
-                    let auto = std::env::var("AMTHE_TLS_AUTO").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+                    let plaintext_ok = std::env::var("AMTHE_ALLOW_PLAINTEXT")
+                        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                        .unwrap_or(false);
+                    let auto = std::env::var("AMTHE_TLS_AUTO")
+                        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                        .unwrap_or(false);
                     if (!is_loopback(&bind_host) && !plaintext_ok) || auto {
-                        let (cert_chain_pem, private_key_pem, ca_path) =
-                            tls::auto_server_tls("amthe_adn.db", tls::auto_server_names(&bind_host))
-                                .map_err(|e| format!("TLS automatique impossible : {e}"))?;
+                        let (cert_chain_pem, private_key_pem, ca_path) = tls::auto_server_tls(
+                            "amthe_adn.db",
+                            tls::auto_server_names(&bind_host),
+                        )
+                        .map_err(|e| format!("TLS automatique impossible : {e}"))?;
                         let tls_server = tls::TlsServer::new(tls::TlsConfig {
-                            cert_chain_pem, private_key_pem, client_ca_pem: None, require_mutual_auth: false,
-                        }).map_err(|e| format!("TLS automatique invalide : {e}"))?;
+                            cert_chain_pem,
+                            private_key_pem,
+                            client_ca_pem: None,
+                            require_mutual_auth: false,
+                        })
+                        .map_err(|e| format!("TLS automatique invalide : {e}"))?;
                         eprintln!("[AMTHE-Native Server] TLS 1.3 actif (certificat automatique). Donnez {ca_path} aux clients \
                                    (AMTHE_TLS_CA_PATH), hors bande. Noms : {:?}", tls::auto_server_names(&bind_host));
                         Some(Arc::new(tls_server))
@@ -673,7 +744,12 @@ impl AmtheNativeServer {
             eprintln!("[AMTHE-Native Server] ⚠️  Signatures FACULTATIVES ({}) -- n'importe quel processus local peut parler sous un nom libre. A reserver aux essais.",
                 if dev_mode() { "AMTHE_DEV_MODE" } else { "AMTHE_REQUIRE_SIGNATURES=false" });
         }
-        if !dev_mode() && matches!(action_authorization::PolicyAuthors::from_env(), action_authorization::PolicyAuthors::Anyone) {
+        if !dev_mode()
+            && matches!(
+                action_authorization::PolicyAuthors::from_env(),
+                action_authorization::PolicyAuthors::Anyone
+            )
+        {
             eprintln!("[AMTHE-Native Server] ⚠️  AMTHE_POLICY_AUTHORS non defini -- les regles de TOUT agent enregistre comptent pour la couche 9, et une interdiction ne peut pas etre levee");
         }
 
@@ -681,7 +757,8 @@ impl AmtheNativeServer {
             eprintln!("[AMTHE-Native Server] Collecte du corpus de reponses ACTIVE (AMTHE_COLLECT_RESPONSE_CORPUS) -- chaque reponse plain-text sera persistee dans response_corpus");
         }
 
-        listener::accept_connections(listener, Arc::new(ctx), tls_acceptor, connection_limits).await?;
+        listener::accept_connections(listener, Arc::new(ctx), tls_acceptor, connection_limits)
+            .await?;
 
         Ok(())
     }

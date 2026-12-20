@@ -28,8 +28,8 @@
 //! batte ce cout -- c'est mesure dans les tests ci-dessous sur un vrai
 //! flux structurel (`compression::structural`), pas suppose.
 
+use super::wai_core::{decode_varint, encode_varint};
 use std::collections::HashMap;
-use super::wai_core::{encode_varint, decode_varint};
 
 const PROB_BITS: u32 = 12;
 const PROB_SCALE: u32 = 1 << PROB_BITS;
@@ -95,7 +95,9 @@ fn normalize(counts: &HashMap<u8, u32>) -> CtxTable {
             let mut i = remainders.len();
             while surplus > 0 {
                 i = i.wrapping_sub(1);
-                if i >= remainders.len() { i = remainders.len() - 1; }
+                if i >= remainders.len() {
+                    i = remainders.len() - 1;
+                }
                 let sym = remainders[i].0;
                 if freq[sym] > 1 {
                     freq[sym] -= 1;
@@ -116,7 +118,11 @@ fn normalize(counts: &HashMap<u8, u32>) -> CtxTable {
 }
 
 fn context_for(data: &[u8], i: usize) -> u16 {
-    if i == 0 { START_CONTEXT } else { data[i - 1] as u16 }
+    if i == 0 {
+        START_CONTEXT
+    } else {
+        data[i - 1] as u16
+    }
 }
 
 fn build_tables(data: &[u8]) -> HashMap<u16, CtxTable> {
@@ -139,7 +145,9 @@ fn build_tables_from_messages(messages: &[&[u8]]) -> HashMap<u16, CtxTable> {
             *raw.entry(ctx).or_default().entry(data[i]).or_insert(0) += 1;
         }
     }
-    raw.into_iter().map(|(ctx, counts)| (ctx, normalize(&counts))).collect()
+    raw.into_iter()
+        .map(|(ctx, counts)| (ctx, normalize(&counts)))
+        .collect()
 }
 
 fn serialize_tables(tables: &HashMap<u16, CtxTable>) -> Vec<u8> {
@@ -152,7 +160,10 @@ fn serialize_tables(tables: &HashMap<u16, CtxTable>) -> Vec<u8> {
     for &ctx in keys {
         let t = &tables[&ctx];
         out.extend_from_slice(&encode_varint(ctx as u32));
-        let present: Vec<(u8, u32)> = (0..256).filter(|&s| t.freq[s] > 0).map(|s| (s as u8, t.freq[s])).collect();
+        let present: Vec<(u8, u32)> = (0..256)
+            .filter(|&s| t.freq[s] > 0)
+            .map(|s| (s as u8, t.freq[s]))
+            .collect();
         out.extend_from_slice(&encode_varint(present.len() as u32));
         for (sym, freq) in present {
             out.push(sym);
@@ -163,19 +174,26 @@ fn serialize_tables(tables: &HashMap<u16, CtxTable>) -> Vec<u8> {
 }
 
 fn deserialize_tables(data: &[u8], pos: &mut usize) -> Result<HashMap<u16, CtxTable>, Order1Error> {
-    let (n_ctx, used) = decode_varint(&data[*pos..]).map_err(|_| Order1Error::Truncated("tables: compte"))?;
+    let (n_ctx, used) =
+        decode_varint(&data[*pos..]).map_err(|_| Order1Error::Truncated("tables: compte"))?;
     *pos += used;
     let mut tables = HashMap::new();
     for _ in 0..n_ctx {
-        let (ctx, used) = decode_varint(&data[*pos..]).map_err(|_| Order1Error::Truncated("tables: contexte"))?;
+        let (ctx, used) =
+            decode_varint(&data[*pos..]).map_err(|_| Order1Error::Truncated("tables: contexte"))?;
         *pos += used;
-        let (n_sym, used) = decode_varint(&data[*pos..]).map_err(|_| Order1Error::Truncated("tables: n_sym"))?;
+        let (n_sym, used) =
+            decode_varint(&data[*pos..]).map_err(|_| Order1Error::Truncated("tables: n_sym"))?;
         *pos += used;
         let mut freq = [0u32; 256];
         for _ in 0..n_sym {
-            if *pos >= data.len() { return Err(Order1Error::Truncated("tables: symbole")); }
-            let sym = data[*pos]; *pos += 1;
-            let (f, used) = decode_varint(&data[*pos..]).map_err(|_| Order1Error::Truncated("tables: freq"))?;
+            if *pos >= data.len() {
+                return Err(Order1Error::Truncated("tables: symbole"));
+            }
+            let sym = data[*pos];
+            *pos += 1;
+            let (f, used) =
+                decode_varint(&data[*pos..]).map_err(|_| Order1Error::Truncated("tables: freq"))?;
             *pos += used;
             freq[sym as usize] = f;
         }
@@ -233,12 +251,14 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<u8>, Order1Error> {
     }
     let mut pos = 0usize;
     let tables = deserialize_tables(bytes, &mut pos)?;
-    let (count, used) = decode_varint(&bytes[pos..]).map_err(|_| Order1Error::Truncated("count"))?;
+    let (count, used) =
+        decode_varint(&bytes[pos..]).map_err(|_| Order1Error::Truncated("count"))?;
     pos += used;
     if pos + 4 > bytes.len() {
         return Err(Order1Error::Truncated("state"));
     }
-    let mut state = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]);
+    let mut state =
+        u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]);
     pos += 4;
 
     let mask = PROB_SCALE - 1;
@@ -339,7 +359,9 @@ fn build_tables_from_messages_smoothed(messages: &[&[u8]]) -> HashMap<u16, CtxTa
             *raw.entry(ctx).or_default().entry(data[i]).or_insert(0) += 1;
         }
     }
-    raw.into_iter().map(|(ctx, counts)| (ctx, normalize_smoothed(&counts))).collect()
+    raw.into_iter()
+        .map(|(ctx, counts)| (ctx, normalize_smoothed(&counts)))
+        .collect()
 }
 
 impl PretrainedOrder1Table {
@@ -349,7 +371,9 @@ impl PretrainedOrder1Table {
     /// `normalize_smoothed`) -- ne plante plus sur un symbole absent du
     /// contexte, retombe correctement sur la comparaison de cout.
     pub fn train(corpus: &[u8]) -> Self {
-        PretrainedOrder1Table(build_tables_from_messages_smoothed(std::slice::from_ref(&corpus)))
+        PretrainedOrder1Table(build_tables_from_messages_smoothed(std::slice::from_ref(
+            &corpus,
+        )))
     }
 
     /// Comme `train`, mais sur plusieurs messages INDEPENDANTS -- chacun
@@ -361,7 +385,10 @@ impl PretrainedOrder1Table {
     }
 }
 
-fn rans_encode_body(data: &[u8], tables: &HashMap<u16, CtxTable>) -> Result<(u32, Vec<u8>), Order1Error> {
+fn rans_encode_body(
+    data: &[u8],
+    tables: &HashMap<u16, CtxTable>,
+) -> Result<(u32, Vec<u8>), Order1Error> {
     let mut state: u32 = RANS_L;
     let mut rev_bytes: Vec<u8> = Vec::new();
     for i in (0..data.len()).rev() {
@@ -390,7 +417,10 @@ fn rans_encode_body(data: &[u8], tables: &HashMap<u16, CtxTable>) -> Result<(u32
 /// jamais serialisee dans la sortie -- seuls [longueur][etat rANS][corps]
 /// voyagent. C'est la mesure directe de "l'overhead serait quasi
 /// inexistant si le dictionnaire est pre-rempli".
-pub fn encode_with_table(data: &[u8], table: &PretrainedOrder1Table) -> Result<Vec<u8>, Order1Error> {
+pub fn encode_with_table(
+    data: &[u8],
+    table: &PretrainedOrder1Table,
+) -> Result<Vec<u8>, Order1Error> {
     if data.is_empty() {
         return Ok(Vec::new());
     }
@@ -405,17 +435,22 @@ pub fn encode_with_table(data: &[u8], table: &PretrainedOrder1Table) -> Result<V
 /// Inverse de `encode_with_table` -- exige la MEME table pre-entrainee des
 /// deux cotes (meme risque de synchronisation que tout dictionnaire
 /// partage, documente dans `compression::fse::encoder`).
-pub fn decode_with_table(bytes: &[u8], table: &PretrainedOrder1Table) -> Result<Vec<u8>, Order1Error> {
+pub fn decode_with_table(
+    bytes: &[u8],
+    table: &PretrainedOrder1Table,
+) -> Result<Vec<u8>, Order1Error> {
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
     let mut pos = 0usize;
-    let (count, used) = decode_varint(&bytes[pos..]).map_err(|_| Order1Error::Truncated("count"))?;
+    let (count, used) =
+        decode_varint(&bytes[pos..]).map_err(|_| Order1Error::Truncated("count"))?;
     pos += used;
     if pos + 4 > bytes.len() {
         return Err(Order1Error::Truncated("state"));
     }
-    let mut state = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]);
+    let mut state =
+        u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]);
     pos += 4;
 
     let mask = PROB_SCALE - 1;
@@ -471,7 +506,12 @@ mod tests {
         let data: Vec<u8> = b"ABABABABABABABABABABABABABABAB".to_vec();
         let encoded = encode(&data).unwrap();
         assert_eq!(decode(&encoded).unwrap(), data);
-        assert!(encoded.len() < data.len(), "AB en boucle: previsible a 100% par contexte, doit compresser fort ({} -> {})", data.len(), encoded.len());
+        assert!(
+            encoded.len() < data.len(),
+            "AB en boucle: previsible a 100% par contexte, doit compresser fort ({} -> {})",
+            data.len(),
+            encoded.len()
+        );
     }
 
     #[test]
@@ -504,7 +544,9 @@ mod tests {
         // Comparaison a un rANS ordre 0 "maison" minimal pour ce test
         // (meme principe que fse_encoder_rs, un seul contexte global).
         let mut counts: HashMap<u8, u32> = HashMap::new();
-        for &b in &data { *counts.entry(b).or_insert(0) += 1; }
+        for &b in &data {
+            *counts.entry(b).or_insert(0) += 1;
+        }
         let t0 = normalize(&counts);
         let mut state: u32 = RANS_L;
         let mut rev = Vec::new();
@@ -512,7 +554,10 @@ mod tests {
             let freq = t0.freq[b as usize];
             let start = t0.cum[b as usize];
             let x_max = ((RANS_L >> PROB_BITS) << 8) * freq;
-            while state >= x_max { rev.push((state & 0xff) as u8); state >>= 8; }
+            while state >= x_max {
+                rev.push((state & 0xff) as u8);
+                state >>= 8;
+            }
             state = ((state / freq) << PROB_BITS) + (state % freq) + start;
         }
         let order0_payload_len = rev.len() + 4; // + etat final, sans compter la table pour cet ordre0 "nu"

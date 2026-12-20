@@ -15,7 +15,10 @@ fn temp_db(tag: &str) -> String {
     let p = std::env::temp_dir().join(format!(
         "amthe_integrity_{tag}_{}_{}.db",
         std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     ));
     p.to_str().unwrap().to_string()
 }
@@ -34,8 +37,21 @@ fn seed(path: &str) -> Vec<String> {
         let payload = parse_payload(&raw).unwrap();
         let entry = chain.append(&payload);
         store.save_audit_entry(&entry).unwrap();
-        store.put(&entry.hash, &raw, Some("t"), Some("t"), 0.5, Some(&entry.parent_hash), None, None).unwrap();
-        store.put_relations(&entry.hash, &payload.relations).unwrap();
+        store
+            .put(
+                &entry.hash,
+                &raw,
+                Some("t"),
+                Some("t"),
+                0.5,
+                Some(&entry.parent_hash),
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .put_relations(&entry.hash, &payload.relations)
+            .unwrap();
         hashes.push(entry.hash);
     }
     hashes
@@ -52,8 +68,18 @@ fn clean_history_verifies_and_server_starts() {
     let path = temp_db("clean");
     seed(&path);
     let store = AdnStore::open(&path).unwrap();
-    let report = store.verify_integrity(&store.load_chain().unwrap()).unwrap();
-    assert_eq!((report.entries, report.content_verified, report.problems.len()), (3, 3, 0), "{report:?}");
+    let report = store
+        .verify_integrity(&store.load_chain().unwrap())
+        .unwrap();
+    assert_eq!(
+        (
+            report.entries,
+            report.content_verified,
+            report.problems.len()
+        ),
+        (3, 3, 0),
+        "{report:?}"
+    );
     drop(store);
     assert!(AmtheNativeServer::try_with_data_path(0, &path).is_ok());
     cleanup(&path);
@@ -64,13 +90,31 @@ fn rewritten_message_content_is_detected_and_startup_refused() {
     let path = temp_db("content");
     let hashes = seed(&path);
     let c = Connection::open(&path).unwrap();
-    let payload: Vec<u8> = c.query_row("SELECT payload FROM adn_store WHERE hash=?1", [&hashes[1]], |r| r.get(0)).unwrap();
-    let forged = String::from_utf8(payload).unwrap().replace("object=shipped", "object=refunded");
-    c.execute("UPDATE adn_store SET payload=?1 WHERE hash=?2", rusqlite::params![forged.as_bytes(), &hashes[1]]).unwrap();
+    let payload: Vec<u8> = c
+        .query_row(
+            "SELECT payload FROM adn_store WHERE hash=?1",
+            [&hashes[1]],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let forged = String::from_utf8(payload)
+        .unwrap()
+        .replace("object=shipped", "object=refunded");
+    c.execute(
+        "UPDATE adn_store SET payload=?1 WHERE hash=?2",
+        rusqlite::params![forged.as_bytes(), &hashes[1]],
+    )
+    .unwrap();
     drop(c);
     let p = problems(&path);
-    assert!(p.iter().any(|m| m.contains("seq=1") && m.contains("contenu modifie")), "{p:?}");
-    let err = AmtheNativeServer::try_with_data_path(0, &path).err().expect("demarrage doit etre refuse");
+    assert!(
+        p.iter()
+            .any(|m| m.contains("seq=1") && m.contains("contenu modifie")),
+        "{p:?}"
+    );
+    let err = AmtheNativeServer::try_with_data_path(0, &path)
+        .err()
+        .expect("demarrage doit etre refuse");
     assert!(err.contains("historique d'audit compromis"), "{err}");
     cleanup(&path);
 }
@@ -79,7 +123,10 @@ fn rewritten_message_content_is_detected_and_startup_refused() {
 fn deleted_link_is_detected() {
     let path = temp_db("link");
     seed(&path);
-    Connection::open(&path).unwrap().execute("DELETE FROM audit_trail WHERE seq=1", []).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute("DELETE FROM audit_trail WHERE seq=1", [])
+        .unwrap();
     let p = problems(&path);
     assert!(p.iter().any(|m| m.contains("lien rompu")), "{p:?}");
     cleanup(&path);
@@ -89,8 +136,13 @@ fn deleted_link_is_detected() {
 fn tampered_derived_relations_are_detected() {
     let path = temp_db("rels");
     seed(&path);
-    Connection::open(&path).unwrap()
-        .execute("UPDATE adn_relations SET object='refunded' WHERE object='shipped'", []).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE adn_relations SET object='refunded' WHERE object='shipped'",
+            [],
+        )
+        .unwrap();
     let p = problems(&path);
     assert!(p.iter().any(|m| m.contains("relations derivees")), "{p:?}");
     cleanup(&path);
@@ -122,8 +174,21 @@ fn seed_signed(path: &str) -> Vec<String> {
         let payload = parse_payload(&raw).unwrap();
         let entry = chain.append(&payload);
         store.save_audit_entry(&entry).unwrap();
-        store.put(&entry.hash, &raw, Some("t"), Some("t"), 0.5, Some(&entry.parent_hash), None, None).unwrap();
-        store.put_relations(&entry.hash, &payload.relations).unwrap();
+        store
+            .put(
+                &entry.hash,
+                &raw,
+                Some("t"),
+                Some("t"),
+                0.5,
+                Some(&entry.parent_hash),
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .put_relations(&entry.hash, &payload.relations)
+            .unwrap();
         hashes.push(entry.hash);
     }
     hashes
@@ -136,13 +201,33 @@ fn rewrite_last_message_consistently(path: &str, last_hash: &str) {
     // L'attaquant a un acces direct au fichier : rien ne l'oblige a
     // respecter les cles etrangeres.
     c.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
-    let payload: Vec<u8> = c.query_row("SELECT payload FROM adn_store WHERE hash=?1", [last_hash], |r| r.get(0)).unwrap();
-    let forged = String::from_utf8(payload).unwrap().replace("object=closed", "object=refunded");
+    let payload: Vec<u8> = c
+        .query_row(
+            "SELECT payload FROM adn_store WHERE hash=?1",
+            [last_hash],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let forged = String::from_utf8(payload)
+        .unwrap()
+        .replace("object=closed", "object=refunded");
     let new_hash = amthe_parser::server::audit::canonical_hash(&parse_payload(&forged).unwrap());
     assert_ne!(new_hash, last_hash);
-    c.execute("UPDATE adn_store SET payload=?1, hash=?2 WHERE hash=?3", rusqlite::params![forged.as_bytes(), &new_hash, last_hash]).unwrap();
-    c.execute("UPDATE adn_relations SET hash=?1, object='refunded' WHERE hash=?2", rusqlite::params![&new_hash, last_hash]).unwrap();
-    c.execute("UPDATE audit_trail SET hash=?1 WHERE hash=?2", rusqlite::params![&new_hash, last_hash]).unwrap();
+    c.execute(
+        "UPDATE adn_store SET payload=?1, hash=?2 WHERE hash=?3",
+        rusqlite::params![forged.as_bytes(), &new_hash, last_hash],
+    )
+    .unwrap();
+    c.execute(
+        "UPDATE adn_relations SET hash=?1, object='refunded' WHERE hash=?2",
+        rusqlite::params![&new_hash, last_hash],
+    )
+    .unwrap();
+    c.execute(
+        "UPDATE audit_trail SET hash=?1 WHERE hash=?2",
+        rusqlite::params![&new_hash, last_hash],
+    )
+    .unwrap();
 }
 
 /// Meme sequence qu'au demarrage du serveur (`try_with_data_path`).
@@ -151,13 +236,26 @@ fn signed_problems(path: &str) -> Vec<String> {
     let mut store = AdnStore::open(path).unwrap();
     let chain = store.load_chain().unwrap();
     let last = chain.entries.last().map(|e| (e.seq, e.hash.clone()));
-    let marker = key.init_audit_marker(chain.entries.len() as u64, last, store.has_signed_audit_entries().unwrap()).unwrap();
+    let marker = key
+        .init_audit_marker(
+            chain.entries.len() as u64,
+            last,
+            store.has_signed_audit_entries().unwrap(),
+        )
+        .unwrap();
     store.set_audit_signer(key, marker);
     store.verify_integrity(&chain).unwrap().problems
 }
 
 fn cleanup(path: &str) {
-    for suffix in ["", ".server_key", ".server_key.pub", ".server_key.audit_since", ".server_key.audit_since.tmp", ".server_key.rotations"] {
+    for suffix in [
+        "",
+        ".server_key",
+        ".server_key.pub",
+        ".server_key.audit_since",
+        ".server_key.audit_since.tmp",
+        ".server_key.rotations",
+    ] {
         std::fs::remove_file(format!("{path}{suffix}")).ok();
     }
 }
@@ -180,8 +278,14 @@ fn rewrite_with_recomputed_hashes_is_caught_by_the_server_signature() {
     assert!(AmtheNativeServer::try_with_data_path(0, &path).is_ok());
     rewrite_last_message_consistently(&path, &hashes[2]);
     let p = signed_problems(&path);
-    assert!(p.iter().any(|m| m.contains("seq=2") && m.contains("signature du serveur invalide")), "{p:?}");
-    let err = AmtheNativeServer::try_with_data_path(0, &path).err().expect("demarrage doit etre refuse");
+    assert!(
+        p.iter()
+            .any(|m| m.contains("seq=2") && m.contains("signature du serveur invalide")),
+        "{p:?}"
+    );
+    let err = AmtheNativeServer::try_with_data_path(0, &path)
+        .err()
+        .expect("demarrage doit etre refuse");
     assert!(err.contains("historique d'audit compromis"), "{err}");
     cleanup(&path);
 }
@@ -190,9 +294,16 @@ fn rewrite_with_recomputed_hashes_is_caught_by_the_server_signature() {
 fn stripped_signature_is_detected() {
     let path = temp_db("stripped");
     seed_signed(&path);
-    Connection::open(&path).unwrap().execute("UPDATE audit_trail SET server_signature=NULL", []).unwrap();
+    Connection::open(&path)
+        .unwrap()
+        .execute("UPDATE audit_trail SET server_signature=NULL", [])
+        .unwrap();
     let p = signed_problems(&path);
-    assert_eq!(p.iter().filter(|m| m.contains("NON signe")).count(), 3, "{p:?}");
+    assert_eq!(
+        p.iter().filter(|m| m.contains("NON signe")).count(),
+        3,
+        "{p:?}"
+    );
     cleanup(&path);
 }
 
@@ -202,15 +313,23 @@ fn replaced_server_key_or_forged_marker_refuses_startup() {
     let path = temp_db("rekey");
     seed_signed(&path);
     std::fs::remove_file(format!("{path}.server_key")).unwrap();
-    let err = AmtheNativeServer::try_with_data_path(0, &path).err().expect("demarrage doit etre refuse");
+    let err = AmtheNativeServer::try_with_data_path(0, &path)
+        .err()
+        .expect("demarrage doit etre refuse");
     assert!(err.contains("falsifie"), "{err}");
     cleanup(&path);
 
     // Marqueur reecrit pour faire passer tout l'historique pour "ancien".
     let path = temp_db("marker");
     seed_signed(&path);
-    std::fs::write(format!("{path}.server_key.audit_since"), "since=999\nsignature=00\n").unwrap();
-    let err = AmtheNativeServer::try_with_data_path(0, &path).err().expect("demarrage doit etre refuse");
+    std::fs::write(
+        format!("{path}.server_key.audit_since"),
+        "since=999\nsignature=00\n",
+    )
+    .unwrap();
+    let err = AmtheNativeServer::try_with_data_path(0, &path)
+        .err()
+        .expect("demarrage doit etre refuse");
     assert!(err.contains("falsifie"), "{err}");
     cleanup(&path);
 }
@@ -219,15 +338,32 @@ fn replaced_server_key_or_forged_marker_refuses_startup() {
 fn legacy_unsigned_history_still_starts_and_new_entries_must_be_signed() {
     let path = temp_db("legacy");
     seed(&path); // 3 maillons d'avant la signature
-    let server = AmtheNativeServer::try_with_data_path(0, &path).expect("historique ancien accepte");
+    let server =
+        AmtheNativeServer::try_with_data_path(0, &path).expect("historique ancien accepte");
     drop(server);
     let key = Arc::new(ServerKey::for_data_path(&path).unwrap());
-    let marker = key.read_audit_marker().unwrap().expect("marqueur cree au premier demarrage");
-    assert_eq!(marker.since, 3, "le marqueur garde la valeur ecrite au premier demarrage");
+    let marker = key
+        .read_audit_marker()
+        .unwrap()
+        .expect("marqueur cree au premier demarrage");
+    assert_eq!(
+        marker.since, 3,
+        "le marqueur garde la valeur ecrite au premier demarrage"
+    );
     let mut store = AdnStore::open(&path).unwrap();
     store.set_audit_signer(key, marker);
-    let report = store.verify_integrity(&store.load_chain().unwrap()).unwrap();
-    assert_eq!((report.signature_legacy, report.signature_verified, report.problems.len()), (3, 0, 0), "{report:?}");
+    let report = store
+        .verify_integrity(&store.load_chain().unwrap())
+        .unwrap();
+    assert_eq!(
+        (
+            report.signature_legacy,
+            report.signature_verified,
+            report.problems.len()
+        ),
+        (3, 0, 0),
+        "{report:?}"
+    );
     cleanup(&path);
 }
 
@@ -243,11 +379,18 @@ fn deleted_last_links_are_detected_and_startup_refused() {
     assert!(signed_problems(&path).is_empty());
     let c = Connection::open(&path).unwrap();
     c.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
-    c.execute("DELETE FROM audit_trail WHERE seq >= 1", []).unwrap();
+    c.execute("DELETE FROM audit_trail WHERE seq >= 1", [])
+        .unwrap();
     drop(c);
     let p = signed_problems(&path);
-    assert!(p.iter().any(|m| m.contains("derniers maillons supprimes") && m.contains("seq=2")), "{p:?}");
-    let err = AmtheNativeServer::try_with_data_path(0, &path).err().expect("demarrage doit etre refuse");
+    assert!(
+        p.iter()
+            .any(|m| m.contains("derniers maillons supprimes") && m.contains("seq=2")),
+        "{p:?}"
+    );
+    let err = AmtheNativeServer::try_with_data_path(0, &path)
+        .err()
+        .expect("demarrage doit etre refuse");
     assert!(err.contains("historique d'audit compromis"), "{err}");
     cleanup(&path);
 }
@@ -257,7 +400,9 @@ fn deleted_marker_with_signed_history_refuses_startup() {
     let path = temp_db("nomarker");
     seed_signed(&path);
     std::fs::remove_file(format!("{path}.server_key.audit_since")).unwrap();
-    let err = AmtheNativeServer::try_with_data_path(0, &path).err().expect("demarrage doit etre refuse");
+    let err = AmtheNativeServer::try_with_data_path(0, &path)
+        .err()
+        .expect("demarrage doit etre refuse");
     assert!(err.contains("absent"), "{err}");
     cleanup(&path);
 }
@@ -269,8 +414,16 @@ fn marker_behind_the_chain_is_accepted() {
     let path = temp_db("behind");
     let hashes = seed_signed(&path);
     let key = ServerKey::for_data_path(&path).unwrap();
-    key.write_audit_marker(&amthe_parser::server::server_key::AuditMarker { since: 0, head: Some((1, hashes[1].clone())) }).unwrap();
-    assert!(signed_problems(&path).is_empty(), "{:?}", signed_problems(&path));
+    key.write_audit_marker(&amthe_parser::server::server_key::AuditMarker {
+        since: 0,
+        head: Some((1, hashes[1].clone())),
+    })
+    .unwrap();
+    assert!(
+        signed_problems(&path).is_empty(),
+        "{:?}",
+        signed_problems(&path)
+    );
     cleanup(&path);
 }
 
@@ -281,13 +434,22 @@ fn first_version_marker_is_upgraded_then_protects_the_tail() {
     // Marqueur au format d'avant (seuil seul, sans dernier maillon).
     let key = ServerKey::for_data_path(&path).unwrap();
     let sig = key.sign_hex(b"amthe-audit-since-v1\nsince=0");
-    std::fs::write(format!("{path}.server_key.audit_since"), format!("since=0\nsignature={sig}\n")).unwrap();
+    std::fs::write(
+        format!("{path}.server_key.audit_since"),
+        format!("since=0\nsignature={sig}\n"),
+    )
+    .unwrap();
     drop(AmtheNativeServer::try_with_data_path(0, &path).expect("ancien format accepte"));
     let marker = key.read_audit_marker().unwrap().unwrap();
     assert_eq!(marker.head.as_ref().map(|h| h.0), Some(2), "{marker:?}");
     // Desormais, supprimer la fin est detecte.
-    Connection::open(&path).unwrap().execute("DELETE FROM audit_trail WHERE seq = 2", []).unwrap();
-    assert!(signed_problems(&path).iter().any(|m| m.contains("derniers maillons supprimes")));
+    Connection::open(&path)
+        .unwrap()
+        .execute("DELETE FROM audit_trail WHERE seq = 2", [])
+        .unwrap();
+    assert!(signed_problems(&path)
+        .iter()
+        .any(|m| m.contains("derniers maillons supprimes")));
     cleanup(&path);
 }
 
@@ -297,7 +459,10 @@ fn marker_for_an_empty_chain_round_trips_and_a_wiped_database_restarts() {
     // marqueur cree sur une chaine VIDE etait relu comme falsifie.
     let path = temp_db("empty");
     drop(AmtheNativeServer::try_with_data_path(0, &path).expect("demarrage #1"));
-    drop(AmtheNativeServer::try_with_data_path(0, &path).expect("demarrage #2 sur la meme base vide"));
+    drop(
+        AmtheNativeServer::try_with_data_path(0, &path)
+            .expect("demarrage #2 sur la meme base vide"),
+    );
     cleanup(&path);
 
     // Base supprimee, cle et marqueur conserves : nouveau depart, pas un refus.
@@ -306,7 +471,13 @@ fn marker_for_an_empty_chain_round_trips_and_a_wiped_database_restarts() {
     std::fs::remove_file(&path).unwrap();
     drop(AmtheNativeServer::try_with_data_path(0, &path).expect("base supprimee : nouveau depart"));
     let key = ServerKey::for_data_path(&path).unwrap();
-    assert_eq!(key.read_audit_marker().unwrap(), Some(amthe_parser::server::server_key::AuditMarker { since: 0, head: None }));
+    assert_eq!(
+        key.read_audit_marker().unwrap(),
+        Some(amthe_parser::server::server_key::AuditMarker {
+            since: 0,
+            head: None
+        })
+    );
     cleanup(&path);
 }
 
@@ -321,7 +492,11 @@ fn rotated_key_keeps_history_valid_and_bounds_the_old_key() {
     let k2 = k1.rotate(3).unwrap();
     k2.write_audit_marker(&marker).unwrap();
     // L'historique signe par l'ancienne cle reste valide.
-    assert!(signed_problems(&path).is_empty(), "{:?}", signed_problems(&path));
+    assert!(
+        signed_problems(&path).is_empty(),
+        "{:?}",
+        signed_problems(&path)
+    );
     assert!(AmtheNativeServer::try_with_data_path(0, &path).is_ok());
 
     // Un maillon RECENT (seq 3) signe avec l'ANCIENNE cle -- ce que pourrait
@@ -335,16 +510,50 @@ fn rotated_key_keeps_history_valid_and_bounds_the_old_key() {
     let m = k2.read_audit_marker().unwrap().unwrap();
     store.set_audit_signer(k2.clone(), m);
     store.save_audit_entry(&entry).unwrap();
-    store.put(&entry.hash, raw, Some("t"), Some("t"), 0.5, Some(&entry.parent_hash), None, None).unwrap();
-    store.put_relations(&entry.hash, &payload.relations).unwrap();
+    store
+        .put(
+            &entry.hash,
+            raw,
+            Some("t"),
+            Some("t"),
+            0.5,
+            Some(&entry.parent_hash),
+            None,
+            None,
+        )
+        .unwrap();
+    store
+        .put_relations(&entry.hash, &payload.relations)
+        .unwrap();
     drop(store);
-    assert!(signed_problems(&path).is_empty(), "maillon signe par la nouvelle cle : valide");
-    let forged = k1.sign_hex(amthe_parser::server::server_key::audit_message(
-        entry.seq, &entry.hash, &entry.parent_hash, &entry.sender, &entry.receiver, &entry.purpose).as_bytes());
-    Connection::open(&path).unwrap()
-        .execute("UPDATE audit_trail SET server_signature=?1 WHERE seq=3", [forged]).unwrap();
+    assert!(
+        signed_problems(&path).is_empty(),
+        "maillon signe par la nouvelle cle : valide"
+    );
+    let forged = k1.sign_hex(
+        amthe_parser::server::server_key::audit_message(
+            entry.seq,
+            &entry.hash,
+            &entry.parent_hash,
+            &entry.sender,
+            &entry.receiver,
+            &entry.purpose,
+        )
+        .as_bytes(),
+    );
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE audit_trail SET server_signature=?1 WHERE seq=3",
+            [forged],
+        )
+        .unwrap();
     let p = signed_problems(&path);
-    assert!(p.iter().any(|m| m.contains("seq=3") && m.contains("signature du serveur invalide")), "{p:?}");
+    assert!(
+        p.iter()
+            .any(|m| m.contains("seq=3") && m.contains("signature du serveur invalide")),
+        "{p:?}"
+    );
     assert_eq!(hashes.len(), 3);
     cleanup(&path);
 }

@@ -42,7 +42,8 @@ pub fn check_value(ty: &str, v: &str) -> bool {
 
 /// AAAA-MM-JJ, ou date et heure ISO 8601 (RFC 3339).
 fn is_date(v: &str) -> bool {
-    chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d").is_ok() || chrono::DateTime::parse_from_rfc3339(v).is_ok()
+    chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d").is_ok()
+        || chrono::DateTime::parse_from_rfc3339(v).is_ok()
 }
 
 const RESERVED: [&str; 3] = ["type", "subject", "object"];
@@ -56,7 +57,10 @@ pub fn columns(attrs: &HashMap<String, String>) -> Result<Vec<(String, String)>,
             continue;
         }
         if !TYPES.contains(&ty.as_str()) {
-            return Err(format!("type inconnu {ty} pour {k} (types : {})", TYPES.join(", ")));
+            return Err(format!(
+                "type inconnu {ty} pour {k} (types : {})",
+                TYPES.join(", ")
+            ));
         }
         out.push((k.clone(), ty.clone()));
     }
@@ -66,7 +70,10 @@ pub fn columns(attrs: &HashMap<String, String>) -> Result<Vec<(String, String)>,
 
 /// Verifie une relation contre les schemas connus (type de relation ->
 /// colonnes). `None` si elle est conforme (ou sans schema).
-pub fn violation(relation: &HashMap<String, String>, schemas: &HashMap<String, Vec<(String, String)>>) -> Option<String> {
+pub fn violation(
+    relation: &HashMap<String, String>,
+    schemas: &HashMap<String, Vec<(String, String)>>,
+) -> Option<String> {
     let ty = relation.get("type")?;
     // Entites (2026-12-06) : typees par `SCHEMA subject=entity:<type>`.
     let key = if ty == "entity" {
@@ -90,36 +97,114 @@ mod tests {
     use super::*;
 
     fn m(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
     fn values_are_checked_by_type() {
-        assert!(check_value("num", "450.5") && check_value("num", "-3") && !check_value("num", "abc") && !check_value("num", "NaN"));
+        assert!(
+            check_value("num", "450.5")
+                && check_value("num", "-3")
+                && !check_value("num", "abc")
+                && !check_value("num", "NaN")
+        );
         assert!(check_value("int", "42") && !check_value("int", "4.2"));
-        assert!(check_value("date", "2026-11-22") && check_value("date", "2026-11-22T10:00:00Z") && !check_value("date", "hier"));
+        assert!(
+            check_value("date", "2026-11-22")
+                && check_value("date", "2026-11-22T10:00:00Z")
+                && !check_value("date", "hier")
+        );
         assert!(!check_value("date", "2026-02-30"));
-        assert!(check_value("bool", "true") && check_value("bool", "0") && !check_value("bool", "oui"));
+        assert!(
+            check_value("bool", "true") && check_value("bool", "0") && !check_value("bool", "oui")
+        );
         assert!(check_value("str", "n'importe quoi") && !check_value("money", "1"));
     }
 
     #[test]
     fn relations_are_checked_against_their_schema() {
-        let cols = columns(&m(&[("type", "SCHEMA"), ("subject", "ORDER"), ("object", "v1"), ("amount", "num"), ("date", "date")])).unwrap();
+        let cols = columns(&m(&[
+            ("type", "SCHEMA"),
+            ("subject", "ORDER"),
+            ("object", "v1"),
+            ("amount", "num"),
+            ("date", "date"),
+        ]))
+        .unwrap();
         let schemas: HashMap<String, Vec<(String, String)>> = [("ORDER".to_string(), cols)].into();
-        assert_eq!(violation(&m(&[("type", "ORDER"), ("amount", "450"), ("date", "2026-11-04")]), &schemas), None);
-        assert_eq!(violation(&m(&[("type", "ORDER"), ("subject", "o1")]), &schemas), None, "attribut absent : permis");
-        assert!(violation(&m(&[("type", "ORDER"), ("amount", "beaucoup")]), &schemas).unwrap().contains("ORDER.amount"));
-        assert_eq!(violation(&m(&[("type", "EVENT"), ("amount", "x")]), &schemas), None, "type sans schema");
+        assert_eq!(
+            violation(
+                &m(&[("type", "ORDER"), ("amount", "450"), ("date", "2026-11-04")]),
+                &schemas
+            ),
+            None
+        );
+        assert_eq!(
+            violation(&m(&[("type", "ORDER"), ("subject", "o1")]), &schemas),
+            None,
+            "attribut absent : permis"
+        );
+        assert!(
+            violation(&m(&[("type", "ORDER"), ("amount", "beaucoup")]), &schemas)
+                .unwrap()
+                .contains("ORDER.amount")
+        );
+        assert_eq!(
+            violation(&m(&[("type", "EVENT"), ("amount", "x")]), &schemas),
+            None,
+            "type sans schema"
+        );
         assert!(columns(&m(&[("amount", "money")])).is_err());
     }
 
     #[test]
     fn entities_are_typed_by_their_entity_schema() {
-        let cols = columns(&m(&[("type", "SCHEMA"), ("subject", "entity:order"), ("object", "v1"), ("total", "num")])).unwrap();
-        let schemas: HashMap<String, Vec<(String, String)>> = [("entity:order".to_string(), cols)].into();
-        assert_eq!(violation(&m(&[("type", "entity"), ("subject", "order:1"), ("object", "order"), ("total", "80")]), &schemas), None);
-        assert!(violation(&m(&[("type", "entity"), ("subject", "order:1"), ("object", "order"), ("total", "x")]), &schemas).unwrap().contains("entity.total"));
-        assert_eq!(violation(&m(&[("type", "entity"), ("subject", "invoice:1"), ("object", "invoice"), ("total", "x")]), &schemas), None);
+        let cols = columns(&m(&[
+            ("type", "SCHEMA"),
+            ("subject", "entity:order"),
+            ("object", "v1"),
+            ("total", "num"),
+        ]))
+        .unwrap();
+        let schemas: HashMap<String, Vec<(String, String)>> =
+            [("entity:order".to_string(), cols)].into();
+        assert_eq!(
+            violation(
+                &m(&[
+                    ("type", "entity"),
+                    ("subject", "order:1"),
+                    ("object", "order"),
+                    ("total", "80")
+                ]),
+                &schemas
+            ),
+            None
+        );
+        assert!(violation(
+            &m(&[
+                ("type", "entity"),
+                ("subject", "order:1"),
+                ("object", "order"),
+                ("total", "x")
+            ]),
+            &schemas
+        )
+        .unwrap()
+        .contains("entity.total"));
+        assert_eq!(
+            violation(
+                &m(&[
+                    ("type", "entity"),
+                    ("subject", "invoice:1"),
+                    ("object", "invoice"),
+                    ("total", "x")
+                ]),
+                &schemas
+            ),
+            None
+        );
     }
 }

@@ -52,19 +52,44 @@ impl Checkpoint {
     }
 
     fn message(&self) -> String {
-        audit_message(self.seq, &self.hash, &self.parent_hash, &self.sender, &self.receiver, &self.purpose)
+        audit_message(
+            self.seq,
+            &self.hash,
+            &self.parent_hash,
+            &self.sender,
+            &self.receiver,
+            &self.purpose,
+        )
     }
 
     /// Un maillon ecrit avant le 2026-12-02 (hash version 1).
     fn message_v1(&self) -> String {
-        audit_message_v1(self.seq, &self.hash, &self.parent_hash, &self.sender, &self.receiver, &self.purpose)
+        audit_message_v1(
+            self.seq,
+            &self.hash,
+            &self.parent_hash,
+            &self.sender,
+            &self.receiver,
+            &self.purpose,
+        )
     }
 }
 
 /// Compare la chaine locale au dernier maillon vu par le temoin.
-pub fn check_against_witness(key: &ServerKey, local: &[AuditEntry], witnessed: &Checkpoint) -> Result<(), String> {
+pub fn check_against_witness(
+    key: &ServerKey,
+    local: &[AuditEntry],
+    witnessed: &Checkpoint,
+) -> Result<(), String> {
     // Cle actuelle, ou ancienne cle (rotation) encore en service a ce rang.
-    let signed = |m: String| key.verify_audit_by(&witnessed.server_key, witnessed.seq, m.as_bytes(), &witnessed.signature);
+    let signed = |m: String| {
+        key.verify_audit_by(
+            &witnessed.server_key,
+            witnessed.seq,
+            m.as_bytes(),
+            &witnessed.signature,
+        )
+    };
     if !signed(witnessed.message()) && !signed(witnessed.message_v1()) {
         return Err(format!(
             "le temoin renvoie un maillon (seq={}) qui n'est pas signe par la cle de ce serveur -- temoin mal configure ou compromis",
@@ -128,7 +153,11 @@ impl WitnessClient {
             .map_err(|e| format!("temoin injoignable ({}): {e}", self.base))?;
         match resp.status().as_u16() {
             404 => Ok(None),
-            200 => resp.json::<Checkpoint>().await.map(Some).map_err(|e| format!("reponse du temoin illisible: {e}")),
+            200 => resp
+                .json::<Checkpoint>()
+                .await
+                .map(Some)
+                .map_err(|e| format!("reponse du temoin illisible: {e}")),
             code => Err(format!("temoin {} : HTTP {code}", self.base)),
         }
     }
@@ -146,7 +175,10 @@ impl WitnessClient {
         } else {
             let code = resp.status().as_u16();
             let body = resp.text().await.unwrap_or_default();
-            Err(format!("temoin {} a refuse seq={} : HTTP {code} {body}", self.base, cp.seq))
+            Err(format!(
+                "temoin {} a refuse seq={} : HTTP {code} {body}",
+                self.base, cp.seq
+            ))
         }
     }
 
@@ -188,7 +220,17 @@ mod tests {
                 seq,
             };
             parent = e.hash.clone();
-            let sig = key.sign_hex(audit_message(e.seq, &e.hash, &e.parent_hash, &e.sender, &e.receiver, &e.purpose).as_bytes());
+            let sig = key.sign_hex(
+                audit_message(
+                    e.seq,
+                    &e.hash,
+                    &e.parent_hash,
+                    &e.sender,
+                    &e.receiver,
+                    &e.purpose,
+                )
+                .as_bytes(),
+            );
             cps.push(Checkpoint::new(key, &e, sig));
             entries.push(e);
         }
@@ -209,10 +251,15 @@ mod tests {
         let key = ServerKey::ephemeral();
         let (entries, cps) = chain(&key, 5);
         let err = check_against_witness(&key, &entries[..3], &cps[4]).unwrap_err();
-        assert!(err.contains("retour en arriere") && err.contains("seq=2") && err.contains("seq=4"), "{err}");
+        assert!(
+            err.contains("retour en arriere") && err.contains("seq=2") && err.contains("seq=4"),
+            "{err}"
+        );
         let mut forked = entries.clone();
         forked[4].hash = "sha256:autre".into();
-        assert!(check_against_witness(&key, &forked, &cps[4]).unwrap_err().contains("fourche"));
+        assert!(check_against_witness(&key, &forked, &cps[4])
+            .unwrap_err()
+            .contains("fourche"));
     }
 
     #[test]
@@ -221,10 +268,14 @@ mod tests {
         let (entries, mut cps) = chain(&key, 3);
         // Un temoin qui invente un maillon plus loin (sans la cle) est demasque.
         cps[2].seq = 99;
-        assert!(check_against_witness(&key, &entries, &cps[2]).unwrap_err().contains("pas signe"));
+        assert!(check_against_witness(&key, &entries, &cps[2])
+            .unwrap_err()
+            .contains("pas signe"));
         // ... comme un maillon signe par une autre cle.
         let other = ServerKey::ephemeral();
         let (_, other_cps) = chain(&other, 3);
-        assert!(check_against_witness(&key, &entries, &other_cps[2]).unwrap_err().contains("pas signe"));
+        assert!(check_against_witness(&key, &entries, &other_cps[2])
+            .unwrap_err()
+            .contains("pas signe"));
     }
 }

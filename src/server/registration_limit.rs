@@ -29,7 +29,10 @@ tokio::task_local! {
 type Limiter = RateLimiter<IpAddr, DefaultKeyedStateStore<IpAddr>, DefaultClock>;
 
 fn env_u32(name: &str, default: u32) -> u32 {
-    std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(default)
 }
 
 fn limiter() -> &'static Limiter {
@@ -45,12 +48,19 @@ fn limiter() -> &'static Limiter {
 pub fn admit_new_name(registered: usize) -> Result<(), (&'static str, String)> {
     let max = env_u32("AMTHE_MAX_AGENTS", 100_000) as usize;
     if registered >= max {
-        return Err(("too_many_agents", format!("{registered} agents inscrits : plafond AMTHE_MAX_AGENTS atteint")));
+        return Err((
+            "too_many_agents",
+            format!("{registered} agents inscrits : plafond AMTHE_MAX_AGENTS atteint"),
+        ));
     }
-    let ip = PEER_IP.try_with(|ip| *ip).unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let ip = PEER_IP
+        .try_with(|ip| *ip)
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     if limiter().check_key(&ip).is_err() {
-        return Err(("registration_rate_limited",
-                    "trop de nouveaux noms depuis cette adresse : AMTHE_REGISTER_NEW_PER_MIN".to_string()));
+        return Err((
+            "registration_rate_limited",
+            "trop de nouveaux noms depuis cette adresse : AMTHE_REGISTER_NEW_PER_MIN".to_string(),
+        ));
     }
     Ok(())
 }

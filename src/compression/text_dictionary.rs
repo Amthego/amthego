@@ -27,7 +27,9 @@
 //! REELS (voir la meme mise en garde deja faite dans
 //! `order1_rans::PretrainedOrder1Table`).
 
-use super::order1_rans::{PretrainedOrder1Table, encode_with_table, decode_with_table, Order1Error};
+use super::order1_rans::{
+    decode_with_table, encode_with_table, Order1Error, PretrainedOrder1Table,
+};
 use std::sync::OnceLock;
 
 pub const TEXT_DICTIONARY_VERSION: u8 = 1;
@@ -42,15 +44,71 @@ const MODE_RAW_FALLBACK: u8 = 1;
 /// statistiques de paires de lettres).
 fn build_reference_messages() -> Vec<Vec<u8>> {
     const WORDS: &[&str] = &[
-        "Tenant", "Landlord", "Rent", "SecurityDeposit", "LeaseAgreement", "Property",
-        "PaymentSchedule", "Inspector", "Obligation", "Party", "Asset", "Document", "Event",
-        "Contract", "Agreement", "Payment", "Schedule", "Deposit", "Maintenance", "Repair",
-        "Notice", "Termination", "Renewal", "Inspection", "Damage", "Insurance", "Utility",
-        "Lease", "Owner", "Occupant", "Guarantor", "Signature", "Clause", "Amendment",
-        "Jurisdiction", "Arbitration", "Dispute", "Liability", "Compliance", "Violation",
-        "Sender", "Receiver", "Agent", "Server", "Client", "Session", "Token", "Identifier",
-        "Timestamp", "Version", "Registry", "Protocol", "Message", "Payload", "Header",
-        "e001", "e002", "e003", "r001", "r002", "r003", "id_42", "node_7", "seg_A", "key_9",
+        "Tenant",
+        "Landlord",
+        "Rent",
+        "SecurityDeposit",
+        "LeaseAgreement",
+        "Property",
+        "PaymentSchedule",
+        "Inspector",
+        "Obligation",
+        "Party",
+        "Asset",
+        "Document",
+        "Event",
+        "Contract",
+        "Agreement",
+        "Payment",
+        "Schedule",
+        "Deposit",
+        "Maintenance",
+        "Repair",
+        "Notice",
+        "Termination",
+        "Renewal",
+        "Inspection",
+        "Damage",
+        "Insurance",
+        "Utility",
+        "Lease",
+        "Owner",
+        "Occupant",
+        "Guarantor",
+        "Signature",
+        "Clause",
+        "Amendment",
+        "Jurisdiction",
+        "Arbitration",
+        "Dispute",
+        "Liability",
+        "Compliance",
+        "Violation",
+        "Sender",
+        "Receiver",
+        "Agent",
+        "Server",
+        "Client",
+        "Session",
+        "Token",
+        "Identifier",
+        "Timestamp",
+        "Version",
+        "Registry",
+        "Protocol",
+        "Message",
+        "Payload",
+        "Header",
+        "e001",
+        "e002",
+        "e003",
+        "r001",
+        "r002",
+        "r003",
+        "id_42",
+        "node_7",
+        "seg_A",
+        "key_9",
     ];
     let mut out = Vec::new();
     // Chaque mot est son PROPRE message (son propre `i==0`) -- meme
@@ -111,7 +169,9 @@ pub enum TextDictError {
 impl std::fmt::Display for TextDictError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            TextDictError::UnsupportedVersion(v) => write!(f, "version de dictionnaire texte non supportee: {v}"),
+            TextDictError::UnsupportedVersion(v) => {
+                write!(f, "version de dictionnaire texte non supportee: {v}")
+            }
             TextDictError::Truncated => write!(f, "flux texte tronque"),
             TextDictError::Order1(e) => write!(f, "{e}"),
         }
@@ -133,7 +193,9 @@ pub fn decode_text(data: &[u8]) -> Result<Vec<u8>, TextDictError> {
     let mode = data[1];
     let body = &data[2..];
     match mode {
-        MODE_PRETRAINED => decode_with_table(body, reference_table()).map_err(TextDictError::Order1),
+        MODE_PRETRAINED => {
+            decode_with_table(body, reference_table()).map_err(TextDictError::Order1)
+        }
         MODE_RAW_FALLBACK => Ok(body.to_vec()),
         _ => Err(TextDictError::Truncated),
     }

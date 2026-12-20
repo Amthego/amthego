@@ -79,7 +79,10 @@ fn verifying(hex_key: &str) -> Option<VerifyingKey> {
 }
 
 fn verify_with(key: &VerifyingKey, message: &[u8], signature_hex: &str) -> bool {
-    let Some(bytes) = hex::decode(signature_hex).ok().and_then(|b| <[u8; 64]>::try_from(b).ok()) else {
+    let Some(bytes) = hex::decode(signature_hex)
+        .ok()
+        .and_then(|b| <[u8; 64]>::try_from(b).ok())
+    else {
         return false;
     };
     key.verify(message, &Signature::from_bytes(&bytes)).is_ok()
@@ -94,29 +97,57 @@ fn load_past_keys(key_path: &Path, current_hex: &str) -> Result<Vec<PastKey>, St
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("'{}' illisible: {e}", path.display()))?;
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("'{}' illisible: {e}", path.display()))?;
     let records: Vec<serde_json::Value> = text
         .lines()
         .filter(|l| !l.trim().is_empty())
-        .map(|l| serde_json::from_str(l).map_err(|e| format!("'{}' : ligne illisible ({e})", path.display())))
+        .map(|l| {
+            serde_json::from_str(l)
+                .map_err(|e| format!("'{}' : ligne illisible ({e})", path.display()))
+        })
         .collect::<Result<_, _>>()?;
-    let field = |r: &serde_json::Value, k: &str| r.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    let field =
+        |r: &serde_json::Value, k: &str| r.get(k).and_then(|v| v.as_str()).map(str::to_string);
     let mut past = Vec::new();
     let mut cur = current_hex.to_string();
     let mut last_at = u64::MAX;
-    while let Some(r) = records.iter().find(|r| field(r, "new").as_deref() == Some(cur.as_str())) {
-        let bad = || format!("'{}' : passage de cle falsifie (vers {}) -- demarrage refuse", path.display(), &cur[..16.min(cur.len())]);
+    while let Some(r) = records
+        .iter()
+        .find(|r| field(r, "new").as_deref() == Some(cur.as_str()))
+    {
+        let bad = || {
+            format!(
+                "'{}' : passage de cle falsifie (vers {}) -- demarrage refuse",
+                path.display(),
+                &cur[..16.min(cur.len())]
+            )
+        };
         let old = field(r, "old").ok_or_else(bad)?;
         let at_seq = r.get("at_seq").and_then(|v| v.as_u64()).ok_or_else(bad)?;
-        let (Some(old_key), Some(new_key)) = (verifying(&old), verifying(&cur)) else { return Err(bad()) };
+        let (Some(old_key), Some(new_key)) = (verifying(&old), verifying(&cur)) else {
+            return Err(bad());
+        };
         let msg = rotation_message(&old, &cur, at_seq);
-        let signed_by_both = verify_with(&old_key, msg.as_bytes(), &field(r, "sig_old").unwrap_or_default())
-            && verify_with(&new_key, msg.as_bytes(), &field(r, "sig_new").unwrap_or_default());
-        if !signed_by_both || at_seq > last_at || past.iter().any(|p: &PastKey| p.public_hex == old) {
+        let signed_by_both = verify_with(
+            &old_key,
+            msg.as_bytes(),
+            &field(r, "sig_old").unwrap_or_default(),
+        ) && verify_with(
+            &new_key,
+            msg.as_bytes(),
+            &field(r, "sig_new").unwrap_or_default(),
+        );
+        if !signed_by_both || at_seq > last_at || past.iter().any(|p: &PastKey| p.public_hex == old)
+        {
             return Err(bad());
         }
         last_at = at_seq;
-        past.push(PastKey { public_hex: old.clone(), key: old_key, until_seq: at_seq });
+        past.push(PastKey {
+            public_hex: old.clone(),
+            key: old_key,
+            until_seq: at_seq,
+        });
         cur = old;
     }
     Ok(past)
@@ -124,7 +155,11 @@ fn load_past_keys(key_path: &Path, current_hex: &str) -> Result<Vec<PastKey>, St
 
 impl ServerKey {
     pub fn ephemeral() -> Self {
-        ServerKey { signing: KeyHolder::Local(Box::new(crate::signing::generate_signing_key())), path: None, past: Vec::new() }
+        ServerKey {
+            signing: KeyHolder::Local(Box::new(crate::signing::generate_signing_key())),
+            path: None,
+            past: Vec::new(),
+        }
     }
 
     /// Cle a cote de la base (`data_path`), ou `AMTHE_SERVER_KEY_PATH`.
@@ -164,8 +199,15 @@ impl ServerKey {
         std::fs::write(&pub_path, format!("{public}\n"))
             .map_err(|e| format!("ecriture de '{}' impossible: {e}", pub_path.display()))?;
         let past = load_past_keys(path, &public)?;
-        eprintln!("[ServerKey] cle du serveur dans le coffre ({}, version {}) ; publique {}", vault.label, vault.version, public);
-        Ok(ServerKey { signing: KeyHolder::Vault(std::sync::Arc::new(vault)), path: Some(path.to_path_buf()), past })
+        eprintln!(
+            "[ServerKey] cle du serveur dans le coffre ({}, version {}) ; publique {}",
+            vault.label, vault.version, public
+        );
+        Ok(ServerKey {
+            signing: KeyHolder::Vault(std::sync::Arc::new(vault)),
+            path: Some(path.to_path_buf()),
+            past,
+        })
     }
 
     /// Cle PUBLIQUE seule, pour verifier une copie de la base (replique de
@@ -174,9 +216,14 @@ impl ServerKey {
     /// marqueur et les passages de relais. Ne signe jamais.
     pub fn public_only(key_path: &Path, public_hex: &str) -> Result<Self, String> {
         let public = public_hex.trim().to_ascii_lowercase();
-        let key = verifying(&public).ok_or_else(|| format!("cle publique du serveur invalide : {public}"))?;
+        let key = verifying(&public)
+            .ok_or_else(|| format!("cle publique du serveur invalide : {public}"))?;
         let past = load_past_keys(key_path, &public)?;
-        Ok(ServerKey { signing: KeyHolder::Public(key), path: Some(key_path.to_path_buf()), past })
+        Ok(ServerKey {
+            signing: KeyHolder::Public(key),
+            path: Some(key_path.to_path_buf()),
+            past,
+        })
     }
 
     /// La cle privee est-elle dans un coffre ?
@@ -190,9 +237,12 @@ impl ServerKey {
                 .map_err(|e| format!("cle serveur illisible '{}': {e}", path.display()))?;
             let bytes = hex::decode(text.trim())
                 .map_err(|e| format!("cle serveur invalide '{}': {e}", path.display()))?;
-            let seed: [u8; 32] = bytes
-                .try_into()
-                .map_err(|_| format!("cle serveur invalide '{}': 32 octets attendus", path.display()))?;
+            let seed: [u8; 32] = bytes.try_into().map_err(|_| {
+                format!(
+                    "cle serveur invalide '{}': 32 octets attendus",
+                    path.display()
+                )
+            })?;
             SigningKey::from_bytes(&seed)
         } else {
             let key = crate::signing::generate_signing_key();
@@ -204,7 +254,11 @@ impl ServerKey {
         std::fs::write(&pub_path, format!("{public}\n"))
             .map_err(|e| format!("ecriture de '{}' impossible: {e}", pub_path.display()))?;
         let past = load_past_keys(path, &public)?;
-        Ok(ServerKey { signing: KeyHolder::Local(Box::new(signing)), path: Some(path.to_path_buf()), past })
+        Ok(ServerKey {
+            signing: KeyHolder::Local(Box::new(signing)),
+            path: Some(path.to_path_buf()),
+            past,
+        })
     }
 
     pub fn past_keys(&self) -> &[PastKey] {
@@ -215,15 +269,28 @@ impl ServerKey {
     /// ancienne cle encore en service a ce rang.
     pub fn verify_audit(&self, seq: u64, message: &[u8], signature_hex: &str) -> bool {
         self.verify_hex(message, signature_hex)
-            || self.past.iter().any(|p| seq < p.until_seq && verify_with(&p.key, message, signature_hex))
+            || self
+                .past
+                .iter()
+                .any(|p| seq < p.until_seq && verify_with(&p.key, message, signature_hex))
     }
 
     /// Comme `verify_audit`, pour un maillon qui annonce la cle qui l'a signe.
-    pub fn verify_audit_by(&self, public_hex: &str, seq: u64, message: &[u8], signature_hex: &str) -> bool {
+    pub fn verify_audit_by(
+        &self,
+        public_hex: &str,
+        seq: u64,
+        message: &[u8],
+        signature_hex: &str,
+    ) -> bool {
         if public_hex.eq_ignore_ascii_case(&self.public_hex()) {
             return self.verify_hex(message, signature_hex);
         }
-        self.past.iter().any(|p| p.public_hex.eq_ignore_ascii_case(public_hex) && seq < p.until_seq && verify_with(&p.key, message, signature_hex))
+        self.past.iter().any(|p| {
+            p.public_hex.eq_ignore_ascii_case(public_hex)
+                && seq < p.until_seq
+                && verify_with(&p.key, message, signature_hex)
+        })
     }
 
     /// Remplace la cle du serveur (2026-11-21). `at_seq` : longueur actuelle
@@ -233,7 +300,9 @@ impl ServerKey {
     /// publique reste valable pour les maillons anterieurs. Renvoie la
     /// nouvelle cle. Le marqueur de chaine doit ensuite etre re-signe.
     pub fn rotate(&self, at_seq: u64) -> Result<ServerKey, String> {
-        let Some(path) = &self.path else { return Err("cle ephemere : rien a remplacer".into()) };
+        let Some(path) = &self.path else {
+            return Err("cle ephemere : rien a remplacer".into());
+        };
         // Vers le coffre (2026-12-02) : le relais est signe par l'ancienne cle
         // et par le coffre ; le fichier de cle privee locale est ensuite efface.
         if let Some(cfg) = super::vault_signer::VaultConfig::from_env() {
@@ -252,7 +321,8 @@ impl ServerKey {
             });
             let rot = rotations_path(path);
             let mut text = if rot.exists() {
-                std::fs::read_to_string(&rot).map_err(|e| format!("'{}' illisible: {e}", rot.display()))?
+                std::fs::read_to_string(&rot)
+                    .map_err(|e| format!("'{}' illisible: {e}", rot.display()))?
             } else {
                 String::new()
             };
@@ -260,11 +330,15 @@ impl ServerKey {
             atomic_write(&rot, &text, false)?;
             // Effacer l'ancienne cle privee locale : ecrasee, puis supprimee.
             atomic_write(path, &"0".repeat(64), true)?;
-            std::fs::remove_file(path).map_err(|e| format!("suppression de '{}' : {e}", path.display()))?;
+            std::fs::remove_file(path)
+                .map_err(|e| format!("suppression de '{}' : {e}", path.display()))?;
             return ServerKey::from_vault(path, cfg);
         }
         let new = crate::signing::generate_signing_key();
-        let (old_hex, new_hex) = (self.public_hex(), hex::encode(new.verifying_key().to_bytes()));
+        let (old_hex, new_hex) = (
+            self.public_hex(),
+            hex::encode(new.verifying_key().to_bytes()),
+        );
         let msg = rotation_message(&old_hex, &new_hex, at_seq);
         let record = serde_json::json!({
             "old": old_hex, "new": new_hex, "at_seq": at_seq,
@@ -273,7 +347,8 @@ impl ServerKey {
         });
         let rot = rotations_path(path);
         let mut text = if rot.exists() {
-            std::fs::read_to_string(&rot).map_err(|e| format!("'{}' illisible: {e}", rot.display()))?
+            std::fs::read_to_string(&rot)
+                .map_err(|e| format!("'{}' illisible: {e}", rot.display()))?
         } else {
             String::new()
         };
@@ -306,10 +381,15 @@ impl ServerKey {
     }
 
     pub fn verify_hex(&self, message: &[u8], signature_hex: &str) -> bool {
-        let Some(bytes) = hex::decode(signature_hex).ok().and_then(|b| <[u8; 64]>::try_from(b).ok()) else {
+        let Some(bytes) = hex::decode(signature_hex)
+            .ok()
+            .and_then(|b| <[u8; 64]>::try_from(b).ok())
+        else {
             return false;
         };
-        self.verifying_key().verify(message, &Signature::from_bytes(&bytes)).is_ok()
+        self.verifying_key()
+            .verify(message, &Signature::from_bytes(&bytes))
+            .is_ok()
     }
 
     /// Marqueur de la chaine d'audit, stocke a cote de la cle
@@ -328,18 +408,30 @@ impl ServerKey {
     /// illisible. Le format sans `head` (premiere version du marqueur) est
     /// encore accepte : il est complete au demarrage suivant.
     pub fn read_audit_marker(&self) -> Result<Option<AuditMarker>, String> {
-        let Some(key_path) = &self.path else { return Ok(None) };
+        let Some(key_path) = &self.path else {
+            return Ok(None);
+        };
         let path = audit_since_path(key_path);
         if !path.exists() {
             return Ok(None);
         }
-        let falsified = || format!(
+        let falsified = || {
+            format!(
             "marqueur '{}' falsifie ou illisible : impossible de verifier l'etendue de la chaine d'audit signee",
             path.display()
-        );
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("marqueur '{}' illisible: {e}", path.display()))?;
-        let field = |name: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{name}=")).map(|v| v.trim().to_string()));
-        let since = field("since").and_then(|v| v.parse::<u64>().ok()).ok_or_else(falsified)?;
+        )
+        };
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("marqueur '{}' illisible: {e}", path.display()))?;
+        let field = |name: &str| {
+            text.lines().find_map(|l| {
+                l.strip_prefix(&format!("{name}="))
+                    .map(|v| v.trim().to_string())
+            })
+        };
+        let since = field("since")
+            .and_then(|v| v.parse::<u64>().ok())
+            .ok_or_else(falsified)?;
         let sig = field("signature").ok_or_else(falsified)?;
         let head = match (field("head_seq"), field("head_hash")) {
             (Some(seq), Some(hash)) => Some((seq.parse::<u64>().map_err(|_| falsified())?, hash)),
@@ -350,25 +442,37 @@ impl ServerKey {
         // Sans dernier maillon : format actuel (chaine vide) OU premiere
         // version du marqueur, qui ne connaissait que le seuil.
         let valid = self.verify_hex(marker.message().as_bytes(), &sig)
-            || (marker.head.is_none() && self.verify_hex(format!("{SINCE_VERSION}\nsince={since}").as_bytes(), &sig));
-        if valid { Ok(Some(marker)) } else { Err(falsified()) }
+            || (marker.head.is_none()
+                && self.verify_hex(format!("{SINCE_VERSION}\nsince={since}").as_bytes(), &sig));
+        if valid {
+            Ok(Some(marker))
+        } else {
+            Err(falsified())
+        }
     }
 
     /// Ecrit le marqueur (fichier temporaire puis renommage : jamais de
     /// marqueur a moitie ecrit). Sans effet pour une cle ephemere.
     pub fn write_audit_marker(&self, marker: &AuditMarker) -> Result<(), String> {
-        let Some(key_path) = &self.path else { return Ok(()) };
+        let Some(key_path) = &self.path else {
+            return Ok(());
+        };
         let path = audit_since_path(key_path);
         let mut body = format!("since={}\n", marker.since);
         if let Some((seq, hash)) = &marker.head {
             body.push_str(&format!("head_seq={seq}\nhead_hash={hash}\n"));
         }
-        body.push_str(&format!("signature={}\n", self.sign_hex(marker.message().as_bytes())));
+        body.push_str(&format!(
+            "signature={}\n",
+            self.sign_hex(marker.message().as_bytes())
+        ));
         let mut tmp = path.as_os_str().to_owned();
         tmp.push(".tmp");
         let tmp = PathBuf::from(tmp);
-        std::fs::write(&tmp, body).map_err(|e| format!("ecriture de '{}' impossible: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &path).map_err(|e| format!("ecriture de '{}' impossible: {e}", path.display()))
+        std::fs::write(&tmp, body)
+            .map_err(|e| format!("ecriture de '{}' impossible: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &path)
+            .map_err(|e| format!("ecriture de '{}' impossible: {e}", path.display()))
     }
 
     /// Au demarrage : lit le marqueur, ou le cree. `chain_len` et `last` :
@@ -378,9 +482,17 @@ impl ServerKey {
     ///
     /// Marqueur absent alors que la base contient des maillons signes : il a
     /// ete supprime (pour effacer le seuil ou le dernier maillon) -> erreur.
-    pub fn init_audit_marker(&self, chain_len: u64, last: Option<(u64, String)>, has_signed_entries: bool) -> Result<AuditMarker, String> {
+    pub fn init_audit_marker(
+        &self,
+        chain_len: u64,
+        last: Option<(u64, String)>,
+        has_signed_entries: bool,
+    ) -> Result<AuditMarker, String> {
         if self.path.is_none() {
-            return Ok(AuditMarker { since: chain_len, head: None });
+            return Ok(AuditMarker {
+                since: chain_len,
+                head: None,
+            });
         }
         match self.read_audit_marker()? {
             // Base VIDE alors que le marqueur connait des maillons : la base a
@@ -429,7 +541,10 @@ pub struct AuditMarker {
 impl AuditMarker {
     fn message(&self) -> String {
         match &self.head {
-            Some((seq, hash)) => format!("{MARKER_VERSION}\nsince={}\nhead_seq={seq}\nhead_hash={hash}", self.since),
+            Some((seq, hash)) => format!(
+                "{MARKER_VERSION}\nsince={}\nhead_seq={seq}\nhead_hash={hash}",
+                self.since
+            ),
             None => format!("{MARKER_VERSION}\nsince={}\nhead=none", self.since),
         }
     }
@@ -445,16 +560,54 @@ pub fn audit_since_path(key_path: &Path) -> PathBuf {
 /// champs persistes dans `audit_trail`. Modifier le contenu d'un message
 /// change son hash, donc ce message : la signature ne tient plus, meme si
 /// l'attaquant recalcule tous les hash.
-pub fn audit_message(seq: u64, hash: &str, parent_hash: &str, sender: &str, receiver: &str, purpose: &str) -> String {
-    audit_message_version(AUDIT_VERSION_V2, seq, hash, parent_hash, sender, receiver, purpose)
+pub fn audit_message(
+    seq: u64,
+    hash: &str,
+    parent_hash: &str,
+    sender: &str,
+    receiver: &str,
+    purpose: &str,
+) -> String {
+    audit_message_version(
+        AUDIT_VERSION_V2,
+        seq,
+        hash,
+        parent_hash,
+        sender,
+        receiver,
+        purpose,
+    )
 }
 
 /// Message d'un maillon ancien (hash version 1), pour le verifier.
-pub fn audit_message_v1(seq: u64, hash: &str, parent_hash: &str, sender: &str, receiver: &str, purpose: &str) -> String {
-    audit_message_version(AUDIT_VERSION, seq, hash, parent_hash, sender, receiver, purpose)
+pub fn audit_message_v1(
+    seq: u64,
+    hash: &str,
+    parent_hash: &str,
+    sender: &str,
+    receiver: &str,
+    purpose: &str,
+) -> String {
+    audit_message_version(
+        AUDIT_VERSION,
+        seq,
+        hash,
+        parent_hash,
+        sender,
+        receiver,
+        purpose,
+    )
 }
 
-fn audit_message_version(version: &str, seq: u64, hash: &str, parent_hash: &str, sender: &str, receiver: &str, purpose: &str) -> String {
+fn audit_message_version(
+    version: &str,
+    seq: u64,
+    hash: &str,
+    parent_hash: &str,
+    sender: &str,
+    receiver: &str,
+    purpose: &str,
+) -> String {
     format!("{version}\nseq={seq}\nhash={hash}\nparent_hash={parent_hash}\nsender={sender}\nreceiver={receiver}\npurpose={purpose}")
 }
 
@@ -462,8 +615,15 @@ fn audit_message_version(version: &str, seq: u64, hash: &str, parent_hash: &str,
 /// pour les tests et exemples qui jettent leur base temporaire, afin de ne
 /// pas laisser de cles privees derriere eux.
 pub fn remove_key_files(data_path: &str) {
-    for suffix in [".server_key", ".server_key.pub", ".server_key.audit_since", ".server_key.audit_since.tmp",
-                   ".server_key.rotations", ".server_key.rotations.tmp", ".server_key.tmp"] {
+    for suffix in [
+        ".server_key",
+        ".server_key.pub",
+        ".server_key.audit_since",
+        ".server_key.audit_since.tmp",
+        ".server_key.rotations",
+        ".server_key.rotations.tmp",
+        ".server_key.tmp",
+    ] {
         let _ = std::fs::remove_file(format!("{data_path}{suffix}"));
     }
 }
@@ -490,10 +650,14 @@ fn atomic_write(path: &Path, content: &str, private: bool) -> Result<(), String>
     }
     #[cfg(not(unix))]
     let _ = private;
-    let mut f = opts.open(&tmp).map_err(|e| format!("ecriture de '{}' impossible: {e}", tmp.display()))?;
-    f.write_all(content.as_bytes()).map_err(|e| format!("ecriture de '{}' impossible: {e}", tmp.display()))?;
+    let mut f = opts
+        .open(&tmp)
+        .map_err(|e| format!("ecriture de '{}' impossible: {e}", tmp.display()))?;
+    f.write_all(content.as_bytes())
+        .map_err(|e| format!("ecriture de '{}' impossible: {e}", tmp.display()))?;
     drop(f);
-    std::fs::rename(&tmp, path).map_err(|e| format!("ecriture de '{}' impossible: {e}", path.display()))
+    std::fs::rename(&tmp, path)
+        .map_err(|e| format!("ecriture de '{}' impossible: {e}", path.display()))
 }
 
 fn write_private(path: &Path, content: &str) -> Result<(), String> {
@@ -505,11 +669,18 @@ fn write_private(path: &Path, content: &str) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    let mut f = opts
-        .open(path)
-        .map_err(|e| format!("creation de la cle serveur '{}' impossible: {e}", path.display()))?;
-    f.write_all(content.as_bytes())
-        .map_err(|e| format!("ecriture de la cle serveur '{}' impossible: {e}", path.display()))
+    let mut f = opts.open(path).map_err(|e| {
+        format!(
+            "creation de la cle serveur '{}' impossible: {e}",
+            path.display()
+        )
+    })?;
+    f.write_all(content.as_bytes()).map_err(|e| {
+        format!(
+            "ecriture de la cle serveur '{}' impossible: {e}",
+            path.display()
+        )
+    })
 }
 
 /// Contenu d'un jeton d'autorisation (tout ce que la signature couvre).
@@ -561,16 +732,32 @@ pub fn proof_message(auth: &Authorization, body_sha256: &str) -> String {
 
 /// Verifie la preuve de possession d'un jeton lie. Un jeton sans
 /// `agent_key` n'a rien a prouver (Ok) ; `require` le refuse alors.
-pub fn verify_proof(auth: &Authorization, proof_hex: Option<&str>, body: &[u8], require: bool) -> Result<(), AuthzError> {
+pub fn verify_proof(
+    auth: &Authorization,
+    proof_hex: Option<&str>,
+    body: &[u8],
+    require: bool,
+) -> Result<(), AuthzError> {
     use sha2::{Digest, Sha256};
     let Some(key_hex) = auth.agent_key.as_deref() else {
-        return if require { Err(AuthzError::UnboundToken) } else { Ok(()) };
+        return if require {
+            Err(AuthzError::UnboundToken)
+        } else {
+            Ok(())
+        };
     };
     let proof = proof_hex.ok_or(AuthzError::ProofRequired)?;
-    let key: [u8; 32] = hex::decode(key_hex).ok().and_then(|b| b.try_into().ok()).ok_or(AuthzError::BadProof)?;
-    let sig: [u8; 64] = hex::decode(proof).ok().and_then(|b| b.try_into().ok()).ok_or(AuthzError::BadProof)?;
+    let key: [u8; 32] = hex::decode(key_hex)
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or(AuthzError::BadProof)?;
+    let sig: [u8; 64] = hex::decode(proof)
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or(AuthzError::BadProof)?;
     let msg = proof_message(auth, &hex::encode(Sha256::digest(body)));
-    VerifyingKey::from_bytes(&key).map_err(|_| AuthzError::BadProof)?
+    VerifyingKey::from_bytes(&key)
+        .map_err(|_| AuthzError::BadProof)?
         .verify(msg.as_bytes(), &Signature::from_bytes(&sig))
         .map_err(|_| AuthzError::BadProof)
 }
@@ -581,23 +768,40 @@ pub fn verify_proof(auth: &Authorization, proof_hex: Option<&str>, body: &[u8], 
 /// montants differents pouvaient etre egaux.
 pub fn decimal(s: &str) -> Option<(bool, String, String)> {
     let s = s.trim();
-    let (neg, s) = match s.strip_prefix('-') { Some(r) => (true, r), None => (false, s.strip_prefix('+').unwrap_or(s)) };
+    let (neg, s) = match s.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, s.strip_prefix('+').unwrap_or(s)),
+    };
     let (mant, exp) = match s.find(['e', 'E']) {
-        Some(i) => (&s[..i], s[i + 1..].parse::<i64>().ok().filter(|e| e.abs() <= 400)?),
+        Some(i) => (
+            &s[..i],
+            s[i + 1..].parse::<i64>().ok().filter(|e| e.abs() <= 400)?,
+        ),
         None => (s, 0),
     };
     let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
-    if (int.is_empty() && frac.is_empty()) || !int.chars().chain(frac.chars()).all(|c| c.is_ascii_digit()) {
+    if (int.is_empty() && frac.is_empty())
+        || !int.chars().chain(frac.chars()).all(|c| c.is_ascii_digit())
+    {
         return None;
     }
     let digits = format!("{int}{frac}");
     let point = int.len() as i64 + exp;
     let (i, f) = if point <= 0 {
-        (String::new(), format!("{}{digits}", "0".repeat((-point) as usize)))
+        (
+            String::new(),
+            format!("{}{digits}", "0".repeat((-point) as usize)),
+        )
     } else if point as usize >= digits.len() {
-        (format!("{digits}{}", "0".repeat(point as usize - digits.len())), String::new())
+        (
+            format!("{digits}{}", "0".repeat(point as usize - digits.len())),
+            String::new(),
+        )
     } else {
-        (digits[..point as usize].to_string(), digits[point as usize..].to_string())
+        (
+            digits[..point as usize].to_string(),
+            digits[point as usize..].to_string(),
+        )
     };
     let i = i.trim_start_matches('0').to_string();
     let f = f.trim_end_matches('0').to_string();
@@ -625,10 +829,21 @@ impl Authorization {
     /// valid (found by fuzzing, 2026-12-19): such a token is refused as
     /// `bad_signature` by every guard.
     pub fn is_single_line(&self) -> bool {
-        [Some(&self.agent), Some(&self.action), Some(&self.request_id), Some(&self.audit_hash), self.amount.as_ref(),
-         self.agent_key.as_ref(), self.args_sha256.as_ref(), self.policy_hash.as_ref(), self.mandate.as_ref(),
-         self.on_behalf_of.as_ref()]
-            .into_iter().flatten().all(|v| !v.contains(['\n', '\r']))
+        [
+            Some(&self.agent),
+            Some(&self.action),
+            Some(&self.request_id),
+            Some(&self.audit_hash),
+            self.amount.as_ref(),
+            self.agent_key.as_ref(),
+            self.args_sha256.as_ref(),
+            self.policy_hash.as_ref(),
+            self.mandate.as_ref(),
+            self.on_behalf_of.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|v| !v.contains(['\n', '\r']))
     }
 }
 
@@ -664,14 +879,20 @@ pub enum AuthzError {
 
 /// Vrai si `h` est une empreinte sha256 hex minuscule (64 caracteres).
 pub fn is_sha256_hex(h: &str) -> bool {
-    h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    h.len() == 64
+        && h.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Verifie que les arguments REELLEMENT executes sont ceux du jeton
 /// (2026-12-05). `executed_args_sha256` : sha256 hex du JSON canonique des
 /// arguments que le systeme vise va executer (spec 7.8). A appeler apres
 /// `verify_authorization`. `require` : refuser un jeton sans `args_sha256`.
-pub fn verify_args(auth: &Authorization, executed_args_sha256: Option<&str>, require: bool) -> Result<(), AuthzError> {
+pub fn verify_args(
+    auth: &Authorization,
+    executed_args_sha256: Option<&str>,
+    require: bool,
+) -> Result<(), AuthzError> {
     match (auth.args_sha256.as_deref(), executed_args_sha256) {
         (Some(t), Some(e)) if t == e => Ok(()),
         (Some(_), _) => Err(AuthzError::WrongArgs),
@@ -699,7 +920,10 @@ pub struct UsedTokens {
 
 impl Default for UsedTokens {
     fn default() -> Self {
-        Self { used: Default::default(), step_memory: 86_400 }
+        Self {
+            used: Default::default(),
+            step_memory: 86_400,
+        }
     }
 }
 
@@ -716,7 +940,8 @@ impl UsedTokens {
 
     /// Oublie une etape : a n'utiliser que si l'on SAIT que l'action n'a pas eu lieu.
     pub fn forget(&mut self, agent: &str, request_id: &str) {
-        self.used.remove(&(agent.to_string(), request_id.to_string()));
+        self.used
+            .remove(&(agent.to_string(), request_id.to_string()));
     }
 
     /// Marque le jeton utilise ; `AlreadyUsed` s'il l'etait deja.
@@ -728,7 +953,10 @@ impl UsedTokens {
         if self.used.contains_key(&key) {
             return Err(AuthzError::AlreadyUsed);
         }
-        self.used.insert(key, auth.expires_at.max(now.saturating_add(self.step_memory)));
+        self.used.insert(
+            key,
+            auth.expires_at.max(now.saturating_add(self.step_memory)),
+        );
         Ok(())
     }
 }
@@ -768,8 +996,11 @@ pub fn verify_authorization(
     if !auth.is_single_line() {
         return Err(AuthzError::BadSignature);
     }
-    key.verify(auth.message().as_bytes(), &Signature::from_bytes(&sig_bytes))
-        .map_err(|_| AuthzError::BadSignature)?;
+    key.verify(
+        auth.message().as_bytes(),
+        &Signature::from_bytes(&sig_bytes),
+    )
+    .map_err(|_| AuthzError::BadSignature)?;
     if auth.action != expected_action {
         return Err(AuthzError::WrongAction);
     }
@@ -777,7 +1008,10 @@ pub fn verify_authorization(
         return Err(AuthzError::WrongAgent);
     }
     if executed_amount.is_some() || auth.amount.is_some() {
-        match (executed_amount.and_then(decimal), auth.amount.as_deref().and_then(decimal)) {
+        match (
+            executed_amount.and_then(decimal),
+            auth.amount.as_deref().and_then(decimal),
+        ) {
             (Some(a), Some(b)) if a == b => {}
             _ => return Err(AuthzError::WrongAmount),
         }
@@ -793,7 +1027,11 @@ pub fn verify_authorization(
 
 /// Duree de validite d'un jeton (`AMTHE_AUTHZ_TTL_SECS`, defaut 60 s).
 pub fn ttl_from_env() -> u64 {
-    std::env::var("AMTHE_AUTHZ_TTL_SECS").ok().and_then(|v| v.parse().ok()).filter(|&t| t > 0).unwrap_or(60)
+    std::env::var("AMTHE_AUTHZ_TTL_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&t| t > 0)
+        .unwrap_or(60)
 }
 
 #[cfg(test)]
@@ -821,12 +1059,21 @@ mod tests {
     fn a_token_bound_to_arguments_runs_only_with_those_arguments() {
         let h42 = "a".repeat(64);
         let h43 = "b".repeat(64);
-        let a = Authorization { args_sha256: Some(h42.clone()), ..auth() };
+        let a = Authorization {
+            args_sha256: Some(h42.clone()),
+            ..auth()
+        };
         assert!(a.message().ends_with(&format!("\nargs_sha256={h42}")));
         assert_eq!(verify_args(&a, Some(&h42), true), Ok(()));
-        assert_eq!(verify_args(&a, Some(&h43), false), Err(AuthzError::WrongArgs));
+        assert_eq!(
+            verify_args(&a, Some(&h43), false),
+            Err(AuthzError::WrongArgs)
+        );
         assert_eq!(verify_args(&a, None, false), Err(AuthzError::WrongArgs));
-        assert_eq!(verify_args(&auth(), None, true), Err(AuthzError::UnboundArgs));
+        assert_eq!(
+            verify_args(&auth(), None, true),
+            Err(AuthzError::UnboundArgs)
+        );
         assert_eq!(verify_args(&auth(), Some(&h43), false), Ok(()));
         assert!(is_sha256_hex(&h42) && !is_sha256_hex("ABC") && !is_sha256_hex(&"A".repeat(64)));
     }
@@ -859,12 +1106,19 @@ mod tests {
         let mut bound = a.clone();
         bound.agent_key = Some(hex::encode(agent.verifying_key().to_bytes()));
         let body = b"{}";
-        let proof = hex::encode(agent.sign(proof_message(&bound, &hex::encode(Sha256::digest(body))).as_bytes()).to_bytes());
+        let proof = hex::encode(
+            agent
+                .sign(proof_message(&bound, &hex::encode(Sha256::digest(body))).as_bytes())
+                .to_bytes(),
+        );
         assert_eq!(verify_proof(&bound, Some(&proof), body, false), Ok(()));
         let mut reissued = bound.clone();
         reissued.issued_at += 9;
         reissued.expires_at += 9;
-        assert_eq!(verify_proof(&reissued, Some(&proof), body, false), Err(AuthzError::BadProof));
+        assert_eq!(
+            verify_proof(&reissued, Some(&proof), body, false),
+            Err(AuthzError::BadProof)
+        );
     }
 
     #[test]
@@ -884,7 +1138,10 @@ mod tests {
             x.request_id = format!("other{}", used.used.len());
             used.consume(&x, later, 5).unwrap();
         }
-        assert_eq!(used.consume(&reissued, later, 5), Err(AuthzError::AlreadyUsed));
+        assert_eq!(
+            used.consume(&reissued, later, 5),
+            Err(AuthzError::AlreadyUsed)
+        );
         used.forget(&a.agent, &a.request_id);
         assert_eq!(used.consume(&reissued, later, 5), Ok(()));
         // Sans souvenir, comportement d'avant : oubliee a l'expiration.
@@ -904,18 +1161,44 @@ mod tests {
         use ed25519_dalek::Signer;
         use sha2::{Digest, Sha256};
         let agent = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
-        let a = Authorization { agent_key: Some(hex::encode(agent.verifying_key().to_bytes())), ..auth() };
-        assert!(a.message().ends_with(&format!("\nagent_key={}", hex::encode(agent.verifying_key().to_bytes()))));
+        let a = Authorization {
+            agent_key: Some(hex::encode(agent.verifying_key().to_bytes())),
+            ..auth()
+        };
+        assert!(a.message().ends_with(&format!(
+            "\nagent_key={}",
+            hex::encode(agent.verifying_key().to_bytes())
+        )));
         let body = b"{\"operation\":\"wipe\"}";
-        let proof = hex::encode(agent.sign(proof_message(&a, &hex::encode(Sha256::digest(body))).as_bytes()).to_bytes());
+        let proof = hex::encode(
+            agent
+                .sign(proof_message(&a, &hex::encode(Sha256::digest(body))).as_bytes())
+                .to_bytes(),
+        );
         assert_eq!(verify_proof(&a, Some(&proof), body, true), Ok(()));
-        assert_eq!(verify_proof(&a, None, body, false), Err(AuthzError::ProofRequired));
-        assert_eq!(verify_proof(&a, Some(&proof), b"autre corps", false), Err(AuthzError::BadProof));
+        assert_eq!(
+            verify_proof(&a, None, body, false),
+            Err(AuthzError::ProofRequired)
+        );
+        assert_eq!(
+            verify_proof(&a, Some(&proof), b"autre corps", false),
+            Err(AuthzError::BadProof)
+        );
         let thief = ed25519_dalek::SigningKey::from_bytes(&[3u8; 32]);
-        let stolen = hex::encode(thief.sign(proof_message(&a, &hex::encode(Sha256::digest(body))).as_bytes()).to_bytes());
-        assert_eq!(verify_proof(&a, Some(&stolen), body, false), Err(AuthzError::BadProof));
+        let stolen = hex::encode(
+            thief
+                .sign(proof_message(&a, &hex::encode(Sha256::digest(body))).as_bytes())
+                .to_bytes(),
+        );
+        assert_eq!(
+            verify_proof(&a, Some(&stolen), body, false),
+            Err(AuthzError::BadProof)
+        );
         assert_eq!(verify_proof(&auth(), None, body, false), Ok(()));
-        assert_eq!(verify_proof(&auth(), None, body, true), Err(AuthzError::UnboundToken));
+        assert_eq!(
+            verify_proof(&auth(), None, body, true),
+            Err(AuthzError::UnboundToken)
+        );
     }
 
     #[test]
@@ -923,16 +1206,49 @@ mod tests {
         let k = ServerKey::ephemeral();
         let a = auth();
         let sig = k.sign_hex(a.message().as_bytes());
-        assert_eq!(verify_authorization(&k.public_hex(), &a, &sig, "wipe_db", Some("bot"), None, 1010, 0), Ok(()));
+        assert_eq!(
+            verify_authorization(
+                &k.public_hex(),
+                &a,
+                &sig,
+                "wipe_db",
+                Some("bot"),
+                None,
+                1010,
+                0
+            ),
+            Ok(())
+        );
         // Toute modification d'un champ casse la signature.
         for forged in [
-            Authorization { agent: "eve".into(), ..auth() },
-            Authorization { request_id: "r2".into(), ..auth() },
-            Authorization { expires_at: 9999, ..auth() },
-            Authorization { audit_hash: "sha256:zzz".into(), ..auth() },
+            Authorization {
+                agent: "eve".into(),
+                ..auth()
+            },
+            Authorization {
+                request_id: "r2".into(),
+                ..auth()
+            },
+            Authorization {
+                expires_at: 9999,
+                ..auth()
+            },
+            Authorization {
+                audit_hash: "sha256:zzz".into(),
+                ..auth()
+            },
         ] {
             assert_eq!(
-                verify_authorization(&k.public_hex(), &forged, &sig, &forged.action, None, None, 1010, 0),
+                verify_authorization(
+                    &k.public_hex(),
+                    &forged,
+                    &sig,
+                    &forged.action,
+                    None,
+                    None,
+                    1010,
+                    0
+                ),
                 Err(AuthzError::BadSignature)
             );
         }
@@ -944,20 +1260,62 @@ mod tests {
         let a = auth();
         let sig = k.sign_hex(a.message().as_bytes());
         let other = ServerKey::ephemeral().public_hex();
-        assert_eq!(verify_authorization(&other, &a, &sig, "wipe_db", None, None, 1010, 0), Err(AuthzError::BadSignature));
-        assert_eq!(verify_authorization("zz", &a, &sig, "wipe_db", None, None, 1010, 0), Err(AuthzError::BadKey));
-        assert_eq!(verify_authorization(&k.public_hex(), &a, &sig, "drop_table", None, None, 1010, 0), Err(AuthzError::WrongAction));
-        assert_eq!(verify_authorization(&k.public_hex(), &a, &sig, "wipe_db", Some("eve"), None, 1010, 0), Err(AuthzError::WrongAgent));
-        assert_eq!(verify_authorization(&k.public_hex(), &a, &sig, "wipe_db", None, None, 1061, 0), Err(AuthzError::Expired));
-        assert_eq!(verify_authorization(&k.public_hex(), &a, &sig, "wipe_db", None, None, 990, 5), Err(AuthzError::NotYetValid));
+        assert_eq!(
+            verify_authorization(&other, &a, &sig, "wipe_db", None, None, 1010, 0),
+            Err(AuthzError::BadSignature)
+        );
+        assert_eq!(
+            verify_authorization("zz", &a, &sig, "wipe_db", None, None, 1010, 0),
+            Err(AuthzError::BadKey)
+        );
+        assert_eq!(
+            verify_authorization(&k.public_hex(), &a, &sig, "drop_table", None, None, 1010, 0),
+            Err(AuthzError::WrongAction)
+        );
+        assert_eq!(
+            verify_authorization(
+                &k.public_hex(),
+                &a,
+                &sig,
+                "wipe_db",
+                Some("eve"),
+                None,
+                1010,
+                0
+            ),
+            Err(AuthzError::WrongAgent)
+        );
+        assert_eq!(
+            verify_authorization(&k.public_hex(), &a, &sig, "wipe_db", None, None, 1061, 0),
+            Err(AuthzError::Expired)
+        );
+        assert_eq!(
+            verify_authorization(&k.public_hex(), &a, &sig, "wipe_db", None, None, 990, 5),
+            Err(AuthzError::NotYetValid)
+        );
     }
 
     #[test]
     fn executed_amount_must_match_the_token() {
         let k = ServerKey::ephemeral();
-        let a = Authorization { action: "refund_order".into(), amount: Some("80".into()), ..auth() };
+        let a = Authorization {
+            action: "refund_order".into(),
+            amount: Some("80".into()),
+            ..auth()
+        };
         let sig = k.sign_hex(a.message().as_bytes());
-        let v = |amt| verify_authorization(&k.public_hex(), &a, &sig, "refund_order", None, amt, 1010, 0);
+        let v = |amt| {
+            verify_authorization(
+                &k.public_hex(),
+                &a,
+                &sig,
+                "refund_order",
+                None,
+                amt,
+                1010,
+                0,
+            )
+        };
         assert_eq!(v(Some("80")), Ok(()));
         assert_eq!(v(Some("80.0")), Ok(()));
         assert_eq!(v(Some("8000")), Err(AuthzError::WrongAmount));
@@ -965,14 +1323,31 @@ mod tests {
         // Jeton sans montant, execution avec un montant : refuse aussi.
         let b = auth();
         let sig_b = k.sign_hex(b.message().as_bytes());
-        assert_eq!(verify_authorization(&k.public_hex(), &b, &sig_b, "wipe_db", None, Some("5"), 1010, 0),
-                   Err(AuthzError::WrongAmount));
+        assert_eq!(
+            verify_authorization(
+                &k.public_hex(),
+                &b,
+                &sig_b,
+                "wipe_db",
+                None,
+                Some("5"),
+                1010,
+                0
+            ),
+            Err(AuthzError::WrongAmount)
+        );
     }
 
     #[test]
     fn rotation_keeps_old_links_valid_only_before_the_switch() {
-        let dir = std::env::temp_dir().join(format!("amthe_rot_{}_{}", std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let dir = std::env::temp_dir().join(format!(
+            "amthe_rot_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("k");
         let k1 = ServerKey::load_or_create(&path).unwrap();
@@ -983,40 +1358,74 @@ mod tests {
         // Rechargee depuis le disque : la lignee est reconstruite.
         let k2 = ServerKey::load_or_create(&path).unwrap();
         assert_eq!(k2.past_keys().len(), 1);
-        assert!(k2.verify_audit(9, m, &old_sig), "ancien maillon, ancienne cle : valide");
-        assert!(!k2.verify_audit(10, m, &old_sig), "maillon recent signe avec l'ancienne cle : refuse");
+        assert!(
+            k2.verify_audit(9, m, &old_sig),
+            "ancien maillon, ancienne cle : valide"
+        );
+        assert!(
+            !k2.verify_audit(10, m, &old_sig),
+            "maillon recent signe avec l'ancienne cle : refuse"
+        );
         assert!(k2.verify_audit(10, m, &k2.sign_hex(m)));
         // Deuxieme rotation : les deux anciennes cles restent bornees.
         let k3 = k2.rotate(20).unwrap();
-        assert_eq!(k3.past_keys().iter().map(|p| p.until_seq).collect::<Vec<_>>(), [20, 10]);
+        assert_eq!(
+            k3.past_keys()
+                .iter()
+                .map(|p| p.until_seq)
+                .collect::<Vec<_>>(),
+            [20, 10]
+        );
         assert!(k3.verify_audit(5, m, &old_sig) && !k3.verify_audit(15, m, &old_sig));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
         // Lignee falsifiee : chargement refuse.
         let rot = rotations_path(&path);
-        let tampered = std::fs::read_to_string(&rot).unwrap().replace("\"at_seq\":10", "\"at_seq\":99");
+        let tampered = std::fs::read_to_string(&rot)
+            .unwrap()
+            .replace("\"at_seq\":10", "\"at_seq\":99");
         std::fs::write(&rot, tampered).unwrap();
-        assert!(ServerKey::load_or_create(&path).err().unwrap().contains("falsifie"));
+        assert!(ServerKey::load_or_create(&path)
+            .err()
+            .unwrap()
+            .contains("falsifie"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn key_file_is_reused_and_public_key_published() {
-        let dir = std::env::temp_dir().join(format!("amthe_srvkey_{}_{}", std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let dir = std::env::temp_dir().join(format!(
+            "amthe_srvkey_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("k");
         let a = ServerKey::load_or_create(&path).unwrap();
         let b = ServerKey::load_or_create(&path).unwrap();
         assert_eq!(a.public_hex(), b.public_hex());
-        assert_eq!(std::fs::read_to_string(public_key_path(&path)).unwrap().trim(), a.public_hex());
+        assert_eq!(
+            std::fs::read_to_string(public_key_path(&path))
+                .unwrap()
+                .trim(),
+            a.public_hex()
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1026,16 +1435,19 @@ mod tests {
 /// la signature hex du jeton. Envoyee avec `consume=true` (`token_proof`).
 pub fn consume_proof(signature_hex: &str) -> String {
     use sha2::{Digest, Sha256};
-    hex::encode(Sha256::digest(signature_hex.trim().to_ascii_lowercase().as_bytes()))
+    hex::encode(Sha256::digest(
+        signature_hex.trim().to_ascii_lowercase().as_bytes(),
+    ))
 }
-
 
 #[cfg(test)]
 mod consume_proof_tests {
     /// Meme valeur dans les SDK Python, TypeScript, Go et Java (2026-12-18).
     #[test]
     fn consume_proof_matches_the_sdks() {
-        assert_eq!(super::consume_proof(" ABcd01ef "),
-                   "a6577914522fbc9dc6c85d7bc0c0149f83bbb5c96456629287607e91e4738064");
+        assert_eq!(
+            super::consume_proof(" ABcd01ef "),
+            "a6577914522fbc9dc6c85d7bc0c0149f83bbb5c96456629287607e91e4738064"
+        );
     }
 }

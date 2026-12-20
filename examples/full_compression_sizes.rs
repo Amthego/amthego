@@ -14,10 +14,11 @@
 //!     `compress_response=true` (`maybe_compress_response`, base64 compris).
 //!
 //! Usage : cargo run --release --example full_compression_sizes -- messages.json
-use amthe_parser::compression::{
-    compress_response_blocks, decompress_response_blocks, master_compress, master_decompress, ResponseBlock,
-};
 use amthe_parser::compression::wai_core::encode_varint;
+use amthe_parser::compression::{
+    compress_response_blocks, decompress_response_blocks, master_compress, master_decompress,
+    ResponseBlock,
+};
 use amthe_parser::server::parser::parse_payload;
 use amthe_parser::server::response_compression::maybe_compress_response;
 use std::collections::HashMap;
@@ -66,7 +67,15 @@ fn blocks_of(wire: &str) -> Option<Vec<ResponseBlock>> {
 fn render(blocks: &[ResponseBlock]) -> String {
     blocks
         .iter()
-        .map(|(n, f)| format!("{n} [{}]\n", f.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ")))
+        .map(|(n, f)| {
+            format!(
+                "{n} [{}]\n",
+                f.iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
         .collect()
 }
 
@@ -79,8 +88,11 @@ fn body_of(wire: &str) -> String {
 }
 
 fn main() {
-    let path = std::env::args().nth(1).expect("chemin du fichier de messages");
-    let msgs: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let path = std::env::args()
+        .nth(1)
+        .expect("chemin du fichier de messages");
+    let msgs: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let mut out = Vec::new();
     for m in msgs {
         let name = m["name"].as_str().unwrap().to_string();
@@ -91,18 +103,28 @@ fn main() {
         let lossless_text = render(&blocks) == body_of(&wire);
 
         let all = compress_response_blocks(&blocks);
-        let blocks_ok = decompress_response_blocks(&all).map(|b| b == blocks).unwrap_or(false);
+        let blocks_ok = decompress_response_blocks(&all)
+            .map(|b| b == blocks)
+            .unwrap_or(false);
 
         let payload = parse_payload(&wire).expect("message AMTHE valide");
-        let rest: Vec<ResponseBlock> = blocks.iter().filter(|(n, _)| n != "RELATION").cloned().collect();
+        let rest: Vec<ResponseBlock> = blocks
+            .iter()
+            .filter(|(n, _)| n != "RELATION")
+            .cloned()
+            .collect();
         let (master_size, master_ok) = if payload.relations.is_empty() {
             (all.len(), blocks_ok)
         } else {
             let none: Vec<HashMap<String, String>> = Vec::new();
-            let rel = master_compress(&payload.defines, &payload.relations, &none).expect("master_compress");
+            let rel = master_compress(&payload.defines, &payload.relations, &none)
+                .expect("master_compress");
             let back = master_decompress(&rel).expect("master_decompress");
             let rest_c = compress_response_blocks(&rest);
-            let ok = back.1 == payload.relations && decompress_response_blocks(&rest_c).map(|b| b == rest).unwrap_or(false);
+            let ok = back.1 == payload.relations
+                && decompress_response_blocks(&rest_c)
+                    .map(|b| b == rest)
+                    .unwrap_or(false);
             let framing = encode_varint(rel.len() as u32).len();
             (rel.len() + rest_c.len() + framing, ok)
         };

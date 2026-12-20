@@ -53,62 +53,286 @@ struct Setting {
 }
 
 const SETTINGS: &[Setting] = &[
-    Setting { key: "action_default", env: "AMTHE_ACTION_DEFAULT", kind: Kind::Choice(&["deny", "allow"]) },
-    Setting { key: "policy_authors", env: "AMTHE_POLICY_AUTHORS", kind: Kind::Names },
-    Setting { key: "approvers", env: "AMTHE_APPROVERS", kind: Kind::Names },
-    Setting { key: "approval_actions", env: "AMTHE_APPROVAL_ACTIONS", kind: Kind::Names },
-    Setting { key: "approval_new_values", env: "AMTHE_APPROVAL_NEW_VALUES", kind: Kind::Text },
-    Setting { key: "approval_value_cooldown_secs", env: "AMTHE_APPROVAL_VALUE_COOLDOWN_SECS", kind: Kind::Int(1, 31_536_000) },
-    Setting { key: "evidence_sources", env: "AMTHE_EVIDENCE_SOURCES", kind: Kind::Text },
-    Setting { key: "evidence_required", env: "AMTHE_EVIDENCE_REQUIRED", kind: Kind::Text },
-    Setting { key: "approval_new_value_approvers", env: "AMTHE_APPROVAL_NEW_VALUE_APPROVERS", kind: Kind::Int(1, 5) },
-    Setting { key: "approval_new_value_delay_secs", env: "AMTHE_APPROVAL_NEW_VALUE_DELAY_SECS", kind: Kind::Int(1, 2_592_000) },
-    Setting { key: "approval_country_change_approvers", env: "AMTHE_APPROVAL_COUNTRY_CHANGE_APPROVERS", kind: Kind::Int(1, 5) },
-    Setting { key: "approval_unusual_factor", env: "AMTHE_APPROVAL_UNUSUAL_FACTOR", kind: Kind::Text },
-    Setting { key: "approval_unusual_min_history", env: "AMTHE_APPROVAL_UNUSUAL_MIN_HISTORY", kind: Kind::Int(1, 1_000) },
-    Setting { key: "approval_change_hold_secs", env: "AMTHE_APPROVAL_CHANGE_HOLD_SECS", kind: Kind::Int(1, 2_592_000) },
-    Setting { key: "approval_device", env: "AMTHE_APPROVAL_DEVICE", kind: Kind::Choice(&["off", "changes", "all"]) },
-    Setting { key: "approval_change_notify_url", env: "AMTHE_APPROVAL_CHANGE_NOTIFY_URL", kind: Kind::Text },
-    Setting { key: "approval_readback", env: "AMTHE_APPROVAL_READBACK", kind: Kind::Bool },
-    Setting { key: "approval_random_assign", env: "AMTHE_APPROVAL_RANDOM_ASSIGN", kind: Kind::Bool },
-    Setting { key: "approval_blind_args", env: "AMTHE_APPROVAL_BLIND_ARGS", kind: Kind::Names },
-    Setting { key: "auditors", env: "AMTHE_AUDITORS", kind: Kind::Names },
-    Setting { key: "supplier_enrollers", env: "AMTHE_SUPPLIER_ENROLLERS", kind: Kind::Names },
-    Setting { key: "evidence_due_days", env: "AMTHE_EVIDENCE_DUE_DAYS", kind: Kind::Int(0, 365) },
-    Setting { key: "approval_ttl_secs", env: "AMTHE_APPROVAL_TTL_SECS", kind: Kind::Int(1, 86_400) },
-    Setting { key: "governed_actions", env: "AMTHE_GOVERNED_ACTIONS", kind: Kind::Names },
-    Setting { key: "alert_denials_per_min", env: "AMTHE_ALERT_DENIALS_PER_MIN", kind: Kind::Int(1, 1_000_000) },
-    Setting { key: "alert_denials_stop", env: "AMTHE_ALERT_DENIALS_STOP", kind: Kind::Bool },
-    Setting { key: "alert_url", env: "AMTHE_ALERT_URL", kind: Kind::Text },
-    Setting { key: "ledger_sources", env: "AMTHE_LEDGER_SOURCES", kind: Kind::Names },
-    Setting { key: "ledger_actions", env: "AMTHE_LEDGER_ACTIONS", kind: Kind::Names },
-    Setting { key: "ledger_max_unverified", env: "AMTHE_LEDGER_MAX_UNVERIFIED", kind: Kind::Int(1, 1_000_000) },
-    Setting { key: "ledger_grace_secs", env: "AMTHE_LEDGER_GRACE_SECS", kind: Kind::Int(0, 2_592_000) },
-    Setting { key: "ledger_on_mismatch", env: "AMTHE_LEDGER_ON_MISMATCH", kind: Kind::Choice(&["stop", "alert"]) },
-    Setting { key: "anomaly_max_per_min", env: "AMTHE_ANOMALY_MAX_PER_MIN", kind: Kind::Int(1, 1_000_000) },
-    Setting { key: "authz_ttl_secs", env: "AMTHE_AUTHZ_TTL_SECS", kind: Kind::Int(1, 3_600) },
-    Setting { key: "require_signatures", env: "AMTHE_REQUIRE_SIGNATURES", kind: Kind::Bool },
-    Setting { key: "bind_host", env: "AMTHE_BIND_HOST", kind: Kind::Text },
-    Setting { key: "allow_plaintext", env: "AMTHE_ALLOW_PLAINTEXT", kind: Kind::Bool },
-    Setting { key: "tls_auto", env: "AMTHE_TLS_AUTO", kind: Kind::Bool },
-    Setting { key: "tls_require_mutual_auth", env: "AMTHE_TLS_REQUIRE_MUTUAL_AUTH", kind: Kind::Bool },
-    Setting { key: "oidc_issuer", env: "AMTHE_OIDC_ISSUER", kind: Kind::Text },
-    Setting { key: "oidc_audience", env: "AMTHE_OIDC_AUDIENCE", kind: Kind::Text },
-    Setting { key: "oidc_jwks_url", env: "AMTHE_OIDC_JWKS_URL", kind: Kind::Text },
-    Setting { key: "oidc_bind_key", env: "AMTHE_OIDC_BIND_KEY", kind: Kind::Bool },
-    Setting { key: "spiffe_trust_domain", env: "AMTHE_SPIFFE_TRUST_DOMAIN", kind: Kind::Text },
-    Setting { key: "spiffe_required", env: "AMTHE_SPIFFE_REQUIRED", kind: Kind::Bool },
-    Setting { key: "spiffe_path_prefix", env: "AMTHE_SPIFFE_PATH_PREFIX", kind: Kind::Text },
-    Setting { key: "federation_peers", env: "AMTHE_FEDERATION_PEERS", kind: Kind::Text },
-    Setting { key: "server_name", env: "AMTHE_SERVER_NAME", kind: Kind::Text },
-    Setting { key: "witness_url", env: "AMTHE_WITNESS_URL", kind: Kind::Text },
-    Setting { key: "vault_addr", env: "AMTHE_VAULT_ADDR", kind: Kind::Text },
-    Setting { key: "vault_transit_key", env: "AMTHE_VAULT_TRANSIT_KEY", kind: Kind::Text },
-    Setting { key: "vault_transit_mount", env: "AMTHE_VAULT_TRANSIT_MOUNT", kind: Kind::Text },
-    Setting { key: "executors", env: "AMTHE_EXECUTORS", kind: Kind::Names },
-    Setting { key: "decider", env: "AMTHE_DECIDER", kind: Kind::Text },
-    Setting { key: "decider_actions", env: "AMTHE_DECIDER_ACTIONS", kind: Kind::Names },
-    Setting { key: "vault_key_version", env: "AMTHE_VAULT_KEY_VERSION", kind: Kind::Int(1, 1_000_000) },
+    Setting {
+        key: "action_default",
+        env: "AMTHE_ACTION_DEFAULT",
+        kind: Kind::Choice(&["deny", "allow"]),
+    },
+    Setting {
+        key: "policy_authors",
+        env: "AMTHE_POLICY_AUTHORS",
+        kind: Kind::Names,
+    },
+    Setting {
+        key: "approvers",
+        env: "AMTHE_APPROVERS",
+        kind: Kind::Names,
+    },
+    Setting {
+        key: "approval_actions",
+        env: "AMTHE_APPROVAL_ACTIONS",
+        kind: Kind::Names,
+    },
+    Setting {
+        key: "approval_new_values",
+        env: "AMTHE_APPROVAL_NEW_VALUES",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "approval_value_cooldown_secs",
+        env: "AMTHE_APPROVAL_VALUE_COOLDOWN_SECS",
+        kind: Kind::Int(1, 31_536_000),
+    },
+    Setting {
+        key: "evidence_sources",
+        env: "AMTHE_EVIDENCE_SOURCES",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "evidence_required",
+        env: "AMTHE_EVIDENCE_REQUIRED",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "approval_new_value_approvers",
+        env: "AMTHE_APPROVAL_NEW_VALUE_APPROVERS",
+        kind: Kind::Int(1, 5),
+    },
+    Setting {
+        key: "approval_new_value_delay_secs",
+        env: "AMTHE_APPROVAL_NEW_VALUE_DELAY_SECS",
+        kind: Kind::Int(1, 2_592_000),
+    },
+    Setting {
+        key: "approval_country_change_approvers",
+        env: "AMTHE_APPROVAL_COUNTRY_CHANGE_APPROVERS",
+        kind: Kind::Int(1, 5),
+    },
+    Setting {
+        key: "approval_unusual_factor",
+        env: "AMTHE_APPROVAL_UNUSUAL_FACTOR",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "approval_unusual_min_history",
+        env: "AMTHE_APPROVAL_UNUSUAL_MIN_HISTORY",
+        kind: Kind::Int(1, 1_000),
+    },
+    Setting {
+        key: "approval_change_hold_secs",
+        env: "AMTHE_APPROVAL_CHANGE_HOLD_SECS",
+        kind: Kind::Int(1, 2_592_000),
+    },
+    Setting {
+        key: "approval_device",
+        env: "AMTHE_APPROVAL_DEVICE",
+        kind: Kind::Choice(&["off", "changes", "all"]),
+    },
+    Setting {
+        key: "approval_change_notify_url",
+        env: "AMTHE_APPROVAL_CHANGE_NOTIFY_URL",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "approval_readback",
+        env: "AMTHE_APPROVAL_READBACK",
+        kind: Kind::Bool,
+    },
+    Setting {
+        key: "approval_random_assign",
+        env: "AMTHE_APPROVAL_RANDOM_ASSIGN",
+        kind: Kind::Bool,
+    },
+    Setting {
+        key: "approval_blind_args",
+        env: "AMTHE_APPROVAL_BLIND_ARGS",
+        kind: Kind::Names,
+    },
+    Setting {
+        key: "auditors",
+        env: "AMTHE_AUDITORS",
+        kind: Kind::Names,
+    },
+    Setting {
+        key: "supplier_enrollers",
+        env: "AMTHE_SUPPLIER_ENROLLERS",
+        kind: Kind::Names,
+    },
+    Setting {
+        key: "evidence_due_days",
+        env: "AMTHE_EVIDENCE_DUE_DAYS",
+        kind: Kind::Int(0, 365),
+    },
+    Setting {
+        key: "approval_ttl_secs",
+        env: "AMTHE_APPROVAL_TTL_SECS",
+        kind: Kind::Int(1, 86_400),
+    },
+    Setting {
+        key: "governed_actions",
+        env: "AMTHE_GOVERNED_ACTIONS",
+        kind: Kind::Names,
+    },
+    Setting {
+        key: "alert_denials_per_min",
+        env: "AMTHE_ALERT_DENIALS_PER_MIN",
+        kind: Kind::Int(1, 1_000_000),
+    },
+    Setting {
+        key: "alert_denials_stop",
+        env: "AMTHE_ALERT_DENIALS_STOP",
+        kind: Kind::Bool,
+    },
+    Setting {
+        key: "alert_url",
+        env: "AMTHE_ALERT_URL",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "ledger_sources",
+        env: "AMTHE_LEDGER_SOURCES",
+        kind: Kind::Names,
+    },
+    Setting {
+        key: "ledger_actions",
+        env: "AMTHE_LEDGER_ACTIONS",
+        kind: Kind::Names,
+    },
+    Setting {
+        key: "ledger_max_unverified",
+        env: "AMTHE_LEDGER_MAX_UNVERIFIED",
+        kind: Kind::Int(1, 1_000_000),
+    },
+    Setting {
+        key: "ledger_grace_secs",
+        env: "AMTHE_LEDGER_GRACE_SECS",
+        kind: Kind::Int(0, 2_592_000),
+    },
+    Setting {
+        key: "ledger_on_mismatch",
+        env: "AMTHE_LEDGER_ON_MISMATCH",
+        kind: Kind::Choice(&["stop", "alert"]),
+    },
+    Setting {
+        key: "anomaly_max_per_min",
+        env: "AMTHE_ANOMALY_MAX_PER_MIN",
+        kind: Kind::Int(1, 1_000_000),
+    },
+    Setting {
+        key: "authz_ttl_secs",
+        env: "AMTHE_AUTHZ_TTL_SECS",
+        kind: Kind::Int(1, 3_600),
+    },
+    Setting {
+        key: "require_signatures",
+        env: "AMTHE_REQUIRE_SIGNATURES",
+        kind: Kind::Bool,
+    },
+    Setting {
+        key: "bind_host",
+        env: "AMTHE_BIND_HOST",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "allow_plaintext",
+        env: "AMTHE_ALLOW_PLAINTEXT",
+        kind: Kind::Bool,
+    },
+    Setting {
+        key: "tls_auto",
+        env: "AMTHE_TLS_AUTO",
+        kind: Kind::Bool,
+    },
+    Setting {
+        key: "tls_require_mutual_auth",
+        env: "AMTHE_TLS_REQUIRE_MUTUAL_AUTH",
+        kind: Kind::Bool,
+    },
+    Setting {
+        key: "oidc_issuer",
+        env: "AMTHE_OIDC_ISSUER",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "oidc_audience",
+        env: "AMTHE_OIDC_AUDIENCE",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "oidc_jwks_url",
+        env: "AMTHE_OIDC_JWKS_URL",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "oidc_bind_key",
+        env: "AMTHE_OIDC_BIND_KEY",
+        kind: Kind::Bool,
+    },
+    Setting {
+        key: "spiffe_trust_domain",
+        env: "AMTHE_SPIFFE_TRUST_DOMAIN",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "spiffe_required",
+        env: "AMTHE_SPIFFE_REQUIRED",
+        kind: Kind::Bool,
+    },
+    Setting {
+        key: "spiffe_path_prefix",
+        env: "AMTHE_SPIFFE_PATH_PREFIX",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "federation_peers",
+        env: "AMTHE_FEDERATION_PEERS",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "server_name",
+        env: "AMTHE_SERVER_NAME",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "witness_url",
+        env: "AMTHE_WITNESS_URL",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "vault_addr",
+        env: "AMTHE_VAULT_ADDR",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "vault_transit_key",
+        env: "AMTHE_VAULT_TRANSIT_KEY",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "vault_transit_mount",
+        env: "AMTHE_VAULT_TRANSIT_MOUNT",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "executors",
+        env: "AMTHE_EXECUTORS",
+        kind: Kind::Names,
+    },
+    Setting {
+        key: "decider",
+        env: "AMTHE_DECIDER",
+        kind: Kind::Text,
+    },
+    Setting {
+        key: "decider_actions",
+        env: "AMTHE_DECIDER_ACTIONS",
+        kind: Kind::Names,
+    },
+    Setting {
+        key: "vault_key_version",
+        env: "AMTHE_VAULT_KEY_VERSION",
+        kind: Kind::Int(1, 1_000_000),
+    },
 ];
 
 /// Variables qui ne peuvent JAMAIS venir de l'environnement en mode signe :
@@ -131,7 +355,10 @@ pub struct Applied {
 }
 
 fn owner_key(base: &str) -> Result<Option<String>, String> {
-    let raw = match std::env::var("AMTHE_CONFIG_OWNER_KEY").ok().filter(|v| !v.trim().is_empty()) {
+    let raw = match std::env::var("AMTHE_CONFIG_OWNER_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+    {
         Some(k) => k,
         None => match std::fs::read_to_string(format!("{base}.config_owner.pub")) {
             Ok(k) => k,
@@ -140,13 +367,18 @@ fn owner_key(base: &str) -> Result<Option<String>, String> {
     };
     let k = raw.trim().to_ascii_lowercase();
     if k.len() != 64 || !k.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("cle du proprietaire epinglee illisible (64 caracteres hexadecimaux attendus)".into());
+        return Err(
+            "cle du proprietaire epinglee illisible (64 caracteres hexadecimaux attendus)".into(),
+        );
     }
     Ok(Some(k))
 }
 
 pub fn config_path(base: &str) -> String {
-    std::env::var("AMTHE_CONFIG_PATH").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| format!("{base}.config.amthe"))
+    std::env::var("AMTHE_CONFIG_PATH")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| format!("{base}.config.amthe"))
 }
 
 fn check_value(key: &str, kind: Kind, v: &str) -> Result<String, String> {
@@ -165,17 +397,29 @@ fn check_value(key: &str, kind: Kind, v: &str) -> Result<String, String> {
             _ => bad(&format!("entier de {min} a {max} attendu")),
         },
         Kind::Choice(opts) => {
-            if opts.contains(&v) { Ok(v.to_string()) } else { bad(&format!("une de {opts:?} attendue")) }
+            if opts.contains(&v) {
+                Ok(v.to_string())
+            } else {
+                bad(&format!("une de {opts:?} attendue"))
+            }
         }
         Kind::Names => {
-            if v.split(',').all(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || "_.-*".contains(c))) {
+            if v.split(',').all(|n| {
+                !n.is_empty()
+                    && n.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "_.-*".contains(c))
+            }) {
                 Ok(v.to_string())
             } else {
                 bad("liste de noms separes par des virgules attendue")
             }
         }
         Kind::Text => {
-            if v.contains(' ') || v.contains('"') { bad("sans espace ni guillemet") } else { Ok(v.to_string()) }
+            if v.contains(' ') || v.contains('"') {
+                bad("sans espace ni guillemet")
+            } else {
+                Ok(v.to_string())
+            }
         }
     }
 }
@@ -187,39 +431,70 @@ pub fn load_and_apply(base: &str) -> Result<Option<Applied>, String> {
     let exists = std::path::Path::new(&path).exists();
     let owner = match (owner_key(base)?, exists) {
         (None, false) => return Ok(None),
-        (None, true) => return Err(format!("{path} existe, mais aucune cle du proprietaire n'est epinglee \
-                                            (AMTHE_CONFIG_OWNER_KEY ou {base}.config_owner.pub)")),
-        (Some(_), false) => return Err(format!("cle du proprietaire epinglee, mais pas de configuration signee ({path}) \
-                                                : amthe config sign")),
+        (None, true) => {
+            return Err(format!(
+                "{path} existe, mais aucune cle du proprietaire n'est epinglee \
+                                            (AMTHE_CONFIG_OWNER_KEY ou {base}.config_owner.pub)"
+            ))
+        }
+        (Some(_), false) => {
+            return Err(format!(
+                "cle du proprietaire epinglee, mais pas de configuration signee ({path}) \
+                                                : amthe config sign"
+            ))
+        }
         (Some(k), true) => k,
     };
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{path} : {e}"))?;
-    let payload = super::parser::parse_payload(&text).map_err(|e| format!("{path} illisible : {e:?}"))?;
+    let payload =
+        super::parser::parse_payload(&text).map_err(|e| format!("{path} illisible : {e:?}"))?;
     if payload.intent.get("purpose").map(String::as_str) != Some("server_config") {
         return Err(format!("{path} : purpose=server_config attendu"));
     }
-    if !payload.meta.get("public_key").is_some_and(|k| k.eq_ignore_ascii_case(&owner)) {
-        return Err(format!("{path} : signee par une autre cle que celle du proprietaire epinglee"));
+    if !payload
+        .meta
+        .get("public_key")
+        .is_some_and(|k| k.eq_ignore_ascii_case(&owner))
+    {
+        return Err(format!(
+            "{path} : signee par une autre cle que celle du proprietaire epinglee"
+        ));
     }
     if crate::signing::check_signature(&payload) != crate::signing::SignatureCheck::Valid {
-        return Err(format!("{path} : signature invalide -- configuration modifiee sans la cle du proprietaire"));
+        return Err(format!(
+            "{path} : signature invalide -- configuration modifiee sans la cle du proprietaire"
+        ));
     }
-    let seq: u64 = payload.intent.get("config_seq").and_then(|s| s.parse().ok())
+    let seq: u64 = payload
+        .intent
+        .get("config_seq")
+        .and_then(|s| s.parse().ok())
         .ok_or_else(|| format!("{path} : config_seq (entier) attendu"))?;
     let mut settings: Vec<(String, String)> = Vec::new();
     for r in &payload.relations {
         if r.get("type").map(String::as_str) != Some("CONFIG") {
-            return Err(format!("{path} : seules des relations type=CONFIG sont permises"));
+            return Err(format!(
+                "{path} : seules des relations type=CONFIG sont permises"
+            ));
         }
         let key = r.get("subject").cloned().unwrap_or_default();
         let value = r.get("object").cloned().unwrap_or_default();
-        let setting = SETTINGS.iter().find(|s| s.key == key).ok_or_else(|| format!("{path} : reglage inconnu {key:?}"))?;
+        let setting = SETTINGS
+            .iter()
+            .find(|s| s.key == key)
+            .ok_or_else(|| format!("{path} : reglage inconnu {key:?}"))?;
         if settings.iter().any(|(k, _)| k == setting.env) {
             return Err(format!("{path} : reglage {key} en double"));
         }
-        settings.push((setting.env.to_string(), check_value(&key, setting.kind, &value)?));
+        settings.push((
+            setting.env.to_string(),
+            check_value(&key, setting.kind, &value)?,
+        ));
     }
-    let mut from_env: Vec<&str> = SETTINGS.iter().map(|s| s.env).chain(FORBIDDEN_ENV.iter().copied())
+    let mut from_env: Vec<&str> = SETTINGS
+        .iter()
+        .map(|s| s.env)
+        .chain(FORBIDDEN_ENV.iter().copied())
         .filter(|v| std::env::var(v).is_ok_and(|x| !x.is_empty()))
         .collect();
     from_env.dedup();
@@ -240,7 +515,13 @@ pub fn load_and_apply(base: &str) -> Result<Option<Applied>, String> {
     }
     let hash = super::audit::canonical_hash(&payload);
     let sender = payload.intent.get("sender").cloned().unwrap_or_default();
-    Ok(Some(Applied { seq, hash, owner: sender, settings, payload }))
+    Ok(Some(Applied {
+        seq,
+        hash,
+        owner: sender,
+        settings,
+        payload,
+    }))
 }
 
 fn applied_message(seq: u64, hash: &str) -> String {
@@ -251,23 +532,37 @@ fn applied_message(seq: u64, hash: &str) -> String {
 /// serveur. Refus si la configuration est plus ancienne que la derniere
 /// appliquee, ou differente a sequence egale. Renvoie `true` si c'est une
 /// NOUVELLE configuration (a inscrire dans l'audit).
-pub fn confirm(applied: &Applied, key: &super::server_key::ServerKey, base: &str) -> Result<bool, String> {
+pub fn confirm(
+    applied: &Applied,
+    key: &super::server_key::ServerKey,
+    base: &str,
+) -> Result<bool, String> {
     let path = format!("{base}.config_applied");
     if let Ok(text) = std::fs::read_to_string(&path) {
-        let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| format!("{path} illisible"))?;
-        let seq = v["seq"].as_u64().ok_or_else(|| format!("{path} illisible"))?;
+        let v: serde_json::Value =
+            serde_json::from_str(&text).map_err(|_| format!("{path} illisible"))?;
+        let seq = v["seq"]
+            .as_u64()
+            .ok_or_else(|| format!("{path} illisible"))?;
         let hash = v["hash"].as_str().unwrap_or_default().to_string();
         let sig = v["signature"].as_str().unwrap_or_default();
         if !key.verify_hex(applied_message(seq, &hash).as_bytes(), sig) {
-            return Err(format!("{path} : signature du serveur invalide -- fichier modifie"));
+            return Err(format!(
+                "{path} : signature du serveur invalide -- fichier modifie"
+            ));
         }
         if applied.seq < seq {
-            return Err(format!("configuration config_seq={} plus ancienne que la derniere appliquee ({seq}) \
-                                -- retour en arriere refuse", applied.seq));
+            return Err(format!(
+                "configuration config_seq={} plus ancienne que la derniere appliquee ({seq}) \
+                                -- retour en arriere refuse",
+                applied.seq
+            ));
         }
         if applied.seq == seq {
             if applied.hash != hash {
-                return Err(format!("configuration differente a la meme sequence config_seq={seq} -- refusee"));
+                return Err(format!(
+                    "configuration differente a la meme sequence config_seq={seq} -- refusee"
+                ));
             }
             return Ok(false);
         }

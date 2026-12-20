@@ -8,23 +8,23 @@
 //! 5. Record audit trail
 //! 6. Send response
 
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use std::sync::Arc;
-use log::{error, warn, info, debug};
-use crate::execution_lab;
-use crate::emergence;
-use crate::security;
-use crate::agent_discovery::AgentCard;
-use crate::signing::{self, SignatureCheck};
-use crate::semantic::{is_fipa_performative, negotiation_status_for};
-use super::parser;
-use super::validator;
-use super::ServerContext;
 use super::arbitrage;
-use super::deontic_orchestration::DeonticEvent;
-use super::response_compression::maybe_compress_response;
 use super::castle::CastleParser;
 use super::castle_wire::maybe_castle_compress_response;
+use super::deontic_orchestration::DeonticEvent;
+use super::parser;
+use super::response_compression::maybe_compress_response;
+use super::validator;
+use super::ServerContext;
+use crate::agent_discovery::AgentCard;
+use crate::emergence;
+use crate::execution_lab;
+use crate::security;
+use crate::semantic::{is_fipa_performative, negotiation_status_for};
+use crate::signing::{self, SignatureCheck};
+use log::{debug, error, info, warn};
+use std::sync::Arc;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Cherche `---END---` dans `buf` et retourne l'offset EXCLUSIF juste apres
 /// (et apres le `\n` qui suit immediatement, s'il y en a un) -- c'est-a-dire
@@ -76,7 +76,12 @@ async fn send_response<S: AsyncWrite + Unpin>(
     castle_parser: &mut CastleParser,
 ) -> std::io::Result<()> {
     if ctx.collect_response_corpus {
-        if let Err(e) = ctx.adn_store.lock().await.record_response_corpus_entry(response) {
+        if let Err(e) = ctx
+            .adn_store
+            .lock()
+            .await
+            .record_response_corpus_entry(response)
+        {
             warn!("[ResponseCorpus] enregistrement echoue (non bloquant, reponse envoyee quand meme): {}", e);
         }
     }
@@ -127,22 +132,36 @@ fn why_not_authorized(
 /// date de la confirmation ; la premiere copie attend. Une interdiction,
 /// elle, compte des le premier auteur : elle ne peut que proteger.
 /// `authorized[i]` : la ligne `i` compte deja (auteur prouve).
-fn awaiting_second_author(rows: &[crate::adn_store::DeonticRuleRow], authorized: &[bool]) -> Vec<bool> {
+fn awaiting_second_author(
+    rows: &[crate::adn_store::DeonticRuleRow],
+    authorized: &[bool],
+) -> Vec<bool> {
     let protected = super::approval::protected_payment_patterns();
-    let only = matches!(super::action_authorization::PolicyAuthors::from_env(), super::action_authorization::PolicyAuthors::Only(_));
+    let only = matches!(
+        super::action_authorization::PolicyAuthors::from_env(),
+        super::action_authorization::PolicyAuthors::Only(_)
+    );
     let key = |r: &crate::adn_store::DeonticRuleRow| {
         let mut attrs: Vec<(&String, &String)> = r.attrs.iter().collect();
         attrs.sort();
-        (r.subject.clone(), r.object.clone(), r.modality.clone(), format!("{attrs:?}"))
+        (
+            r.subject.clone(),
+            r.object.clone(),
+            r.modality.clone(),
+            format!("{attrs:?}"),
+        )
     };
-    rows.iter().enumerate().map(|(i, r)| {
-        only && authorized[i]
-            && !crate::semantic::FORBIDDEN_MODALITIES.contains(&r.modality.as_str())
-            && super::approval::matches_any(&protected, &r.object)
-            && !rows[..i].iter().enumerate().any(|(j, o)| {
-                authorized[j] && o.author.is_some() && o.author != r.author && key(o) == key(r)
-            })
-    }).collect()
+    rows.iter()
+        .enumerate()
+        .map(|(i, r)| {
+            only && authorized[i]
+                && !crate::semantic::FORBIDDEN_MODALITIES.contains(&r.modality.as_str())
+                && super::approval::matches_any(&protected, &r.object)
+                && !rows[..i].iter().enumerate().any(|(j, o)| {
+                    authorized[j] && o.author.is_some() && o.author != r.author && key(o) == key(r)
+                })
+        })
+        .collect()
 }
 
 /// Roles, groupes, faits et entites a deux auteurs (2026-12-10). Des que des
@@ -155,24 +174,40 @@ fn awaiting_second_author(rows: &[crate::adn_store::DeonticRuleRow], authorized:
 /// exception : remettre un fait a inconnu (`?`), qui ne peut que proteger
 /// (un fait inconnu ne leve aucune interdiction et n'accorde rien).
 /// `authorized[i]` : la ligne `i` compte deja (auteur prouve).
-fn declarations_awaiting_second_author(rows: &[crate::adn_store::DeonticRuleRow], authorized: &[bool]) -> Vec<bool> {
-    let only = matches!(super::action_authorization::PolicyAuthors::from_env(), super::action_authorization::PolicyAuthors::Only(_));
+fn declarations_awaiting_second_author(
+    rows: &[crate::adn_store::DeonticRuleRow],
+    authorized: &[bool],
+) -> Vec<bool> {
+    let only = matches!(
+        super::action_authorization::PolicyAuthors::from_env(),
+        super::action_authorization::PolicyAuthors::Only(_)
+    );
     if !only || super::approval::protected_payment_patterns().is_empty() {
         return vec![false; rows.len()];
     }
     let key = |r: &crate::adn_store::DeonticRuleRow| {
         let mut attrs: Vec<(&String, &String)> = r.attrs.iter().collect();
         attrs.sort();
-        (r.predicate.clone(), r.subject.clone(), r.object.clone(), r.modality.clone(), format!("{attrs:?}"))
+        (
+            r.predicate.clone(),
+            r.subject.clone(),
+            r.object.clone(),
+            r.modality.clone(),
+            format!("{attrs:?}"),
+        )
     };
-    rows.iter().enumerate().map(|(i, r)| {
-        let to_unknown = r.predicate == "STATE"
-            && super::action_authorization::RequestContext::fact_value(&r.object).is_none();
-        authorized[i] && !to_unknown
-            && !rows[..i].iter().enumerate().any(|(j, o)| {
-                authorized[j] && o.author.is_some() && o.author != r.author && key(o) == key(r)
-            })
-    }).collect()
+    rows.iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let to_unknown = r.predicate == "STATE"
+                && super::action_authorization::RequestContext::fact_value(&r.object).is_none();
+            authorized[i]
+                && !to_unknown
+                && !rows[..i].iter().enumerate().any(|(j, o)| {
+                    authorized[j] && o.author.is_some() && o.author != r.author && key(o) == key(r)
+                })
+        })
+        .collect()
 }
 
 /// `key` est la cle ENREGISTREE de `name`, et n'est pas revoquee
@@ -187,16 +222,23 @@ fn key_in_force(
 ) -> bool {
     !revoked.contains("*")
         && !revoked.contains(&key.to_ascii_lowercase())
-        && reg.agents.iter().any(|a| a.name == name && a.public_key.as_deref() == Some(key))
+        && reg
+            .agents
+            .iter()
+            .any(|a| a.name == name && a.public_key.as_deref() == Some(key))
 }
 
 async fn revoked_keys(ctx: &ServerContext) -> std::collections::HashSet<String> {
-    ctx.adn_store.lock().await.revoked_keys().unwrap_or_else(|e| {
-        // Illisible : on ne peut pas savoir quelles cles sont revoquees. Aucune
-        // cle n'est alors tenue pour valide (prudence).
-        error!("[Handler] revoked_keys failed: {}", e);
-        std::iter::once("*".to_string()).collect()
-    })
+    ctx.adn_store
+        .lock()
+        .await
+        .revoked_keys()
+        .unwrap_or_else(|e| {
+            // Illisible : on ne peut pas savoir quelles cles sont revoquees. Aucune
+            // cle n'est alors tenue pour valide (prudence).
+            error!("[Handler] revoked_keys failed: {}", e);
+            std::iter::once("*".to_string()).collect()
+        })
 }
 
 /// Regles deontiques persistees, avec leur auteur, leur raison et leurs
@@ -215,9 +257,13 @@ async fn load_policy_rules(
     };
     let revoked = revoked_keys(ctx).await;
     let reg = ctx.agent_registry.read().await;
-    let proven: Vec<bool> = rows.iter().map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none()).collect();
+    let proven: Vec<bool> = rows
+        .iter()
+        .map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none())
+        .collect();
     let waiting = awaiting_second_author(&rows, &proven);
-    rows.into_iter().zip(waiting)
+    rows.into_iter()
+        .zip(waiting)
         .map(|(r, wait)| {
             let why_ignored = why_not_authorized(&r, authors, &reg, &revoked)
                 .or(wait.then_some("awaiting_second_author"));
@@ -253,9 +299,14 @@ async fn build_policy_bundle(
     let only = matches!(authors, PolicyAuthors::Only(_));
     let rules: Vec<super::embedded::BundleRule> = {
         let reg = ctx.agent_registry.read().await;
-        let proven: Vec<bool> = rows.iter().map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none()).collect();
+        let proven: Vec<bool> = rows
+            .iter()
+            .map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none())
+            .collect();
         let waiting = awaiting_second_author(&rows, &proven);
-        rows.into_iter().zip(proven).zip(waiting)
+        rows.into_iter()
+            .zip(proven)
+            .zip(waiting)
             .filter_map(|((r, proven), wait)| {
                 let authorized = proven && !wait;
                 // En mode `Only`, une regle d'un non-auteur ne compte pas : inutile de l'envoyer.
@@ -263,20 +314,38 @@ async fn build_policy_bundle(
                     return None;
                 }
                 let targets = r.subject == agent
-                    || r.subject.strip_prefix("role:").is_some_and(|x| req_ctx.roles.contains(x))
-                    || r.subject.strip_prefix("group:").is_some_and(|x| req_ctx.groups.contains(x));
+                    || r.subject
+                        .strip_prefix("role:")
+                        .is_some_and(|x| req_ctx.roles.contains(x))
+                    || r.subject
+                        .strip_prefix("group:")
+                        .is_some_and(|x| req_ctx.groups.contains(x));
                 targets.then(|| super::embedded::BundleRule {
-                    subject: r.subject, object: r.object, modality: r.modality, authorized,
-                    reason: r.reason, attrs: r.attrs.into_iter().collect(),
+                    subject: r.subject,
+                    object: r.object,
+                    modality: r.modality,
+                    authorized,
+                    reason: r.reason,
+                    attrs: r.attrs.into_iter().collect(),
                 })
             })
             .collect()
     };
-    let mut stops: Vec<String> = ctx.adn_store.lock().await.emergency_stops().unwrap_or_default()
-        .into_iter().map(|s| s.0)
+    let mut stops: Vec<String> = ctx
+        .adn_store
+        .lock()
+        .await
+        .emergency_stops()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.0)
         .filter(|sc| super::emergency::applies(sc, agent, None))
         .collect();
-    if super::emergency::operator_stop(super::emergency::stop_file(ctx.server_key.path.as_deref()).as_deref()).is_some() {
+    if super::emergency::operator_stop(
+        super::emergency::stop_file(ctx.server_key.path.as_deref()).as_deref(),
+    )
+    .is_some()
+    {
         stops.insert(0, "operator".to_string());
     }
     let approvals = super::approval::ApprovalPolicy::from_env();
@@ -284,9 +353,19 @@ async fn build_policy_bundle(
     // Une nouvelle valeur se juge sur l'historique des accords : jamais en local.
     server_only.extend(approvals.new_value_patterns().cloned());
     // Les preuves exigees se lisent dans le registre du serveur : jamais en local.
-    server_only.extend(super::evidence::EvidencePolicy::from_env().patterns().cloned());
-    server_only.extend(std::env::var("AMTHE_INTENT_ACTIONS").ok().unwrap_or_default()
-        .split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()));
+    server_only.extend(
+        super::evidence::EvidencePolicy::from_env()
+            .patterns()
+            .cloned(),
+    );
+    server_only.extend(
+        std::env::var("AMTHE_INTENT_ACTIONS")
+            .ok()
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+    );
     // Les actions confiees a OPA ou Cedar ne se decident pas localement.
     server_only.extend(super::external_decider::covered_patterns());
     let blocked = if super::mandate::lifecycle::required() {
@@ -304,21 +383,58 @@ async fn build_policy_bundle(
         v
     };
     let now = chrono::Utc::now().timestamp().max(0) as u64;
-    let ttl = std::env::var("AMTHE_BUNDLE_TTL_SECS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|v| *v > 0).unwrap_or(60).min(3600);
-    let audit_seq = ctx.chain.lock().await.entries.last().map(|e| e.seq).unwrap_or(0);
+    let ttl = std::env::var("AMTHE_BUNDLE_TTL_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(60)
+        .min(3600);
+    let audit_seq = ctx
+        .chain
+        .lock()
+        .await
+        .entries
+        .last()
+        .map(|e| e.seq)
+        .unwrap_or(0);
     super::embedded::Bundle {
         version: super::embedded::BUNDLE_VERSION.to_string(),
-        agent: agent.to_string(), issued_at: now, expires_at: now + ttl, audit_seq,
-        default: match DefaultPolicy::from_env() { DefaultPolicy::Allow => "allow", DefaultPolicy::Deny => "deny" }.to_string(),
+        agent: agent.to_string(),
+        issued_at: now,
+        expires_at: now + ttl,
+        audit_seq,
+        default: match DefaultPolicy::from_env() {
+            DefaultPolicy::Allow => "allow",
+            DefaultPolicy::Deny => "deny",
+        }
+        .to_string(),
         authors: if only { "only" } else { "anyone" }.to_string(),
         rules,
-        facts_true: sorted(&req_ctx.facts), facts_false: sorted(&req_ctx.false_facts),
-        roles: sorted(&req_ctx.roles), groups: sorted(&req_ctx.groups),
-        stops, governed: GovernedActions::from_env().patterns().to_vec(), server_only, blocked,
-        principal_attrs: req_ctx.principal.as_ref().and_then(|p| p.attrs.clone()).map(|m| m.into_iter().collect()),
+        facts_true: sorted(&req_ctx.facts),
+        facts_false: sorted(&req_ctx.false_facts),
+        roles: sorted(&req_ctx.roles),
+        groups: sorted(&req_ctx.groups),
+        stops,
+        governed: GovernedActions::from_env().patterns().to_vec(),
+        server_only,
+        blocked,
+        principal_attrs: req_ctx
+            .principal
+            .as_ref()
+            .and_then(|p| p.attrs.clone())
+            .map(|m| m.into_iter().collect()),
         principal_ancestors: {
-            let mut v: Vec<String> = req_ctx.principal.as_ref().map(|p| p.ancestors.iter()
-                .filter(|a| !a.starts_with("group:")).cloned().collect()).unwrap_or_default();
+            let mut v: Vec<String> = req_ctx
+                .principal
+                .as_ref()
+                .map(|p| {
+                    p.ancestors
+                        .iter()
+                        .filter(|a| !a.starts_with("group:"))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
             v.sort();
             v
         },
@@ -349,25 +465,55 @@ async fn load_request_context(
     let mut out = super::action_authorization::RequestContext::now();
     out.amount = amount;
     let enforced = matches!(authors, super::action_authorization::PolicyAuthors::Only(_));
-    let proven: Vec<bool> = rows.iter().map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none()).collect();
+    let proven: Vec<bool> = rows
+        .iter()
+        .map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none())
+        .collect();
     let waiting = declarations_awaiting_second_author(&rows, &proven);
-    let ignored: Vec<bool> = proven.iter().zip(&waiting).map(|(p, w)| enforced && (!p || *w)).collect();
+    let ignored: Vec<bool> = proven
+        .iter()
+        .zip(&waiting)
+        .map(|(p, w)| enforced && (!p || *w))
+        .collect();
     // Groupes (2026-12-05) : aretes `member_of` (la plus recente compte,
     // `member=false` retire) et roles donnes a un groupe.
-    let mut edges: std::collections::HashMap<String, std::collections::HashSet<String>> = std::collections::HashMap::new();
-    let mut group_roles: std::collections::HashMap<String, std::collections::HashSet<String>> = std::collections::HashMap::new();
+    let mut edges: std::collections::HashMap<String, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    let mut group_roles: std::collections::HashMap<String, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
     let truthy = |v: Option<&String>| v.is_none_or(|v| v.trim().eq_ignore_ascii_case("true"));
-    for (r, _) in rows.iter().zip(&ignored).filter(|(r, ign)| !**ign && (r.predicate == "member_of" || (r.predicate == "POSSESSES" && r.subject.starts_with("group:")))) {
-        let Some(target) = r.object.strip_prefix("group:").or_else(|| r.object.strip_prefix("role:")) else { continue };
-        let (map, flag) = if r.predicate == "member_of" { (&mut edges, "member") } else { (&mut group_roles, "role") };
-        let key = r.subject.strip_prefix("group:").map(|g| format!("group:{g}")).unwrap_or_else(|| r.subject.clone());
+    for (r, _) in rows.iter().zip(&ignored).filter(|(r, ign)| {
+        !**ign
+            && (r.predicate == "member_of"
+                || (r.predicate == "POSSESSES" && r.subject.starts_with("group:")))
+    }) {
+        let Some(target) = r
+            .object
+            .strip_prefix("group:")
+            .or_else(|| r.object.strip_prefix("role:"))
+        else {
+            continue;
+        };
+        let (map, flag) = if r.predicate == "member_of" {
+            (&mut edges, "member")
+        } else {
+            (&mut group_roles, "role")
+        };
+        let key = r
+            .subject
+            .strip_prefix("group:")
+            .map(|g| format!("group:{g}"))
+            .unwrap_or_else(|| r.subject.clone());
         if truthy(r.attrs.get(flag)) {
             map.entry(key).or_default().insert(target.to_string());
         } else if let Some(set) = map.get_mut(&key) {
             set.remove(target);
         }
     }
-    let mut todo: Vec<String> = edges.get(sender).map(|s| s.iter().cloned().collect()).unwrap_or_default();
+    let mut todo: Vec<String> = edges
+        .get(sender)
+        .map(|s| s.iter().cloned().collect())
+        .unwrap_or_default();
     while let Some(g) = todo.pop() {
         if out.groups.len() >= 256 || !out.groups.insert(g.clone()) {
             continue;
@@ -381,7 +527,11 @@ async fn load_request_context(
             out.roles.extend(roles.iter().cloned());
         }
     }
-    for (r, _) in rows.into_iter().zip(ignored).filter(|(r, ign)| !*ign && r.predicate != "member_of" && !r.subject.starts_with("group:")) {
+    for (r, _) in rows
+        .into_iter()
+        .zip(ignored)
+        .filter(|(r, ign)| !*ign && r.predicate != "member_of" && !r.subject.starts_with("group:"))
+    {
         if r.predicate == "STATE" {
             // Trois etats : vrai, faux, ou inconnu. Politique du vide
             // (2026-12-03) : seul `true` vaut vrai ; `?`, `unknown` ou toute
@@ -396,9 +546,15 @@ async fn load_request_context(
                 // `role=true`. Toute autre valeur (`false`, `?`...) le retire :
                 // le vide ne donne jamais de droit.
                 match r.attrs.get("role").map(|v| v.trim().to_ascii_lowercase()) {
-                    None => { out.roles.insert(role.to_string()); }
-                    Some(v) if v == "true" => { out.roles.insert(role.to_string()); }
-                    Some(_) => { out.roles.remove(role); }
+                    None => {
+                        out.roles.insert(role.to_string());
+                    }
+                    Some(v) if v == "true" => {
+                        out.roles.insert(role.to_string());
+                    }
+                    Some(_) => {
+                        out.roles.remove(role);
+                    }
                 }
             }
         }
@@ -436,9 +592,14 @@ async fn load_entities(
     let revoked = revoked_keys(ctx).await;
     let reg = ctx.agent_registry.read().await;
     let enforced = matches!(authors, super::action_authorization::PolicyAuthors::Only(_));
-    let mut attrs: std::collections::HashMap<String, std::collections::HashMap<String, String>> = std::collections::HashMap::new();
-    let mut edges: std::collections::HashMap<String, std::collections::HashSet<String>> = std::collections::HashMap::new();
-    let proven: Vec<bool> = rows.iter().map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none()).collect();
+    let mut attrs: std::collections::HashMap<String, std::collections::HashMap<String, String>> =
+        std::collections::HashMap::new();
+    let mut edges: std::collections::HashMap<String, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    let proven: Vec<bool> = rows
+        .iter()
+        .map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none())
+        .collect();
     let waiting = declarations_awaiting_second_author(&rows, &proven);
     for ((r, p), w) in rows.into_iter().zip(proven).zip(waiting) {
         if enforced && (!p || w) {
@@ -447,15 +608,25 @@ async fn load_entities(
         if r.predicate == "entity" {
             // La plus recente remplace les precedentes, en entier.
             attrs.insert(r.subject.clone(), r.attrs.clone());
-        } else if r.attrs.get("member").is_none_or(|v| v.trim().eq_ignore_ascii_case("true")) {
-            edges.entry(r.subject.clone()).or_default().insert(r.object.clone());
+        } else if r
+            .attrs
+            .get("member")
+            .is_none_or(|v| v.trim().eq_ignore_ascii_case("true"))
+        {
+            edges
+                .entry(r.subject.clone())
+                .or_default()
+                .insert(r.object.clone());
         } else if let Some(set) = edges.get_mut(&r.subject) {
             set.remove(&r.object);
         }
     }
     let ancestors = |id: &str| {
         let mut seen = std::collections::HashSet::new();
-        let mut todo: Vec<String> = edges.get(id).map(|s| s.iter().cloned().collect()).unwrap_or_default();
+        let mut todo: Vec<String> = edges
+            .get(id)
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default();
         while let Some(a) = todo.pop() {
             if seen.len() >= 256 || !seen.insert(a.clone()) {
                 continue;
@@ -466,32 +637,55 @@ async fn load_entities(
         }
         seen
     };
-    let mut principal = Entity { id: principal_id.clone(), attrs: attrs.get(&principal_id).cloned(), ancestors: ancestors(&principal_id) };
-    principal.ancestors.extend(out.groups.iter().map(|g| format!("group:{g}")));
+    let mut principal = Entity {
+        id: principal_id.clone(),
+        attrs: attrs.get(&principal_id).cloned(),
+        ancestors: ancestors(&principal_id),
+    };
+    principal
+        .ancestors
+        .extend(out.groups.iter().map(|g| format!("group:{g}")));
     out.principal = Some(principal);
-    out.resource = resource.map(|r| Entity { id: r.to_string(), attrs: attrs.get(r).cloned(), ancestors: ancestors(r) });
+    out.resource = resource.map(|r| Entity {
+        id: r.to_string(),
+        attrs: attrs.get(r).cloned(),
+        ancestors: ancestors(r),
+    });
 }
 
 /// Premiere violation de schema dans ces relations (voir server/schema.rs),
 /// ou une declaration SCHEMA avec un type inconnu. Avec AMTHE_POLICY_AUTHORS,
 /// seuls les schemas poses (et signes) par un auteur de politique comptent ;
 /// le plus recent d'un type remplace les precedents.
-async fn schema_violation(ctx: &ServerContext, relations: &[std::collections::HashMap<String, String>]) -> Option<String> {
-    for r in relations.iter().filter(|r| r.get("type").map(String::as_str) == Some("SCHEMA")) {
+async fn schema_violation(
+    ctx: &ServerContext,
+    relations: &[std::collections::HashMap<String, String>],
+) -> Option<String> {
+    for r in relations
+        .iter()
+        .filter(|r| r.get("type").map(String::as_str) == Some("SCHEMA"))
+    {
         if let Err(e) = super::schema::columns(r) {
-            return Some(format!("SCHEMA {} : {e}", r.get("subject").map(String::as_str).unwrap_or("?")));
+            return Some(format!(
+                "SCHEMA {} : {e}",
+                r.get("subject").map(String::as_str).unwrap_or("?")
+            ));
         }
     }
     let schemas = relation_schemas(ctx).await;
     if schemas.is_empty() {
         return None;
     }
-    relations.iter().find_map(|r| super::schema::violation(r, &schemas))
+    relations
+        .iter()
+        .find_map(|r| super::schema::violation(r, &schemas))
 }
 
 /// Schemas de relations en vigueur (le plus recent de chaque type). Avec
 /// AMTHE_POLICY_AUTHORS, seuls ceux d'un auteur de politique comptent.
-async fn relation_schemas(ctx: &ServerContext) -> std::collections::HashMap<String, Vec<(String, String)>> {
+async fn relation_schemas(
+    ctx: &ServerContext,
+) -> std::collections::HashMap<String, Vec<(String, String)>> {
     let rows = {
         let store = ctx.adn_store.lock().await;
         store.schemas_with_authors().unwrap_or_else(|e| {
@@ -499,7 +693,8 @@ async fn relation_schemas(ctx: &ServerContext) -> std::collections::HashMap<Stri
             Vec::new()
         })
     };
-    let mut schemas: std::collections::HashMap<String, Vec<(String, String)>> = std::collections::HashMap::new();
+    let mut schemas: std::collections::HashMap<String, Vec<(String, String)>> =
+        std::collections::HashMap::new();
     if rows.is_empty() {
         return schemas;
     }
@@ -520,12 +715,22 @@ async fn relation_schemas(ctx: &ServerContext) -> std::collections::HashMap<Stri
 
 /// Regles et entites mal ecrites (2026-12-06, policy_check.rs) : condition
 /// illisible ou mal orthographiee, `when` illisible ou mal type.
-async fn policy_violation(ctx: &ServerContext, relations: &[std::collections::HashMap<String, String>]) -> Option<String> {
+async fn policy_violation(
+    ctx: &ServerContext,
+    relations: &[std::collections::HashMap<String, String>],
+) -> Option<String> {
     let needs_schemas = relations.iter().any(|r| r.contains_key("when"));
-    let schemas = if needs_schemas { relation_schemas(ctx).await } else { Default::default() };
+    let schemas = if needs_schemas {
+        relation_schemas(ctx).await
+    } else {
+        Default::default()
+    };
     // Les schemas d'entites du meme message comptent deja.
     let mut schemas = schemas;
-    for r in relations.iter().filter(|r| r.get("type").map(String::as_str) == Some("SCHEMA")) {
+    for r in relations
+        .iter()
+        .filter(|r| r.get("type").map(String::as_str) == Some("SCHEMA"))
+    {
         if let (Some(sub), Ok(cols)) = (r.get("subject"), super::schema::columns(r)) {
             schemas.insert(sub.clone(), cols);
         }
@@ -540,11 +745,19 @@ async fn policy_violation(ctx: &ServerContext, relations: &[std::collections::Ha
 /// enregistree de la source : un transmetteur ne peut pas s'engager a sa place.
 /// Message signe d'un recu (2026-11-25), lignes separees par `\n`, sans `\n`
 /// final. Meme forme cote client : `amthe_receipt.receipt_message`.
-pub fn receipt_message(sender: &str, policy_seq: &str, request_hash: &str, audit_hash: &str) -> String {
+pub fn receipt_message(
+    sender: &str,
+    policy_seq: &str,
+    request_hash: &str,
+    audit_hash: &str,
+) -> String {
     format!("amthe-receipt-v1\nsender={sender}\npolicy_seq={policy_seq}\nrequest_hash={request_hash}\naudit_hash={audit_hash}")
 }
 
-async fn tree_source_violation(ctx: &ServerContext, relations: &[std::collections::HashMap<String, String>]) -> Option<String> {
+async fn tree_source_violation(
+    ctx: &ServerContext,
+    relations: &[std::collections::HashMap<String, String>],
+) -> Option<String> {
     for (tree, source) in super::tree_check::claimed_sources(relations) {
         let rows = {
             let store = ctx.adn_store.lock().await;
@@ -557,14 +770,21 @@ async fn tree_source_violation(ctx: &ServerContext, relations: &[std::collection
         let reg = ctx.agent_registry.read().await;
         let committed = rows.iter().rev().find(|row| {
             row.author.as_deref() == Some(source.as_str())
-                && row.signer_key.as_deref().is_some_and(|key| key_in_force(&reg, &revoked, &source, key))
+                && row
+                    .signer_key
+                    .as_deref()
+                    .is_some_and(|key| key_in_force(&reg, &revoked, &source, key))
         });
         let Some(commit) = committed else {
-            return Some(format!("arbre {tree} : aucun engagement signe de la source {source}"));
+            return Some(format!(
+                "arbre {tree} : aucun engagement signe de la source {source}"
+            ));
         };
         let got = super::tree_check::canonical_hash(relations, &tree);
         if got != commit.object {
-            return Some(format!("arbre {tree} : empreinte differente de celle engagee par la source {source}"));
+            return Some(format!(
+                "arbre {tree} : empreinte differente de celle engagee par la source {source}"
+            ));
         }
     }
     None
@@ -573,12 +793,18 @@ async fn tree_source_violation(ctx: &ServerContext, relations: &[std::collection
 /// Valeur recopiee dans une reponse wire : jamais de `"`, `[`, `]` ni de
 /// saut de ligne, et entre guillemets (elle peut contenir des virgules).
 fn wire_text(v: &str) -> String {
-    let clean: String = v.chars().filter(|c| !matches!(c, '"' | '[' | ']' | '\n' | '\r')).take(300).collect();
+    let clean: String = v
+        .chars()
+        .filter(|c| !matches!(c, '"' | '[' | ']' | '\n' | '\r'))
+        .take(300)
+        .collect();
     format!("\"{clean}\"")
 }
 
 fn wire_name(v: Option<&str>) -> String {
-    v.filter(|a| super::action_authorization::is_valid_action(a)).unwrap_or("unknown").to_string()
+    v.filter(|a| super::action_authorization::is_valid_action(a))
+        .unwrap_or("unknown")
+        .to_string()
 }
 
 pub async fn handle_connection<S: AsyncRead + AsyncWrite + Unpin>(
@@ -638,10 +864,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
 
             // DoS slowloris protection: enforce read timeout to close idle/slow connections
             // If no complete message arrives within SOCKET_READ_TIMEOUT, terminate connection
-            let read_result = tokio::time::timeout(
-                SOCKET_READ_TIMEOUT,
-                socket.read(&mut buffer)
-            ).await;
+            let read_result =
+                tokio::time::timeout(SOCKET_READ_TIMEOUT, socket.read(&mut buffer)).await;
 
             let n = match read_result {
                 Ok(Ok(n)) => n,
@@ -662,13 +886,19 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                 if accumulated.is_empty() {
                     info!("[Handler] Connection closed normally");
                 } else {
-                    error!("[Handler] Connection closed with {} incomplete bytes (missing ---END---)", accumulated.len());
+                    error!(
+                        "[Handler] Connection closed with {} incomplete bytes (missing ---END---)",
+                        accumulated.len()
+                    );
                 }
                 return Ok(());
             }
             accumulated.extend_from_slice(&buffer[..n]);
         };
-        info!("[Handler] Received complete message ({} bytes)", raw_payload.len());
+        info!(
+            "[Handler] Received complete message ({} bytes)",
+            raw_payload.len()
+        );
 
         // STEP 0: Security scan (Sessions #6+#7) -- trouve dans un audit multi-angle
         // (2026-09-03) que security::security_scan existait depuis sa creation sans
@@ -679,10 +909,16 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
         // tenter de le parser.
         let security_report = security::security_scan(&raw_payload);
         if !security_report.warnings.is_empty() {
-            warn!("[Handler] Security warnings: {:?}", security_report.warnings);
+            warn!(
+                "[Handler] Security warnings: {:?}",
+                security_report.warnings
+            );
         }
         if !security_report.errors.is_empty() {
-            error!("[Handler] Security scan rejected payload: {:?}", security_report.errors);
+            error!(
+                "[Handler] Security scan rejected payload: {:?}",
+                security_report.errors
+            );
             let rejection = format!(
                 "#!AMTHE v5.0.0 MODE=A\n\
                 META [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
@@ -697,7 +933,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
 
         // STEP 1: Parse AMTHE payload
         let parse_result = parser::parse_payload(&raw_payload);
-        
+
         match parse_result {
             Ok(payload) => {
                 info!("[Handler] Parse successful");
@@ -748,7 +984,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // d'operateurs, meme format de reponse, meme politique
                     // (avertissement seul, voir le commentaire de tete de
                     // check_extended_semantic_diagnostics pour pourquoi).
-                    semantic_warnings.extend(validator::check_extended_semantic_diagnostics(&payload));
+                    semantic_warnings
+                        .extend(validator::check_extended_semantic_diagnostics(&payload));
                     // R8 (reconstruit le 2026-09-05 sur le vrai AmthePayload --
                     // voir validator::check_coref_with_references pour
                     // l'historique complet). Meme politique que les deux
@@ -802,15 +1039,32 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // CO_LOCATES/OPPOSES/COMPARES) et le rejeter casserait du
                     // trafic existant qui l'utilise encore sans gain reel.
                     let (blocking_operator_errors, semantic_warnings): (Vec<String>, Vec<String>) =
-                        semantic_warnings.into_iter().partition(|w| w.starts_with("E101:"));
+                        semantic_warnings
+                            .into_iter()
+                            .partition(|w| w.starts_with("E101:"));
                     if !blocking_operator_errors.is_empty() {
-                        error!("[Handler] Operateur(s) hors whitelist rejete(s): {:?}", blocking_operator_errors);
-                        let detail = blocking_operator_errors.join("; ").replace(',', ";").replace('[', "(").replace(']', ")");
+                        error!(
+                            "[Handler] Operateur(s) hors whitelist rejete(s): {:?}",
+                            blocking_operator_errors
+                        );
+                        let detail = blocking_operator_errors
+                            .join("; ")
+                            .replace(',', ";")
+                            .replace('[', "(")
+                            .replace(']', ")");
                         let response = format!(
                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\nINTENT_PAYLOAD [purpose=operator_whitelist_rejected, detail={}]\n---END---\n",
                             detail
                         );
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -843,7 +1097,10 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
 
                     let mut semantic_warning_lines = String::new();
                     if !semantic_warnings.is_empty() {
-                        warn!("[Handler] Semantic operator warnings: {:?}", semantic_warnings);
+                        warn!(
+                            "[Handler] Semantic operator warnings: {:?}",
+                            semantic_warnings
+                        );
                         for w in &semantic_warnings {
                             semantic_warning_lines.push_str(&format!(
                                 "SEMANTIC_WARNING [detail={}]\n",
@@ -860,7 +1117,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // invalide est une tentative d'usurpation, pas un signal consultatif.
                     let sig_check = signing::check_signature(&payload);
                     let sig_sender = payload.intent.get("sender").cloned().unwrap_or_default();
-                    let is_agent_register = payload.intent.get("purpose").map(String::as_str) == Some("agent_register");
+                    let is_agent_register =
+                        payload.intent.get("purpose").map(String::as_str) == Some("agent_register");
                     // arbiter_register (2026-09-22) a exactement le meme besoin
                     // d'exemption que agent_register et pour la meme raison: son
                     // propre bloc plus bas gere sig_check avec des messages
@@ -869,12 +1127,14 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // ctx.agent_registry (espace d'identite different) -- la
                     // comparaison embedded_pubkey vs registered_pubkey_for_sender
                     // ci-dessous n'a pas de sens ici.
-                    let is_arbiter_register = payload.intent.get("purpose").map(String::as_str) == Some("arbiter_register");
+                    let is_arbiter_register = payload.intent.get("purpose").map(String::as_str)
+                        == Some("arbiter_register");
                     // token_status (2026-11-25) : demande en lecture seule du
                     // systeme qui execute une action, souvent PAS un agent
                     // enregistre. Exemptee de signature ; la reponse est signee
                     // par la cle du serveur, avec le nonce du demandeur.
-                    let is_token_status = payload.intent.get("purpose").map(String::as_str) == Some("token_status");
+                    let is_token_status =
+                        payload.intent.get("purpose").map(String::as_str) == Some("token_status");
                     // Trouvaille du 2026-09-04 (deuxieme passe, apres le durcissement de
                     // council_decision): `signing::check_signature` ne verifie QUE la
                     // coherence interne d'un message avec la cle QU'IL revendique
@@ -891,10 +1151,14 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // comparaison de cle) au lieu de deux lookups separes comme avant.
                     let embedded_pubkey = payload.meta.get("public_key").cloned();
                     let registered_pubkey_for_sender = {
-                        let reg = ctx.agent_registry.read().await;  // STEP 2a: lecture seule, 100+ msg/sec
-                        reg.agents.iter().find(|a| a.name == sig_sender).and_then(|a| a.public_key.clone())
+                        let reg = ctx.agent_registry.read().await; // STEP 2a: lecture seule, 100+ msg/sec
+                        reg.agents
+                            .iter()
+                            .find(|a| a.name == sig_sender)
+                            .and_then(|a| a.public_key.clone())
                     };
-                    let signature_required = registered_pubkey_for_sender.is_some() || ctx.require_signatures;
+                    let signature_required =
+                        registered_pubkey_for_sender.is_some() || ctx.require_signatures;
                     // Revocation (2026-11-25) : une cle revoquee ne signe plus
                     // rien -- ni message, ni enregistrement, ni rotation. Si la
                     // cle ENREGISTREE de l'expediteur est revoquee, il ne parle
@@ -902,8 +1166,12 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // nouvelle cle (key_enroll). Base illisible : refus.
                     let key_revoked = {
                         let store = ctx.adn_store.lock().await;
-                        let revoked = |k: &Option<String>| k.as_deref().is_some_and(|k| store.is_key_revoked(k).unwrap_or(true));
-                        revoked(&embedded_pubkey) || (!is_agent_register && revoked(&registered_pubkey_for_sender))
+                        let revoked = |k: &Option<String>| {
+                            k.as_deref()
+                                .is_some_and(|k| store.is_key_revoked(k).unwrap_or(true))
+                        };
+                        revoked(&embedded_pubkey)
+                            || (!is_agent_register && revoked(&registered_pubkey_for_sender))
                     };
                     // purpose=agent_register est delibrement EXEMPTE de ce rejet global:
                     // ce bloc court-circuit gere lui-meme son propre sig_check juste plus
@@ -920,10 +1188,21 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // que soit l'ancienne cle enregistree.
                     // Identite de charge de travail (2026-11-25) : en TLS mutuel avec
                     // AMTHE_SPIFFE_TRUST_DOMAIN, le sender doit etre le nom du certificat.
-                    let spiffe_rejection = if is_token_status { None } else { spiffe.check(&peer, &sig_sender).err() };
+                    let spiffe_rejection = if is_token_status {
+                        None
+                    } else {
+                        spiffe.check(&peer, &sig_sender).err()
+                    };
                     // Agent federe dont l'attestation a expire (2026-11-25).
-                    let federation_expired = !is_agent_register && registered_pubkey_for_sender.is_some()
-                        && ctx.adn_store.lock().await.federated_expiry(&sig_sender).ok().flatten()
+                    let federation_expired = !is_agent_register
+                        && registered_pubkey_for_sender.is_some()
+                        && ctx
+                            .adn_store
+                            .lock()
+                            .await
+                            .federated_expiry(&sig_sender)
+                            .ok()
+                            .flatten()
                             .is_some_and(|exp| chrono::Utc::now().timestamp() > exp);
                     let sig_rejection: Option<&'static str> = if let Some(r) = spiffe_rejection {
                         Some(r)
@@ -936,24 +1215,55 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     } else {
                         match &sig_check {
                             SignatureCheck::Invalid(_) => Some("signature_invalid"),
-                            SignatureCheck::NotPresent if signature_required && registered_pubkey_for_sender.is_none() => Some("signature_required_strict_mode"),
-                            SignatureCheck::NotPresent if signature_required => Some("missing_signature_for_registered_agent"),
+                            SignatureCheck::NotPresent
+                                if signature_required && registered_pubkey_for_sender.is_none() =>
+                            {
+                                Some("signature_required_strict_mode")
+                            }
+                            SignatureCheck::NotPresent if signature_required => {
+                                Some("missing_signature_for_registered_agent")
+                            }
                             // Mode strict : une signature valide ne suffit pas, la cle doit
                             // etre celle d'un agent ENREGISTRE -- sinon n'importe qui signe
                             // avec une cle jetable sous un nom jamais enregistre.
-                            SignatureCheck::Valid if registered_pubkey_for_sender.is_none() && ctx.require_signatures => Some("sender_not_registered_strict_mode"),
-                            SignatureCheck::Valid if signature_required && embedded_pubkey != registered_pubkey_for_sender => Some("public_key_mismatch"),
+                            SignatureCheck::Valid
+                                if registered_pubkey_for_sender.is_none()
+                                    && ctx.require_signatures =>
+                            {
+                                Some("sender_not_registered_strict_mode")
+                            }
+                            SignatureCheck::Valid
+                                if signature_required
+                                    && embedded_pubkey != registered_pubkey_for_sender =>
+                            {
+                                Some("public_key_mismatch")
+                            }
                             _ => None,
                         }
                     };
                     if let Some(reason) = sig_rejection {
-                        error!("[Handler] Signature rejected for '{}': {}", sig_sender, reason);
-                        let detail = if let SignatureCheck::Invalid(d) = &sig_check { d.clone() } else { reason.to_string() };
+                        error!(
+                            "[Handler] Signature rejected for '{}': {}",
+                            sig_sender, reason
+                        );
+                        let detail = if let SignatureCheck::Invalid(d) = &sig_check {
+                            d.clone()
+                        } else {
+                            reason.to_string()
+                        };
                         let response = format!(
                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\nINTENT_PAYLOAD [purpose=signature_rejected, reason={}, detail={}]\n---END---\n",
                             reason, detail
                         );
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -969,7 +1279,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\nINTENT_PAYLOAD [purpose=schema_rejected, detail={}]\n---END---\n",
                                 wire_text(&detail)
                             );
-                            send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                            send_response(
+                                &mut socket,
+                                &response,
+                                &ctx,
+                                want_compressed_response,
+                                want_castle_response,
+                                &mut castle_parser,
+                            )
+                            .await?;
                             continue;
                         }
                     }
@@ -985,7 +1303,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\nINTENT_PAYLOAD [purpose=policy_rejected, detail={}]\n---END---\n",
                                 wire_text(&detail)
                             );
-                            send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                            send_response(
+                                &mut socket,
+                                &response,
+                                &ctx,
+                                want_compressed_response,
+                                want_castle_response,
+                                &mut castle_parser,
+                            )
+                            .await?;
                             continue;
                         }
                     }
@@ -1007,7 +1333,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\nINTENT_PAYLOAD [purpose=tree_rejected, detail={}]\n---END---\n",
                             wire_text(&detail)
                         );
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -1019,22 +1353,51 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // gagner l'ancienne regle. Exige une signature valide : sinon un
                     // tiers pourrait avancer la sequence d'un auteur et le bloquer.
                     if let Some(raw_seq) = payload.intent.get("policy_seq") {
-                        let rejection = match (raw_seq.parse::<u64>().ok().filter(|v| *v <= i64::MAX as u64), &sig_check) {
+                        let rejection = match (
+                            raw_seq
+                                .parse::<u64>()
+                                .ok()
+                                .filter(|v| *v <= i64::MAX as u64),
+                            &sig_check,
+                        ) {
                             (None, _) => Some(("policy_seq_invalid".to_string(), String::new())),
-                            (Some(_), c) if *c != SignatureCheck::Valid => Some(("policy_seq_requires_signature".to_string(), String::new())),
-                            (Some(seq), _) => match ctx.adn_store.lock().await.advance_policy_seq(&sig_sender, seq) {
+                            (Some(_), c) if *c != SignatureCheck::Valid => {
+                                Some(("policy_seq_requires_signature".to_string(), String::new()))
+                            }
+                            (Some(seq), _) => match ctx
+                                .adn_store
+                                .lock()
+                                .await
+                                .advance_policy_seq(&sig_sender, seq)
+                            {
                                 Ok(None) => None,
-                                Ok(Some(last)) => Some(("stale_policy".to_string(), format!(", last_seq={last}"))),
-                                Err(e) => Some(("policy_seq_store_error".to_string(), format!(", detail={}", wire_text(&e.to_string())))),
+                                Ok(Some(last)) => {
+                                    Some(("stale_policy".to_string(), format!(", last_seq={last}")))
+                                }
+                                Err(e) => Some((
+                                    "policy_seq_store_error".to_string(),
+                                    format!(", detail={}", wire_text(&e.to_string())),
+                                )),
                             },
                         };
                         if let Some((purpose, extra)) = rejection {
-                            warn!("[Handler] policy_seq rejected for '{}': {}", sig_sender, purpose);
+                            warn!(
+                                "[Handler] policy_seq rejected for '{}': {}",
+                                sig_sender, purpose
+                            );
                             let response = format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\nINTENT_PAYLOAD [purpose={purpose}, policy_seq={}{extra}]\n---END---\n",
                                 wire_text(raw_seq)
                             );
-                            send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                            send_response(
+                                &mut socket,
+                                &response,
+                                &ctx,
+                                want_compressed_response,
+                                want_castle_response,
+                                &mut castle_parser,
+                            )
+                            .await?;
                             continue;
                         }
                     }
@@ -1074,21 +1437,39 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
                              INTENT_PAYLOAD [purpose=tree_denied, reason=invalid_tree_id]\n---END---\n".to_string()
                         } else {
-                            let source = payload.intent.get("source").filter(|v| !v.is_empty()).cloned();
-                            let rows = ctx.adn_store.lock().await.tree_relations_from(&tree, source.as_deref()).unwrap_or_else(|e| {
-                                error!("[Handler] tree_relations failed: {}", e);
-                                Vec::new()
-                            });
+                            let source = payload
+                                .intent
+                                .get("source")
+                                .filter(|v| !v.is_empty())
+                                .cloned();
+                            let rows = ctx
+                                .adn_store
+                                .lock()
+                                .await
+                                .tree_relations_from(&tree, source.as_deref())
+                                .unwrap_or_else(|e| {
+                                    error!("[Handler] tree_relations failed: {}", e);
+                                    Vec::new()
+                                });
                             let mut out = format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
                                  INTENT_PAYLOAD [purpose=tree, sender=server, receiver={}, tree={}, relations={}]\n",
                                 sender, tree, rows.len()
                             );
                             for r in &rows {
-                                let mut keys: Vec<&String> = r.keys().filter(|k| !matches!(k.as_str(), "type" | "subject" | "object")).collect();
+                                let mut keys: Vec<&String> = r
+                                    .keys()
+                                    .filter(|k| {
+                                        !matches!(k.as_str(), "type" | "subject" | "object")
+                                    })
+                                    .collect();
                                 keys.sort();
-                                let mut line = format!("RELATION [type={}, subject={}, object={}",
-                                    wire_text(&r["type"]), wire_text(&r["subject"]), wire_text(&r["object"]));
+                                let mut line = format!(
+                                    "RELATION [type={}, subject={}, object={}",
+                                    wire_text(&r["type"]),
+                                    wire_text(&r["subject"]),
+                                    wire_text(&r["object"])
+                                );
                                 for k in keys {
                                     if super::action_authorization::is_valid_action(k) {
                                         line.push_str(&format!(", {k}={}", wire_text(&r[k])));
@@ -1100,7 +1481,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             out.push_str("---END---\n");
                             out
                         };
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -1109,28 +1498,52 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         let identity_proven = registered_pubkey_for_sender.is_some()
                             && sig_check == SignatureCheck::Valid
                             && embedded_pubkey == registered_pubkey_for_sender;
-                        let response = if !identity_proven || !super::action_authorization::is_valid_action(&sender) {
+                        let response = if !identity_proven
+                            || !super::action_authorization::is_valid_action(&sender)
+                        {
                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
                              INTENT_PAYLOAD [purpose=policy_denied, reason=signature_required]\n---END---\n".to_string()
                         } else {
                             let authors = super::action_authorization::PolicyAuthors::from_env();
                             let rules = load_policy_rules(&ctx, &authors, &sender).await;
                             let req_ctx = load_request_context(&ctx, &authors, &sender, None).await;
-                            let policy = super::action_authorization::effective_policy(&sender, &rules, &authors, &req_ctx);
+                            let policy = super::action_authorization::effective_policy(
+                                &sender, &rules, &authors, &req_ctx,
+                            );
                             // Arrets d'urgence qui concernent cet agent (2026-11-25).
                             let stops: Vec<String> = {
-                                let mut v: Vec<String> = ctx.adn_store.lock().await.emergency_stops().unwrap_or_default()
-                                    .into_iter().map(|s| s.0)
-                                    .filter(|sc| sc == "all" || sc.starts_with("action:") || *sc == format!("agent:{sender}"))
+                                let mut v: Vec<String> = ctx
+                                    .adn_store
+                                    .lock()
+                                    .await
+                                    .emergency_stops()
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .map(|s| s.0)
+                                    .filter(|sc| {
+                                        sc == "all"
+                                            || sc.starts_with("action:")
+                                            || *sc == format!("agent:{sender}")
+                                    })
                                     .collect();
-                                if super::emergency::operator_stop(super::emergency::stop_file(ctx.server_key.path.as_deref()).as_deref()).is_some() {
+                                if super::emergency::operator_stop(
+                                    super::emergency::stop_file(ctx.server_key.path.as_deref())
+                                        .as_deref(),
+                                )
+                                .is_some()
+                                {
                                     v.insert(0, "operator".to_string());
                                 }
                                 v
                             };
                             let mut roles: Vec<&String> = req_ctx.roles.iter().collect();
                             roles.sort();
-                            let roles = roles.iter().map(|r| r.as_str()).filter(|r| super::action_authorization::is_valid_action(r)).collect::<Vec<_>>().join(" ");
+                            let roles = roles
+                                .iter()
+                                .map(|r| r.as_str())
+                                .filter(|r| super::action_authorization::is_valid_action(r))
+                                .collect::<Vec<_>>()
+                                .join(" ");
                             let mut out = format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
                                  INTENT_PAYLOAD [purpose=policy, sender=server, receiver={}, required={}, permitted={}, forbidden={}, ignored={}, authors_enforced={}, default={}{}]\n",
@@ -1161,25 +1574,53 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     extra
                                 },
                             );
-                            for (decision, list) in [("required", &policy.required), ("permitted", &policy.permitted), ("forbidden", &policy.forbidden)] {
+                            for (decision, list) in [
+                                ("required", &policy.required),
+                                ("permitted", &policy.permitted),
+                                ("forbidden", &policy.forbidden),
+                            ] {
                                 for e in list {
                                     // Une regle listee est en vigueur : ses conditions de
                                     // faits sont donc REMPLIES, et le serveur le dit
                                     // (fact_now), au lieu de laisser l'agent deviner.
-                                    let mut conds: String = e.conditions.describe().into_iter()
-                                        .map(|(k, v)| format!(", {k}={}", wire_text(&v))).collect();
-                                    if e.conditions.total_above.is_some() || e.conditions.total_at_most.is_some() {
+                                    let mut conds: String = e
+                                        .conditions
+                                        .describe()
+                                        .into_iter()
+                                        .map(|(k, v)| format!(", {k}={}", wire_text(&v)))
+                                        .collect();
+                                    if e.conditions.total_above.is_some()
+                                        || e.conditions.total_at_most.is_some()
+                                    {
                                         // Total deja autorise dans la fenetre : l'agent n'a pas a
                                         // le recompter (c'est la faiblesse que ces regles visent).
-                                        let spent = ctx.adn_store.lock().await.authorized_amounts(&sender, &e.action).unwrap_or_default();
-                                        let view = super::action_authorization::RequestContext { spent, ..req_ctx.clone() };
-                                        conds.push_str(&format!(", spent_now={}", view.spent_within(e.conditions.total_window_secs)));
+                                        let spent = ctx
+                                            .adn_store
+                                            .lock()
+                                            .await
+                                            .authorized_amounts(&sender, &e.action)
+                                            .unwrap_or_default();
+                                        let view = super::action_authorization::RequestContext {
+                                            spent,
+                                            ..req_ctx.clone()
+                                        };
+                                        conds.push_str(&format!(
+                                            ", spent_now={}",
+                                            view.spent_within(e.conditions.total_window_secs)
+                                        ));
                                     }
                                     // Etat ACTUEL de chaque fait cite : true, false ou unknown
                                     // (un fait inconnu peut maintenir une interdiction).
-                                    for (key, fact) in [("if_fact_now", &e.conditions.if_fact), ("unless_fact_now", &e.conditions.unless_fact)] {
+                                    for (key, fact) in [
+                                        ("if_fact_now", &e.conditions.if_fact),
+                                        ("unless_fact_now", &e.conditions.unless_fact),
+                                    ] {
                                         if let Some(f) = fact {
-                                            let state = match req_ctx.fact(f) { Some(true) => "true", Some(false) => "false", None => "unknown" };
+                                            let state = match req_ctx.fact(f) {
+                                                Some(true) => "true",
+                                                Some(false) => "false",
+                                                None => "unknown",
+                                            };
                                             conds.push_str(&format!(", {key}={state}"));
                                         }
                                     }
@@ -1195,13 +1636,24 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             for e in &policy.ignored {
                                 out.push_str(&format!(
                                     "POLICY_IGNORED [action={}, modality={}, author={}, why={}]\n",
-                                    e.action, e.modality, wire_name(e.author.as_deref()), e.why_ignored.unwrap_or("ignored"),
+                                    e.action,
+                                    e.modality,
+                                    wire_name(e.author.as_deref()),
+                                    e.why_ignored.unwrap_or("ignored"),
                                 ));
                             }
                             out.push_str("---END---\n");
                             out
                         };
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -1211,10 +1663,17 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // expiration. Reponse signee :
                     //   amthe-token-status-v1\naudit_hash=..\nstatus=..\nnonce=..\nchecked_at=..
                     if is_token_status {
-                        let audit_hash = payload.intent.get("audit_hash").cloned().unwrap_or_default();
+                        let audit_hash = payload
+                            .intent
+                            .get("audit_hash")
+                            .cloned()
+                            .unwrap_or_default();
                         let nonce = payload.intent.get("nonce").cloned().unwrap_or_default();
-                        let hash_ok = audit_hash.strip_prefix("sha256:").is_some_and(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()));
-                        let nonce_ok = nonce.len() >= 8 && super::action_authorization::is_valid_action(&nonce);
+                        let hash_ok = audit_hash.strip_prefix("sha256:").is_some_and(|h| {
+                            h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit())
+                        });
+                        let nonce_ok = nonce.len() >= 8
+                            && super::action_authorization::is_valid_action(&nonce);
                         // consume=true (2026-12-05) : le garde demande au serveur de
                         // MARQUER le jeton utilise, de facon atomique. L'usage unique est
                         // alors tenu par le serveur, et partage par tous les systemes
@@ -1227,7 +1686,11 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // connait. Avant, l'audit_hash suffisait : il figure dans le
                         // journal d'audit, et n'importe qui pouvait « bruler » un jeton
                         // valide avant que le systeme vise l'utilise.
-                        let token_proof = payload.intent.get("token_proof").cloned().unwrap_or_default();
+                        let token_proof = payload
+                            .intent
+                            .get("token_proof")
+                            .cloned()
+                            .unwrap_or_default();
                         let response = if !hash_ok || !nonce_ok {
                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
                              INTENT_PAYLOAD [purpose=token_status_rejected, reason=invalid_audit_hash_or_nonce]\n---END---\n".to_string()
@@ -1235,17 +1698,39 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             let now = chrono::Utc::now().timestamp();
                             // Version de la politique (2026-12-05) : recalculee pour l'agent
                             // et l'action du jeton ; differente -> `policy_changed`.
-                            let issued = ctx.adn_store.lock().await.issued_token(&audit_hash).ok().flatten();
+                            let issued = ctx
+                                .adn_store
+                                .lock()
+                                .await
+                                .issued_token(&audit_hash)
+                                .ok()
+                                .flatten();
                             // Lu dans sa propre instruction : le verrou est rendu avant de
                             // recharger la politique (qui le reprend).
-                            let issued_policy = ctx.adn_store.lock().await.issued_token_policy(&audit_hash).ok().flatten();
+                            let issued_policy = ctx
+                                .adn_store
+                                .lock()
+                                .await
+                                .issued_token_policy(&audit_hash)
+                                .ok()
+                                .flatten();
                             let policy_now_differs = match (issued.as_ref(), issued_policy) {
                                 (Some((agent, action, _, _)), Some((Some(then), amount))) => {
-                                    let authors = super::action_authorization::PolicyAuthors::from_env();
+                                    let authors =
+                                        super::action_authorization::PolicyAuthors::from_env();
                                     let rules = load_policy_rules(&ctx, &authors, agent).await;
-                                    let rc = load_request_context(&ctx, &authors, agent,
-                                        amount.as_deref().and_then(super::action_authorization::parse_amount)).await;
-                                    super::action_authorization::policy_fingerprint(agent, action, &rules, &authors, &rc) != then
+                                    let rc = load_request_context(
+                                        &ctx,
+                                        &authors,
+                                        agent,
+                                        amount
+                                            .as_deref()
+                                            .and_then(super::action_authorization::parse_amount),
+                                    )
+                                    .await;
+                                    super::action_authorization::policy_fingerprint(
+                                        agent, action, &rules, &authors, &rc,
+                                    ) != then
                                 }
                                 _ => false,
                             };
@@ -1254,32 +1739,65 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 match store.issued_token(&audit_hash) {
                                     Ok(None) => "unknown",
                                     Err(_) => "unknown",
-                                    Ok(Some(_)) if super::emergency::operator_stop(super::emergency::stop_file(ctx.server_key.path.as_deref()).as_deref()).is_some() => "stopped",
+                                    Ok(Some(_))
+                                        if super::emergency::operator_stop(
+                                            super::emergency::stop_file(
+                                                ctx.server_key.path.as_deref(),
+                                            )
+                                            .as_deref(),
+                                        )
+                                        .is_some() =>
+                                    {
+                                        "stopped"
+                                    }
                                     Ok(Some((agent, action, key, expires))) => {
                                         let current = {
                                             let reg = ctx.agent_registry.read().await;
-                                            reg.agents.iter().find(|a| a.name == agent).and_then(|a| a.public_key.clone())
+                                            reg.agents
+                                                .iter()
+                                                .find(|a| a.name == agent)
+                                                .and_then(|a| a.public_key.clone())
                                         };
                                         // Revocation en vol (2026-12-06) : un mandat revoque (ou un
                                         // de ses parents) arrete aussi les jetons deja delivres.
-                                        let mandate_revoked = match store.issued_token_extra(&audit_hash) {
-                                            Ok(Some((Some(m), _))) => store.mandate_chain(&m, super::mandate::MAX_DEPTH)
-                                                .map(|c| c.is_empty() || c.iter().any(|x| x.revoked)).unwrap_or(true),
-                                            Ok(_) => false,
-                                            Err(_) => true,
-                                        };
-                                        let revoked = mandate_revoked || [key.as_deref(), current.as_deref()].into_iter().flatten()
-                                            .any(|k| store.is_key_revoked(k).unwrap_or(true));
-                                        let stops = store.emergency_stops().unwrap_or_else(|_| vec![("all".into(), String::new(), None)]);
+                                        let mandate_revoked =
+                                            match store.issued_token_extra(&audit_hash) {
+                                                Ok(Some((Some(m), _))) => store
+                                                    .mandate_chain(&m, super::mandate::MAX_DEPTH)
+                                                    .map(|c| {
+                                                        c.is_empty() || c.iter().any(|x| x.revoked)
+                                                    })
+                                                    .unwrap_or(true),
+                                                Ok(_) => false,
+                                                Err(_) => true,
+                                            };
+                                        let revoked = mandate_revoked
+                                            || [key.as_deref(), current.as_deref()]
+                                                .into_iter()
+                                                .flatten()
+                                                .any(|k| store.is_key_revoked(k).unwrap_or(true));
+                                        let stops = store.emergency_stops().unwrap_or_else(|_| {
+                                            vec![("all".into(), String::new(), None)]
+                                        });
                                         if now > expires {
                                             "expired"
                                         } else if revoked {
                                             "revoked"
-                                        } else if super::emergency::covering(stops.iter().map(|s| s.0.as_str()), &agent, Some(&action)).is_some() {
+                                        } else if super::emergency::covering(
+                                            stops.iter().map(|s| s.0.as_str()),
+                                            &agent,
+                                            Some(&action),
+                                        )
+                                        .is_some()
+                                        {
                                             "stopped"
                                         } else if policy_now_differs {
                                             "policy_changed"
-                                        } else if consume && !store.token_sig_matches(&audit_hash, &token_proof).unwrap_or(false) {
+                                        } else if consume
+                                            && !store
+                                                .token_sig_matches(&audit_hash, &token_proof)
+                                                .unwrap_or(false)
+                                        {
                                             "proof_required"
                                         } else if consume {
                                             // Erreur de stockage -> pas de « valid » (ferme par defaut).
@@ -1308,33 +1826,65 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 ctx.server_key.sign_hex(msg.as_bytes())
                             )
                         };
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
                     // Attestation d'identite pour un serveur pair (2026-11-25,
                     // federation.rs) : signee par la cle de CE serveur, pour l'agent
                     // qui la demande et sa cle enregistree, valable AMTHE_FEDERATION_TTL_SECS.
-                    if payload.intent.get("purpose").map(String::as_str) == Some("identity_assertion") {
+                    if payload.intent.get("purpose").map(String::as_str)
+                        == Some("identity_assertion")
+                    {
                         let sender = payload.intent.get("sender").cloned().unwrap_or_default();
                         let identity_proven = registered_pubkey_for_sender.is_some()
                             && sig_check == SignatureCheck::Valid
                             && embedded_pubkey == registered_pubkey_for_sender;
-                        let response = if !identity_proven || !super::action_authorization::is_valid_action(&sender) || sender.contains('.') && super::federation::reserved_by_peer(&sender, &super::federation::peers()).is_some() {
+                        let response = if !identity_proven
+                            || !super::action_authorization::is_valid_action(&sender)
+                            || sender.contains('.')
+                                && super::federation::reserved_by_peer(
+                                    &sender,
+                                    &super::federation::peers(),
+                                )
+                                .is_some()
+                        {
                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
                              INTENT_PAYLOAD [purpose=control_denied, request=identity_assertion, reason=not_authorized]\n---END---\n".to_string()
                         } else {
                             let issuer = super::federation::server_name();
-                            let key = registered_pubkey_for_sender.clone().unwrap_or_default().to_ascii_lowercase();
+                            let key = registered_pubkey_for_sender
+                                .clone()
+                                .unwrap_or_default()
+                                .to_ascii_lowercase();
                             let now = chrono::Utc::now().timestamp();
                             let exp = now + super::federation::ttl_secs();
-                            let sig = ctx.server_key.sign_hex(super::federation::message(&issuer, &sender, &key, now, exp).as_bytes());
+                            let sig = ctx.server_key.sign_hex(
+                                super::federation::message(&issuer, &sender, &key, now, exp)
+                                    .as_bytes(),
+                            );
                             format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
                                  INTENT_PAYLOAD [purpose=identity_assertion_issued, sender=server, receiver={sender}, issuer={issuer}, agent={sender}, public_key={key}, issued_at={now}, expires_at={exp}, signature={sig}]\n---END---\n"
                             )
                         };
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -1357,14 +1907,29 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             let since = now_list - approvals.ttl_secs - approvals.change_hold_secs;
                             let (rows, secret) = {
                                 let store = ctx.adn_store.lock().await;
-                                let rows: Vec<_> = store.pending_approvals(since, 200).unwrap_or_default().into_iter()
+                                let rows: Vec<_> = store
+                                    .pending_approvals(since, 200)
+                                    .unwrap_or_default()
+                                    .into_iter()
                                     // Une demande retenue vit le temps du delai, plus sa duree normale.
-                                    .filter(|r| now_list <= r.requested_at + approvals.ttl_secs + super::approval::hold_until(r.note.as_deref())
-                                        .map(|t| (t - r.requested_at).max(0)).unwrap_or(0))
+                                    .filter(|r| {
+                                        now_list
+                                            <= r.requested_at
+                                                + approvals.ttl_secs
+                                                + super::approval::hold_until(r.note.as_deref())
+                                                    .map(|t| (t - r.requested_at).max(0))
+                                                    .unwrap_or(0)
+                                    })
                                     // Tirage au hasard : un approbateur ne voit que ce qui lui est tire.
-                                    .filter(|r| r.assigned_to.is_empty() || r.assigned_to.contains(&sender)).collect();
-                                let secret = if approvals.blind_args.is_empty() { String::new() }
-                                    else { store.server_secret("approval_alias").unwrap_or_default() };
+                                    .filter(|r| {
+                                        r.assigned_to.is_empty() || r.assigned_to.contains(&sender)
+                                    })
+                                    .collect();
+                                let secret = if approvals.blind_args.is_empty() {
+                                    String::new()
+                                } else {
+                                    store.server_secret("approval_alias").unwrap_or_default()
+                                };
                                 (rows, secret)
                             };
                             let mut out = format!(
@@ -1378,11 +1943,22 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 // Fournisseur aveugle (2026-12-09) : un alias stable a sa place, et
                                 // pas d'empreinte, qui permettrait de deviner en essayant des noms.
                                 let masked = if !secret.is_empty() {
-                                    super::approval::shown_args(r.args_b64.as_deref(), &hidden, &approvals.blind_args, &secret)
+                                    super::approval::shown_args(
+                                        r.args_b64.as_deref(),
+                                        &hidden,
+                                        &approvals.blind_args,
+                                        &secret,
+                                    )
                                 } else if !hidden.is_empty() {
                                     super::approval::mask_args(r.args_b64.as_deref(), &hidden)
-                                } else { None };
-                                let hidden = if masked.is_some() && hidden.is_empty() { vec![String::new()] } else { hidden };
+                                } else {
+                                    None
+                                };
+                                let hidden = if masked.is_some() && hidden.is_empty() {
+                                    vec![String::new()]
+                                } else {
+                                    hidden
+                                };
                                 out.push_str(&format!(
                                     "APPROVAL [approval_id={}, agent={}, action={}{}{}{}{}{}, requested_at={}, expires_at={}]\n",
                                     r.id, wire_name(Some(&r.agent)), wire_name(Some(&r.action)),
@@ -1410,7 +1986,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             out.push_str("---END---\n");
                             out
                         };
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -1419,8 +2003,13 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // une preuve signee (`purpose=evidence`), ou l'annule (`status=void`).
                     // Audit des approbateurs (2026-12-09) : un auditeur lit les votes, les
                     // pieges et les reflexes de chaque approbateur. Lecture seule, signe.
-                    if let Some(query) = payload.intent.get("purpose").map(String::as_str)
-                        .filter(|p| matches!(*p, "confirmation_requests" | "audit_report")).map(str::to_string) {
+                    if let Some(query) = payload
+                        .intent
+                        .get("purpose")
+                        .map(String::as_str)
+                        .filter(|p| matches!(*p, "confirmation_requests" | "audit_report"))
+                        .map(str::to_string)
+                    {
                         let sender = payload.intent.get("sender").cloned().unwrap_or_default();
                         let identity_proven = registered_pubkey_for_sender.is_some()
                             && sig_check == SignatureCheck::Valid
@@ -1428,11 +2017,12 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         let approvals = super::approval::ApprovalPolicy::from_env();
                         let now = chrono::Utc::now().timestamp();
                         let store = ctx.adn_store.lock().await;
-                        let allowed = identity_proven && if query == "audit_report" {
-                            approvals.is_auditor(&sender)
-                        } else {
-                            store.is_supplier_signer_agent(&sender).unwrap_or(false)
-                        };
+                        let allowed = identity_proven
+                            && if query == "audit_report" {
+                                approvals.is_auditor(&sender)
+                            } else {
+                                store.is_supplier_signer_agent(&sender).unwrap_or(false)
+                            };
                         let response = if !allowed {
                             format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
@@ -1441,7 +2031,9 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             )
                         } else if query == "confirmation_requests" {
                             use base64::Engine;
-                            let rows = store.confirmation_requests_for(&sender, now - 7 * 86_400).unwrap_or_default();
+                            let rows = store
+                                .confirmation_requests_for(&sender, now - 7 * 86_400)
+                                .unwrap_or_default();
                             let mut out = format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
                                  INTENT_PAYLOAD [purpose=confirmation_requests, sender=server, receiver={sender}, pending={}]\n", rows.len());
@@ -1452,12 +2044,24 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             out.push_str("---END---\n");
                             out
                         } else {
-                            let since = payload.intent.get("since").and_then(|v| v.parse::<i64>().ok()).unwrap_or(now - 30 * 86_400);
+                            let since = payload
+                                .intent
+                                .get("since")
+                                .and_then(|v| v.parse::<i64>().ok())
+                                .unwrap_or(now - 30 * 86_400);
                             let votes = store.approval_votes_since(since, 5000).unwrap_or_default();
                             audit_report_text(&sender, &votes)
                         };
                         drop(store);
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -1470,12 +2074,23 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             && sig_check == SignatureCheck::Valid
                             && embedded_pubkey == registered_pubkey_for_sender;
                         let authors = super::action_authorization::PolicyAuthors::from_env();
-                        let is_author = matches!(authors, super::action_authorization::PolicyAuthors::Only(_)) && authors.includes(&sender);
-                        let agent = payload.intent.get("agent").cloned().unwrap_or_else(|| sender.clone());
-                        let refusal = if !identity_proven { Some("signature_required") }
-                            else if !super::action_authorization::is_valid_action(&agent) { Some("invalid_agent") }
-                            else if agent != sender && !is_author { Some("not_authorized") }
-                            else { None };
+                        let is_author =
+                            matches!(authors, super::action_authorization::PolicyAuthors::Only(_))
+                                && authors.includes(&sender);
+                        let agent = payload
+                            .intent
+                            .get("agent")
+                            .cloned()
+                            .unwrap_or_else(|| sender.clone());
+                        let refusal = if !identity_proven {
+                            Some("signature_required")
+                        } else if !super::action_authorization::is_valid_action(&agent) {
+                            Some("invalid_agent")
+                        } else if agent != sender && !is_author {
+                            Some("not_authorized")
+                        } else {
+                            None
+                        };
                         let response = if let Some(why) = refusal {
                             format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
@@ -1485,14 +2100,24 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         } else {
                             let bundle = build_policy_bundle(&ctx, &authors, &agent).await;
                             let (json, b64) = bundle.encode();
-                            let sig = ctx.server_key.sign_hex(&super::embedded::Bundle::signing_bytes(&json));
+                            let sig = ctx
+                                .server_key
+                                .sign_hex(&super::embedded::Bundle::signing_bytes(&json));
                             format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
                                  INTENT_PAYLOAD [purpose=policy_bundle, sender=server, receiver={}, agent={}, rules={}, audit_seq={}, expires_at={}, bundle={b64}, bundle_sig={sig}]\n---END---\n",
                                 wire_name(Some(&sender)), agent, bundle.rules.len(), bundle.audit_seq, bundle.expires_at
                             )
                         };
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -1505,15 +2130,27 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             && sig_check == SignatureCheck::Valid
                             && embedded_pubkey == registered_pubkey_for_sender;
                         let authors = super::action_authorization::PolicyAuthors::from_env();
-                        let is_author = matches!(authors, super::action_authorization::PolicyAuthors::Only(_)) && authors.includes(&sender);
-                        let agent = payload.intent.get("agent").cloned().unwrap_or_else(|| sender.clone());
+                        let is_author =
+                            matches!(authors, super::action_authorization::PolicyAuthors::Only(_))
+                                && authors.includes(&sender);
+                        let agent = payload
+                            .intent
+                            .get("agent")
+                            .cloned()
+                            .unwrap_or_else(|| sender.clone());
                         let action = payload.intent.get("action").cloned().unwrap_or_default();
-                        let any_roles = payload.intent.get("any_roles").is_some_and(|v| v == "true");
+                        let any_roles =
+                            payload.intent.get("any_roles").is_some_and(|v| v == "true");
                         let valid = |v: &str| super::action_authorization::is_valid_action(v);
-                        let refusal = if !identity_proven { Some("signature_required") }
-                            else if !valid(&agent) || !valid(&action) { Some("invalid_agent_or_action") }
-                            else if agent != sender && !is_author { Some("not_authorized") }
-                            else { None };
+                        let refusal = if !identity_proven {
+                            Some("signature_required")
+                        } else if !valid(&agent) || !valid(&action) {
+                            Some("invalid_agent_or_action")
+                        } else if agent != sender && !is_author {
+                            Some("not_authorized")
+                        } else {
+                            None
+                        };
                         let response = if let Some(why) = refusal {
                             format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
@@ -1523,10 +2160,19 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         } else {
                             let rules = load_policy_rules(&ctx, &authors, &agent).await;
                             let base = load_request_context(&ctx, &authors, &agent, None).await;
-                            let a = super::policy_verify::analyse(&agent, &action, &rules, &authors,
-                                super::action_authorization::DefaultPolicy::from_env(), &base, any_roles);
+                            let a = super::policy_verify::analyse(
+                                &agent,
+                                &action,
+                                &rules,
+                                &authors,
+                                super::action_authorization::DefaultPolicy::from_env(),
+                                &base,
+                                any_roles,
+                            );
                             let max = match a.max_allowed_amount {
-                                Some(m) if m.is_infinite() => ", max_allowed_amount=unbounded".to_string(),
+                                Some(m) if m.is_infinite() => {
+                                    ", max_allowed_amount=unbounded".to_string()
+                                }
                                 Some(m) => format!(", max_allowed_amount={m}"),
                                 None => String::new(),
                             };
@@ -1540,7 +2186,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 a.why_incomplete.map(|w| format!(", why_incomplete={w}")).unwrap_or_default(),
                             )
                         };
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -1548,24 +2202,38 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // CANDIDATES (RELATION avec modality) ; rien n'est enregistre. Pour
                     // chaque (agent, action) touche, le serveur rejoue la preuve de
                     // `policy_verify` avant et apres, et dit ce qui change.
-                    if payload.intent.get("purpose").map(String::as_str) == Some("policy_simulate") {
+                    if payload.intent.get("purpose").map(String::as_str) == Some("policy_simulate")
+                    {
                         let sender = payload.intent.get("sender").cloned().unwrap_or_default();
                         let identity_proven = registered_pubkey_for_sender.is_some()
                             && sig_check == SignatureCheck::Valid
                             && embedded_pubkey == registered_pubkey_for_sender;
                         let authors = super::action_authorization::PolicyAuthors::from_env();
-                        let only = matches!(authors, super::action_authorization::PolicyAuthors::Only(_));
+                        let only =
+                            matches!(authors, super::action_authorization::PolicyAuthors::Only(_));
                         let valid = |v: &str| super::action_authorization::is_valid_action(v);
-                        let any_roles = payload.intent.get("any_roles").is_some_and(|v| v == "true");
+                        let any_roles =
+                            payload.intent.get("any_roles").is_some_and(|v| v == "true");
                         let forced_agent = payload.intent.get("agent").cloned();
-                        let candidates: Vec<super::action_authorization::Rule> = payload.relations.iter()
+                        let candidates: Vec<super::action_authorization::Rule> = payload
+                            .relations
+                            .iter()
                             .filter(|r| r.get("modality").is_some())
                             .map(|r| {
-                                let attrs: std::collections::HashMap<String, String> = r.iter()
-                                    .filter(|(k, _)| !matches!(k.as_str(), "type" | "subject" | "object" | "modality" | "reason"))
-                                    .map(|(k, v)| (k.clone(), v.clone())).collect();
+                                let attrs: std::collections::HashMap<String, String> = r
+                                    .iter()
+                                    .filter(|(k, _)| {
+                                        !matches!(
+                                            k.as_str(),
+                                            "type" | "subject" | "object" | "modality" | "reason"
+                                        )
+                                    })
+                                    .map(|(k, v)| (k.clone(), v.clone()))
+                                    .collect();
                                 super::action_authorization::Rule {
-                                    conditions: super::action_authorization::Conditions::from_attrs(&attrs),
+                                    conditions: super::action_authorization::Conditions::from_attrs(
+                                        &attrs,
+                                    ),
                                     subject: r.get("subject").cloned().unwrap_or_default(),
                                     object: r.get("object").cloned().unwrap_or_default(),
                                     modality: r.get("modality").cloned().unwrap_or_default(),
@@ -1584,14 +2252,24 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 pairs.push((agent, c.object.clone()));
                             }
                         }
-                        let refusal = if !identity_proven { Some("signature_required") }
-                            else if only && !authors.includes(&sender) { Some("not_authorized") }
-                            else if candidates.is_empty() || candidates.len() > 64 { Some("one_to_64_candidate_rules") }
-                            else if pairs.len() > 16 { Some("too_many_pairs") }
-                            else if pairs.iter().any(|(a, o)| !valid(a) || !valid(o)) { Some("give_agent_for_role_or_group_rules") }
-                            else if candidates.iter().any(|c| !c.conditions.invalid.is_empty()
-                                || !matches!(c.modality.as_str(), "MUST" | "MUST_NOT" | "MAY")) { Some("invalid_candidate_rule") }
-                            else { None };
+                        let refusal = if !identity_proven {
+                            Some("signature_required")
+                        } else if only && !authors.includes(&sender) {
+                            Some("not_authorized")
+                        } else if candidates.is_empty() || candidates.len() > 64 {
+                            Some("one_to_64_candidate_rules")
+                        } else if pairs.len() > 16 {
+                            Some("too_many_pairs")
+                        } else if pairs.iter().any(|(a, o)| !valid(a) || !valid(o)) {
+                            Some("give_agent_for_role_or_group_rules")
+                        } else if candidates.iter().any(|c| {
+                            !c.conditions.invalid.is_empty()
+                                || !matches!(c.modality.as_str(), "MUST" | "MUST_NOT" | "MAY")
+                        }) {
+                            Some("invalid_candidate_rule")
+                        } else {
+                            None
+                        };
                         let response = if let Some(why) = refusal {
                             format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
@@ -1604,21 +2282,37 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
                                  INTENT_PAYLOAD [purpose=policy_simulated, sender=server, receiver={sender}, pairs={}, candidates={}, stored=false]\n",
                                 pairs.len(), candidates.len());
-                            let max = |m: Option<f64>| match m { Some(x) if x.is_infinite() => "unbounded".to_string(), Some(x) => x.to_string(), None => "none".to_string() };
+                            let max = |m: Option<f64>| match m {
+                                Some(x) if x.is_infinite() => "unbounded".to_string(),
+                                Some(x) => x.to_string(),
+                                None => "none".to_string(),
+                            };
                             for (agent, action) in &pairs {
                                 let current = load_policy_rules(&ctx, &authors, agent).await;
                                 let base = load_request_context(&ctx, &authors, agent, None).await;
                                 let mut with = current.clone();
                                 with.extend(candidates.iter().cloned());
-                                let before = super::policy_verify::analyse(agent, action, &current, &authors, default, &base, any_roles);
-                                let after = super::policy_verify::analyse(agent, action, &with, &authors, default, &base, any_roles);
+                                let before = super::policy_verify::analyse(
+                                    agent, action, &current, &authors, default, &base, any_roles,
+                                );
+                                let after = super::policy_verify::analyse(
+                                    agent, action, &with, &authors, default, &base, any_roles,
+                                );
                                 let verdict = |a: &super::policy_verify::Analysis| a.verdict();
                                 let complete = before.complete && after.complete;
-                                let differs = verdict(&before) != verdict(&after) || before.allowed != after.allowed
+                                let differs = verdict(&before) != verdict(&after)
+                                    || before.allowed != after.allowed
                                     || before.max_allowed_amount != after.max_allowed_amount;
                                 // Incomplet (audit 2, 2026-12-18) : « rien ne change » n'est pas prouve.
-                                let changed = if differs && (complete || verdict(&before) != verdict(&after)) { "true" }
-                                    else if complete { "false" } else { "unknown" };
+                                let changed = if differs
+                                    && (complete || verdict(&before) != verdict(&after))
+                                {
+                                    "true"
+                                } else if complete {
+                                    "false"
+                                } else {
+                                    "unknown"
+                                };
                                 out.push_str(&format!(
                                     "SIMULATION [agent={agent}, action={action}, before={}, after={}, changed={changed}, \
                                      allowed_cases_before={}, allowed_cases_after={}, cases={}, max_amount_before={}, max_amount_after={}, complete={}{}{}]\n",
@@ -1631,7 +2325,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             out.push_str("---END---\n");
                             out
                         };
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -1641,47 +2343,83 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // Statut d'execution (2026-12-06, spec 7.11) : lecture signee par le
                     // serveur, avec le nonce du demandeur. Par `audit_hash` (le jeton),
                     // ou par `request_id` (les demandes de l'agent lui-meme).
-                    if payload.intent.get("purpose").map(String::as_str) == Some("execution_status") {
+                    if payload.intent.get("purpose").map(String::as_str) == Some("execution_status")
+                    {
                         let sender = payload.intent.get("sender").cloned().unwrap_or_default();
                         let identity_proven = registered_pubkey_for_sender.is_some()
                             && sig_check == SignatureCheck::Valid
                             && embedded_pubkey == registered_pubkey_for_sender;
                         let nonce = payload.intent.get("nonce").cloned().unwrap_or_default();
                         let authors = super::action_authorization::PolicyAuthors::from_env();
-                        let is_author = matches!(authors, super::action_authorization::PolicyAuthors::Only(_)) && authors.includes(&sender);
-                        let denied = |why: &str| format!(
+                        let is_author =
+                            matches!(authors, super::action_authorization::PolicyAuthors::Only(_))
+                                && authors.includes(&sender);
+                        let denied = |why: &str| {
+                            format!(
                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
                              INTENT_PAYLOAD [purpose=control_denied, sender=server, receiver={}, request=execution_status, reason={why}]\n---END---\n",
-                            wire_name(Some(&sender)));
+                            wire_name(Some(&sender)))
+                        };
                         let response = if !identity_proven {
                             denied("signature_required")
-                        } else if nonce.len() < 8 || !super::action_authorization::is_valid_action(&nonce) {
+                        } else if nonce.len() < 8
+                            || !super::action_authorization::is_valid_action(&nonce)
+                        {
                             denied("invalid_nonce")
                         } else {
                             let store = ctx.adn_store.lock().await;
-                            let hash = match (payload.intent.get("audit_hash"), payload.intent.get("request_id")) {
+                            let hash = match (
+                                payload.intent.get("audit_hash"),
+                                payload.intent.get("request_id"),
+                            ) {
                                 (Some(h), _) => Some(h.clone()),
-                                (None, Some(r)) if super::action_authorization::is_valid_action(r) =>
-                                    store.receipt_for_request(&sender, r).ok().flatten().map(|x| x.audit_hash)
-                                        .or_else(|| store.token_for_request(&sender, r).ok().flatten()),
+                                (None, Some(r))
+                                    if super::action_authorization::is_valid_action(r) =>
+                                {
+                                    store
+                                        .receipt_for_request(&sender, r)
+                                        .ok()
+                                        .flatten()
+                                        .map(|x| x.audit_hash)
+                                        .or_else(|| {
+                                            store.token_for_request(&sender, r).ok().flatten()
+                                        })
+                                }
                                 _ => None,
-                            }.filter(|h| h.strip_prefix("sha256:").is_some_and(|x| x.len() == 64 && x.chars().all(|c| c.is_ascii_hexdigit())));
+                            }
+                            .filter(|h| {
+                                h.strip_prefix("sha256:").is_some_and(|x| {
+                                    x.len() == 64 && x.chars().all(|c| c.is_ascii_hexdigit())
+                                })
+                            });
                             match hash {
                                 None => denied("token_unknown"),
                                 Some(h) => match store.issued_token(&h) {
                                     Ok(Some((agent, action, _, _))) => {
                                         let receipt = store.receipt(&h).ok().flatten();
-                                        if !(agent == sender || is_author || receipt.as_ref().is_some_and(|r| r.executor == sender)
-                                             || super::receipt::is_executor(&sender)) {
+                                        if !(agent == sender
+                                            || is_author
+                                            || receipt
+                                                .as_ref()
+                                                .is_some_and(|r| r.executor == sender)
+                                            || super::receipt::is_executor(&sender))
+                                        {
                                             denied("not_authorized")
                                         } else {
                                             let now = chrono::Utc::now().timestamp();
-                                            let status = receipt.as_ref().map(|r| r.status.as_str()).unwrap_or("pending");
+                                            let status = receipt
+                                                .as_ref()
+                                                .map(|r| r.status.as_str())
+                                                .unwrap_or("pending");
                                             let extra = receipt.as_ref().map(|r| format!(
                                                 "\nexecutor={}\nrecorded_at={}\nreceipt_hash={}", r.executor, r.at, r.receipt_hash)).unwrap_or_default();
                                             // Verdict du grand livre (2026-12-14) : une ligne de plus, seulement s'il existe.
                                             let ledger = store.ledger_verdict(&h).ok().flatten();
-                                            let extra = extra + &ledger.as_deref().map(|v| format!("\nledger={v}")).unwrap_or_default();
+                                            let extra = extra
+                                                + &ledger
+                                                    .as_deref()
+                                                    .map(|v| format!("\nledger={v}"))
+                                                    .unwrap_or_default();
                                             let msg = format!("amthe-execution-status-v1\naudit_hash={h}\nagent={agent}\naction={action}\nstatus={status}{extra}\nnonce={nonce}\nchecked_at={now}");
                                             format!(
                                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
@@ -1697,7 +2435,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 },
                             }
                         };
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -1707,32 +2453,64 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             && sig_check == SignatureCheck::Valid
                             && embedded_pubkey == registered_pubkey_for_sender;
                         let authors = super::action_authorization::PolicyAuthors::from_env();
-                        let response = if !identity_proven || !super::mandate::lifecycle::is_sponsor(&sender, &authors) {
+                        let response = if !identity_proven
+                            || !super::mandate::lifecycle::is_sponsor(&sender, &authors)
+                        {
                             format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
                                  INTENT_PAYLOAD [purpose=control_denied, sender=server, receiver={}, request=agent_review, reason={}]\n---END---\n",
                                 wire_name(Some(&sender)), if identity_proven { "not_authorized" } else { "signature_required" }
                             )
                         } else {
-                            let names: Vec<String> = ctx.agent_registry.read().await.agents.iter()
-                                .filter(|a| a.public_key.is_some()).map(|a| a.name.clone()).take(1000).collect();
+                            let names: Vec<String> = ctx
+                                .agent_registry
+                                .read()
+                                .await
+                                .agents
+                                .iter()
+                                .filter(|a| a.public_key.is_some())
+                                .map(|a| a.name.clone())
+                                .take(1000)
+                                .collect();
                             let now = chrono::Utc::now().timestamp();
                             let store = ctx.adn_store.lock().await;
                             let mut out = format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
                                  INTENT_PAYLOAD [purpose=agents, sender=server, receiver={sender}, count={}]\n", names.len());
-                            for n in names.iter().filter(|n| super::action_authorization::is_valid_action(n)) {
+                            for n in names
+                                .iter()
+                                .filter(|n| super::action_authorization::is_valid_action(n))
+                            {
                                 let life = store.agent_lifecycle(n).ok().flatten();
                                 let last = store.last_decision_at(n).ok().flatten();
-                                let status = match &life { None => "unsponsored", Some((_, _, e)) if *e < now => "expired", Some(_) => "active" };
-                                out.push_str(&format!("AGENT [name={n}, status={status}{}{}]\n",
-                                    life.map(|(s, at, e)| format!(", sponsor={}, sponsored_at={at}, expires_at={e}", wire_name(Some(&s)))).unwrap_or_default(),
-                                    last.map(|t| format!(", last_decision_at={t}")).unwrap_or_default()));
+                                let status = match &life {
+                                    None => "unsponsored",
+                                    Some((_, _, e)) if *e < now => "expired",
+                                    Some(_) => "active",
+                                };
+                                out.push_str(&format!(
+                                    "AGENT [name={n}, status={status}{}{}]\n",
+                                    life.map(|(s, at, e)| format!(
+                                        ", sponsor={}, sponsored_at={at}, expires_at={e}",
+                                        wire_name(Some(&s))
+                                    ))
+                                    .unwrap_or_default(),
+                                    last.map(|t| format!(", last_decision_at={t}"))
+                                        .unwrap_or_default()
+                                ));
                             }
                             out.push_str("---END---\n");
                             out
                         };
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -1763,7 +2541,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\nINTENT_PAYLOAD [purpose=void_rejected, detail={}]\n---END---\n",
                             wire_text(&detail)
                         );
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -1775,17 +2561,52 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // ("relations derivees differentes du message signe"). Un agent
                     // enregistre pouvait ainsi bloquer le serveur. Refus avant tout
                     // stockage.
-                    if let Some(p) = payload.intent.get("purpose").map(String::as_str).filter(|p| {
-                        matches!(*p, "action_request" | "key_revoke" | "key_enroll" | "emergency_stop" | "approval_decision"
-                                    | "mandate_grant" | "mandate_revoke" | "agent_sponsor" | "execution_receipt" | "ledger_entry" | "evidence" | "supplier_enroll" | "approval_test" | "device_enroll")
-                    }) {
+                    if let Some(p) = payload
+                        .intent
+                        .get("purpose")
+                        .map(String::as_str)
+                        .filter(|p| {
+                            matches!(
+                                *p,
+                                "action_request"
+                                    | "key_revoke"
+                                    | "key_enroll"
+                                    | "emergency_stop"
+                                    | "approval_decision"
+                                    | "mandate_grant"
+                                    | "mandate_revoke"
+                                    | "agent_sponsor"
+                                    | "execution_receipt"
+                                    | "ledger_entry"
+                                    | "evidence"
+                                    | "supplier_enroll"
+                                    | "approval_test"
+                                    | "device_enroll"
+                            )
+                        })
+                    {
                         if !payload.relations.is_empty() {
-                            let who = payload.intent.get("sender").map(String::as_str).unwrap_or("");
-                            let who = if super::action_authorization::is_valid_action(who) { who } else { "invalid" };
-                            warn!("[Handler] {} from '{}' refused: relations_not_allowed", p, who);
+                            let who = payload
+                                .intent
+                                .get("sender")
+                                .map(String::as_str)
+                                .unwrap_or("");
+                            let who = if super::action_authorization::is_valid_action(who) {
+                                who
+                            } else {
+                                "invalid"
+                            };
+                            warn!(
+                                "[Handler] {} from '{}' refused: relations_not_allowed",
+                                p, who
+                            );
                             let response = if p == "action_request" {
-                                let action = payload.intent.get("action").map(String::as_str)
-                                    .filter(|a| super::action_authorization::is_valid_action(a)).unwrap_or("invalid");
+                                let action = payload
+                                    .intent
+                                    .get("action")
+                                    .map(String::as_str)
+                                    .filter(|a| super::action_authorization::is_valid_action(a))
+                                    .unwrap_or("invalid");
                                 format!(
                                     "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
                                      INTENT_PAYLOAD [purpose=action_authorization, sender=server, receiver={who}, action={action}, \
@@ -1797,7 +2618,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                      INTENT_PAYLOAD [purpose=control_denied, sender=server, receiver={who}, request={p}, reason=relations_not_allowed]\n---END---\n"
                                 )
                             };
-                            send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                            send_response(
+                                &mut socket,
+                                &response,
+                                &ctx,
+                                want_compressed_response,
+                                want_castle_response,
+                                &mut castle_parser,
+                            )
+                            .await?;
                             continue;
                         }
                     }
@@ -1810,9 +2639,28 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     //                    auteur de politique (n'importe quel agent) ;
                     //   key_enroll     : un auteur de politique seulement ;
                     //   emergency_stop : un auteur de politique seulement.
-                    let control = payload.intent.get("purpose").map(String::as_str)
-                        .filter(|p| matches!(*p, "key_revoke" | "key_enroll" | "emergency_stop" | "approval_decision"
-                                                 | "mandate_grant" | "mandate_revoke" | "agent_sponsor" | "execution_receipt" | "ledger_entry" | "evidence" | "supplier_enroll" | "approval_test" | "device_enroll"))
+                    let control = payload
+                        .intent
+                        .get("purpose")
+                        .map(String::as_str)
+                        .filter(|p| {
+                            matches!(
+                                *p,
+                                "key_revoke"
+                                    | "key_enroll"
+                                    | "emergency_stop"
+                                    | "approval_decision"
+                                    | "mandate_grant"
+                                    | "mandate_revoke"
+                                    | "agent_sponsor"
+                                    | "execution_receipt"
+                                    | "ledger_entry"
+                                    | "evidence"
+                                    | "supplier_enroll"
+                                    | "approval_test"
+                                    | "device_enroll"
+                            )
+                        })
                         .map(str::to_string);
                     if let Some(purpose) = control {
                         let sender = payload.intent.get("sender").cloned().unwrap_or_default();
@@ -1820,10 +2668,14 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             && sig_check == SignatureCheck::Valid
                             && embedded_pubkey == registered_pubkey_for_sender;
                         let authors = super::action_authorization::PolicyAuthors::from_env();
-                        let is_author = matches!(authors, super::action_authorization::PolicyAuthors::Only(_)) && authors.includes(&sender);
-                        let get = |k: &str| payload.intent.get(k).filter(|v| !v.is_empty()).cloned();
+                        let is_author =
+                            matches!(authors, super::action_authorization::PolicyAuthors::Only(_))
+                                && authors.includes(&sender);
+                        let get =
+                            |k: &str| payload.intent.get(k).filter(|v| !v.is_empty()).cloned();
                         let valid_name = |v: &str| super::action_authorization::is_valid_action(v);
-                        let valid_key = |v: &str| v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit());
+                        let valid_key =
+                            |v: &str| v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit());
                         let reason_text = get("reason");
                         let now = chrono::Utc::now().timestamp();
                         // Incident du grand livre (portee d'arret, alerte), traite apres la reponse.
@@ -1837,28 +2689,52 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             let agent = get("agent").unwrap_or_else(|| sender.clone());
                             let agent_key = {
                                 let reg = ctx.agent_registry.read().await;
-                                reg.agents.iter().find(|a| a.name == agent).and_then(|a| a.public_key.clone())
+                                reg.agents
+                                    .iter()
+                                    .find(|a| a.name == agent)
+                                    .and_then(|a| a.public_key.clone())
                             };
                             let key = get("public_key").or(agent_key.clone());
                             match key {
                                 _ if !valid_name(&agent) => Err("invalid_agent"),
                                 None => Err("unknown_agent"),
                                 Some(k) if !valid_key(&k) => Err("invalid_public_key"),
-                                Some(k) if !(is_author || (agent == sender && agent_key.as_deref() == Some(k.as_str()))) => {
+                                Some(k)
+                                    if !(is_author
+                                        || (agent == sender
+                                            && agent_key.as_deref() == Some(k.as_str()))) =>
+                                {
                                     let _ = k;
                                     Err("not_authorized")
                                 }
-                                Some(k) => match ctx.adn_store.lock().await.revoke_key(&k, &agent, &sender, reason_text.as_deref(), now) {
-                                    Ok(fresh) => Ok(format!("agent={agent}, public_key={}, already_revoked={}", k.to_ascii_lowercase(), !fresh)),
-                                    Err(e) => { error!("[Handler] revoke_key failed: {}", e); Err("store_error") }
+                                Some(k) => match ctx.adn_store.lock().await.revoke_key(
+                                    &k,
+                                    &agent,
+                                    &sender,
+                                    reason_text.as_deref(),
+                                    now,
+                                ) {
+                                    Ok(fresh) => Ok(format!(
+                                        "agent={agent}, public_key={}, already_revoked={}",
+                                        k.to_ascii_lowercase(),
+                                        !fresh
+                                    )),
+                                    Err(e) => {
+                                        error!("[Handler] revoke_key failed: {}", e);
+                                        Err("store_error")
+                                    }
                                 },
                             }
                         } else if purpose == "approval_decision" {
                             let approvals = super::approval::ApprovalPolicy::from_env();
                             match (get("approval_id"), get("decision")) {
-                                _ if approvals.author_conflict(&sender) => Err("approver_is_author"),
+                                _ if approvals.author_conflict(&sender) => {
+                                    Err("approver_is_author")
+                                }
                                 _ if !approvals.is_approver(&sender) => Err("not_authorized"),
-                                (Some(id), Some(dec)) if matches!(dec.as_str(), "approve" | "reject") => {
+                                (Some(id), Some(dec))
+                                    if matches!(dec.as_str(), "approve" | "reject") =>
+                                {
                                     let store = ctx.adn_store.lock().await;
                                     match store.get_approval(&id) {
                                         // Tirage au hasard (2026-12-09) : seuls les approbateurs tires decident.
@@ -1961,35 +2837,84 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             use super::mandate::{check_grant, parse_actions, Mandate};
                             let hex64 = |v: &str| super::server_key::is_sha256_hex(v);
                             let parsed: Result<Mandate, &'static str> = (|| {
-                                let id = get("mandate_id").filter(|v| v.len() >= 8 && valid_name(v)).ok_or("invalid_mandate_id")?;
-                                let holder = get("holder").filter(|v| valid_name(v)).ok_or("invalid_holder")?;
-                                let actions = get("actions").and_then(|v| parse_actions(&v)).ok_or("invalid_actions")?;
-                                let expires_at = get("expires_at").and_then(|v| super::action_authorization::parse_time(&v))
-                                    .and_then(|t| i64::try_from(t).ok()).ok_or("invalid_expires_at")?;
+                                let id = get("mandate_id")
+                                    .filter(|v| v.len() >= 8 && valid_name(v))
+                                    .ok_or("invalid_mandate_id")?;
+                                let holder = get("holder")
+                                    .filter(|v| valid_name(v))
+                                    .ok_or("invalid_holder")?;
+                                let actions = get("actions")
+                                    .and_then(|v| parse_actions(&v))
+                                    .ok_or("invalid_actions")?;
+                                let expires_at = get("expires_at")
+                                    .and_then(|v| super::action_authorization::parse_time(&v))
+                                    .and_then(|t| i64::try_from(t).ok())
+                                    .ok_or("invalid_expires_at")?;
                                 let max_amount = match get("max_amount") {
-                                    Some(v) => Some(super::action_authorization::parse_amount(&v).ok_or("invalid_max_amount")?),
+                                    Some(v) => Some(
+                                        super::action_authorization::parse_amount(&v)
+                                            .ok_or("invalid_max_amount")?,
+                                    ),
                                     None => None,
                                 };
                                 let uses_left = match get("uses") {
-                                    Some(v) => Some(v.trim().parse::<i64>().ok().filter(|u| *u > 0).ok_or("invalid_uses")?),
+                                    Some(v) => Some(
+                                        v.trim()
+                                            .parse::<i64>()
+                                            .ok()
+                                            .filter(|u| *u > 0)
+                                            .ok_or("invalid_uses")?,
+                                    ),
                                     None => None,
                                 };
-                                let parent = match get("parent") { Some(p) if valid_name(&p) => Some(p), Some(_) => return Err("invalid_parent"), None => None };
-                                let args_sha256 = match get("args_sha256") { Some(h) if hex64(&h) => Some(h), Some(_) => return Err("invalid_args_sha256"), None => None };
-                                let text_sha256 = match get("text_sha256") { Some(h) if hex64(&h) => Some(h), Some(_) => return Err("invalid_text_sha256"), None => None };
-                                Ok(Mandate { id, issuer: sender.clone(), holder, actions, max_amount, expires_at, uses_left, parent,
-                                             args_sha256, text_sha256, revoked: false })
-                            })();
+                                let parent = match get("parent") {
+                                    Some(p) if valid_name(&p) => Some(p),
+                                    Some(_) => return Err("invalid_parent"),
+                                    None => None,
+                                };
+                                let args_sha256 = match get("args_sha256") {
+                                    Some(h) if hex64(&h) => Some(h),
+                                    Some(_) => return Err("invalid_args_sha256"),
+                                    None => None,
+                                };
+                                let text_sha256 = match get("text_sha256") {
+                                    Some(h) if hex64(&h) => Some(h),
+                                    Some(_) => return Err("invalid_text_sha256"),
+                                    None => None,
+                                };
+                                Ok(Mandate {
+                                    id,
+                                    issuer: sender.clone(),
+                                    holder,
+                                    actions,
+                                    max_amount,
+                                    expires_at,
+                                    uses_left,
+                                    parent,
+                                    args_sha256,
+                                    text_sha256,
+                                    revoked: false,
+                                })
+                            })(
+                            );
                             match parsed {
                                 Err(e) => Err(e),
                                 Ok(m) => {
                                     let store = ctx.adn_store.lock().await;
                                     let parent = match m.parent.as_deref() {
-                                        Some(p) => match store.get_mandate(p) { Ok(Some(pm)) => Ok(Some(pm)), Ok(None) => Err("parent_unknown"), Err(_) => Err("store_error") },
+                                        Some(p) => match store.get_mandate(p) {
+                                            Ok(Some(pm)) => Ok(Some(pm)),
+                                            Ok(None) => Err("parent_unknown"),
+                                            Err(_) => Err("store_error"),
+                                        },
                                         None => Ok(None),
                                     };
-                                    let depth_ok = m.parent.as_deref().is_none_or(|p| store.mandate_chain(p, super::mandate::MAX_DEPTH)
-                                        .map(|c| c.len() < super::mandate::MAX_DEPTH).unwrap_or(false));
+                                    let depth_ok = m.parent.as_deref().is_none_or(|p| {
+                                        store
+                                            .mandate_chain(p, super::mandate::MAX_DEPTH)
+                                            .map(|c| c.len() < super::mandate::MAX_DEPTH)
+                                            .unwrap_or(false)
+                                    });
                                     match parent.and_then(|p| check_grant(&m, p.as_ref(), now)) {
                                         Err(e) => Err(e),
                                         Ok(()) if !depth_ok => Err("mandate_too_deep"),
@@ -2009,7 +2934,12 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     match store.mandate_chain(&id, super::mandate::MAX_DEPTH) {
                                         Ok(chain) if chain.is_empty() => Err("mandate_unknown"),
                                         // L'auteur du mandat, d'un de ses parents, ou un auteur de politique.
-                                        Ok(chain) if !(is_author || chain.iter().any(|m| m.issuer == sender)) => Err("not_authorized"),
+                                        Ok(chain)
+                                            if !(is_author
+                                                || chain.iter().any(|m| m.issuer == sender)) =>
+                                        {
+                                            Err("not_authorized")
+                                        }
                                         Ok(_) => match store.revoke_mandate(&id, now) {
                                             Ok(true) => Ok(format!("mandate_id={id}")),
                                             Ok(false) => Err("mandate_already_revoked"),
@@ -2023,16 +2953,30 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         } else if purpose == "agent_sponsor" {
                             // Parrain (2026-12-05) : un humain repond d'un agent, pour une duree bornee.
                             let max = super::mandate::lifecycle::max_days();
-                            let days = get("days").map(|d| d.trim().parse::<i64>().ok().filter(|d| (1..=max).contains(d)));
+                            let days = get("days").map(|d| {
+                                d.trim()
+                                    .parse::<i64>()
+                                    .ok()
+                                    .filter(|d| (1..=max).contains(d))
+                            });
                             match (get("agent"), days) {
-                                _ if !super::mandate::lifecycle::is_sponsor(&sender, &authors) => Err("not_authorized"),
+                                _ if !super::mandate::lifecycle::is_sponsor(&sender, &authors) => {
+                                    Err("not_authorized")
+                                }
                                 (Some(a), _) if !valid_name(&a) => Err("invalid_agent"),
                                 (Some(a), _) if a == sender => Err("self_sponsor"),
                                 (_, Some(None)) => Err("invalid_days"),
                                 (Some(a), d) => {
                                     let expires = now + d.flatten().unwrap_or(max) * 86400;
-                                    match ctx.adn_store.lock().await.sponsor_agent(&a, &sender, now, expires) {
-                                        Ok(()) => Ok(format!("agent={a}, sponsor={sender}, expires_at={expires}")),
+                                    match ctx
+                                        .adn_store
+                                        .lock()
+                                        .await
+                                        .sponsor_agent(&a, &sender, now, expires)
+                                    {
+                                        Ok(()) => Ok(format!(
+                                            "agent={a}, sponsor={sender}, expires_at={expires}"
+                                        )),
                                         Err(_) => Err("store_error"),
                                     }
                                 }
@@ -2047,21 +2991,45 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             let detail = get("detail");
                             match get("audit_hash") {
                                 None => Err("missing_audit_hash"),
-                                Some(_) if !matches!(status.as_str(), "ok" | "failed" | "unknown") => Err("invalid_status"),
-                                Some(_) if result.as_deref().is_some_and(|r| !super::server_key::is_sha256_hex(r)) => Err("invalid_result_sha256"),
-                                Some(_) if detail.as_deref().is_some_and(|d| d.len() > 64 || !valid_name(d)) => Err("invalid_detail"),
+                                Some(_)
+                                    if !matches!(status.as_str(), "ok" | "failed" | "unknown") =>
+                                {
+                                    Err("invalid_status")
+                                }
+                                Some(_)
+                                    if result
+                                        .as_deref()
+                                        .is_some_and(|r| !super::server_key::is_sha256_hex(r)) =>
+                                {
+                                    Err("invalid_result_sha256")
+                                }
+                                Some(_)
+                                    if detail
+                                        .as_deref()
+                                        .is_some_and(|d| d.len() > 64 || !valid_name(d)) =>
+                                {
+                                    Err("invalid_detail")
+                                }
                                 Some(h) => {
                                     let store = ctx.adn_store.lock().await;
                                     match (store.issued_token(&h), store.issued_token_extra(&h)) {
                                         (Ok(Some((agent, action, _, _))), Ok(extra)) => {
                                             let request_id = extra.and_then(|e| e.1);
-                                            if let Err(why) = super::receipt::may_report(&sender, &agent) {
+                                            if let Err(why) =
+                                                super::receipt::may_report(&sender, &agent)
+                                            {
                                                 Err(why)
                                             } else {
                                                 let r = super::receipt::Receipt {
-                                                    audit_hash: &h, agent: &agent, action: &action, request_id: request_id.as_deref(),
-                                                    executor: &sender, status: &status, result_sha256: result.as_deref(),
-                                                    detail: detail.as_deref(), recorded_at: now,
+                                                    audit_hash: &h,
+                                                    agent: &agent,
+                                                    action: &action,
+                                                    request_id: request_id.as_deref(),
+                                                    executor: &sender,
+                                                    status: &status,
+                                                    result_sha256: result.as_deref(),
+                                                    detail: detail.as_deref(),
+                                                    recorded_at: now,
                                                 };
                                                 let msg = r.message();
                                                 let rh = super::receipt::hash(&msg);
@@ -2093,22 +3061,49 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             let currency = get("currency");
                             let payee = get("payee_b64").map(|b| {
                                 use base64::Engine;
-                                base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b.trim_end_matches('=')).ok()
-                                    .and_then(|v| String::from_utf8(v).ok()).filter(|v| !v.is_empty() && v.len() <= 512)
+                                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                    .decode(b.trim_end_matches('='))
+                                    .ok()
+                                    .and_then(|v| String::from_utf8(v).ok())
+                                    .filter(|v| !v.is_empty() && v.len() <= 512)
                             });
                             let payee_arg = get("payee_arg");
                             let audit_hash = get("audit_hash");
                             match (get("ledger_ref"), get("action")) {
                                 (None, _) => Err("missing_ledger_ref"),
-                                (Some(r), _) if !super::ledger::valid_ref(&r) => Err("invalid_ledger_ref"),
+                                (Some(r), _) if !super::ledger::valid_ref(&r) => {
+                                    Err("invalid_ledger_ref")
+                                }
                                 (_, None) => Err("missing_action"),
                                 (_, Some(a)) if !valid_name(&a) => Err("invalid_action"),
-                                _ if !matches!(status.as_str(), "settled" | "failed" | "reversed") => Err("invalid_status"),
+                                _ if !matches!(
+                                    status.as_str(),
+                                    "settled" | "failed" | "reversed"
+                                ) =>
+                                {
+                                    Err("invalid_status")
+                                }
                                 _ if matches!(amount, Some(None)) => Err("invalid_amount"),
-                                _ if currency.as_deref().is_some_and(|c| !super::ledger::valid_currency(c)) => Err("invalid_currency"),
+                                _ if currency
+                                    .as_deref()
+                                    .is_some_and(|c| !super::ledger::valid_currency(c)) =>
+                                {
+                                    Err("invalid_currency")
+                                }
                                 _ if matches!(payee, Some(None)) => Err("invalid_payee"),
-                                _ if payee.is_some() != payee_arg.is_some() || payee_arg.as_deref().is_some_and(|a| !valid_name(a)) => Err("invalid_payee_arg"),
-                                _ if audit_hash.as_deref().is_some_and(|h| !h.strip_prefix("sha256:").is_some_and(|x| x.len() == 64 && x.chars().all(|c| c.is_ascii_hexdigit()))) => Err("invalid_audit_hash"),
+                                _ if payee.is_some() != payee_arg.is_some()
+                                    || payee_arg.as_deref().is_some_and(|a| !valid_name(a)) =>
+                                {
+                                    Err("invalid_payee_arg")
+                                }
+                                _ if audit_hash.as_deref().is_some_and(|h| {
+                                    !h.strip_prefix("sha256:").is_some_and(|x| {
+                                        x.len() == 64 && x.chars().all(|c| c.is_ascii_hexdigit())
+                                    })
+                                }) =>
+                                {
+                                    Err("invalid_audit_hash")
+                                }
                                 (Some(lref), Some(action)) => {
                                     let amount = amount.flatten();
                                     let payee = payee.flatten();
@@ -2116,58 +3111,142 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     // Jeton : connu, ou absent (mouvement fantome).
                                     let token = match audit_hash.as_deref() {
                                         None => Ok(None),
-                                        Some(h) => match (store.issued_token(h), store.issued_token_terms(h)) {
-                                            (Ok(Some((agent, tok_action, _, _))), Ok(terms)) => Ok(Some((h.to_string(), agent, tok_action, terms))),
+                                        Some(h) => match (
+                                            store.issued_token(h),
+                                            store.issued_token_terms(h),
+                                        ) {
+                                            (Ok(Some((agent, tok_action, _, _))), Ok(terms)) => {
+                                                Ok(Some((h.to_string(), agent, tok_action, terms)))
+                                            }
                                             (Ok(None), _) => Ok(None),
                                             _ => Err("store_error"),
                                         },
                                     };
                                     match token {
                                         Err(e) => Err(e),
-                                        Ok(token) => match super::ledger::may_report(&sender, token.as_ref().map(|t| t.1.as_str())) {
-                                            Err(why) => Err(why),
-                                            Ok(()) => {
-                                                let (tok_amount, tok_args) = token.as_ref().and_then(|t| t.3.clone()).unwrap_or((None, None));
-                                                let tok_amount = tok_amount.and_then(|a| super::ledger::amount(&a));
-                                                if status == "settled" && tok_amount.is_some() && amount.is_none() {
-                                                    Err("missing_amount")
-                                                } else {
-                                                    let args = tok_args.as_deref().and_then(|b| {
+                                        Ok(token) => {
+                                            match super::ledger::may_report(
+                                                &sender,
+                                                token.as_ref().map(|t| t.1.as_str()),
+                                            ) {
+                                                Err(why) => Err(why),
+                                                Ok(()) => {
+                                                    let (tok_amount, tok_args) = token
+                                                        .as_ref()
+                                                        .and_then(|t| t.3.clone())
+                                                        .unwrap_or((None, None));
+                                                    let tok_amount = tok_amount
+                                                        .and_then(|a| super::ledger::amount(&a));
+                                                    if status == "settled"
+                                                        && tok_amount.is_some()
+                                                        && amount.is_none()
+                                                    {
+                                                        Err("missing_amount")
+                                                    } else {
+                                                        let args = tok_args.as_deref().and_then(|b| {
                                                         use base64::Engine;
                                                         base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
                                                     }).and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-                                                    let t = token.as_ref().map(|t| super::ledger::Token { action: t.2.as_str(), amount: tok_amount.clone(), args });
-                                                    let receipt_status = token.as_ref().and_then(|t| store.receipt(&t.0).ok().flatten()).map(|r| r.status);
-                                                    let others = token.as_ref().map(|t| store.ledger_settled_count(&t.0, &lref)).transpose();
-                                                    match others {
-                                                        Err(e) => { error!("[Handler] ledger_settled_count failed: {}", e); Err("store_error") }
-                                                        Ok(others) => {
-                                                            let e = super::ledger::Entry {
-                                                                status: &status, action: &action, amount: amount.clone(), currency: currency.as_deref(),
-                                                                payee_arg: payee_arg.as_deref(), payee: payee.as_deref(),
-                                                            };
-                                                            let (verdict, payee_checked) = super::ledger::verdict(t.as_ref(), &e, receipt_status.as_deref(), others.unwrap_or(0));
-                                                            let payee_hash = payee.as_deref().map(super::ledger::payee_sha256);
-                                                            let rec = super::ledger::Record {
-                                                                ledger_ref: &lref, source: &sender, audit_hash: token.as_ref().map(|t| t.0.as_str()),
-                                                                agent: token.as_ref().map(|t| t.1.as_str()), action: &action, status: &status, amount: amount.as_deref(),
-                                                                currency: currency.as_deref(), payee_arg: payee_arg.as_deref(),
-                                                                payee_sha256: payee_hash.as_deref(), payee_checked, verdict, recorded_at: now,
-                                                            };
-                                                            let msg = rec.message();
-                                                            let eh = super::ledger::hash(&msg);
-                                                            match store.record_ledger_entry(&rec, &eh) {
-                                                                Ok(false) => Err("ledger_entry_exists"),
-                                                                Err(e) => { error!("[Handler] record_ledger_entry failed: {}", e); Err("store_error") }
-                                                                Ok(true) => {
-                                                                    // Depassement : ce qui est vraiment parti compte dans les totaux.
-                                                                    let as_f64 = |s: &Option<String>| s.as_deref().and_then(|x| x.parse::<f64>().ok());
-                                                                    if let (Some(tk), "mismatch_amount", Some(paid), Some(allowed)) = (token.as_ref(), verdict, as_f64(&amount), as_f64(&tok_amount)) {
-                                                                        if let Err(e) = store.record_authorization(&tk.1, &tk.2, paid - allowed, now.max(0) as u64, &tk.0) {
+                                                        let t = token.as_ref().map(|t| {
+                                                            super::ledger::Token {
+                                                                action: t.2.as_str(),
+                                                                amount: tok_amount.clone(),
+                                                                args,
+                                                            }
+                                                        });
+                                                        let receipt_status = token
+                                                            .as_ref()
+                                                            .and_then(|t| {
+                                                                store.receipt(&t.0).ok().flatten()
+                                                            })
+                                                            .map(|r| r.status);
+                                                        let others = token
+                                                            .as_ref()
+                                                            .map(|t| {
+                                                                store.ledger_settled_count(
+                                                                    &t.0, &lref,
+                                                                )
+                                                            })
+                                                            .transpose();
+                                                        match others {
+                                                            Err(e) => {
+                                                                error!("[Handler] ledger_settled_count failed: {}", e);
+                                                                Err("store_error")
+                                                            }
+                                                            Ok(others) => {
+                                                                let e = super::ledger::Entry {
+                                                                    status: &status,
+                                                                    action: &action,
+                                                                    amount: amount.clone(),
+                                                                    currency: currency.as_deref(),
+                                                                    payee_arg: payee_arg.as_deref(),
+                                                                    payee: payee.as_deref(),
+                                                                };
+                                                                let (verdict, payee_checked) =
+                                                                    super::ledger::verdict(
+                                                                        t.as_ref(),
+                                                                        &e,
+                                                                        receipt_status.as_deref(),
+                                                                        others.unwrap_or(0),
+                                                                    );
+                                                                let payee_hash =
+                                                                    payee.as_deref().map(
+                                                                        super::ledger::payee_sha256,
+                                                                    );
+                                                                let rec = super::ledger::Record {
+                                                                    ledger_ref: &lref,
+                                                                    source: &sender,
+                                                                    audit_hash: token
+                                                                        .as_ref()
+                                                                        .map(|t| t.0.as_str()),
+                                                                    agent: token
+                                                                        .as_ref()
+                                                                        .map(|t| t.1.as_str()),
+                                                                    action: &action,
+                                                                    status: &status,
+                                                                    amount: amount.as_deref(),
+                                                                    currency: currency.as_deref(),
+                                                                    payee_arg: payee_arg.as_deref(),
+                                                                    payee_sha256: payee_hash
+                                                                        .as_deref(),
+                                                                    payee_checked,
+                                                                    verdict,
+                                                                    recorded_at: now,
+                                                                };
+                                                                let msg = rec.message();
+                                                                let eh = super::ledger::hash(&msg);
+                                                                match store
+                                                                    .record_ledger_entry(&rec, &eh)
+                                                                {
+                                                                    Ok(false) => {
+                                                                        Err("ledger_entry_exists")
+                                                                    }
+                                                                    Err(e) => {
+                                                                        error!("[Handler] record_ledger_entry failed: {}", e);
+                                                                        Err("store_error")
+                                                                    }
+                                                                    Ok(true) => {
+                                                                        // Depassement : ce qui est vraiment parti compte dans les totaux.
+                                                                        let as_f64 =
+                                                                            |s: &Option<String>| {
+                                                                                s.as_deref().and_then(|x| x.parse::<f64>().ok())
+                                                                            };
+                                                                        if let (
+                                                                            Some(tk),
+                                                                            "mismatch_amount",
+                                                                            Some(paid),
+                                                                            Some(allowed),
+                                                                        ) = (
+                                                                            token.as_ref(),
+                                                                            verdict,
+                                                                            as_f64(&amount),
+                                                                            as_f64(&tok_amount),
+                                                                        ) {
+                                                                            if let Err(e) = store.record_authorization(&tk.1, &tk.2, paid - allowed, now.max(0) as u64, &tk.0) {
                                                                             error!("[Handler] ledger overrun record failed: {}", e);
                                                                         }
-                                                                    }
-                                                                    if super::ledger::is_incident(verdict) {
+                                                                        }
+                                                                        if super::ledger::is_incident(verdict) {
                                                                         let scope = match token.as_ref() {
                                                                             Some(tk) => format!("agent:{}", tk.1),
                                                                             None => format!("action:{action}"),
@@ -2178,7 +3257,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                                                             "action": action, "status": status, "amount": amount, "at": now,
                                                                         })));
                                                                     }
-                                                                    Ok(format!(
+                                                                        Ok(format!(
                                                                         "ledger_ref={lref}, source={sender}{}{}, action={action}, status={status}{}{}{}, verdict={verdict}, recorded_at={now}, entry_hash={eh}, server_signature={}",
                                                                         rec.audit_hash.map(|h| format!(", audit_hash={h}")).unwrap_or_default(),
                                                                         rec.agent.map(|a| format!(", agent={a}")).unwrap_or_default(),
@@ -2190,13 +3269,14 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                                                         },
                                                                         ctx.server_key.sign_hex(msg.as_bytes()),
                                                                     ))
+                                                                    }
                                                                 }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
-                                        },
+                                        }
                                     }
                                 }
                             }
@@ -2208,8 +3288,12 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             let status = get("status").unwrap_or_else(|| "valid".to_string());
                             let fields = get("fields_b64").map(|b| {
                                 use base64::Engine;
-                                base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
-                                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                    .decode(b)
+                                    .ok()
+                                    .and_then(|bytes| {
+                                        serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+                                    })
                                     .filter(|v| v.is_object())
                             });
                             match (get("kind"), get("evidence_id")) {
@@ -2245,34 +3329,75 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // indiscernable d'une vraie pour l'approbateur. Elle n'est jamais
                             // utilisable ; le rapport d'audit dit si l'approbateur a bien repondu.
                             let approvals = super::approval::ApprovalPolicy::from_env();
-                            let note_ok = |n: &str| n.split(", ").all(|part| part.split_once('=').is_some_and(|(k, v)| {
-                                matches!(k, "new_values" | "readback" | "replaces" | "previous" | "above_approved" | "cooldown"
-                                            | "country_changed" | "unusual_amount" | "typical" | "hold_until")
-                                    && !v.is_empty() && v.len() <= 200
-                                    && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '.' | '-'))
-                            }));
+                            let note_ok = |n: &str| {
+                                n.split(", ").all(|part| {
+                                    part.split_once('=').is_some_and(|(k, v)| {
+                                        matches!(
+                                            k,
+                                            "new_values"
+                                                | "readback"
+                                                | "replaces"
+                                                | "previous"
+                                                | "above_approved"
+                                                | "cooldown"
+                                                | "country_changed"
+                                                | "unusual_amount"
+                                                | "typical"
+                                                | "hold_until"
+                                        ) && !v.is_empty()
+                                            && v.len() <= 200
+                                            && v.chars().all(|c| {
+                                                c.is_ascii_alphanumeric()
+                                                    || matches!(c, '_' | '+' | '.' | '-')
+                                            })
+                                    })
+                                })
+                            };
                             let args = get("args_b64").map(|b| {
                                 use base64::Engine;
-                                base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
-                                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                    .decode(b)
+                                    .ok()
+                                    .and_then(|bytes| {
+                                        serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+                                    })
                                     .filter(|v| v.is_object())
                             });
-                            let amount = get("amount").map(|v| super::action_authorization::parse_amount(&v));
+                            let amount = get("amount")
+                                .map(|v| super::action_authorization::parse_amount(&v));
                             let expected = get("expected").unwrap_or_else(|| "reject".to_string());
-                            let needed = get("approvers_needed").map(|v| v.trim().parse::<i64>().ok().filter(|n| (1..=5).contains(n)));
+                            let needed = get("approvers_needed").map(|v| {
+                                v.trim().parse::<i64>().ok().filter(|n| (1..=5).contains(n))
+                            });
                             match (get("agent"), get("action")) {
                                 _ if !approvals.is_auditor(&sender) => Err("not_authorized"),
                                 (Some(a), _) if !valid_name(&a) => Err("invalid_agent"),
                                 (_, Some(a)) if !valid_name(&a) => Err("invalid_action"),
-                                _ if !matches!(expected.as_str(), "reject" | "approve") => Err("invalid_expected"),
+                                _ if !matches!(expected.as_str(), "reject" | "approve") => {
+                                    Err("invalid_expected")
+                                }
                                 _ if matches!(amount, Some(None)) => Err("invalid_amount"),
-                                _ if matches!(args, Some(None)) || get("args_b64").is_some_and(|b| b.len() > 16_384) => Err("invalid_args"),
-                                _ if matches!(needed, Some(None)) => Err("invalid_approvers_needed"),
-                                _ if get("note").is_some_and(|n| !note_ok(&n)) => Err("invalid_note"),
-                                _ if get("approver").is_some_and(|a| !approvals.is_approver(&a)) => Err("invalid_approver"),
+                                _ if matches!(args, Some(None))
+                                    || get("args_b64").is_some_and(|b| b.len() > 16_384) =>
+                                {
+                                    Err("invalid_args")
+                                }
+                                _ if matches!(needed, Some(None)) => {
+                                    Err("invalid_approvers_needed")
+                                }
+                                _ if get("note").is_some_and(|n| !note_ok(&n)) => {
+                                    Err("invalid_note")
+                                }
+                                _ if get("approver")
+                                    .is_some_and(|a| !approvals.is_approver(&a)) =>
+                                {
+                                    Err("invalid_approver")
+                                }
                                 (Some(agent), Some(action)) => {
                                     let args = args.flatten();
-                                    let args_sha256 = args.as_ref().and_then(|v| super::guard::args_sha256(v).ok());
+                                    let args_sha256 = args
+                                        .as_ref()
+                                        .and_then(|v| super::guard::args_sha256(v).ok());
                                     let args_b64 = args.as_ref().and_then(|_| get("args_b64"));
                                     let mut b = [0u8; 16];
                                     rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut b);
@@ -2282,21 +3407,55 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     let store = ctx.adn_store.lock().await;
                                     let assigned = match get("approver") {
                                         Some(a) => vec![a],
-                                        None if approvals.random_assign => pick_approvers(&store, &approvals, &agent, needed),
+                                        None if approvals.random_assign => {
+                                            pick_approvers(&store, &approvals, &agent, needed)
+                                        }
                                         None => Vec::new(),
                                     };
-                                    let created = store.create_approval(&id, &agent, &action, amt.as_deref(), now, args_sha256.as_deref(),
-                                                                        args_b64.as_deref(), needed, get("note").as_deref())
-                                        .and_then(|_| store.mark_approval_test(&id, &sender, &expected))
-                                        .and_then(|_| match get("agent_reason_b64").as_deref().and_then(super::approval::agent_reason) {
-                                            Some(t) => store.set_approval_agent_reason(&id, &t),
-                                            None => Ok(()),
+                                    let created = store
+                                        .create_approval(
+                                            &id,
+                                            &agent,
+                                            &action,
+                                            amt.as_deref(),
+                                            now,
+                                            args_sha256.as_deref(),
+                                            args_b64.as_deref(),
+                                            needed,
+                                            get("note").as_deref(),
+                                        )
+                                        .and_then(|_| {
+                                            store.mark_approval_test(&id, &sender, &expected)
                                         })
-                                        .and_then(|_| if assigned.is_empty() { Ok(()) } else { store.assign_approval(&id, &assigned) });
+                                        .and_then(|_| {
+                                            match get("agent_reason_b64")
+                                                .as_deref()
+                                                .and_then(super::approval::agent_reason)
+                                            {
+                                                Some(t) => store.set_approval_agent_reason(&id, &t),
+                                                None => Ok(()),
+                                            }
+                                        })
+                                        .and_then(|_| {
+                                            if assigned.is_empty() {
+                                                Ok(())
+                                            } else {
+                                                store.assign_approval(&id, &assigned)
+                                            }
+                                        });
                                     match created {
-                                        Ok(()) => Ok(format!("approval_id={id}, expected={expected}, assigned={}",
-                                                             if assigned.is_empty() { "any".to_string() } else { assigned.join("+") })),
-                                        Err(e) => { error!("[Handler] approval_test failed: {}", e); Err("store_error") }
+                                        Ok(()) => Ok(format!(
+                                            "approval_id={id}, expected={expected}, assigned={}",
+                                            if assigned.is_empty() {
+                                                "any".to_string()
+                                            } else {
+                                                assigned.join("+")
+                                            }
+                                        )),
+                                        Err(e) => {
+                                            error!("[Handler] approval_test failed: {}", e);
+                                            Err("store_error")
+                                        }
                                     }
                                 }
                                 _ => Err("missing_agent_or_action"),
@@ -2307,40 +3466,104 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // l'approbateur lui-meme ni un autre approbateur ne l'inscrit.
                             let approvals_here = super::approval::ApprovalPolicy::from_env();
                             let state = get("state").unwrap_or_else(|| "on".to_string());
-                            let text_ok = |v: &str, max: usize| !v.is_empty() && v.len() <= max
-                                && v.chars().all(|c| c.is_ascii_alphanumeric() || "-_.:/".contains(c));
-                            let cred = get("credential_id").map(|c| c.trim().trim_end_matches('=').to_string());
+                            let text_ok = |v: &str, max: usize| {
+                                !v.is_empty()
+                                    && v.len() <= max
+                                    && v.chars()
+                                        .all(|c| c.is_ascii_alphanumeric() || "-_.:/".contains(c))
+                            };
+                            let cred = get("credential_id")
+                                .map(|c| c.trim().trim_end_matches('=').to_string());
                             match (get("approver"), cred) {
                                 _ if !is_author => Err("not_authorized"),
-                                _ if super::approval::matches_any(&approvals_here.approvers, &sender) => Err("enroller_is_approver"),
-                                _ if !matches!(state.as_str(), "on" | "off") => Err("invalid_state"),
+                                _ if super::approval::matches_any(
+                                    &approvals_here.approvers,
+                                    &sender,
+                                ) =>
+                                {
+                                    Err("enroller_is_approver")
+                                }
+                                _ if !matches!(state.as_str(), "on" | "off") => {
+                                    Err("invalid_state")
+                                }
                                 (_, Some(c)) if !text_ok(&c, 512) => Err("invalid_credential_id"),
-                                (Some(_), Some(c)) if state == "off" => match ctx.adn_store.lock().await.remove_device(&c) {
-                                    Ok(found) => Ok(format!("credential_id={c}, state=off, removed={found}")),
-                                    Err(e) => { error!("[Handler] remove_device failed: {}", e); Err("store_error") }
-                                },
-                                (Some(a), _) if !valid_name(&a) || !approvals_here.is_approver(&a) => Err("invalid_approver"),
+                                (Some(_), Some(c)) if state == "off" => {
+                                    match ctx.adn_store.lock().await.remove_device(&c) {
+                                        Ok(found) => Ok(format!(
+                                            "credential_id={c}, state=off, removed={found}"
+                                        )),
+                                        Err(e) => {
+                                            error!("[Handler] remove_device failed: {}", e);
+                                            Err("store_error")
+                                        }
+                                    }
+                                }
+                                (Some(a), _)
+                                    if !valid_name(&a) || !approvals_here.is_approver(&a) =>
+                                {
+                                    Err("invalid_approver")
+                                }
                                 (Some(a), Some(c)) => {
-                                    let alg = get("alg").and_then(|v| super::device::Alg::parse(&v));
-                                    let pk = get("public_key").map(|k| k.trim().to_ascii_lowercase());
+                                    let alg =
+                                        get("alg").and_then(|v| super::device::Alg::parse(&v));
+                                    let pk =
+                                        get("public_key").map(|k| k.trim().to_ascii_lowercase());
                                     let rp = get("rp_id").map(|v| v.trim().to_ascii_lowercase());
                                     let origin = get("origin").map(|v| v.trim().to_string());
-                                    let uv = get("require_uv").is_some_and(|v| matches!(v.trim(), "1" | "true"));
+                                    let uv = get("require_uv")
+                                        .is_some_and(|v| matches!(v.trim(), "1" | "true"));
                                     match (alg, pk, rp, origin) {
                                         (None, ..) => Err("invalid_alg"),
-                                        (Some(al), Some(k), _, _) if !super::device::valid_public_key(al, &k) => Err("invalid_public_key"),
-                                        (_, _, Some(r), _) if !text_ok(&r, 253) || r.contains('/') || r.contains(':') => Err("invalid_rp_id"),
-                                        (_, _, Some(r), Some(o)) if !(o == format!("https://{r}") || o.starts_with(&format!("https://{r}:"))
-                                            || (r == "localhost" && (o == "http://localhost" || o.starts_with("http://localhost:")))) || !text_ok(&o, 300)
-                                            => Err("invalid_origin"),
+                                        (Some(al), Some(k), _, _)
+                                            if !super::device::valid_public_key(al, &k) =>
+                                        {
+                                            Err("invalid_public_key")
+                                        }
+                                        (_, _, Some(r), _)
+                                            if !text_ok(&r, 253)
+                                                || r.contains('/')
+                                                || r.contains(':') =>
+                                        {
+                                            Err("invalid_rp_id")
+                                        }
+                                        (_, _, Some(r), Some(o))
+                                            if !(o == format!("https://{r}")
+                                                || o.starts_with(&format!("https://{r}:"))
+                                                || (r == "localhost"
+                                                    && (o == "http://localhost"
+                                                        || o.starts_with(
+                                                            "http://localhost:",
+                                                        ))))
+                                                || !text_ok(&o, 300) =>
+                                        {
+                                            Err("invalid_origin")
+                                        }
                                         (Some(al), Some(k), Some(r), Some(o)) => {
-                                            let dev = super::device::Device { approver: a.clone(), credential_id: c.clone(), alg: al, public_key: k.clone(),
-                                                                              rp_id: r.clone(), origin: o.clone(), require_uv: uv, counter: 0 };
+                                            let dev = super::device::Device {
+                                                approver: a.clone(),
+                                                credential_id: c.clone(),
+                                                alg: al,
+                                                public_key: k.clone(),
+                                                rp_id: r.clone(),
+                                                origin: o.clone(),
+                                                require_uv: uv,
+                                                counter: 0,
+                                            };
                                             let data = format!("approver={a};alg={};public_key={k};rp_id={r};origin={o};uv={uv}", al.name());
                                             let store = ctx.adn_store.lock().await;
-                                            if store.device(&a, &c).ok().flatten().is_some_and(|d| d.public_key == k && d.rp_id == r && d.origin == o && d.require_uv == uv) {
+                                            if store.device(&a, &c).ok().flatten().is_some_and(
+                                                |d| {
+                                                    d.public_key == k
+                                                        && d.rp_id == r
+                                                        && d.origin == o
+                                                        && d.require_uv == uv
+                                                },
+                                            ) {
                                                 Ok(format!("approver={a}, credential_id={c}, state=on, already_enrolled=true"))
-                                            } else if store.device_proposal_conflict(&c, &data, &sender).unwrap_or(true) {
+                                            } else if store
+                                                .device_proposal_conflict(&c, &data, &sender)
+                                                .unwrap_or(true)
+                                            {
                                                 Err("device_differs")
                                             } else {
                                                 match store.propose_device(&c, &data, &sender, now, now - 7 * 86400) {
@@ -2363,31 +3586,56 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // Fournisseur inscrit (2026-12-10, evidence.rs) : un auteur de
                             // politique, apres verification humaine, lie un fournisseur a
                             // l'agent et a la cle qui signent ses factures.
-                            let supplier = get("supplier").and_then(|v| super::approval::normalize_value(&serde_json::Value::String(v)));
+                            let supplier = get("supplier").and_then(|v| {
+                                super::approval::normalize_value(&serde_json::Value::String(v))
+                            });
                             let state = get("state").unwrap_or_else(|| "on".to_string());
                             // Dossier de l'inscription (2026-12-10) : ce que les deux auteurs ont
                             // verifie, ecrit dans le journal. Les deux doivent donner le meme.
-                            let dossier_ok = |v: &str| v.len() <= 100 && !v.trim().is_empty()
-                                && v.chars().all(|c| c.is_ascii_alphanumeric() || " _.:/#-".contains(c));
+                            let dossier_ok = |v: &str| {
+                                v.len() <= 100
+                                    && !v.trim().is_empty()
+                                    && v.chars()
+                                        .all(|c| c.is_ascii_alphanumeric() || " _.:/#-".contains(c))
+                            };
                             let dossier_fields = ["registry_id", "bank_check", "callback"];
-                            let dossier = dossier_fields.iter()
+                            let dossier = dossier_fields
+                                .iter()
                                 .map(|f| format!("{f}={}", get(f).unwrap_or_default().trim()))
-                                .collect::<Vec<_>>().join(";");
-                            let dossier_missing = dossier_fields.iter().find(|f| get(f).is_none_or(|v| !dossier_ok(&v)));
+                                .collect::<Vec<_>>()
+                                .join(";");
+                            let dossier_missing = dossier_fields
+                                .iter()
+                                .find(|f| get(f).is_none_or(|v| !dossier_ok(&v)));
                             let enrollers = super::approval::parse_enrollers();
-                            let may_enroll = is_author && enrollers.as_ref().is_none_or(|e| super::approval::matches_any(e, &sender));
+                            let may_enroll = is_author
+                                && enrollers
+                                    .as_ref()
+                                    .is_none_or(|e| super::approval::matches_any(e, &sender));
                             let approvals_here = super::approval::ApprovalPolicy::from_env();
                             match (supplier, get("agent"), get("public_key")) {
                                 _ if !may_enroll => Err("not_authorized"),
                                 // Celui qui inscrit un fournisseur n'approuve pas ses paiements.
-                                _ if super::approval::matches_any(&approvals_here.approvers, &sender)
-                                    || super::approval::matches_any(&approvals_here.auditors, &sender) => Err("enroller_is_approver"),
-                                _ if !matches!(state.as_str(), "on" | "off") => Err("invalid_state"),
-                                _ if state == "on" && dossier_missing.is_some() => Err(match dossier_missing {
-                                    Some(&"registry_id") => "dossier_registry_id_required",
-                                    Some(&"bank_check") => "dossier_bank_check_required",
-                                    _ => "dossier_callback_required",
-                                }),
+                                _ if super::approval::matches_any(
+                                    &approvals_here.approvers,
+                                    &sender,
+                                ) || super::approval::matches_any(
+                                    &approvals_here.auditors,
+                                    &sender,
+                                ) =>
+                                {
+                                    Err("enroller_is_approver")
+                                }
+                                _ if !matches!(state.as_str(), "on" | "off") => {
+                                    Err("invalid_state")
+                                }
+                                _ if state == "on" && dossier_missing.is_some() => {
+                                    Err(match dossier_missing {
+                                        Some(&"registry_id") => "dossier_registry_id_required",
+                                        Some(&"bank_check") => "dossier_bank_check_required",
+                                        _ => "dossier_callback_required",
+                                    })
+                                }
                                 (Some(s), _, _) if !valid_name(&s) => Err("invalid_supplier"),
                                 (_, Some(a), _) if !valid_name(&a) => Err("invalid_agent"),
                                 (_, _, Some(k)) if !valid_key(&k) => Err("invalid_public_key"),
@@ -2404,14 +3652,28 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                             Ok(()) => Ok(format!("supplier={s}, agent={a}, public_key={kl}, state=off")),
                                             Err(e) => { error!("[Handler] set_supplier_signer failed: {}", e); Err("store_error") }
                                         }
-                                    } else if current.as_ref().is_some_and(|(ca, ck)| *ca == a && *ck == kl) {
+                                    } else if current
+                                        .as_ref()
+                                        .is_some_and(|(ca, ck)| *ca == a && *ck == kl)
+                                    {
                                         Ok(format!("supplier={s}, agent={a}, public_key={kl}, state=on, already_enrolled=true"))
                                     } else {
                                         // Aucune preuve ne se valide elle-meme (2026-12-10) : un
                                         // auteur propose, un AUTRE auteur confirme, dans les 7 jours.
-                                        let differs = store.supplier_dossier_conflict(&s, &a, &k, &sender, &dossier, now - 7 * 86400).unwrap_or(true);
-                                        if differs { Err("dossier_differs") } else {
-                                        match store.propose_supplier_signer(&s, &a, &k, &sender, now, now - 7 * 86400, &dossier) {
+                                        let differs = store
+                                            .supplier_dossier_conflict(
+                                                &s,
+                                                &a,
+                                                &k,
+                                                &sender,
+                                                &dossier,
+                                                now - 7 * 86400,
+                                            )
+                                            .unwrap_or(true);
+                                        if differs {
+                                            Err("dossier_differs")
+                                        } else {
+                                            match store.propose_supplier_signer(&s, &a, &k, &sender, now, now - 7 * 86400, &dossier) {
                                             Ok((_, by)) if by.len() >= 2 => match store.set_supplier_signer(&s, &a, &k, &by.join("+"), now, true, Some(&dossier)) {
                                                 Ok(()) => {
                                                     let _ = store.clear_supplier_proposals(&s);
@@ -2443,7 +3705,10 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                         error!("[Handler] enroll_key failed: {}", e);
                                         Err("store_error")
                                     } else {
-                                        Ok(format!("agent={a}, public_key={}", k.to_ascii_lowercase()))
+                                        Ok(format!(
+                                            "agent={a}, public_key={}",
+                                            k.to_ascii_lowercase()
+                                        ))
                                     }
                                 }
                                 _ => Err("missing_agent_or_public_key"),
@@ -2452,32 +3717,71 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             let scope = get("scope").unwrap_or_else(|| "all".to_string());
                             let state = get("state").unwrap_or_else(|| "on".to_string());
                             if !is_author {
-                                Err(if matches!(authors, super::action_authorization::PolicyAuthors::Only(_)) { "not_authorized" } else { "policy_authors_required" })
+                                Err(
+                                    if matches!(
+                                        authors,
+                                        super::action_authorization::PolicyAuthors::Only(_)
+                                    ) {
+                                        "not_authorized"
+                                    } else {
+                                        "policy_authors_required"
+                                    },
+                                )
                             } else if !super::emergency::valid_scope(&scope) {
                                 Err("invalid_scope")
                             } else if !matches!(state.as_str(), "on" | "off") {
                                 Err("invalid_state")
                             } else {
-                                match ctx.adn_store.lock().await.set_emergency_stop(&scope, state == "on", &sender, reason_text.as_deref(), now) {
+                                match ctx.adn_store.lock().await.set_emergency_stop(
+                                    &scope,
+                                    state == "on",
+                                    &sender,
+                                    reason_text.as_deref(),
+                                    now,
+                                ) {
                                     Ok(()) => {
-                                        if let (Some(a), "off") = (scope.strip_prefix("agent:"), state.as_str()) {
+                                        if let (Some(a), "off") =
+                                            (scope.strip_prefix("agent:"), state.as_str())
+                                        {
                                             super::emergency::reset_window(a);
                                         }
                                         Ok(format!("scope={scope}, state={state}"))
                                     }
-                                    Err(e) => { error!("[Handler] set_emergency_stop failed: {}", e); Err("store_error") }
+                                    Err(e) => {
+                                        error!("[Handler] set_emergency_stop failed: {}", e);
+                                        Err("store_error")
+                                    }
                                 }
                             }
                         };
-                        let shown_sender = if valid_name(&sender) { sender.clone() } else { "invalid".to_string() };
+                        let shown_sender = if valid_name(&sender) {
+                            sender.clone()
+                        } else {
+                            "invalid".to_string()
+                        };
                         // Incident du grand livre : arret (par defaut) et alertes.
                         if let (Ok(_), Some((scope, body))) = (&outcome, ledger_incident.take()) {
                             let stop = super::ledger::stop_on_incident();
-                            let verdict = body["verdict"].as_str().unwrap_or("mismatch").to_string();
-                            warn!("[Handler] ledger incident: {} ({}){}", verdict, scope, if stop { ", stopped" } else { "" });
+                            let verdict =
+                                body["verdict"].as_str().unwrap_or("mismatch").to_string();
+                            warn!(
+                                "[Handler] ledger incident: {} ({}){}",
+                                verdict,
+                                scope,
+                                if stop { ", stopped" } else { "" }
+                            );
                             if stop {
-                                let reason = format!("ledger {verdict}: {}", body["ledger_ref"].as_str().unwrap_or(""));
-                                if let Err(e) = ctx.adn_store.lock().await.set_emergency_stop(&scope, true, "ledger_reconciler", Some(&reason), now) {
+                                let reason = format!(
+                                    "ledger {verdict}: {}",
+                                    body["ledger_ref"].as_str().unwrap_or("")
+                                );
+                                if let Err(e) = ctx.adn_store.lock().await.set_emergency_stop(
+                                    &scope,
+                                    true,
+                                    "ledger_reconciler",
+                                    Some(&reason),
+                                    now,
+                                ) {
                                     error!("[Handler] ledger stop failed: {}", e);
                                 }
                             }
@@ -2486,18 +3790,31 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     "AMTHE : le grand livre contredit une action ({verdict}, {scope}){}. Regardez le journal.",
                                     if stop { ", arret en vigueur" } else { "" })).await;
                             }
-                            if let Some(url) = std::env::var("AMTHE_ALERT_URL").ok().map(|v| v.trim().to_string())
-                                .filter(|v| super::approval::notify_url_ok(v)) {
+                            if let Some(url) = std::env::var("AMTHE_ALERT_URL")
+                                .ok()
+                                .map(|v| v.trim().to_string())
+                                .filter(|v| super::approval::notify_url_ok(v))
+                            {
                                 let mut body = body;
                                 body["stopped"] = serde_json::json!(stop);
                                 body["scope"] = serde_json::json!(scope);
                                 tokio::spawn(async move {
-                                    let sent = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build()
+                                    let sent = reqwest::Client::builder()
+                                        .timeout(std::time::Duration::from_secs(5))
+                                        .build()
                                         .map_err(|e| e.to_string());
                                     match sent {
-                                        Ok(c) => if let Err(e) = c.post(&url).json(&body).send().await.and_then(|r| r.error_for_status()) {
-                                            warn!("[Handler] ledger alert failed: {}", e);
-                                        },
+                                        Ok(c) => {
+                                            if let Err(e) = c
+                                                .post(&url)
+                                                .json(&body)
+                                                .send()
+                                                .await
+                                                .and_then(|r| r.error_for_status())
+                                            {
+                                                warn!("[Handler] ledger alert failed: {}", e);
+                                            }
+                                        }
                                         Err(e) => warn!("[Handler] ledger alert failed: {}", e),
                                     }
                                 });
@@ -2505,17 +3822,25 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         }
                         let response = match outcome {
                             Ok(fields) => {
-                                let (entry, _) = { ctx.chain.lock().await.append_with_replay_flag(&payload) };
+                                let (entry, _) =
+                                    { ctx.chain.lock().await.append_with_replay_flag(&payload) };
                                 {
                                     let store = ctx.adn_store.lock().await;
                                     if let Err(e) = store.save_audit_entry(&entry) {
-                                        error!("[Handler] {}: save_audit_entry failed: {}", purpose, e);
+                                        error!(
+                                            "[Handler] {}: save_audit_entry failed: {}",
+                                            purpose, e
+                                        );
                                     }
                                     if let Err(e) = store.put(
-                                        &entry.hash, &raw_payload,
+                                        &entry.hash,
+                                        &raw_payload,
                                         payload.meta.get("encoder").map(String::as_str),
                                         payload.meta.get("produced_by").map(String::as_str),
-                                        0.5, Some(&entry.parent_hash), None, None,
+                                        0.5,
+                                        Some(&entry.parent_hash),
+                                        None,
+                                        None,
                                     ) {
                                         error!("[Handler] {}: put failed: {}", purpose, e);
                                     }
@@ -2552,7 +3877,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 )
                             }
                         };
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -2569,14 +3902,30 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // d'anomalies : un rejeu ne peut pas non plus faire arreter
                         // l'agent qu'il imite, ni compter un montant.
                         if ctx.chain.lock().await.is_replay(&payload) {
-                            let shown_sender = if super::action_authorization::is_valid_action(&sender) { sender.clone() } else { "invalid".to_string() };
-                            let shown_action = action.clone().filter(|a| super::action_authorization::is_valid_action(a)).unwrap_or_else(|| "invalid".to_string());
+                            let shown_sender =
+                                if super::action_authorization::is_valid_action(&sender) {
+                                    sender.clone()
+                                } else {
+                                    "invalid".to_string()
+                                };
+                            let shown_action = action
+                                .clone()
+                                .filter(|a| super::action_authorization::is_valid_action(a))
+                                .unwrap_or_else(|| "invalid".to_string());
                             warn!("[Handler] action_request replay from '{}' for {:?}: refused, no token", sender, action);
                             let response = format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
                                  INTENT_PAYLOAD [purpose=action_authorization, sender=server, receiver={shown_sender}, action={shown_action}, decision=denied, reason=replay, replay=true, stored=false]\n---END---\n"
                             );
-                            send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                            send_response(
+                                &mut socket,
+                                &response,
+                                &ctx,
+                                want_compressed_response,
+                                want_castle_response,
+                                &mut castle_parser,
+                            )
+                            .await?;
                             continue;
                         }
                         // Arguments exacts (2026-12-05, spec 7.8) : `args_sha256` = sha256
@@ -2585,51 +3934,106 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // approuve. Les deux doivent concorder ; sinon refus, sans jeton.
                         let args_sha256 = payload.intent.get("args_sha256").cloned();
                         let args_b64 = payload.intent.get("args_b64").cloned();
-                        let args_problem: Option<&'static str> = match (args_sha256.as_deref(), args_b64.as_deref()) {
-                            (None, None) => None,
-                            (None, Some(_)) => Some("args_hash_missing"),
-                            (Some(h), _) if !super::server_key::is_sha256_hex(h) => Some("invalid_args_sha256"),
-                            (Some(_), None) => None,
-                            (Some(h), Some(b)) => {
-                                use base64::Engine;
-                                use sha2::{Digest, Sha256};
-                                match base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b) {
-                                    Ok(bytes) if bytes.len() > 16 * 1024 => Some("args_too_large"),
-                                    Ok(bytes) if hex::encode(Sha256::digest(&bytes)) == h => None,
-                                    Ok(_) => Some("args_mismatch"),
-                                    Err(_) => Some("invalid_args_b64"),
+                        let args_problem: Option<&'static str> =
+                            match (args_sha256.as_deref(), args_b64.as_deref()) {
+                                (None, None) => None,
+                                (None, Some(_)) => Some("args_hash_missing"),
+                                (Some(h), _) if !super::server_key::is_sha256_hex(h) => {
+                                    Some("invalid_args_sha256")
                                 }
-                            }
-                        };
+                                (Some(_), None) => None,
+                                (Some(h), Some(b)) => {
+                                    use base64::Engine;
+                                    use sha2::{Digest, Sha256};
+                                    match base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b)
+                                    {
+                                        Ok(bytes) if bytes.len() > 16 * 1024 => {
+                                            Some("args_too_large")
+                                        }
+                                        Ok(bytes) if hex::encode(Sha256::digest(&bytes)) == h => {
+                                            None
+                                        }
+                                        Ok(_) => Some("args_mismatch"),
+                                        Err(_) => Some("invalid_args_b64"),
+                                    }
+                                }
+                            };
                         if let Some(why) = args_problem {
-                            let shown_sender = if super::action_authorization::is_valid_action(&sender) { sender.clone() } else { "invalid".to_string() };
-                            let shown_action = action.clone().filter(|a| super::action_authorization::is_valid_action(a)).unwrap_or_else(|| "invalid".to_string());
-                            warn!("[Handler] action_request from '{}' refused: {}", sender, why);
+                            let shown_sender =
+                                if super::action_authorization::is_valid_action(&sender) {
+                                    sender.clone()
+                                } else {
+                                    "invalid".to_string()
+                                };
+                            let shown_action = action
+                                .clone()
+                                .filter(|a| super::action_authorization::is_valid_action(a))
+                                .unwrap_or_else(|| "invalid".to_string());
+                            warn!(
+                                "[Handler] action_request from '{}' refused: {}",
+                                sender, why
+                            );
                             let response = format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
                                  INTENT_PAYLOAD [purpose=action_authorization, sender=server, receiver={shown_sender}, action={shown_action}, decision=denied, reason={why}, stored=false]\n---END---\n"
                             );
-                            send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                            send_response(
+                                &mut socket,
+                                &response,
+                                &ctx,
+                                want_compressed_response,
+                                want_castle_response,
+                                &mut castle_parser,
+                            )
+                            .await?;
                             continue;
                         }
                         // Idempotence (2026-12-06, spec 7.11) : une demande dont un recu
                         // dit deja `ok` (ou `unknown` : resultat incertain) ne recoit pas
                         // de nouveau jeton. Un recu `failed` permet de reessayer.
-                        let done_before = match payload.intent.get("request_id").filter(|r| super::action_authorization::is_valid_action(r)) {
-                            Some(rid) => ctx.adn_store.lock().await.receipt_for_request(&sender, rid).ok().flatten(),
+                        let done_before = match payload
+                            .intent
+                            .get("request_id")
+                            .filter(|r| super::action_authorization::is_valid_action(r))
+                        {
+                            Some(rid) => ctx
+                                .adn_store
+                                .lock()
+                                .await
+                                .receipt_for_request(&sender, rid)
+                                .ok()
+                                .flatten(),
                             None => None,
                         };
-                        if let Some(r) = done_before.filter(|_| registered_pubkey_for_sender.is_some() && sig_check == SignatureCheck::Valid
-                                                                 && embedded_pubkey == registered_pubkey_for_sender) {
-                            let shown_action = action.clone().filter(|a| super::action_authorization::is_valid_action(a)).unwrap_or_else(|| "invalid".to_string());
-                            let why = if r.status == "ok" { "already_executed" } else { "execution_unknown" };
+                        if let Some(r) = done_before.filter(|_| {
+                            registered_pubkey_for_sender.is_some()
+                                && sig_check == SignatureCheck::Valid
+                                && embedded_pubkey == registered_pubkey_for_sender
+                        }) {
+                            let shown_action = action
+                                .clone()
+                                .filter(|a| super::action_authorization::is_valid_action(a))
+                                .unwrap_or_else(|| "invalid".to_string());
+                            let why = if r.status == "ok" {
+                                "already_executed"
+                            } else {
+                                "execution_unknown"
+                            };
                             let response = format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
                                  INTENT_PAYLOAD [purpose=action_authorization, sender=server, receiver={sender}, action={shown_action}, decision=denied, reason={why}, \
                                  executed_audit_hash={}, executor={}, receipt_hash={}, stored=false]\n---END---\n",
                                 r.audit_hash, r.executor, r.receipt_hash
                             );
-                            send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                            send_response(
+                                &mut socket,
+                                &response,
+                                &ctx,
+                                want_compressed_response,
+                                want_castle_response,
+                                &mut castle_parser,
+                            )
+                            .await?;
                             continue;
                         }
                         // Etape encore ouverte (2026-12-15) : un nouvel essai du MEME
@@ -2640,25 +4044,53 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // un second jeton vivant pour la meme etape pourrait servir apres
                         // que le systeme vise a oublie le premier. Expire sans usage
                         // connu : un nouveau jeton, l'ancien ne vaut plus rien.
-                        let open = match payload.intent.get("request_id").filter(|r| super::action_authorization::is_valid_action(r)) {
-                            Some(rid) if registered_pubkey_for_sender.is_some() && sig_check == SignatureCheck::Valid
-                                         && embedded_pubkey == registered_pubkey_for_sender =>
-                                ctx.adn_store.lock().await.open_step(&sender, rid).ok().flatten(),
+                        let open = match payload
+                            .intent
+                            .get("request_id")
+                            .filter(|r| super::action_authorization::is_valid_action(r))
+                        {
+                            Some(rid)
+                                if registered_pubkey_for_sender.is_some()
+                                    && sig_check == SignatureCheck::Valid
+                                    && embedded_pubkey == registered_pubkey_for_sender =>
+                            {
+                                ctx.adn_store
+                                    .lock()
+                                    .await
+                                    .open_step(&sender, rid)
+                                    .ok()
+                                    .flatten()
+                            }
                             _ => None,
                         };
                         // Marge : les gardes acceptent un jeton quelques secondes apres son
                         // expiration (horloges decalees, `skew`, 5 s par defaut).
                         // AMTHE_STEP_GRACE_SECS, 60 par defaut, jamais moins de 5.
-                        let step_grace_secs: i64 = std::env::var("AMTHE_STEP_GRACE_SECS").ok()
-                            .and_then(|v| v.parse::<i64>().ok()).unwrap_or(60).clamp(5, 86_400);
+                        let step_grace_secs: i64 = std::env::var("AMTHE_STEP_GRACE_SECS")
+                            .ok()
+                            .and_then(|v| v.parse::<i64>().ok())
+                            .unwrap_or(60)
+                            .clamp(5, 86_400);
                         let now_secs = chrono::Utc::now().timestamp();
                         if let Some((pending, expires_at, used_at)) =
-                            open.filter(|(_, exp, used)| used.is_some() || exp.saturating_add(step_grace_secs) >= now_secs) {
-                            let shown_action = action.clone().filter(|a| super::action_authorization::is_valid_action(a)).unwrap_or_else(|| "invalid".to_string());
+                            open.filter(|(_, exp, used)| {
+                                used.is_some() || exp.saturating_add(step_grace_secs) >= now_secs
+                            })
+                        {
+                            let shown_action = action
+                                .clone()
+                                .filter(|a| super::action_authorization::is_valid_action(a))
+                                .unwrap_or_else(|| "invalid".to_string());
                             let (why, extra) = if used_at.is_some() {
                                 ("execution_unconfirmed", String::new())
                             } else {
-                                ("token_outstanding", format!(", retry_after={}", expires_at.saturating_add(step_grace_secs) + 1))
+                                (
+                                    "token_outstanding",
+                                    format!(
+                                        ", retry_after={}",
+                                        expires_at.saturating_add(step_grace_secs) + 1
+                                    ),
+                                )
                             };
                             info!("[Handler] action_request '{}' from '{}': step still open ({}), no new token", shown_action, sender, why);
                             let response = format!(
@@ -2666,7 +4098,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                  INTENT_PAYLOAD [purpose=action_authorization, sender=server, receiver={sender}, action={shown_action}, decision=denied, reason={why}, \
                                  rule=idempotency, pending_audit_hash={pending}{extra}, stored=false]\n---END---\n"
                             );
-                            send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                            send_response(
+                                &mut socket,
+                                &response,
+                                &ctx,
+                                want_compressed_response,
+                                want_castle_response,
+                                &mut castle_parser,
+                            )
+                            .await?;
                             continue;
                         }
                         let sender_registered = registered_pubkey_for_sender.is_some();
@@ -2678,91 +4118,175 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // Montant de la demande (2026-11-21), pour les regles
                         // `amount_above` / `amount_at_most`. Illisible -> refus.
                         let amount_raw = payload.intent.get("amount").cloned();
-                        let amount = amount_raw.as_deref().map(super::action_authorization::parse_amount);
-                        let mut req_ctx = load_request_context(&ctx, &authors, &sender, amount.flatten()).await;
+                        let amount = amount_raw
+                            .as_deref()
+                            .map(super::action_authorization::parse_amount);
+                        let mut req_ctx =
+                            load_request_context(&ctx, &authors, &sender, amount.flatten()).await;
                         // Ressource (2026-12-06) : `resource=<type>:<id>`. Illisible -> refus
                         // (plus bas, comme un montant illisible).
                         let resource_raw = payload.intent.get("resource").cloned();
-                        let resource_ok = resource_raw.as_deref().is_none_or(super::policy_expr::is_entity_id);
+                        let resource_ok = resource_raw
+                            .as_deref()
+                            .is_none_or(super::policy_expr::is_entity_id);
                         let uses_entities = resource_raw.is_some()
-                            || rules.iter().any(|r| r.conditions.when.is_some() || r.conditions.resource_type.is_some());
+                            || rules.iter().any(|r| {
+                                r.conditions.when.is_some() || r.conditions.resource_type.is_some()
+                            });
                         if resource_ok && uses_entities {
-                            load_entities(&ctx, &authors, &sender, resource_raw.as_deref(), &mut req_ctx).await;
+                            load_entities(
+                                &ctx,
+                                &authors,
+                                &sender,
+                                resource_raw.as_deref(),
+                                &mut req_ctx,
+                            )
+                            .await;
                         }
                         // Version de la politique (2026-12-05) : signee dans le jeton,
                         // reverifiee par `token_status` (policy_changed).
                         // Sur demande (`bind_policy=true`) : un verificateur qui ne connait
                         // pas ce champ refuserait la signature d'un jeton qui le porte.
-                        let policy_hash = action.as_deref().filter(|a| super::action_authorization::is_valid_action(a))
-                            .filter(|_| payload.intent.get("bind_policy").is_some_and(|v| v == "true" || v == "1"))
-                            .map(|a| super::action_authorization::policy_fingerprint(&sender, a, &rules, &authors, &req_ctx));
+                        let policy_hash = action
+                            .as_deref()
+                            .filter(|a| super::action_authorization::is_valid_action(a))
+                            .filter(|_| {
+                                payload
+                                    .intent
+                                    .get("bind_policy")
+                                    .is_some_and(|v| v == "true" || v == "1")
+                            })
+                            .map(|a| {
+                                super::action_authorization::policy_fingerprint(
+                                    &sender, a, &rules, &authors, &req_ctx,
+                                )
+                            });
                         // Mandat cite (2026-12-05, mandate.rs) : intention humaine ou
                         // delegation. Toute la chaine est reverifiee, et chaque agent qui a
                         // delegue doit avoir lui-meme le droit (on ne delegue que ce qu'on a).
                         let mandate_id = payload.intent.get("mandate").cloned();
-                        let mandate_eval: Option<Result<super::mandate::Granted, &'static str>> = match mandate_id.as_deref() {
-                            None => None,
-                            Some(id) if !super::action_authorization::is_valid_action(id) => Some(Err("invalid_mandate")),
-                            Some(id) => {
-                                let chain = ctx.adn_store.lock().await.mandate_chain(id, super::mandate::MAX_DEPTH).unwrap_or_default();
-                                let mut res = match action.as_deref() {
-                                    Some(a) => super::mandate::check_use(&chain, &sender, a, amount.flatten(), args_sha256.as_deref(),
-                                                                         chrono::Utc::now().timestamp(), super::mandate::is_principal),
-                                    None => Err("missing_or_invalid_action"),
-                                };
-                                if let Ok(g) = &res {
-                                    for d in g.delegators.clone() {
-                                        let d_registered = ctx.agent_registry.read().await.agents.iter().any(|x| x.name == d && x.public_key.is_some());
-                                        let d_rules = load_policy_rules(&ctx, &authors, &d).await;
-                                        let d_ctx = load_request_context(&ctx, &authors, &d, amount.flatten()).await;
-                                        let dd = super::action_authorization::govern(
+                        let mandate_eval: Option<Result<super::mandate::Granted, &'static str>> =
+                            match mandate_id.as_deref() {
+                                None => None,
+                                Some(id) if !super::action_authorization::is_valid_action(id) => {
+                                    Some(Err("invalid_mandate"))
+                                }
+                                Some(id) => {
+                                    let chain = ctx
+                                        .adn_store
+                                        .lock()
+                                        .await
+                                        .mandate_chain(id, super::mandate::MAX_DEPTH)
+                                        .unwrap_or_default();
+                                    let mut res = match action.as_deref() {
+                                        Some(a) => super::mandate::check_use(
+                                            &chain,
+                                            &sender,
+                                            a,
+                                            amount.flatten(),
+                                            args_sha256.as_deref(),
+                                            chrono::Utc::now().timestamp(),
+                                            super::mandate::is_principal,
+                                        ),
+                                        None => Err("missing_or_invalid_action"),
+                                    };
+                                    if let Ok(g) = &res {
+                                        for d in g.delegators.clone() {
+                                            let d_registered = ctx
+                                                .agent_registry
+                                                .read()
+                                                .await
+                                                .agents
+                                                .iter()
+                                                .any(|x| x.name == d && x.public_key.is_some());
+                                            let d_rules =
+                                                load_policy_rules(&ctx, &authors, &d).await;
+                                            let d_ctx = load_request_context(
+                                                &ctx,
+                                                &authors,
+                                                &d,
+                                                amount.flatten(),
+                                            )
+                                            .await;
+                                            let dd = super::action_authorization::govern(
                                             super::action_authorization::decide(&d, action.as_deref(), true, d_registered, &d_rules,
                                                 super::action_authorization::DefaultPolicy::from_env(), &authors, &d_ctx),
                                             action.as_deref(), &super::action_authorization::GovernedActions::from_env());
-                                        // La racine (un agent) doit avoir le droit par ses propres
-                                        // regles ; un intermediaire le tient du mandat parent, mais
-                                        // une interdiction explicite sur lui l'emporte.
-                                        let default_only = matches!(dd.reason, "default_deny_no_explicit_permission" | "governed_no_policy");
-                                        if !dd.allowed && (d == g.root || !default_only) {
-                                            res = Err("delegator_not_allowed");
-                                            break;
+                                            // La racine (un agent) doit avoir le droit par ses propres
+                                            // regles ; un intermediaire le tient du mandat parent, mais
+                                            // une interdiction explicite sur lui l'emporte.
+                                            let default_only = matches!(
+                                                dd.reason,
+                                                "default_deny_no_explicit_permission"
+                                                    | "governed_no_policy"
+                                            );
+                                            if !dd.allowed && (d == g.root || !default_only) {
+                                                res = Err("delegator_not_allowed");
+                                                break;
+                                            }
                                         }
                                     }
+                                    Some(res)
                                 }
-                                Some(res)
-                            }
-                        };
+                            };
                         // Parrain (2026-12-05) : avec AMTHE_REQUIRE_SPONSOR, un agent sans
                         // parrain valide n'obtient rien.
-                        let lifecycle_problem: Option<&'static str> = if super::mandate::lifecycle::required() {
-                            match ctx.adn_store.lock().await.agent_lifecycle(&sender) {
-                                Ok(None) => Some("agent_unsponsored"),
-                                Ok(Some((_, _, exp))) if exp < chrono::Utc::now().timestamp() => Some("agent_expired"),
-                                Ok(Some(_)) => None,
-                                Err(_) => Some("store_error"),
-                            }
-                        } else {
-                            None
-                        };
+                        let lifecycle_problem: Option<&'static str> =
+                            if super::mandate::lifecycle::required() {
+                                match ctx.adn_store.lock().await.agent_lifecycle(&sender) {
+                                    Ok(None) => Some("agent_unsponsored"),
+                                    Ok(Some((_, _, exp)))
+                                        if exp < chrono::Utc::now().timestamp() =>
+                                    {
+                                        Some("agent_expired")
+                                    }
+                                    Ok(Some(_)) => None,
+                                    Err(_) => Some("store_error"),
+                                }
+                            } else {
+                                None
+                            };
                         let mut approval_note = String::new();
                         let mut new_approval: Option<String> = None;
                         let mut change_notice: Option<serde_json::Value> = None;
                         // Detection de comportement anormal (2026-11-25, emergency.rs) :
                         // trop de demandes d'un agent PROUVE en 60 s -> arret d'urgence
                         // sur cet agent, persiste, jusqu'a ce qu'un auteur le leve.
-                        if let (Some(max), true) = (super::emergency::anomaly_max_per_min(), identity_proven) {
+                        if let (Some(max), true) =
+                            (super::emergency::anomaly_max_per_min(), identity_proven)
+                        {
                             let now = chrono::Utc::now().timestamp();
                             if super::emergency::record_request(&sender, now, max) {
                                 let scope = format!("agent:{sender}");
-                                let already = ctx.adn_store.lock().await.emergency_stops().unwrap_or_default().iter().any(|s| s.0 == scope);
+                                let already = ctx
+                                    .adn_store
+                                    .lock()
+                                    .await
+                                    .emergency_stops()
+                                    .unwrap_or_default()
+                                    .iter()
+                                    .any(|s| s.0 == scope);
                                 if !already {
                                     let reason = format!("more than {max} action requests in 60 s");
-                                    if let Err(e) = ctx.adn_store.lock().await.set_emergency_stop(&scope, true, "anomaly_detector", Some(&reason), now) {
+                                    if let Err(e) = ctx.adn_store.lock().await.set_emergency_stop(
+                                        &scope,
+                                        true,
+                                        "anomaly_detector",
+                                        Some(&reason),
+                                        now,
+                                    ) {
                                         error!("[Handler] anomaly stop failed: {}", e);
                                     }
-                                    warn!("[Handler] anomaly: {} -- emergency stop on {}", reason, scope);
+                                    warn!(
+                                        "[Handler] anomaly: {} -- emergency stop on {}",
+                                        reason, scope
+                                    );
                                     if let Some(telegram) = ctx.telegram.as_ref() {
-                                        let _ = telegram.send_message(&format!("AMTHE : arret automatique de {sender} ({reason})")).await;
+                                        let _ = telegram
+                                            .send_message(&format!(
+                                                "AMTHE : arret automatique de {sender} ({reason})"
+                                            ))
+                                            .await;
                                     }
                                 }
                             }
@@ -2774,33 +4298,61 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         ) {
                             Some(_) => Some("operator".to_string()),
                             None => {
-                                let stops = ctx.adn_store.lock().await.emergency_stops().unwrap_or_else(|e| {
-                                    error!("[Handler] emergency_stops failed: {}", e);
-                                    vec![("all".to_string(), "store_error".to_string(), None)]
-                                });
-                                super::emergency::covering(stops.iter().map(|s| s.0.as_str()), &sender, action.as_deref()).map(str::to_string)
+                                let stops = ctx
+                                    .adn_store
+                                    .lock()
+                                    .await
+                                    .emergency_stops()
+                                    .unwrap_or_else(|e| {
+                                        error!("[Handler] emergency_stops failed: {}", e);
+                                        vec![("all".to_string(), "store_error".to_string(), None)]
+                                    });
+                                super::emergency::covering(
+                                    stops.iter().map(|s| s.0.as_str()),
+                                    &sender,
+                                    action.as_deref(),
+                                )
+                                .map(str::to_string)
                             }
                         };
                         // Decideur externe (2026-12-06, external_decider.rs, spec 7.10) :
                         // OPA ou Cedar donne la regle, AMTHE garde le reste. Interroge
                         // AVANT de prendre le verrou du magasin (appel reseau pour OPA).
-                        let decider = super::external_decider::get()
-                            .filter(|d| action.as_deref().is_some_and(|a| super::action_authorization::is_valid_action(a) && d.covers(a)));
+                        let decider = super::external_decider::get().filter(|d| {
+                            action.as_deref().is_some_and(|a| {
+                                super::action_authorization::is_valid_action(a) && d.covers(a)
+                            })
+                        });
                         let external = match (decider, &stopped) {
                             (Some(dec), None) if !matches!(amount, Some(None)) && resource_ok => {
-                                let args = args_b64.as_deref().and_then(|b| {
-                                    use base64::Engine;
-                                    base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
-                                }).and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+                                let args = args_b64
+                                    .as_deref()
+                                    .and_then(|b| {
+                                        use base64::Engine;
+                                        base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                            .decode(b)
+                                            .ok()
+                                    })
+                                    .and_then(|bytes| {
+                                        serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+                                    });
                                 let input = super::external_decider::Input {
                                     agent: &sender,
                                     action: action.as_deref().unwrap_or_default(),
                                     amount: amount_raw.as_deref(),
                                     resource: resource_raw.as_deref(),
                                     args,
-                                    request_id: payload.intent.get("request_id").map(String::as_str)
-                                        .filter(|r| super::action_authorization::is_valid_action(r)),
-                                    on_behalf_of: mandate_eval.as_ref().and_then(|m| m.as_ref().ok()).map(|g| g.root.as_str()),
+                                    request_id: payload
+                                        .intent
+                                        .get("request_id")
+                                        .map(String::as_str)
+                                        .filter(|r| {
+                                            super::action_authorization::is_valid_action(r)
+                                        }),
+                                    on_behalf_of: mandate_eval
+                                        .as_ref()
+                                        .and_then(|m| m.as_ref().ok())
+                                        .map(|g| g.root.as_str()),
                                 };
                                 let out = dec.decide(&input).await;
                                 if let super::external_decider::Outcome::Unavailable(why) = &out {
@@ -2810,21 +4362,42 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                             _ => None,
                         };
-                        let decider_note = external.as_ref().map(|(_, n)| format!(", decider={n}")).unwrap_or_default();
+                        let decider_note = external
+                            .as_ref()
+                            .map(|(_, n)| format!(", decider={n}"))
+                            .unwrap_or_default();
                         let decision = if let Some(scope) = stopped {
                             super::action_authorization::Decision {
-                                allowed: false, reason: "emergency_stop", rule: Some(scope), conflict: false,
-                                superseded: false, ignored: 0, not_applicable: 0, rule_text: None,
+                                allowed: false,
+                                reason: "emergency_stop",
+                                rule: Some(scope),
+                                conflict: false,
+                                superseded: false,
+                                ignored: 0,
+                                not_applicable: 0,
+                                rule_text: None,
                             }
                         } else if matches!(amount, Some(None)) {
                             super::action_authorization::Decision {
-                                allowed: false, reason: "invalid_amount", rule: None, conflict: false,
-                                superseded: false, ignored: 0, not_applicable: 0, rule_text: None,
+                                allowed: false,
+                                reason: "invalid_amount",
+                                rule: None,
+                                conflict: false,
+                                superseded: false,
+                                ignored: 0,
+                                not_applicable: 0,
+                                rule_text: None,
                             }
                         } else if !resource_ok {
                             super::action_authorization::Decision {
-                                allowed: false, reason: "invalid_resource", rule: None, conflict: false,
-                                superseded: false, ignored: 0, not_applicable: 0, rule_text: None,
+                                allowed: false,
+                                reason: "invalid_resource",
+                                rule: None,
+                                conflict: false,
+                                superseded: false,
+                                ignored: 0,
+                                not_applicable: 0,
+                                rule_text: None,
                             }
                         } else {
                             // Totaux cumules (2026-11-21) : lire ce qui a deja ete
@@ -2835,11 +4408,19 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // Historique lu SEULEMENT si une regle de cette action s'en sert
                             // (2026-12-05, scripts/load_benchmark.py) : le relire a chaque
                             // demande coutait de plus en plus cher a mesure qu'il grandit.
-                            let for_action: Vec<&super::action_authorization::Rule> = rules.iter()
-                                .filter(|r| action.as_deref() == Some(r.object.as_str())).collect();
-                            let needs_spent = for_action.iter().any(|r| r.conditions.total_at_most.is_some() || r.conditions.total_above.is_some());
-                            let needs_history = for_action.iter().any(|r| r.conditions.after_action.is_some()
-                                || r.conditions.count_above.is_some() || r.conditions.count_at_most.is_some());
+                            let for_action: Vec<&super::action_authorization::Rule> = rules
+                                .iter()
+                                .filter(|r| action.as_deref() == Some(r.object.as_str()))
+                                .collect();
+                            let needs_spent = for_action.iter().any(|r| {
+                                r.conditions.total_at_most.is_some()
+                                    || r.conditions.total_above.is_some()
+                            });
+                            let needs_history = for_action.iter().any(|r| {
+                                r.conditions.after_action.is_some()
+                                    || r.conditions.count_above.is_some()
+                                    || r.conditions.count_at_most.is_some()
+                            });
                             // Etat cumule illisible (2026-12-14) : refus. Avant, une erreur
                             // de lecture donnait un historique VIDE, donc un total a zero :
                             // `total_at_most` et `count_at_most` laissaient passer, et une
@@ -2855,11 +4436,24 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // Budget de toute l'organisation (2026-12-14, `total_scope=all`) :
                             // montants de TOUS les agents pour l'action, sur la plus longue
                             // fenetre ecrite (sans fenetre : tout l'historique).
-                            let all_rules: Vec<_> = for_action.iter().filter(|r| r.conditions.total_all).collect();
+                            let all_rules: Vec<_> = for_action
+                                .iter()
+                                .filter(|r| r.conditions.total_all)
+                                .collect();
                             if let (Some(a), false) = (action.as_deref(), all_rules.is_empty()) {
-                                let since = if all_rules.iter().any(|r| r.conditions.total_window_secs.is_none()) { 0 } else {
-                                    let w = all_rules.iter().filter_map(|r| r.conditions.total_window_secs).max().unwrap_or(0);
-                                    (req_ctx.now as i64).saturating_sub(w.min(i64::MAX as u64) as i64)
+                                let since = if all_rules
+                                    .iter()
+                                    .any(|r| r.conditions.total_window_secs.is_none())
+                                {
+                                    0
+                                } else {
+                                    let w = all_rules
+                                        .iter()
+                                        .filter_map(|r| r.conditions.total_window_secs)
+                                        .max()
+                                        .unwrap_or(0);
+                                    (req_ctx.now as i64)
+                                        .saturating_sub(w.min(i64::MAX as u64) as i64)
                                 };
                                 match store.authorized_amounts_all(a, since) {
                                     Ok(v) => req_ctx.spent_all = Some(v),
@@ -2875,36 +4469,64 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // l'inscription. Valeur illisible (arguments absents, objet,
                             // liste) : pas d'entree, donc prudence dans `applies`.
                             let mut per_keys: Vec<(String, String)> = Vec::new();
-                            let call_args = || args_b64.as_deref().and_then(|b| {
-                                use base64::Engine;
-                                base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
-                            }).and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+                            let call_args = || {
+                                args_b64
+                                    .as_deref()
+                                    .and_then(|b| {
+                                        use base64::Engine;
+                                        base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                            .decode(b)
+                                            .ok()
+                                    })
+                                    .and_then(|bytes| {
+                                        serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+                                    })
+                            };
                             // Devise de l'appel (2026-12-13, `currency=`) : lue dans les
                             // arguments lies au jeton. Illisible : pas d'entree (prudence).
-                            let mut cur_args: Vec<&str> = for_action.iter().filter(|r| r.conditions.has_currency())
-                                .map(|r| r.conditions.currency_arg_name()).collect();
+                            let mut cur_args: Vec<&str> = for_action
+                                .iter()
+                                .filter(|r| r.conditions.has_currency())
+                                .map(|r| r.conditions.currency_arg_name())
+                                .collect();
                             cur_args.sort();
                             cur_args.dedup();
                             if !cur_args.is_empty() {
                                 let args = call_args();
                                 for arg in cur_args {
-                                    if let Some(code) = args.as_ref().and_then(|v| v.get(arg)).and_then(|v| v.as_str())
-                                        .and_then(super::action_authorization::parse_currency) {
+                                    if let Some(code) = args
+                                        .as_ref()
+                                        .and_then(|v| v.get(arg))
+                                        .and_then(|v| v.as_str())
+                                        .and_then(super::action_authorization::parse_currency)
+                                    {
                                         req_ctx.currencies.insert(arg.to_string(), code);
                                     }
                                 }
                             }
                             if let Some(a) = action.as_deref() {
-                                let mut per_args: Vec<&str> = for_action.iter().filter_map(|r| r.conditions.total_per.as_deref()).collect();
+                                let mut per_args: Vec<&str> = for_action
+                                    .iter()
+                                    .filter_map(|r| r.conditions.total_per.as_deref())
+                                    .collect();
                                 per_args.sort();
                                 per_args.dedup();
                                 if !per_args.is_empty() {
                                     let args = call_args();
                                     for arg in per_args {
-                                        let Some(n) = args.as_ref().and_then(|v| v.get(arg)).and_then(super::approval::cap_value) else { continue };
+                                        let Some(n) = args
+                                            .as_ref()
+                                            .and_then(|v| v.get(arg))
+                                            .and_then(super::approval::cap_value)
+                                        else {
+                                            continue;
+                                        };
                                         let key = super::approval::value_key(arg, &n);
                                         match store.authorized_amounts_for_value(a, &key) {
-                                            Ok(v) => { req_ctx.spent_per.insert(arg.to_string(), v); per_keys.push((arg.to_string(), key)); }
+                                            Ok(v) => {
+                                                req_ctx.spent_per.insert(arg.to_string(), v);
+                                                per_keys.push((arg.to_string(), key));
+                                            }
                                             Err(e) => {
                                                 error!("[Handler] action_request: authorized_amounts_for_value failed: {}", e);
                                                 cumulative_unreadable = true;
@@ -2928,14 +4550,17 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     let c = &r.conditions;
                                     if c.count_above.is_some() || c.count_at_most.is_some() {
                                         counted.push(r.object.as_str());
-                                        longest = longest.max(c.count_window_secs.unwrap_or(DEFAULT_SECS));
+                                        longest = longest
+                                            .max(c.count_window_secs.unwrap_or(DEFAULT_SECS));
                                     }
                                     if let Some(prev) = c.after_action.as_deref() {
                                         counted.push(prev);
-                                        longest = longest.max(c.within_secs.unwrap_or(DEFAULT_SECS));
+                                        longest =
+                                            longest.max(c.within_secs.unwrap_or(DEFAULT_SECS));
                                     }
                                 }
-                                let since = (req_ctx.now as i64).saturating_sub(longest.min(i64::MAX as u64) as i64);
+                                let since = (req_ctx.now as i64)
+                                    .saturating_sub(longest.min(i64::MAX as u64) as i64);
                                 counted.sort();
                                 counted.dedup();
                                 req_ctx.history = store.authorized_history(&sender, &counted, since.max(0)).unwrap_or_else(|e| {
@@ -2970,16 +4595,38 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 Some(why) => refuse(why, "lifecycle", d),
                                 None => d,
                             };
-                            let d = if cumulative_unreadable { refuse("store_error", "cumulative_state", d) } else { d };
+                            let d = if cumulative_unreadable {
+                                refuse("store_error", "cumulative_state", d)
+                            } else {
+                                d
+                            };
                             // Executions non verifiees par le grand livre (2026-12-14, ledger.rs) :
                             // au-dela de AMTHE_LEDGER_MAX_UNVERIFIED apres le delai de grace, plus
                             // de jeton pour ces actions. Base illisible : refus (prudence).
-                            let d = match (d.allowed, action.as_deref(), super::ledger::Backlog::from_env()) {
+                            let d = match (
+                                d.allowed,
+                                action.as_deref(),
+                                super::ledger::Backlog::from_env(),
+                            ) {
                                 (true, Some(a), Some(b)) if b.covers(a) => {
-                                    match store.unverified_executions(&sender, req_ctx.now as i64 - b.grace_secs) {
-                                        Ok(rows) if rows.iter().filter(|(_, act)| b.covers(act)).count() >= b.max.max(1) => refuse("unverified_backlog", "ledger", d),
+                                    match store.unverified_executions(
+                                        &sender,
+                                        req_ctx.now as i64 - b.grace_secs,
+                                    ) {
+                                        Ok(rows)
+                                            if rows
+                                                .iter()
+                                                .filter(|(_, act)| b.covers(act))
+                                                .count()
+                                                >= b.max.max(1) =>
+                                        {
+                                            refuse("unverified_backlog", "ledger", d)
+                                        }
                                         Ok(_) => d,
-                                        Err(e) => { error!("[Handler] unverified_executions failed: {}", e); refuse("store_error", "ledger_state", d) }
+                                        Err(e) => {
+                                            error!("[Handler] unverified_executions failed: {}", e);
+                                            refuse("store_error", "ledger_state", d)
+                                        }
                                     }
                                 }
                                 _ => d,
@@ -2987,18 +4634,36 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // Mandats : une intention humaine est une condition DE PLUS ;
                             // une delegation entre agents leve le refus PAR DEFAUT du
                             // porteur (jamais une interdiction explicite).
-                            let needs_intent = action.as_deref().is_some_and(super::mandate::intent_required);
-                            let d = match (&mandate_eval, d.allowed || lifecycle_problem.is_some()) {
+                            let needs_intent = action
+                                .as_deref()
+                                .is_some_and(super::mandate::intent_required);
+                            let d = match (&mandate_eval, d.allowed || lifecycle_problem.is_some())
+                            {
                                 (_, _) if lifecycle_problem.is_some() => d,
                                 (Some(Err(why)), _) => refuse(why, "mandate", d),
-                                (None, _) if needs_intent => refuse("intent_required", "mandate", d),
-                                (Some(Ok(g)), _) if needs_intent && !g.human_intent => refuse("intent_required", "mandate", d),
+                                (None, _) if needs_intent => {
+                                    refuse("intent_required", "mandate", d)
+                                }
+                                (Some(Ok(g)), _) if needs_intent && !g.human_intent => {
+                                    refuse("intent_required", "mandate", d)
+                                }
                                 (Some(Ok(_)), true) => d,
                                 // Seule une delegation dont la racine est un AGENT transmet des
                                 // droits : un humain exprime une intention, il ne cree pas de droit.
-                                (Some(Ok(g)), false) if !g.human_intent
-                                    && matches!(d.reason, "default_deny_no_explicit_permission" | "governed_no_policy") => {
-                                    super::action_authorization::Decision { allowed: true, reason: "delegated", rule: Some("mandate".into()), ..d }
+                                (Some(Ok(g)), false)
+                                    if !g.human_intent
+                                        && matches!(
+                                            d.reason,
+                                            "default_deny_no_explicit_permission"
+                                                | "governed_no_policy"
+                                        ) =>
+                                {
+                                    super::action_authorization::Decision {
+                                        allowed: true,
+                                        reason: "delegated",
+                                        rule: Some("mandate".into()),
+                                        ..d
+                                    }
                                 }
                                 _ => d,
                             };
@@ -3011,10 +4676,17 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // approuvee par un humain (un nouveau beneficiaire) demande
                             // un accord, meme si l'action seule n'en demande pas.
                             let new_values = action.as_deref().and_then(|a| {
-                                let args = args_b64.as_deref().and_then(|b| {
-                                    use base64::Engine;
-                                    base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
-                                }).and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+                                let args = args_b64
+                                    .as_deref()
+                                    .and_then(|b| {
+                                        use base64::Engine;
+                                        base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                            .decode(b)
+                                            .ok()
+                                    })
+                                    .and_then(|bytes| {
+                                        serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+                                    });
                                 approvals.new_values_for(a, args.as_ref())
                             });
                             // Une valeur connue ne passe seule que jusqu'au plus grand
@@ -3026,31 +4698,79 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             let mut above_approved: Vec<String> = Vec::new();
                             let mut cooling: Vec<String> = Vec::new();
                             let unknown_values: Vec<String> = match &new_values {
-                                Some(nv) => nv.unreadable.iter().cloned().chain(
-                                    nv.keys.iter().filter(|(arg, k)| match store.known_value(k) {
-                                        Ok(None) => true,
-                                        Ok(Some((max, last))) => {
-                                            // Refroidissement : deja servie il y a trop peu de temps.
-                                            if approvals.value_cooldown_secs > 0
-                                                && last.is_some_and(|t| now_secs - t < approvals.value_cooldown_secs) {
-                                                cooling.push(arg.clone());
-                                            }
-                                            match (call_amount, max) {
-                                                (Some(x), Some(m)) if x > m => { above_approved.push(arg.clone()); false }
-                                                (Some(_), None) => { above_approved.push(arg.clone()); false }
-                                                _ => false,
-                                            }
+                                Some(nv) => nv
+                                    .unreadable
+                                    .iter()
+                                    .cloned()
+                                    .chain(
+                                        nv.keys
+                                            .iter()
+                                            .filter(|(arg, k)| match store.known_value(k) {
+                                                Ok(None) => true,
+                                                Ok(Some((max, last))) => {
+                                                    // Refroidissement : deja servie il y a trop peu de temps.
+                                                    if approvals.value_cooldown_secs > 0
+                                                        && last.is_some_and(|t| {
+                                                            now_secs - t
+                                                                < approvals.value_cooldown_secs
+                                                        })
+                                                    {
+                                                        cooling.push(arg.clone());
+                                                    }
+                                                    match (call_amount, max) {
+                                                        (Some(x), Some(m)) if x > m => {
+                                                            above_approved.push(arg.clone());
+                                                            false
+                                                        }
+                                                        (Some(_), None) => {
+                                                            above_approved.push(arg.clone());
+                                                            false
+                                                        }
+                                                        _ => false,
+                                                    }
+                                                }
+                                                Err(e) => {
+                                                    error!("[Handler] known_value failed: {}", e);
+                                                    true
+                                                }
+                                            })
+                                            .map(|(arg, _)| arg.clone()),
+                                    )
+                                    .map(|arg| {
+                                        arg.chars()
+                                            .filter(|c| {
+                                                c.is_ascii_alphanumeric() || "_.-*".contains(*c)
+                                            })
+                                            .collect::<String>()
+                                    })
+                                    .fold(Vec::new(), |mut v: Vec<String>, a| {
+                                        if !v.contains(&a) {
+                                            v.push(a);
                                         }
-                                        Err(e) => { error!("[Handler] known_value failed: {}", e); true }
-                                    }).map(|(arg, _)| arg.clone()),
-                                ).map(|arg| arg.chars().filter(|c| c.is_ascii_alphanumeric() || "_.-*".contains(*c)).collect::<String>())
-                                .fold(Vec::new(), |mut v: Vec<String>, a| { if !v.contains(&a) { v.push(a); } v }),
+                                        v
+                                    }),
                                 None => Vec::new(),
                             };
-                            let above_approved: Vec<String> = above_approved.into_iter()
-                                .map(|arg| arg.chars().filter(|c| c.is_ascii_alphanumeric() || "_.-*".contains(*c)).collect()).collect();
-                            let cooling: Vec<String> = cooling.into_iter()
-                                .map(|arg| arg.chars().filter(|c| c.is_ascii_alphanumeric() || "_.-*".contains(*c)).collect()).collect();
+                            let above_approved: Vec<String> = above_approved
+                                .into_iter()
+                                .map(|arg| {
+                                    arg.chars()
+                                        .filter(|c| {
+                                            c.is_ascii_alphanumeric() || "_.-*".contains(*c)
+                                        })
+                                        .collect()
+                                })
+                                .collect();
+                            let cooling: Vec<String> = cooling
+                                .into_iter()
+                                .map(|arg| {
+                                    arg.chars()
+                                        .filter(|c| {
+                                            c.is_ascii_alphanumeric() || "_.-*".contains(*c)
+                                        })
+                                        .collect()
+                                })
+                                .collect();
                             // Changement de beneficiaire (2026-12-10) : une nouvelle valeur
                             // pour un fournisseur qui en avait deja une approuvee. L'approbateur
                             // voit les 4 derniers caracteres de l'ancienne.
@@ -3063,10 +4783,23 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     }
                                     match store.group_hints(grp, key) {
                                         Ok(h) if !h.is_empty() => {
-                                            if let Some((arg, _)) = nv.keys.iter().find(|(_, k)| k == key) {
-                                                replaces.push(arg.chars().filter(|c| c.is_ascii_alphanumeric() || "_.-".contains(*c)).collect());
+                                            if let Some((arg, _)) =
+                                                nv.keys.iter().find(|(_, k)| k == key)
+                                            {
+                                                replaces.push(
+                                                    arg.chars()
+                                                        .filter(|c| {
+                                                            c.is_ascii_alphanumeric()
+                                                                || "_.-".contains(*c)
+                                                        })
+                                                        .collect(),
+                                                );
                                             }
-                                            previous.extend(h.into_iter().map(|v| v.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>()));
+                                            previous.extend(h.into_iter().map(|v| {
+                                                v.chars()
+                                                    .filter(|c| c.is_ascii_alphanumeric())
+                                                    .collect::<String>()
+                                            }));
                                         }
                                         Ok(_) => {}
                                         Err(e) => error!("[Handler] group_hints failed: {}", e),
@@ -3083,13 +4816,24 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 let mut seen_grp: Vec<&str> = Vec::new();
                                 for (key, grp, _) in &nv.groups {
                                     if matches!(store.known_value(key), Ok(None)) {
-                                        if let Some((_, cc)) = nv.countries.iter().find(|(k, _)| k == key) {
+                                        if let Some((_, cc)) =
+                                            nv.countries.iter().find(|(k, _)| k == key)
+                                        {
                                             match store.group_countries(grp, key) {
-                                                Ok(prev) if !prev.is_empty() && !prev.contains(cc) => {
-                                                    country_changes.push(format!("{}-{}", prev.join("."), cc));
+                                                Ok(prev)
+                                                    if !prev.is_empty() && !prev.contains(cc) =>
+                                                {
+                                                    country_changes.push(format!(
+                                                        "{}-{}",
+                                                        prev.join("."),
+                                                        cc
+                                                    ));
                                                 }
                                                 Ok(_) => {}
-                                                Err(e) => error!("[Handler] group_countries failed: {}", e),
+                                                Err(e) => error!(
+                                                    "[Handler] group_countries failed: {}",
+                                                    e
+                                                ),
                                             }
                                         }
                                     }
@@ -3097,26 +4841,48 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                         continue;
                                     }
                                     seen_grp.push(grp);
-                                    if let (Some(x), true) = (call_amount, approvals.unusual_factor > 0.0) {
+                                    if let (Some(x), true) =
+                                        (call_amount, approvals.unusual_factor > 0.0)
+                                    {
                                         match store.group_payments(grp) {
-                                            Ok(hist) if hist.len() as i64 >= approvals.unusual_min_history => {
-                                                if let Some(m) = super::approval::median(&hist).filter(|m| *m > 0.0) {
+                                            Ok(hist)
+                                                if hist.len() as i64
+                                                    >= approvals.unusual_min_history =>
+                                            {
+                                                if let Some(m) = super::approval::median(&hist)
+                                                    .filter(|m| *m > 0.0)
+                                                {
                                                     if x > approvals.unusual_factor * m {
-                                                        if let Some((arg, _)) = nv.keys.iter().find(|(_, k)| k == key) {
-                                                            unusual.push(arg.chars().filter(|c| c.is_ascii_alphanumeric() || "_.-".contains(*c)).collect());
-                                                            typical.push(format!("{}", (m * 100.0).round() / 100.0));
+                                                        if let Some((arg, _)) =
+                                                            nv.keys.iter().find(|(_, k)| k == key)
+                                                        {
+                                                            unusual.push(
+                                                                arg.chars()
+                                                                    .filter(|c| {
+                                                                        c.is_ascii_alphanumeric()
+                                                                            || "_.-".contains(*c)
+                                                                    })
+                                                                    .collect(),
+                                                            );
+                                                            typical.push(format!(
+                                                                "{}",
+                                                                (m * 100.0).round() / 100.0
+                                                            ));
                                                         }
                                                     }
                                                 }
                                             }
                                             Ok(_) => {}
-                                            Err(e) => error!("[Handler] group_payments failed: {}", e),
+                                            Err(e) => {
+                                                error!("[Handler] group_payments failed: {}", e)
+                                            }
                                         }
                                     }
                                 }
                             }
                             // Changement de compte retenu : pas d'accord avant ce moment.
-                            let hold_until = (!replaces.is_empty() && approvals.change_hold_secs > 0)
+                            let hold_until = (!replaces.is_empty()
+                                && approvals.change_hold_secs > 0)
                                 .then(|| now_secs + approvals.change_hold_secs);
                             // Preuves exigees (2026-12-10, evidence.rs) : avant tout accord
                             // humain, l'appel doit egaler des preuves signees par des sources
@@ -3124,117 +4890,267 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             let evidence_policy = super::evidence::EvidencePolicy::from_env();
                             let mut evidence_used: Vec<super::evidence::Used> = Vec::new();
                             let d = match action.as_deref() {
-                                Some(a) if d.allowed && evidence_policy.for_action(a).next().is_some() => {
-                                    let args = args_b64.as_deref().and_then(|b| {
-                                        use base64::Engine;
-                                        base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
-                                    }).and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-                                    let checked = super::evidence::check(&evidence_policy, a, &sender, args.as_ref(), |k, i| {
-                                        match store.latest_evidence(k, i) {
-                                            Ok(Some((source, status, fields))) => Some(super::evidence::Stored {
-                                                source, status, fields: serde_json::from_str(&fields).unwrap_or_default(),
-                                            }),
-                                            Ok(None) => None,
-                                            Err(e) => { error!("[Handler] latest_evidence failed: {}", e); None }
-                                        }
-                                    }, |supplier| {
-                                        // Inscrit : la cle enregistree de son agent doit etre la
-                                        // cle inscrite, et non revoquee. Base illisible : refus.
-                                        match store.supplier_signer(supplier) {
-                                            Ok(Some((agent, key))) => {
-                                                let key_ok = store.agent_public_key(&agent).ok().flatten()
-                                                    .is_some_and(|k| k.eq_ignore_ascii_case(&key))
-                                                    && !store.is_key_revoked(&key).unwrap_or(true);
-                                                Some(super::evidence::Signer { agent, key_ok })
+                                Some(a)
+                                    if d.allowed
+                                        && evidence_policy.for_action(a).next().is_some() =>
+                                {
+                                    let args = args_b64
+                                        .as_deref()
+                                        .and_then(|b| {
+                                            use base64::Engine;
+                                            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                                .decode(b)
+                                                .ok()
+                                        })
+                                        .and_then(|bytes| {
+                                            serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+                                        });
+                                    let checked = super::evidence::check(
+                                        &evidence_policy,
+                                        a,
+                                        &sender,
+                                        args.as_ref(),
+                                        |k, i| match store.latest_evidence(k, i) {
+                                            Ok(Some((source, status, fields))) => {
+                                                Some(super::evidence::Stored {
+                                                    source,
+                                                    status,
+                                                    fields: serde_json::from_str(&fields)
+                                                        .unwrap_or_default(),
+                                                })
                                             }
                                             Ok(None) => None,
                                             Err(e) => {
-                                                error!("[Handler] supplier_signer failed: {}", e);
-                                                Some(super::evidence::Signer { agent: String::new(), key_ok: false })
+                                                error!("[Handler] latest_evidence failed: {}", e);
+                                                None
                                             }
-                                        }
-                                    }, |k, i, f| {
-                                        // Deja depense sur cette preuve, sans compter cette meme
-                                        // demande ni celles qu'un recu `failed` a liberees. Base
-                                        // illisible : budget epuise (prudence).
-                                        let rid = payload.intent.get("request_id").cloned().unwrap_or_default();
-                                        match store.spends(k, i, f) {
-                                            Ok(rows) => rows.into_iter()
-                                                .filter(|(a, r, _)| !(a == &sender && *r == rid))
-                                                .filter(|(a, r, _)| !matches!((store.receipt_for_request(a, r), store.has_failed_receipt(a, r)), (Ok(None), Ok(true))))
-                                                .map(|(_, _, v)| v).sum(),
-                                            Err(e) => { error!("[Handler] spends failed: {}", e); f64::INFINITY }
-                                        }
-                                    });
+                                        },
+                                        |supplier| {
+                                            // Inscrit : la cle enregistree de son agent doit etre la
+                                            // cle inscrite, et non revoquee. Base illisible : refus.
+                                            match store.supplier_signer(supplier) {
+                                                Ok(Some((agent, key))) => {
+                                                    let key_ok = store
+                                                        .agent_public_key(&agent)
+                                                        .ok()
+                                                        .flatten()
+                                                        .is_some_and(|k| {
+                                                            k.eq_ignore_ascii_case(&key)
+                                                        })
+                                                        && !store
+                                                            .is_key_revoked(&key)
+                                                            .unwrap_or(true);
+                                                    Some(super::evidence::Signer { agent, key_ok })
+                                                }
+                                                Ok(None) => None,
+                                                Err(e) => {
+                                                    error!(
+                                                        "[Handler] supplier_signer failed: {}",
+                                                        e
+                                                    );
+                                                    Some(super::evidence::Signer {
+                                                        agent: String::new(),
+                                                        key_ok: false,
+                                                    })
+                                                }
+                                            }
+                                        },
+                                        |k, i, f| {
+                                            // Deja depense sur cette preuve, sans compter cette meme
+                                            // demande ni celles qu'un recu `failed` a liberees. Base
+                                            // illisible : budget epuise (prudence).
+                                            let rid = payload
+                                                .intent
+                                                .get("request_id")
+                                                .cloned()
+                                                .unwrap_or_default();
+                                            match store.spends(k, i, f) {
+                                                Ok(rows) => rows
+                                                    .into_iter()
+                                                    .filter(|(a, r, _)| {
+                                                        !(a == &sender && *r == rid)
+                                                    })
+                                                    .filter(|(a, r, _)| {
+                                                        !matches!(
+                                                            (
+                                                                store.receipt_for_request(a, r),
+                                                                store.has_failed_receipt(a, r)
+                                                            ),
+                                                            (Ok(None), Ok(true))
+                                                        )
+                                                    })
+                                                    .map(|(_, _, v)| v)
+                                                    .sum(),
+                                                Err(e) => {
+                                                    error!("[Handler] spends failed: {}", e);
+                                                    f64::INFINITY
+                                                }
+                                            }
+                                        },
+                                    );
                                     match checked {
                                         Ok(used) => {
                                             if !used.is_empty() {
-                                                let shown: Vec<String> = used.iter().map(|(k, i, _)| format!("{k}:{i}")).collect();
-                                                approval_note.push_str(&format!(", evidence={}", shown.join("+")));
+                                                let shown: Vec<String> = used
+                                                    .iter()
+                                                    .map(|(k, i, _)| format!("{k}:{i}"))
+                                                    .collect();
+                                                approval_note.push_str(&format!(
+                                                    ", evidence={}",
+                                                    shown.join("+")
+                                                ));
                                             }
                                             // Deja retenue par une autre demande : refus tot, sans accord inutile.
-                                            let rid = payload.intent.get("request_id").cloned().unwrap_or_default();
+                                            let rid = payload
+                                                .intent
+                                                .get("request_id")
+                                                .cloned()
+                                                .unwrap_or_default();
                                             match evidence_conflict(&store, &used, &sender, &rid) {
                                                 Some(k) => super::action_authorization::Decision {
-                                                    allowed: false, reason: "evidence_already_used", rule: Some(format!("evidence:{k}")), ..d
+                                                    allowed: false,
+                                                    reason: "evidence_already_used",
+                                                    rule: Some(format!("evidence:{k}")),
+                                                    ..d
                                                 },
-                                                None => { evidence_used = used; d }
+                                                None => {
+                                                    evidence_used = used;
+                                                    d
+                                                }
                                             }
                                         }
                                         Err((reason, rule)) => {
                                             // Le serveur demande lui-meme au fournisseur inscrit de
                                             // confirmer (2026-12-09) : son agent liste ces demandes
                                             // (`purpose=confirmation_requests`) et signe, ou annule.
-                                            if matches!(reason, "evidence_missing" | "evidence_not_from_supplier") {
+                                            if matches!(
+                                                reason,
+                                                "evidence_missing" | "evidence_not_from_supplier"
+                                            ) {
                                                 let mut asked: Vec<String> = Vec::new();
-                                                for (supplier, kind, id, fields) in evidence_policy.supplier_asks(a, args.as_ref()) {
-                                                    let Ok(Some((agent, _))) = store.supplier_signer(&supplier) else { continue };
+                                                for (supplier, kind, id, fields) in
+                                                    evidence_policy.supplier_asks(a, args.as_ref())
+                                                {
+                                                    let Ok(Some((agent, _))) =
+                                                        store.supplier_signer(&supplier)
+                                                    else {
+                                                        continue;
+                                                    };
                                                     let from_supplier = matches!(store.latest_evidence(&kind, &id), Ok(Some((src, _, _))) if src == agent);
-                                                    if !from_supplier && store.add_confirmation_request(&supplier, &kind, &id, &fields.to_string(),
-                                                                                                       chrono::Utc::now().timestamp()).is_ok() {
+                                                    if !from_supplier
+                                                        && store
+                                                            .add_confirmation_request(
+                                                                &supplier,
+                                                                &kind,
+                                                                &id,
+                                                                &fields.to_string(),
+                                                                chrono::Utc::now().timestamp(),
+                                                            )
+                                                            .is_ok()
+                                                    {
                                                         asked.push(kind);
                                                     }
                                                 }
                                                 if !asked.is_empty() {
-                                                    approval_note.push_str(&format!(", confirmation_requested={}", asked.join("+")));
+                                                    approval_note.push_str(&format!(
+                                                        ", confirmation_requested={}",
+                                                        asked.join("+")
+                                                    ));
                                                 }
                                             }
-                                            super::action_authorization::Decision { allowed: false, reason, rule: Some(rule), ..d }
+                                            super::action_authorization::Decision {
+                                                allowed: false,
+                                                reason,
+                                                rule: Some(rule),
+                                                ..d
+                                            }
                                         }
                                     }
                                 }
                                 _ => d,
                             };
                             let d = match action.as_deref() {
-                                Some(a) if d.allowed && (approvals.requires(a) || !unknown_values.is_empty() || !above_approved.is_empty()
-                                                         || !cooling.is_empty() || !unusual.is_empty()) => {
+                                Some(a)
+                                    if d.allowed
+                                        && (approvals.requires(a)
+                                            || !unknown_values.is_empty()
+                                            || !above_approved.is_empty()
+                                            || !cooling.is_empty()
+                                            || !unusual.is_empty()) =>
+                                {
                                     let now = chrono::Utc::now().timestamp();
                                     let deny = |reason: &'static str, d: super::action_authorization::Decision| super::action_authorization::Decision {
                                         allowed: false, reason, rule: Some("approval".to_string()), ..d
                                     };
-                                    match payload.intent.get("approval_id").filter(|v| super::action_authorization::is_valid_action(v)) {
+                                    match payload
+                                        .intent
+                                        .get("approval_id")
+                                        .filter(|v| super::action_authorization::is_valid_action(v))
+                                    {
                                         Some(id) => {
                                             approval_note = format!(", approval_id={id}");
                                             let checked = match store.get_approval(id) {
-                                                Ok(Some(row)) => approvals.check(&row, &sender, a, amount.flatten(), args_sha256.as_deref(), now).map(|_| row),
+                                                Ok(Some(row)) => approvals
+                                                    .check(
+                                                        &row,
+                                                        &sender,
+                                                        a,
+                                                        amount.flatten(),
+                                                        args_sha256.as_deref(),
+                                                        now,
+                                                    )
+                                                    .map(|_| row),
                                                 Ok(None) => Err("approval_unknown"),
-                                                Err(e) => { error!("[Handler] get_approval failed: {}", e); Err("store_error") }
+                                                Err(e) => {
+                                                    error!("[Handler] get_approval failed: {}", e);
+                                                    Err("store_error")
+                                                }
                                             };
                                             match checked {
-                                                Ok(row) if store.consume_approval(id).unwrap_or(false) => {
-                                                    approval_note.push_str(&format!(", approved_by={}", wire_name(row.decided_by.as_deref())));
+                                                Ok(row)
+                                                    if store
+                                                        .consume_approval(id)
+                                                        .unwrap_or(false) =>
+                                                {
+                                                    approval_note.push_str(&format!(
+                                                        ", approved_by={}",
+                                                        wire_name(row.decided_by.as_deref())
+                                                    ));
                                                     // Les valeurs de cet appel sont desormais approuvees.
                                                     if row.approved_by.len() > 1 {
-                                                        approval_note.push_str(&format!(", approvers={}", row.approved_by.len()));
+                                                        approval_note.push_str(&format!(
+                                                            ", approvers={}",
+                                                            row.approved_by.len()
+                                                        ));
                                                     }
                                                     for nv in new_values.iter() {
-                                                    for (arg, key) in nv.keys.iter() {
-                                                        let group = nv.groups.iter().find(|(k, _, _)| k == key).map(|(_, g, h)| (g.as_str(), h.as_str()));
-                                                        let country = nv.countries.iter().find(|(k, _)| k == key).map(|(_, c)| c.as_str());
-                                                        if let Err(e) = store.add_known_value(key, arg, a, row.decided_by.as_deref(), id, now, call_amount, group, country) {
-                                                            error!("[Handler] add_known_value failed: {}", e);
+                                                        for (arg, key) in nv.keys.iter() {
+                                                            let group = nv
+                                                                .groups
+                                                                .iter()
+                                                                .find(|(k, _, _)| k == key)
+                                                                .map(|(_, g, h)| {
+                                                                    (g.as_str(), h.as_str())
+                                                                });
+                                                            let country = nv
+                                                                .countries
+                                                                .iter()
+                                                                .find(|(k, _)| k == key)
+                                                                .map(|(_, c)| c.as_str());
+                                                            if let Err(e) = store.add_known_value(
+                                                                key,
+                                                                arg,
+                                                                a,
+                                                                row.decided_by.as_deref(),
+                                                                id,
+                                                                now,
+                                                                call_amount,
+                                                                group,
+                                                                country,
+                                                            ) {
+                                                                error!("[Handler] add_known_value failed: {}", e);
+                                                            }
                                                         }
-                                                    }
                                                     }
                                                     d
                                                 }
@@ -3244,87 +5160,172 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                         }
                                         None => {
                                             let mut b = [0u8; 16];
-                                            rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut b);
+                                            rand::RngCore::fill_bytes(
+                                                &mut rand::rngs::OsRng,
+                                                &mut b,
+                                            );
                                             let id = hex::encode(b);
                                             let amt = amount.flatten().map(|x| x.to_string());
                                             // Pourquoi : garde avec la demande, montre a l'approbateur.
                                             let mut motive: Vec<String> = Vec::new();
                                             if !unknown_values.is_empty() {
-                                                motive.push(format!("new_values={}", unknown_values.join("+")));
+                                                motive.push(format!(
+                                                    "new_values={}",
+                                                    unknown_values.join("+")
+                                                ));
                                             }
                                             // Dictee a l'aveugle : la nouvelle valeur est cachee a
                                             // l'approbateur, qui doit la taper sous la dictee du fournisseur.
-                                            let to_read: Vec<String> = new_values.iter().flat_map(|nv| nv.keys.iter())
-                                                .filter(|(arg, _)| unknown_values.contains(arg)
-                                                    && !new_values.iter().any(|nv| nv.typed.contains(arg)))
-                                                .map(|(arg, _)| arg.clone()).collect();
+                                            let to_read: Vec<String> = new_values
+                                                .iter()
+                                                .flat_map(|nv| nv.keys.iter())
+                                                .filter(|(arg, _)| {
+                                                    unknown_values.contains(arg)
+                                                        && !new_values
+                                                            .iter()
+                                                            .any(|nv| nv.typed.contains(arg))
+                                                })
+                                                .map(|(arg, _)| arg.clone())
+                                                .collect();
                                             if approvals.readback && !to_read.is_empty() {
-                                                motive.push(format!("readback={}", to_read.join("+")));
+                                                motive.push(format!(
+                                                    "readback={}",
+                                                    to_read.join("+")
+                                                ));
                                             }
                                             if !replaces.is_empty() {
-                                                motive.push(format!("replaces={}", replaces.join("+")));
-                                                motive.push(format!("previous={}", previous.join("+")));
+                                                motive.push(format!(
+                                                    "replaces={}",
+                                                    replaces.join("+")
+                                                ));
+                                                motive.push(format!(
+                                                    "previous={}",
+                                                    previous.join("+")
+                                                ));
                                             }
                                             if !above_approved.is_empty() {
-                                                motive.push(format!("above_approved={}", above_approved.join("+")));
+                                                motive.push(format!(
+                                                    "above_approved={}",
+                                                    above_approved.join("+")
+                                                ));
                                             }
                                             if !cooling.is_empty() {
-                                                motive.push(format!("cooldown={}", cooling.join("+")));
+                                                motive.push(format!(
+                                                    "cooldown={}",
+                                                    cooling.join("+")
+                                                ));
                                             }
                                             if !country_changes.is_empty() {
-                                                motive.push(format!("country_changed={}", country_changes.join("+")));
+                                                motive.push(format!(
+                                                    "country_changed={}",
+                                                    country_changes.join("+")
+                                                ));
                                             }
                                             if !unusual.is_empty() {
-                                                motive.push(format!("unusual_amount={}", unusual.join("+")));
-                                                motive.push(format!("typical={}", typical.join("+")));
+                                                motive.push(format!(
+                                                    "unusual_amount={}",
+                                                    unusual.join("+")
+                                                ));
+                                                motive
+                                                    .push(format!("typical={}", typical.join("+")));
                                             }
                                             if let Some(t) = hold_until {
                                                 motive.push(format!("hold_until={t}"));
                                             }
-                                            let needed = if unknown_values.is_empty() { 1 } else { approvals.new_value_approvers };
-                                            let needed = if country_changes.is_empty() { needed } else { needed.max(approvals.country_change_approvers) };
-                                            let note = (!motive.is_empty()).then(|| motive.join(", "));
-                                            match store.create_approval(&id, &sender, a, amt.as_deref(), now, args_sha256.as_deref(), args_b64.as_deref(),
-                                                                        needed, note.as_deref()) {
+                                            let needed = if unknown_values.is_empty() {
+                                                1
+                                            } else {
+                                                approvals.new_value_approvers
+                                            };
+                                            let needed = if country_changes.is_empty() {
+                                                needed
+                                            } else {
+                                                needed.max(approvals.country_change_approvers)
+                                            };
+                                            let note =
+                                                (!motive.is_empty()).then(|| motive.join(", "));
+                                            match store.create_approval(
+                                                &id,
+                                                &sender,
+                                                a,
+                                                amt.as_deref(),
+                                                now,
+                                                args_sha256.as_deref(),
+                                                args_b64.as_deref(),
+                                                needed,
+                                                note.as_deref(),
+                                            ) {
                                                 Ok(()) => {
                                                     approval_note = format!(", approval_id={id}");
                                                     // Raison de l'agent (2026-12-14) : montree, jamais crue.
-                                                    if let Some(t) = payload.intent.get("agent_reason_b64").and_then(|b| super::approval::agent_reason(b)) {
-                                                        if let Err(e) = store.set_approval_agent_reason(&id, &t) {
+                                                    if let Some(t) = payload
+                                                        .intent
+                                                        .get("agent_reason_b64")
+                                                        .and_then(|b| {
+                                                            super::approval::agent_reason(b)
+                                                        })
+                                                    {
+                                                        if let Err(e) =
+                                                            store.set_approval_agent_reason(&id, &t)
+                                                        {
                                                             error!("[Handler] set_approval_agent_reason failed: {}", e);
                                                         }
                                                     }
                                                     // Tirage au hasard des approbateurs (2026-12-09).
                                                     if approvals.random_assign {
-                                                        let assigned = pick_approvers(&store, &approvals, &sender, needed);
+                                                        let assigned = pick_approvers(
+                                                            &store, &approvals, &sender, needed,
+                                                        );
                                                         if !assigned.is_empty() {
-                                                            if let Err(e) = store.assign_approval(&id, &assigned) {
+                                                            if let Err(e) = store
+                                                                .assign_approval(&id, &assigned)
+                                                            {
                                                                 error!("[Handler] assign_approval failed: {}", e);
                                                             }
-                                                            approval_note.push_str(&format!(", assigned_approvers={}", assigned.len()));
+                                                            approval_note.push_str(&format!(
+                                                                ", assigned_approvers={}",
+                                                                assigned.len()
+                                                            ));
                                                         }
                                                     }
                                                     if let Some(n) = &note {
                                                         approval_note.push_str(&format!(", {n}"));
                                                     }
                                                     if needed > 1 {
-                                                        approval_note.push_str(&format!(", approvers_needed={needed}"));
+                                                        approval_note.push_str(&format!(
+                                                            ", approvers_needed={needed}"
+                                                        ));
                                                     }
-                                                    if !unknown_values.is_empty() && approvals.new_value_delay_secs > 0 {
-                                                        approval_note.push_str(&format!(", delay_secs={}", approvals.new_value_delay_secs));
+                                                    if !unknown_values.is_empty()
+                                                        && approvals.new_value_delay_secs > 0
+                                                    {
+                                                        approval_note.push_str(&format!(
+                                                            ", delay_secs={}",
+                                                            approvals.new_value_delay_secs
+                                                        ));
                                                     }
                                                     if approvals.approvers.is_empty() {
                                                         approval_note.push_str(", approvers=none");
                                                     }
                                                     let mut why = String::new();
                                                     if !unknown_values.is_empty() {
-                                                        why.push_str(&format!(", nouvelle valeur : {}", unknown_values.join(", ")));
+                                                        why.push_str(&format!(
+                                                            ", nouvelle valeur : {}",
+                                                            unknown_values.join(", ")
+                                                        ));
                                                     }
                                                     if !above_approved.is_empty() {
-                                                        why.push_str(&format!(", montant au-dela de l'approuve : {}", above_approved.join(", ")));
+                                                        why.push_str(&format!(
+                                                            ", montant au-dela de l'approuve : {}",
+                                                            above_approved.join(", ")
+                                                        ));
                                                     }
                                                     if !cooling.is_empty() {
-                                                        why.push_str(&format!(", deja paye il y a moins de {} s : {}", approvals.value_cooldown_secs, cooling.join(", ")));
+                                                        why.push_str(&format!(
+                                                            ", deja paye il y a moins de {} s : {}",
+                                                            approvals.value_cooldown_secs,
+                                                            cooling.join(", ")
+                                                        ));
                                                     }
                                                     if !replaces.is_empty() {
                                                         why.push_str(&format!(", ATTENTION changement de compte (ancien ...{})", previous.join(", ...")));
@@ -3333,19 +5334,26 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                                         why.push_str(&format!(", ATTENTION banque dans un autre pays : {}", country_changes.join(", ")));
                                                     }
                                                     if !unusual.is_empty() {
-                                                        why.push_str(&format!(", montant inhabituel (d'habitude {})", typical.join(", ")));
+                                                        why.push_str(&format!(
+                                                            ", montant inhabituel (d'habitude {})",
+                                                            typical.join(", ")
+                                                        ));
                                                     }
                                                     if let Some(t) = hold_until {
-                                                        why.push_str(&format!(", pas d'accord possible avant {t}"));
+                                                        why.push_str(&format!(
+                                                            ", pas d'accord possible avant {t}"
+                                                        ));
                                                         // Le systeme de l'entreprise previent le fournisseur par
                                                         // son contact deja connu, pas par la facture.
                                                         if approvals.change_notify_url.is_some() {
-                                                            change_notice = Some(serde_json::json!({
-                                                                "event": "payee_account_change", "approval_id": id, "agent": sender,
-                                                                "action": a, "amount": amt, "previous_last4": previous,
-                                                                "countries": country_changes, "hold_until": t,
-                                                                "args_masked": "the new account is not shown",
-                                                            }));
+                                                            change_notice = Some(
+                                                                serde_json::json!({
+                                                                    "event": "payee_account_change", "approval_id": id, "agent": sender,
+                                                                    "action": a, "amount": amt, "previous_last4": previous,
+                                                                    "countries": country_changes, "hold_until": t,
+                                                                    "args_masked": "the new account is not shown",
+                                                                }),
+                                                            );
                                                         }
                                                     }
                                                     if needed > 1 {
@@ -3359,7 +5367,13 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                                     ));
                                                     deny("approval_required", d)
                                                 }
-                                                Err(e) => { error!("[Handler] create_approval failed: {}", e); deny("store_error", d) }
+                                                Err(e) => {
+                                                    error!(
+                                                        "[Handler] create_approval failed: {}",
+                                                        e
+                                                    );
+                                                    deny("store_error", d)
+                                                }
                                             }
                                         }
                                     }
@@ -3369,53 +5383,101 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // Une preuve ne justifie qu'un paiement (2026-12-10) : la demande qui
                             // obtient le jeton la retient. Verifie a nouveau sous le meme verrou.
                             let spends = match action.as_deref() {
-                                Some(a) if d.allowed && evidence_used.iter().any(|(_, _, r)| *r) => {
-                                    let args = args_b64.as_deref().and_then(|b| {
-                                        use base64::Engine;
-                                        base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b).ok()
-                                    }).and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-                                    super::evidence::budget_spends(&evidence_policy, a, args.as_ref())
+                                Some(a)
+                                    if d.allowed && evidence_used.iter().any(|(_, _, r)| *r) =>
+                                {
+                                    let args = args_b64
+                                        .as_deref()
+                                        .and_then(|b| {
+                                            use base64::Engine;
+                                            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                                                .decode(b)
+                                                .ok()
+                                        })
+                                        .and_then(|bytes| {
+                                            serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+                                        });
+                                    super::evidence::budget_spends(
+                                        &evidence_policy,
+                                        a,
+                                        args.as_ref(),
+                                    )
                                 }
                                 _ => Vec::new(),
                             };
                             let d = if d.allowed && !spends.is_empty() {
-                                let rid = payload.intent.get("request_id").cloned().unwrap_or_default();
+                                let rid = payload
+                                    .intent
+                                    .get("request_id")
+                                    .cloned()
+                                    .unwrap_or_default();
                                 if rid.is_empty() {
                                     super::action_authorization::Decision {
-                                        allowed: false, reason: "request_id_required", rule: Some("evidence".into()), ..d
+                                        allowed: false,
+                                        reason: "request_id_required",
+                                        rule: Some("evidence".into()),
+                                        ..d
                                     }
                                 } else {
                                     for (k, i, f, v) in &spends {
-                                        if let Err(e) = store.record_spend(k, i, f, &sender, &rid, *v, now_secs) {
+                                        if let Err(e) =
+                                            store.record_spend(k, i, f, &sender, &rid, *v, now_secs)
+                                        {
                                             error!("[Handler] record_spend failed: {}", e);
                                         }
                                     }
                                     d
                                 }
-                            } else { d };
+                            } else {
+                                d
+                            };
                             let d = if d.allowed && evidence_used.iter().any(|(_, _, r)| !r) {
-                                let rid = payload.intent.get("request_id").cloned().unwrap_or_default();
+                                let rid = payload
+                                    .intent
+                                    .get("request_id")
+                                    .cloned()
+                                    .unwrap_or_default();
                                 match evidence_conflict(&store, &evidence_used, &sender, &rid) {
                                     Some(k) => super::action_authorization::Decision {
-                                        allowed: false, reason: "evidence_already_used", rule: Some(format!("evidence:{k}")), ..d
+                                        allowed: false,
+                                        reason: "evidence_already_used",
+                                        rule: Some(format!("evidence:{k}")),
+                                        ..d
                                     },
-                                    None if rid.is_empty() => super::action_authorization::Decision {
-                                        allowed: false, reason: "request_id_required", rule: Some("evidence".into()), ..d
-                                    },
+                                    None if rid.is_empty() => {
+                                        super::action_authorization::Decision {
+                                            allowed: false,
+                                            reason: "request_id_required",
+                                            rule: Some("evidence".into()),
+                                            ..d
+                                        }
+                                    }
                                     None => {
-                                        for (k, i, _) in evidence_used.iter().filter(|(_, _, r)| !r) {
-                                            if let Err(e) = store.bind_evidence(k, i, &sender, &rid, now_secs) {
+                                        for (k, i, _) in evidence_used.iter().filter(|(_, _, r)| !r)
+                                        {
+                                            if let Err(e) =
+                                                store.bind_evidence(k, i, &sender, &rid, now_secs)
+                                            {
                                                 error!("[Handler] bind_evidence failed: {}", e);
                                             }
                                         }
                                         d
                                     }
                                 }
-                            } else { d };
+                            } else {
+                                d
+                            };
                             // Un usage du mandat, atomiquement, seulement si l'action est permise.
                             let d = match (d.allowed, mandate_id.as_deref(), &mandate_eval) {
-                                (true, Some(id), Some(Ok(_))) if !store.consume_mandate_use(id).unwrap_or(false) => {
-                                    super::action_authorization::Decision { allowed: false, reason: "mandate_used_up", rule: Some("mandate".into()), ..d }
+                                (true, Some(id), Some(Ok(_)))
+                                    if !store.consume_mandate_use(id).unwrap_or(false) =>
+                                {
+                                    super::action_authorization::Decision {
+                                        allowed: false,
+                                        reason: "mandate_used_up",
+                                        rule: Some("mandate".into()),
+                                        ..d
+                                    }
                                 }
                                 _ => d,
                             };
@@ -3429,11 +5491,18 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 // Historique des montants par fournisseur (2026-12-14).
                                 if let Some(x) = call_amount {
                                     let mut done: Vec<&str> = Vec::new();
-                                    for (_, grp, _) in new_values.iter().flat_map(|nv| nv.groups.iter()) {
+                                    for (_, grp, _) in
+                                        new_values.iter().flat_map(|nv| nv.groups.iter())
+                                    {
                                         if !done.contains(&grp.as_str()) {
                                             done.push(grp);
-                                            if let Err(e) = store.record_group_payment(grp, x, now_secs) {
-                                                error!("[Handler] record_group_payment failed: {}", e);
+                                            if let Err(e) =
+                                                store.record_group_payment(grp, x, now_secs)
+                                            {
+                                                error!(
+                                                    "[Handler] record_group_payment failed: {}",
+                                                    e
+                                                );
                                             }
                                         }
                                     }
@@ -3446,57 +5515,113 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // montant n'etait pas reserve, donc la demande suivante passait
                             // sous le plafond sans le voir (meme faille que la lecture).
                             let mut not_recorded = false;
-                            if let (true, Some(a), amt) = (d.allowed, action.as_deref(), amount.flatten().unwrap_or(0.0)) {
+                            if let (true, Some(a), amt) = (
+                                d.allowed,
+                                action.as_deref(),
+                                amount.flatten().unwrap_or(0.0),
+                            ) {
                                 let audit_hash = crate::server::audit::canonical_hash(&payload);
-                                if let Err(e) = store.record_authorization(&sender, a, amt, req_ctx.now, &audit_hash) {
-                                    error!("[Handler] action_request: record_authorization failed: {}", e);
+                                if let Err(e) = store.record_authorization(
+                                    &sender,
+                                    a,
+                                    amt,
+                                    req_ctx.now,
+                                    &audit_hash,
+                                ) {
+                                    error!(
+                                        "[Handler] action_request: record_authorization failed: {}",
+                                        e
+                                    );
                                     not_recorded = true;
                                 }
                                 for (arg, key) in &per_keys {
-                                    if let Err(e) = store.record_authorization_value(&sender, a, arg, key, amt, req_ctx.now, &audit_hash) {
+                                    if let Err(e) = store.record_authorization_value(
+                                        &sender,
+                                        a,
+                                        arg,
+                                        key,
+                                        amt,
+                                        req_ctx.now,
+                                        &audit_hash,
+                                    ) {
                                         error!("[Handler] action_request: record_authorization_value failed: {}", e);
                                         not_recorded = true;
                                     }
                                 }
                             }
-                            if not_recorded { refuse("store_error", "cumulative_state", d) } else { d }
+                            if not_recorded {
+                                refuse("store_error", "cumulative_state", d)
+                            } else {
+                                d
+                            }
                         };
-                        let (entry, _) = { ctx.chain.lock().await.append_with_replay_flag(&payload) };
+                        let (entry, _) =
+                            { ctx.chain.lock().await.append_with_replay_flag(&payload) };
                         // Maillon d'audit, message et decision : une seule transaction.
                         ctx.adn_store.lock().await.batch(|store| {
                             if let Err(e) = store.save_audit_entry(&entry) {
                                 error!("[Handler] action_request: save_audit_entry failed: {}", e);
                             }
                             if let Err(e) = store.put(
-                                &entry.hash, &raw_payload,
+                                &entry.hash,
+                                &raw_payload,
                                 payload.meta.get("encoder").map(String::as_str),
                                 payload.meta.get("produced_by").map(String::as_str),
-                                0.5, Some(&entry.parent_hash), None, None,
+                                0.5,
+                                Some(&entry.parent_hash),
+                                None,
+                                None,
                             ) {
                                 error!("[Handler] action_request: put failed: {}", e);
                             }
-                            if let Some(a) = action.as_deref().filter(|a| super::action_authorization::is_valid_action(a)) {
+                            if let Some(a) = action
+                                .as_deref()
+                                .filter(|a| super::action_authorization::is_valid_action(a))
+                            {
                                 if let Err(e) = store.record_decision(
-                                    chrono::Utc::now().timestamp(), &sender, a,
+                                    chrono::Utc::now().timestamp(),
+                                    &sender,
+                                    a,
                                     amount.flatten().map(|x| x.to_string()).as_deref(),
-                                    decision.allowed, decision.reason, decision.rule.as_deref(), &entry.hash,
+                                    decision.allowed,
+                                    decision.reason,
+                                    decision.rule.as_deref(),
+                                    &entry.hash,
                                 ) {
                                     error!("[Handler] record_decision failed: {}", e);
                                 }
                             }
                         });
-                        if let Some(a) = action.as_deref().filter(|a| super::action_authorization::is_valid_action(a)) {
+                        if let Some(a) = action
+                            .as_deref()
+                            .filter(|a| super::action_authorization::is_valid_action(a))
+                        {
                             super::otel::record(&super::otel::Decision {
-                                agent: &sender, action: a, allowed: decision.allowed, reason: decision.reason,
-                                rule: decision.rule.as_deref(), amount: amount.flatten(), audit_hash: &entry.hash,
-                                start_ns: otel_start, end_ns: super::otel::now_ns(),
+                                agent: &sender,
+                                action: a,
+                                allowed: decision.allowed,
+                                reason: decision.reason,
+                                rule: decision.rule.as_deref(),
+                                amount: amount.flatten(),
+                                audit_hash: &entry.hash,
+                                start_ns: otel_start,
+                                end_ns: super::otel::now_ns(),
                             });
                         }
                         info!(
                             "[Handler] action_request sender={} action={:?} -> {} ({})",
-                            sender, action, if decision.allowed { "allowed" } else { "denied" }, decision.reason
+                            sender,
+                            action,
+                            if decision.allowed {
+                                "allowed"
+                            } else {
+                                "denied"
+                            },
+                            decision.reason
                         );
-                        if let (Some(text), Some(telegram)) = (new_approval.as_ref(), ctx.telegram.as_ref()) {
+                        if let (Some(text), Some(telegram)) =
+                            (new_approval.as_ref(), ctx.telegram.as_ref())
+                        {
                             if let Err(e) = telegram.send_message(text).await {
                                 warn!("[Handler] approval: Telegram notification failed: {}", e);
                             }
@@ -3504,19 +5629,44 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // Hausse de refus (2026-12-14, emergency.rs) : alerte, et arret de
                         // l'agent si AMTHE_ALERT_DENIALS_STOP=1. Un agent non prouve compte
                         // sous `unverified` (un nom se pretend, on n'arrete pas un autre agent).
-                        if let (Some(max), false) = (super::emergency::denial_alert_max(), decision.allowed) {
+                        if let (Some(max), false) =
+                            (super::emergency::denial_alert_max(), decision.allowed)
+                        {
                             if super::emergency::denial_counts(decision.reason) {
-                                let who = if identity_proven { sender.clone() } else { "unverified".to_string() };
+                                let who = if identity_proven {
+                                    sender.clone()
+                                } else {
+                                    "unverified".to_string()
+                                };
                                 let now = chrono::Utc::now().timestamp();
-                                if let Some(reasons) = super::emergency::record_denial(&who, decision.reason, now, max) {
+                                if let Some(reasons) =
+                                    super::emergency::record_denial(&who, decision.reason, now, max)
+                                {
                                     let total: usize = reasons.iter().map(|(_, n)| n).sum();
-                                    let shown = reasons.iter().map(|(r, n)| format!("{r} x{n}")).collect::<Vec<_>>().join(", ");
-                                    warn!("[Handler] denial spike: {} denials in 60 s for {} ({})", total, who, shown);
-                                    let stop = identity_proven && std::env::var("AMTHE_ALERT_DENIALS_STOP").is_ok_and(|v| matches!(v.trim(), "1" | "true"));
+                                    let shown = reasons
+                                        .iter()
+                                        .map(|(r, n)| format!("{r} x{n}"))
+                                        .collect::<Vec<_>>()
+                                        .join(", ");
+                                    warn!(
+                                        "[Handler] denial spike: {} denials in 60 s for {} ({})",
+                                        total, who, shown
+                                    );
+                                    let stop = identity_proven
+                                        && std::env::var("AMTHE_ALERT_DENIALS_STOP")
+                                            .is_ok_and(|v| matches!(v.trim(), "1" | "true"));
                                     if stop {
                                         let scope = format!("agent:{who}");
                                         let reason = format!("{total} denials in 60 s ({shown})");
-                                        if let Err(e) = ctx.adn_store.lock().await.set_emergency_stop(&scope, true, "denial_detector", Some(&reason), now) {
+                                        if let Err(e) =
+                                            ctx.adn_store.lock().await.set_emergency_stop(
+                                                &scope,
+                                                true,
+                                                "denial_detector",
+                                                Some(&reason),
+                                                now,
+                                            )
+                                        {
                                             error!("[Handler] denial stop failed: {}", e);
                                         }
                                     }
@@ -3525,21 +5675,39 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                             "AMTHE : {total} refus en 60 s pour {who} ({shown}){}. Possible injection : regardez le journal.",
                                             if stop { ", agent arrete" } else { "" })).await;
                                     }
-                                    if let Some(url) = std::env::var("AMTHE_ALERT_URL").ok().map(|v| v.trim().to_string())
-                                        .filter(|v| super::approval::notify_url_ok(v)) {
+                                    if let Some(url) = std::env::var("AMTHE_ALERT_URL")
+                                        .ok()
+                                        .map(|v| v.trim().to_string())
+                                        .filter(|v| super::approval::notify_url_ok(v))
+                                    {
                                         let body = serde_json::json!({
                                             "event": "denial_spike", "agent": who, "denials": total, "window_secs": 60,
                                             "reasons": reasons.iter().map(|(r, n)| serde_json::json!({"reason": r, "count": n})).collect::<Vec<_>>(),
                                             "stopped": stop, "at": now,
                                         });
                                         tokio::spawn(async move {
-                                            let sent = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build()
+                                            let sent = reqwest::Client::builder()
+                                                .timeout(std::time::Duration::from_secs(5))
+                                                .build()
                                                 .map_err(|e| e.to_string());
                                             match sent {
-                                                Ok(c) => if let Err(e) = c.post(&url).json(&body).send().await.and_then(|r| r.error_for_status()) {
-                                                    warn!("[Handler] denial alert failed: {}", e);
-                                                },
-                                                Err(e) => warn!("[Handler] denial alert failed: {}", e),
+                                                Ok(c) => {
+                                                    if let Err(e) = c
+                                                        .post(&url)
+                                                        .json(&body)
+                                                        .send()
+                                                        .await
+                                                        .and_then(|r| r.error_for_status())
+                                                    {
+                                                        warn!(
+                                                            "[Handler] denial alert failed: {}",
+                                                            e
+                                                        );
+                                                    }
+                                                }
+                                                Err(e) => {
+                                                    warn!("[Handler] denial alert failed: {}", e)
+                                                }
                                             }
                                         });
                                     }
@@ -3548,30 +5716,61 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         }
                         // Changement de compte (2026-12-14) : prevenu hors de la facture.
                         // Un echec est journalise ; le delai, lui, s'applique quand meme.
-                        if let (Some(body), Some(url)) = (change_notice.take(), super::approval::ApprovalPolicy::from_env().change_notify_url) {
+                        if let (Some(body), Some(url)) = (
+                            change_notice.take(),
+                            super::approval::ApprovalPolicy::from_env().change_notify_url,
+                        ) {
                             tokio::spawn(async move {
-                                let sent = reqwest::Client::builder().timeout(std::time::Duration::from_secs(5)).build()
+                                let sent = reqwest::Client::builder()
+                                    .timeout(std::time::Duration::from_secs(5))
+                                    .build()
                                     .map_err(|e| e.to_string());
                                 match sent {
-                                    Ok(c) => if let Err(e) = c.post(&url).json(&body).send().await.and_then(|r| r.error_for_status()) {
-                                        warn!("[Handler] payee change notification failed: {}", e);
-                                    },
-                                    Err(e) => warn!("[Handler] payee change notification failed: {}", e),
+                                    Ok(c) => {
+                                        if let Err(e) = c
+                                            .post(&url)
+                                            .json(&body)
+                                            .send()
+                                            .await
+                                            .and_then(|r| r.error_for_status())
+                                        {
+                                            warn!(
+                                                "[Handler] payee change notification failed: {}",
+                                                e
+                                            );
+                                        }
+                                    }
+                                    Err(e) => {
+                                        warn!("[Handler] payee change notification failed: {}", e)
+                                    }
                                 }
                             });
                         }
-                        let shown_action = action.clone().filter(|a| super::action_authorization::is_valid_action(a)).unwrap_or_else(|| "invalid".to_string());
-                        let shown_sender = if super::action_authorization::is_valid_action(&sender) { sender.clone() } else { "invalid".to_string() };
+                        let shown_action = action
+                            .clone()
+                            .filter(|a| super::action_authorization::is_valid_action(a))
+                            .unwrap_or_else(|| "invalid".to_string());
+                        let shown_sender = if super::action_authorization::is_valid_action(&sender)
+                        {
+                            sender.clone()
+                        } else {
+                            "invalid".to_string()
+                        };
                         // Jeton signe par la cle du serveur, SEULEMENT si autorise
                         // (2026-11-20, server_key.rs) : c'est ce jeton que le systeme
                         // vise verifie avant d'agir. request_id absent ou hors
                         // [A-Za-z0-9_.-] -> le hash du message sert de nonce unique.
                         let token = if decision.allowed {
-                            let request_id = payload.intent.get("request_id").cloned()
+                            let request_id = payload
+                                .intent
+                                .get("request_id")
+                                .cloned()
                                 .filter(|r| super::action_authorization::is_valid_action(r))
                                 .unwrap_or_else(|| entry.hash.replace(':', "_"));
                             let issued_at = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0);
                             let auth = super::server_key::Authorization {
                                 agent: shown_sender.clone(),
                                 action: shown_action.clone(),
@@ -3582,40 +5781,75 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 amount: amount.flatten().map(|a| a.to_string()),
                                 // 2026-12-02 : `bind_key=true` lie le jeton a la cle
                                 // enregistree de l'agent (preuve de possession).
-                                agent_key: payload.intent.get("bind_key")
+                                agent_key: payload
+                                    .intent
+                                    .get("bind_key")
                                     .filter(|v| v.as_str() == "true" || v.as_str() == "1")
                                     .and(registered_pubkey_for_sender.clone())
                                     .map(|k| k.to_ascii_lowercase()),
                                 // 2026-12-05 : le jeton ne vaut que pour CES arguments.
                                 args_sha256: args_sha256.clone(),
                                 policy_hash: policy_hash.clone(),
-                                mandate: mandate_eval.as_ref().and_then(|m| m.as_ref().ok()).and(mandate_id.clone()),
-                                on_behalf_of: mandate_eval.as_ref().and_then(|m| m.as_ref().ok()).map(|g| g.root.clone())
+                                mandate: mandate_eval
+                                    .as_ref()
+                                    .and_then(|m| m.as_ref().ok())
+                                    .and(mandate_id.clone()),
+                                on_behalf_of: mandate_eval
+                                    .as_ref()
+                                    .and_then(|m| m.as_ref().ok())
+                                    .map(|g| g.root.clone())
                                     .filter(|r| super::action_authorization::is_valid_action(r)),
                             };
                             let sig = ctx.server_key.sign_hex(auth.message().as_bytes());
                             // Pont OAuth (2026-12-06, oauth.rs) : `jwt=true` -> le meme jeton
                             // en JWT d'acces EdDSA (RFC 9068 / 9396), hors du jeton signe.
-                            let access_token = payload.intent.get("jwt").filter(|v| v.as_str() == "true").and_then(|_| {
-                                let aud = payload.intent.get("audience").map(String::as_str).filter(|a| super::oauth::valid_audience(a));
-                                super::oauth::access_token(&auth, &ctx.server_key.public_hex(),
-                                    &super::oauth::Extra { audience: aud, resource: resource_raw.as_deref().filter(|_| resource_ok) },
-                                    |b| ctx.server_key.sign_hex(b))
-                            });
+                            let access_token = payload
+                                .intent
+                                .get("jwt")
+                                .filter(|v| v.as_str() == "true")
+                                .and_then(|_| {
+                                    let aud = payload
+                                        .intent
+                                        .get("audience")
+                                        .map(String::as_str)
+                                        .filter(|a| super::oauth::valid_audience(a));
+                                    super::oauth::access_token(
+                                        &auth,
+                                        &ctx.server_key.public_hex(),
+                                        &super::oauth::Extra {
+                                            audience: aud,
+                                            resource: resource_raw
+                                                .as_deref()
+                                                .filter(|_| resource_ok),
+                                        },
+                                        |b| ctx.server_key.sign_hex(b),
+                                    )
+                                });
                             // Pour la verification en direct (purpose=token_status).
                             {
                                 let store = ctx.adn_store.lock().await;
                                 if let Err(e) = store.record_issued_token(
-                                    &auth.audit_hash, &auth.agent, &auth.action, registered_pubkey_for_sender.as_deref(), auth.expires_at as i64,
-                                    auth.policy_hash.as_deref(), auth.amount.as_deref(), auth.mandate.as_deref(), Some(auth.request_id.as_str()),
+                                    &auth.audit_hash,
+                                    &auth.agent,
+                                    &auth.action,
+                                    registered_pubkey_for_sender.as_deref(),
+                                    auth.expires_at as i64,
+                                    auth.policy_hash.as_deref(),
+                                    auth.amount.as_deref(),
+                                    auth.mandate.as_deref(),
+                                    Some(auth.request_id.as_str()),
                                 ) {
                                     error!("[Handler] record_issued_token failed: {}", e);
-                                } else if let Err(e) = store.set_issued_token_sig(&auth.audit_hash, &super::server_key::consume_proof(&sig)) {
+                                } else if let Err(e) = store.set_issued_token_sig(
+                                    &auth.audit_hash,
+                                    &super::server_key::consume_proof(&sig),
+                                ) {
                                     // Sans empreinte, `consume=true` sera refuse : ferme par defaut.
                                     error!("[Handler] set_issued_token_sig failed: {}", e);
                                 } else if let Some(b) = args_b64.as_deref() {
                                     // Arguments exacts, pour le rapprochement avec le grand livre.
-                                    if let Err(e) = store.set_issued_token_args(&auth.audit_hash, b) {
+                                    if let Err(e) = store.set_issued_token_args(&auth.audit_hash, b)
+                                    {
                                         error!("[Handler] set_issued_token_args failed: {}", e);
                                     }
                                 }
@@ -3651,11 +5885,20 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             approval_note + &decider_note, token,
                             entry.hash, entry.parent_hash, entry.seq,
                         );
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
-                    if payload.intent.get("purpose").map(String::as_str) == Some("council_decision") {
+                    if payload.intent.get("purpose").map(String::as_str) == Some("council_decision")
+                    {
                         let sender = payload.intent.get("sender").cloned().unwrap_or_default();
                         let target_hash = payload.intent.get("target_hash").cloned();
                         let decision = payload.intent.get("decision").cloned();
@@ -3689,23 +5932,30 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // lui-meme.
                         let embedded_pubkey = payload.meta.get("public_key").cloned();
                         let registered_pubkey = {
-                            let reg = ctx.agent_registry.read().await;  // council_decision: lecture seule
-                            reg.agents.iter().find(|a| a.name == sender).and_then(|a| a.public_key.clone())
+                            let reg = ctx.agent_registry.read().await; // council_decision: lecture seule
+                            reg.agents
+                                .iter()
+                                .find(|a| a.name == sender)
+                                .and_then(|a| a.public_key.clone())
                         };
-                        let council_auth_failure: Option<&'static str> = if !ctx.restricted_council.is_authorized(&sender) {
-                            Some("not_authorized")
-                        } else if sig_check != SignatureCheck::Valid {
-                            Some("signature_required")
-                        } else if registered_pubkey.is_none() {
-                            Some("sender_not_registered")
-                        } else if embedded_pubkey != registered_pubkey {
-                            Some("public_key_mismatch")
-                        } else {
-                            None
-                        };
+                        let council_auth_failure: Option<&'static str> =
+                            if !ctx.restricted_council.is_authorized(&sender) {
+                                Some("not_authorized")
+                            } else if sig_check != SignatureCheck::Valid {
+                                Some("signature_required")
+                            } else if registered_pubkey.is_none() {
+                                Some("sender_not_registered")
+                            } else if embedded_pubkey != registered_pubkey {
+                                Some("public_key_mismatch")
+                            } else {
+                                None
+                            };
 
                         let response = if let Some(reason) = council_auth_failure {
-                            error!("[Handler] Council decision rejected: '{}' -- {}", sender, reason);
+                            error!(
+                                "[Handler] Council decision rejected: '{}' -- {}",
+                                sender, reason
+                            );
                             format!(
                                 "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\nINTENT_PAYLOAD [purpose=council_decision_rejected, reason={}, sender={}]\n---END---\n",
                                 reason, sender
@@ -3779,7 +6029,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                         };
 
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -3790,9 +6048,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // soumis normalement par chaque agent avant le tripartite). Aucun
                     // appel API: les payloads compares sont deja dans l'adn_store.
                     // Comme council_decision, court-circuite le reste du pipeline.
-                    if payload.intent.get("purpose").map(String::as_str) == Some("detect_emergence") {
-                        let trio_hash = payload.intent.get("trio_hash").cloned().unwrap_or_default();
-                        let solo_hashes_field = payload.intent.get("solo_hashes").cloned().unwrap_or_default();
+                    if payload.intent.get("purpose").map(String::as_str) == Some("detect_emergence")
+                    {
+                        let trio_hash =
+                            payload.intent.get("trio_hash").cloned().unwrap_or_default();
+                        let solo_hashes_field = payload
+                            .intent
+                            .get("solo_hashes")
+                            .cloned()
+                            .unwrap_or_default();
                         let question = payload.intent.get("question").cloned().unwrap_or_default();
                         let solo_hashes = emergence::parse_solo_hashes(&solo_hashes_field);
 
@@ -3801,7 +6065,12 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         } else {
                             let detect_result = {
                                 let store = ctx.adn_store.lock().await;
-                                emergence::detect_revisions(&store, &trio_hash, &solo_hashes, &question)
+                                emergence::detect_revisions(
+                                    &store,
+                                    &trio_hash,
+                                    &solo_hashes,
+                                    &question,
+                                )
                             };
                             match detect_result {
                                 Ok(reports) => {
@@ -3812,7 +6081,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                             r.agent, r.revised, r.solo_decision, r.trio_decision, r.delta_sigma
                                         ));
                                     }
-                                    let revised_count = reports.iter().filter(|r| r.revised).count();
+                                    let revised_count =
+                                        reports.iter().filter(|r| r.revised).count();
                                     info!(
                                         "[Handler] detect_emergence: {} agents compared, {} revision(s) detected",
                                         reports.len(), revised_count
@@ -3831,7 +6101,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                         };
 
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -3850,15 +6128,23 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // qu'en test), donc `arbitrage::verify_ruling_signatures`
                     // n'avait jamais de cle a verifier -- seule la non-vacuite des
                     // chaines etait testee.
-                    if payload.intent.get("purpose").map(String::as_str) == Some("arbiter_register") {
-                        let arbiter_id = payload.intent.get("arbiter_id").cloned().unwrap_or_default();
+                    if payload.intent.get("purpose").map(String::as_str) == Some("arbiter_register")
+                    {
+                        let arbiter_id = payload
+                            .intent
+                            .get("arbiter_id")
+                            .cloned()
+                            .unwrap_or_default();
                         let public_key = payload.meta.get("public_key").cloned();
-                        let authority_level = match payload.intent.get("authority_level").map(String::as_str) {
-                            Some("expert") => arbitrage::AuthorityLevel::Expert,
-                            Some("senior") => arbitrage::AuthorityLevel::Senior,
-                            _ => arbitrage::AuthorityLevel::Trainee,
-                        };
-                        let stake_amount: u64 = payload.intent.get("stake_amount")
+                        let authority_level =
+                            match payload.intent.get("authority_level").map(String::as_str) {
+                                Some("expert") => arbitrage::AuthorityLevel::Expert,
+                                Some("senior") => arbitrage::AuthorityLevel::Senior,
+                                _ => arbitrage::AuthorityLevel::Trainee,
+                            };
+                        let stake_amount: u64 = payload
+                            .intent
+                            .get("stake_amount")
                             .and_then(|s| s.parse().ok())
                             .unwrap_or(0);
 
@@ -3868,7 +6154,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             match &sig_check {
                                 SignatureCheck::Valid => {
                                     let pk = public_key.clone().unwrap();
-                                    match arbitrage::register_arbiter_async(&ctx.adn_store, &arbiter_id, &pk, authority_level, stake_amount).await {
+                                    match arbitrage::register_arbiter_async(
+                                        &ctx.adn_store,
+                                        &arbiter_id,
+                                        &pk,
+                                        authority_level,
+                                        stake_amount,
+                                    )
+                                    .await
+                                    {
                                         Ok(()) => {
                                             info!("[Handler] arbiter_register: '{}' registered (authority_level set, stake={})", arbiter_id, stake_amount);
                                             format!(
@@ -3877,7 +6171,10 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                             )
                                         }
                                         Err(e) => {
-                                            error!("[Handler] arbiter_register failed for '{}': {}", arbiter_id, e);
+                                            error!(
+                                                "[Handler] arbiter_register failed for '{}': {}",
+                                                arbiter_id, e
+                                            );
                                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\nINTENT_PAYLOAD [purpose=arbiter_register_rejected, reason=storage_failed]\n---END---\n".to_string()
                                         }
                                     }
@@ -3896,7 +6193,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                         };
 
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -3905,7 +6210,9 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // par les couches precedentes (contradictions, non-conformite, etc.)
                     // Ce bloc gère: ouverture de cas, soumission de rulings, finalization
                     // Court-circuite le reste du pipeline comme council_decision.
-                    if payload.intent.get("purpose").map(String::as_str) == Some("arbitrage_channel") {
+                    if payload.intent.get("purpose").map(String::as_str)
+                        == Some("arbitrage_channel")
+                    {
                         let action = payload.intent.get("action").cloned().unwrap_or_default();
                         let case_id = payload.intent.get("case_id").cloned();
 
@@ -4129,7 +6436,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                         };
 
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -4158,8 +6473,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     if payload.intent.get("purpose").map(String::as_str) == Some("agent_register") {
                         let name = payload.intent.get("name").cloned().unwrap_or_default();
                         let public_key = payload.meta.get("public_key").cloned();
-                        let capabilities: Vec<String> = payload.intent.get("capabilities")
-                            .map(|c| c.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+                        let capabilities: Vec<String> = payload
+                            .intent
+                            .get("capabilities")
+                            .map(|c| {
+                                c.split(';')
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| !s.is_empty())
+                                    .collect()
+                            })
                             .unwrap_or_default();
                         // FIX 2026-10-28 (session Olivier, meme audit que F5 juste
                         // au-dessus) : `trust_score` est self-declare par l'agent qui
@@ -4181,7 +6503,9 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // l'expediteur, pas une raison de casser un enregistrement
                         // par ailleurs legitime (meme politique "jamais de rejet pour un
                         // signal de qualite" que le reste de ce pipeline).
-                        let trust_score: f64 = payload.intent.get("trust_score")
+                        let trust_score: f64 = payload
+                            .intent
+                            .get("trust_score")
                             .and_then(|s| s.parse::<f64>().ok())
                             .unwrap_or(0.5)
                             .clamp(0.0, 1.0);
@@ -4196,48 +6520,87 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // pair s'enregistre sous <pair>.<agent> avec l'attestation signee
                             // de ce pair ; un agent local ne peut pas prendre ce nom.
                             let fed_peers = super::federation::peers();
-                            let federation: Option<Result<(String, i64), &'static str>> = if fed_peers.is_empty() {
-                                None
-                            } else if let Some(issuer) = payload.intent.get("federation_issuer") {
-                                let get = |k: &str| payload.intent.get(k).map(String::as_str).unwrap_or("");
-                                let a = super::federation::Assertion {
-                                    issuer, agent: get("federation_agent"), public_key: get("federation_public_key"),
-                                    issued_at: get("federation_issued_at").parse().unwrap_or(0),
-                                    expires_at: get("federation_expires_at").parse().unwrap_or(0),
-                                    signature: get("federation_signature"),
+                            let federation: Option<Result<(String, i64), &'static str>> =
+                                if fed_peers.is_empty() {
+                                    None
+                                } else if let Some(issuer) = payload.intent.get("federation_issuer")
+                                {
+                                    let get = |k: &str| {
+                                        payload.intent.get(k).map(String::as_str).unwrap_or("")
+                                    };
+                                    let a = super::federation::Assertion {
+                                        issuer,
+                                        agent: get("federation_agent"),
+                                        public_key: get("federation_public_key"),
+                                        issued_at: get("federation_issued_at").parse().unwrap_or(0),
+                                        expires_at: get("federation_expires_at")
+                                            .parse()
+                                            .unwrap_or(0),
+                                        signature: get("federation_signature"),
+                                    };
+                                    Some(
+                                        super::federation::verify(
+                                            &a,
+                                            &name,
+                                            public_key.as_deref().unwrap_or(""),
+                                            &fed_peers,
+                                            chrono::Utc::now().timestamp(),
+                                        )
+                                        .map(|exp| (issuer.clone(), exp)),
+                                    )
+                                } else if super::federation::reserved_by_peer(&name, &fed_peers)
+                                    .is_some()
+                                {
+                                    Some(Err("federation_name_reserved"))
+                                } else {
+                                    None
                                 };
-                                Some(super::federation::verify(&a, &name, public_key.as_deref().unwrap_or(""), &fed_peers, chrono::Utc::now().timestamp())
-                                    .map(|exp| (issuer.clone(), exp)))
-                            } else if super::federation::reserved_by_peer(&name, &fed_peers).is_some() {
-                                Some(Err("federation_name_reserved"))
-                            } else {
-                                None
-                            };
                             let federated_ok = matches!(federation, Some(Ok(_)));
-                            let oidc_rejection = match (super::oidc::OidcConfig::from_env(), &sig_check) {
-                                _ if federated_ok => None,
-                                (_, SignatureCheck::Valid) if matches!(federation, Some(Err(_))) => federation.as_ref().and_then(|f| f.as_ref().err().copied()),
-                                (Some(cfg), SignatureCheck::Valid) => match payload.intent.get("oidc_token") {
-                                    None => Some("oidc_token_required"),
-                                    Some(t) => match cfg.jwks().await {
-                                        Ok(jwks) => super::oidc::verify(t, &name, public_key.as_deref().unwrap_or(""), &cfg, &jwks, chrono::Utc::now().timestamp()).err(),
-                                        Err(e) => Some(e),
-                                    },
-                                },
-                                _ => None,
-                            };
+                            let oidc_rejection =
+                                match (super::oidc::OidcConfig::from_env(), &sig_check) {
+                                    _ if federated_ok => None,
+                                    (_, SignatureCheck::Valid)
+                                        if matches!(federation, Some(Err(_))) =>
+                                    {
+                                        federation.as_ref().and_then(|f| f.as_ref().err().copied())
+                                    }
+                                    (Some(cfg), SignatureCheck::Valid) => {
+                                        match payload.intent.get("oidc_token") {
+                                            None => Some("oidc_token_required"),
+                                            Some(t) => match cfg.jwks().await {
+                                                Ok(jwks) => super::oidc::verify(
+                                                    t,
+                                                    &name,
+                                                    public_key.as_deref().unwrap_or(""),
+                                                    &cfg,
+                                                    &jwks,
+                                                    chrono::Utc::now().timestamp(),
+                                                )
+                                                .err(),
+                                                Err(e) => Some(e),
+                                            },
+                                        }
+                                    }
+                                    _ => None,
+                                };
                             match &sig_check {
                                 SignatureCheck::Valid if oidc_rejection.is_some() => {
                                     let reason = oidc_rejection.unwrap_or("oidc");
-                                    error!("[Handler] agent_register rejected for '{}': {}", name, reason);
+                                    error!(
+                                        "[Handler] agent_register rejected for '{}': {}",
+                                        name, reason
+                                    );
                                     format!(
                                         "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\nINTENT_PAYLOAD [purpose=agent_register_rejected, reason={reason}]\n---END---\n"
                                     )
                                 }
                                 SignatureCheck::Valid => {
                                     let existing_pubkey = {
-                                        let reg = ctx.agent_registry.read().await;  // agent_register: lookup existant, lecture seule
-                                        reg.agents.iter().find(|a| a.name == name).and_then(|a| a.public_key.clone())
+                                        let reg = ctx.agent_registry.read().await; // agent_register: lookup existant, lecture seule
+                                        reg.agents
+                                            .iter()
+                                            .find(|a| a.name == name)
+                                            .and_then(|a| a.public_key.clone())
                                     };
                                     let is_rotation = matches!(&existing_pubkey, Some(old) if Some(old) != public_key.as_ref());
                                     // Cle actuelle revoquee (2026-11-25) : la preuve de
@@ -4245,41 +6608,57 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     // (un voleur l'a aussi). La nouvelle cle passe seulement
                                     // si un auteur de politique l'a inscrite (key_enroll).
                                     let existing_revoked = match existing_pubkey.as_deref() {
-                                        Some(k) => ctx.adn_store.lock().await.is_key_revoked(k).unwrap_or(true),
+                                        Some(k) => ctx
+                                            .adn_store
+                                            .lock()
+                                            .await
+                                            .is_key_revoked(k)
+                                            .unwrap_or(true),
                                         None => false,
                                     };
-                                    let rotation_rejection: Option<(&'static str, String)> = if federated_ok {
-                                        // Le pair fait autorite sur la cle de ses agents.
-                                        None
-                                    } else if existing_revoked {
-                                        let enrolled = match public_key.as_deref() {
-                                            Some(k) => ctx.adn_store.lock().await.take_enrollment(&name, k).unwrap_or(false),
-                                            None => false,
-                                        };
-                                        if enrolled {
+                                    let rotation_rejection: Option<(&'static str, String)> =
+                                        if federated_ok {
+                                            // Le pair fait autorite sur la cle de ses agents.
                                             None
-                                        } else {
-                                            Some(("key_revoked_enrollment_required", "the registered key of this name is revoked -- a policy author must enroll the new key (purpose=key_enroll)".to_string()))
-                                        }
-                                    } else if existing_pubkey.is_none() {
-                                        // Nom neuf (2026-12-03, registration_limit.rs) : borne
-                                        // par IP et plafond total, contre les inscriptions en masse.
-                                        let registered = ctx.agent_registry.read().await.agents.len();
-                                        super::registration_limit::admit_new_name(registered).err()
-                                    } else if !is_rotation {
-                                        None
-                                    } else if let Some(old_pubkey) = existing_pubkey.as_ref() {
-                                        match signing::check_rotation_signature(&payload, old_pubkey) {
+                                        } else if existing_revoked {
+                                            let enrolled = match public_key.as_deref() {
+                                                Some(k) => ctx
+                                                    .adn_store
+                                                    .lock()
+                                                    .await
+                                                    .take_enrollment(&name, k)
+                                                    .unwrap_or(false),
+                                                None => false,
+                                            };
+                                            if enrolled {
+                                                None
+                                            } else {
+                                                Some(("key_revoked_enrollment_required", "the registered key of this name is revoked -- a policy author must enroll the new key (purpose=key_enroll)".to_string()))
+                                            }
+                                        } else if existing_pubkey.is_none() {
+                                            // Nom neuf (2026-12-03, registration_limit.rs) : borne
+                                            // par IP et plafond total, contre les inscriptions en masse.
+                                            let registered =
+                                                ctx.agent_registry.read().await.agents.len();
+                                            super::registration_limit::admit_new_name(registered)
+                                                .err()
+                                        } else if !is_rotation {
+                                            None
+                                        } else if let Some(old_pubkey) = existing_pubkey.as_ref() {
+                                            match signing::check_rotation_signature(&payload, old_pubkey) {
                                             SignatureCheck::Valid => None,
                                             SignatureCheck::NotPresent => Some(("rotation_proof_required", "name already registered with a different public_key -- rotation_signature (signed with the OLD private key) is required".to_string())),
                                             SignatureCheck::Invalid(detail) => Some(("rotation_proof_invalid", detail)),
                                         }
-                                    } else {
-                                        None
-                                    };
+                                        } else {
+                                            None
+                                        };
 
                                     if let Some((reason, detail)) = rotation_rejection {
-                                        error!("[Handler] agent_register rejected for '{}': {} ({})", name, reason, detail);
+                                        error!(
+                                            "[Handler] agent_register rejected for '{}': {} ({})",
+                                            name, reason, detail
+                                        );
                                         format!(
                                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\nINTENT_PAYLOAD [purpose=agent_register_rejected, reason={}, detail={}]\n---END---\n",
                                             reason, detail
@@ -4287,7 +6666,11 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     } else {
                                         let card = AgentCard {
                                             name: name.clone(),
-                                            version: payload.meta.get("encoder").cloned().unwrap_or_else(|| "unknown".to_string()),
+                                            version: payload
+                                                .meta
+                                                .get("encoder")
+                                                .cloned()
+                                                .unwrap_or_else(|| "unknown".to_string()),
                                             capabilities,
                                             trust_score,
                                             public_key: public_key.clone(),
@@ -4317,11 +6700,16 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                             error!("[Handler] agent_register: echec persistance de '{}': {}", name, e);
                                         }
                                         if let Some(Ok((issuer, exp))) = &federation {
-                                            if let Err(e) = ctx.adn_store.lock().await.set_federated(&name, issuer, *exp) {
+                                            if let Err(e) = ctx
+                                                .adn_store
+                                                .lock()
+                                                .await
+                                                .set_federated(&name, issuer, *exp)
+                                            {
                                                 error!("[Handler] set_federated failed: {}", e);
                                             }
                                         }
-                                        ctx.agent_registry.write().await.register(card);  // agent_register: écriture
+                                        ctx.agent_registry.write().await.register(card); // agent_register: écriture
                                         if is_rotation {
                                             info!("[Handler] agent_register: '{}' -- key rotation proven, key updated (trust_score={})", name, trust_score);
                                         } else {
@@ -4331,12 +6719,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                         // APRES l'ecriture reelle dans le registre -- couche
                                         // d'observation/audit, pas une garde (voir le commentaire
                                         // sur `ServerContext.deontic`).
-                                        let _ = ctx.deontic.emit_event(DeonticEvent::AgentRegister {
-                                            agent_id: name.clone(),
-                                            agent_name: name.clone(),
-                                            public_key: public_key.clone().unwrap_or_default(),
-                                            timestamp: chrono::Utc::now(),
-                                        }).await;
+                                        let _ = ctx
+                                            .deontic
+                                            .emit_event(DeonticEvent::AgentRegister {
+                                                agent_id: name.clone(),
+                                                agent_name: name.clone(),
+                                                public_key: public_key.clone().unwrap_or_default(),
+                                                timestamp: chrono::Utc::now(),
+                                            })
+                                            .await;
                                         format!(
                                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\nINTENT_PAYLOAD [purpose=agent_register_ack, name={}]\n---END---\n",
                                             name
@@ -4357,7 +6748,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                         };
 
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -4368,18 +6767,51 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // sig_check deja calcule en STEP 2a, meme patron court-
                     // circuit que council_decision/agent_register ci-dessus.
                     if payload.intent.get("purpose").map(String::as_str) == Some("quorum_propose") {
-                        let response = super::quorum_wire::handle_quorum_propose(&payload, &ctx, &sig_check).await;
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        let response =
+                            super::quorum_wire::handle_quorum_propose(&payload, &ctx, &sig_check)
+                                .await;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
                     if payload.intent.get("purpose").map(String::as_str) == Some("quorum_vote") {
-                        let response = super::quorum_wire::handle_quorum_vote(&payload, &ctx, &sig_check).await;
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        let response =
+                            super::quorum_wire::handle_quorum_vote(&payload, &ctx, &sig_check)
+                                .await;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
-                    if payload.intent.get("purpose").map(String::as_str) == Some("quorum_circuit_breaker") {
-                        let response = super::quorum_wire::handle_quorum_circuit_breaker(&payload, &ctx, &sig_check).await;
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                    if payload.intent.get("purpose").map(String::as_str)
+                        == Some("quorum_circuit_breaker")
+                    {
+                        let response = super::quorum_wire::handle_quorum_circuit_breaker(
+                            &payload, &ctx, &sig_check,
+                        )
+                        .await;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
@@ -4404,11 +6836,17 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     let deontic_history = {
                         let store = ctx.adn_store.lock().await;
                         store.deontic_relations_history().unwrap_or_else(|e| {
-                            error!("[Handler] adn_store.deontic_relations_history failed: {}", e);
+                            error!(
+                                "[Handler] adn_store.deontic_relations_history failed: {}",
+                                e
+                            );
                             Vec::new()
                         })
                     };
-                    let deontic_audit = execution_lab::check_deontic_consistency_with_history(&payload.relations, &deontic_history);
+                    let deontic_audit = execution_lab::check_deontic_consistency_with_history(
+                        &payload.relations,
+                        &deontic_history,
+                    );
                     if !deontic_audit.consistent {
                         warn!(
                             "[Handler] Deontic audit: {} Axiom D violation(s) detected against history",
@@ -4417,7 +6855,12 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         for v in &deontic_audit.violations {
                             warn!(
                                 "[Handler] Violation: ({}) {} {} vs ({}) {} {}",
-                                v.required_by, v.subject, v.object, v.forbidden_by, v.subject, v.object
+                                v.required_by,
+                                v.subject,
+                                v.object,
+                                v.forbidden_by,
+                                v.subject,
+                                v.object
                             );
                         }
                     }
@@ -4439,7 +6882,10 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // ou != "true"/"1" => comportement inchange (informatif
                     // seulement, teste depuis le 2026-09-04).
                     let strict_deontic_history = matches!(
-                        payload.intent.get("strict_deontic_history").map(String::as_str),
+                        payload
+                            .intent
+                            .get("strict_deontic_history")
+                            .map(String::as_str),
                         Some("true") | Some("1")
                     );
                     if strict_deontic_history && !deontic_audit.consistent {
@@ -4463,13 +6909,22 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\nINTENT_PAYLOAD [purpose=validation_error, errors={}]\n---END---\n",
                             errors
                         );
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         continue;
                     }
 
                     // AUDIT: le serveur (orchestrateur) calcule le vrai SHA-256.
                     // L'agent envoie PARENT_HASH=root; on le remplace ici.
-                    let (entry, is_replay) = { ctx.chain.lock().await.append_with_replay_flag(&payload) };
+                    let (entry, is_replay) =
+                        { ctx.chain.lock().await.append_with_replay_flag(&payload) };
 
                     // Persistance de la chaine (Couche 5/8, cable live le
                     // 2026-09-04). Sans cet appel, `chain.append()` ci-dessus
@@ -4485,12 +6940,23 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // seul verrou. adn_store n'est tenu nulle part ailleurs a
                     // ce point du pipeline, donc pas de double-lock ici.
                     if let Err(e) = ctx.adn_store.lock().await.save_audit_entry(&entry) {
-                        error!("[Handler] adn_store.save_audit_entry failed (chain persistence): {}", e);
+                        error!(
+                            "[Handler] adn_store.save_audit_entry failed (chain persistence): {}",
+                            e
+                        );
                     }
 
                     // STEP 3: Extract routing info
-                    let receiver = payload.intent.get("receiver").cloned().unwrap_or_else(|| "unknown".to_string());
-                    let purpose = payload.intent.get("purpose").cloned().unwrap_or_else(|| "unknown".to_string());
+                    let receiver = payload
+                        .intent
+                        .get("receiver")
+                        .cloned()
+                        .unwrap_or_else(|| "unknown".to_string());
+                    let purpose = payload
+                        .intent
+                        .get("purpose")
+                        .cloned()
+                        .unwrap_or_else(|| "unknown".to_string());
 
                     debug!("[Handler] Routing to: {} (purpose: {})", receiver, purpose);
 
@@ -4512,7 +6978,9 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // des centaines de RELATION ne devienne un vecteur de déni de
                     // service par amplification de requetes sortantes.
                     const MAX_RELATIONS_TO_VERIFY: usize = 50;
-                    let relations_to_verify: Vec<(usize, String, String, String)> = payload.relations.iter()
+                    let relations_to_verify: Vec<(usize, String, String, String)> = payload
+                        .relations
+                        .iter()
                         .enumerate()
                         .filter_map(|(idx, relation)| {
                             // Elements d'arbre (tree=<id>) et engagements tree_commit
@@ -4520,7 +6988,12 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // commandes_nov), sans sens dans une base de connaissances
                             // publique. Les envoyer a Wikidata ne verifiait rien et
                             // coutait une requete sortante par ligne de l'arbre.
-                            if relation.contains_key("tree") || matches!(relation.get("type").map(String::as_str), Some("tree_commit" | "entity")) {
+                            if relation.contains_key("tree")
+                                || matches!(
+                                    relation.get("type").map(String::as_str),
+                                    Some("tree_commit" | "entity")
+                                )
+                            {
                                 return None;
                             }
                             let subject = relation.get("subject").cloned()?;
@@ -4556,7 +7029,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // lieu d'une reponse tardive. KB_VERIFICATION_WALL_CLOCK_BUDGET choisi
                     // nettement sous le timeout client (15s) pour laisser une vraie marge
                     // de securite plutot que de deplacer le probleme d'un cran.
-                    const KB_VERIFICATION_WALL_CLOCK_BUDGET: std::time::Duration = std::time::Duration::from_secs(8);
+                    const KB_VERIFICATION_WALL_CLOCK_BUDGET: std::time::Duration =
+                        std::time::Duration::from_secs(8);
 
                     let mut verify_tasks = tokio::task::JoinSet::new();
                     for (idx, subject, predicate, object) in relations_to_verify {
@@ -4594,7 +7068,9 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     while let Some(joined) = verify_tasks.join_next().await {
                         match joined {
                             Ok(tuple) => verification_results.push(tuple),
-                            Err(e) => error!("[Handler] KB verification task cancelled/panicked: {}", e),
+                            Err(e) => {
+                                error!("[Handler] KB verification task cancelled/panicked: {}", e)
+                            }
                         }
                     }
                     // Ordre de completion des taches paralleles != ordre du payload --
@@ -4631,7 +7107,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // statut "refuted" cote kb_verify.rs (hors scope de ce pont).
                     let verdict_sender = payload.intent.get("sender").cloned();
                     if let Some(sender) = verdict_sender.as_deref().filter(|s| !s.is_empty()) {
-                        let confirmed_count = verification_results.iter()
+                        let confirmed_count = verification_results
+                            .iter()
                             .filter(|(.., result)| result.verified == "confirmed_external_source")
                             .count();
                         if confirmed_count > 0 {
@@ -4670,12 +7147,20 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // requete identifie precedemment.
                     let history_relations = {
                         let store = ctx.adn_store.lock().await;
-                        store.relations_for_predicates(&execution_lab::relevant_predicates()).unwrap_or_else(|e| {
-                            error!("[Handler] adn_store.relations_for_predicates failed: {}", e);
-                            Vec::new()
-                        })
+                        store
+                            .relations_for_predicates(&execution_lab::relevant_predicates())
+                            .unwrap_or_else(|e| {
+                                error!(
+                                    "[Handler] adn_store.relations_for_predicates failed: {}",
+                                    e
+                                );
+                                Vec::new()
+                            })
                     };
-                    let consistency = execution_lab::check_consistency_with_history(&payload.relations, &history_relations);
+                    let consistency = execution_lab::check_consistency_with_history(
+                        &payload.relations,
+                        &history_relations,
+                    );
                     let sigma = consistency.sigma_adjustment();
                     info!(
                         "[Handler] ExecutionLab: consistent={} contradictions={} cycles={} temporal_cycles={} implausibilities={} epistemic_contradictions={} -> sigma={}",
@@ -4683,7 +7168,6 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         consistency.temporal_cycles.len(), consistency.implausibilities.len(),
                         consistency.epistemic_contradictions.len(), sigma
                     );
-
 
                     // STEP 3c-ter: EXECUTION_TRACE (2026-09-08, session tripartite
                     // du 22 mai 2026 -- AMTHE_SPEC_v5_0.md §16.6). Genere PAR LE
@@ -4755,7 +7239,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // (subject, predicate, object) fragile et creatrice de faux
                     // positifs -- pas fait ici, documente honnêtement plutot que
                     // bricole.
-                    let error_signal_requested = payload.error_signal_request
+                    let error_signal_requested = payload
+                        .error_signal_request
                         .as_ref()
                         .map(|r| r.get("role").map(String::as_str) == Some("REQUEST"))
                         .unwrap_or(false);
@@ -4769,7 +7254,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         }
                     } else if error_signal_requested {
                         error_signal_lines.push_str(
-                            "ERROR_SIGNAL [role=REPORT, signal_type=NONE, status=CLEAN]\n"
+                            "ERROR_SIGNAL [role=REPORT, signal_type=NONE, status=CLEAN]\n",
                         );
                     }
 
@@ -4785,7 +7270,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         telegram_details.push_str("\nDeontic violations (vs history):\n");
                         for v in &deontic_audit.violations {
                             telegram_details.push_str(&format!(
-                                "- {} {}: {} vs {}\n", v.subject, v.object, v.required_by, v.forbidden_by
+                                "- {} {}: {} vs {}\n",
+                                v.subject, v.object, v.required_by, v.forbidden_by
                             ));
                         }
                     }
@@ -4793,27 +7279,37 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         telegram_details.push_str("\nContradictions:\n");
                         for ct in &consistency.contradictions {
                             telegram_details.push_str(&format!(
-                                "- {} {}: {} vs {}\n", ct.subject, ct.predicate, ct.object_a, ct.object_b
+                                "- {} {}: {} vs {}\n",
+                                ct.subject, ct.predicate, ct.object_a, ct.object_b
                             ));
                         }
                     }
                     if !consistency.cycles.is_empty() {
                         telegram_details.push_str("\nCycles:\n");
                         for cy in &consistency.cycles {
-                            telegram_details.push_str(&format!("- {}: {}\n", cy.predicate, cy.path.join(" -> ")));
+                            telegram_details.push_str(&format!(
+                                "- {}: {}\n",
+                                cy.predicate,
+                                cy.path.join(" -> ")
+                            ));
                         }
                     }
                     if !consistency.temporal_cycles.is_empty() {
                         telegram_details.push_str("\nTemporal cycles (E702):\n");
                         for cy in &consistency.temporal_cycles {
-                            telegram_details.push_str(&format!("- {}: {}\n", cy.predicate, cy.path.join(" -> ")));
+                            telegram_details.push_str(&format!(
+                                "- {}: {}\n",
+                                cy.predicate,
+                                cy.path.join(" -> ")
+                            ));
                         }
                     }
                     if !consistency.implausibilities.is_empty() {
                         telegram_details.push_str("\nDomain plausibility (domain_simulator):\n");
                         for im in &consistency.implausibilities {
                             telegram_details.push_str(&format!(
-                                "- {} {}={}: {}\n", im.subject, im.predicate, im.value, im.reason
+                                "- {} {}={}: {}\n",
+                                im.subject, im.predicate, im.value, im.reason
                             ));
                         }
                     }
@@ -4824,10 +7320,14 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // l'utilisateur, en plus de la notification Telegram.
                     if !consistency.consistent || !deontic_audit.consistent {
                         if let Some(obsidian) = &ctx.obsidian {
-                            if let Err(e) = obsidian.escalate(&entry.hash, sigma, &telegram_details) {
+                            if let Err(e) = obsidian.escalate(&entry.hash, sigma, &telegram_details)
+                            {
                                 error!("[Obsidian] Escalation failed: {}", e);
                             } else {
-                                info!("[Obsidian] Escalation written to vault (hash={})", entry.hash);
+                                info!(
+                                    "[Obsidian] Escalation written to vault (hash={})",
+                                    entry.hash
+                                );
                             }
                         }
                     }
@@ -4836,12 +7336,17 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // Calcul early de server_sigma_effective AVANT décision gouvernance, pour pondérer
                     // l'importance des événements par confiance. Reordering nécessaire: sigma doit
                     // éclairer les décisions de breaker et drift, pas les suivre.
-                    let agent_sigma: f64 = payload.meta.get("sigma")
+                    let agent_sigma: f64 = payload
+                        .meta
+                        .get("sigma")
                         .and_then(|s| s.parse().ok())
-                        .unwrap_or(0.5);  // Neutre si absent
+                        .unwrap_or(0.5); // Neutre si absent
                     let sigma_sender = payload.intent.get("sender").cloned().unwrap_or_default();
                     let server_sigma_effective = {
-                        ctx.sigma_calibrator.lock().await.compute_effective_sigma(&sigma_sender, agent_sigma)
+                        ctx.sigma_calibrator
+                            .lock()
+                            .await
+                            .compute_effective_sigma(&sigma_sender, agent_sigma)
                     };
                     info!(
                         "[Handler] Sigma calibration (prep): sender={} agent_sigma={:.3} server_sigma_effective={:.3}",
@@ -4859,7 +7364,11 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // parse/validation, STEP 0/1/2 ci-dessus): tout le reste
                     // (verification KB, coherence, avertissements d'operateurs
                     // semantiques) est deja purement consultatif.
-                    let governance_sender = payload.intent.get("sender").cloned().unwrap_or_else(|| "unknown".to_string());
+                    let governance_sender = payload
+                        .intent
+                        .get("sender")
+                        .cloned()
+                        .unwrap_or_else(|| "unknown".to_string());
                     let mut governance_reasons = Vec::new();
                     if !consistency.consistent {
                         governance_reasons.push(crate::governance::EventReason::Inconsistency);
@@ -4868,7 +7377,11 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         governance_reasons.push(crate::governance::EventReason::SemanticWarning);
                     }
                     let gov_state = {
-                        ctx.governance.lock().await.record(&governance_sender, &governance_reasons, Some(server_sigma_effective))
+                        ctx.governance.lock().await.record(
+                            &governance_sender,
+                            &governance_reasons,
+                            Some(server_sigma_effective),
+                        )
                     };
                     // Persistance (2026-09-05): meme grain que l'audit trail
                     // (un evenement par payload, via save_audit_entry
@@ -4882,7 +7395,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_secs() as i64)
                         .unwrap_or(0);
-                    let gov_prune_before = gov_ts - crate::governance::DRIFT_WINDOW.as_secs() as i64;
+                    let gov_prune_before =
+                        gov_ts - crate::governance::DRIFT_WINDOW.as_secs() as i64;
                     if let Err(e) = ctx.adn_store.lock().await.save_governance_event(
                         &governance_sender,
                         gov_ts,
@@ -4893,7 +7407,12 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         error!("[Handler] Governance event persist failed: {}", e);
                     }
                     if gov_state.should_alert {
-                        if let Err(e) = ctx.adn_store.lock().await.save_governance_alert(&governance_sender, gov_ts) {
+                        if let Err(e) = ctx
+                            .adn_store
+                            .lock()
+                            .await
+                            .save_governance_alert(&governance_sender, gov_ts)
+                        {
                             error!("[Handler] Governance alert persist failed: {}", e);
                         }
                     }
@@ -4906,14 +7425,21 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // evenement ne change pas ce comportement.
                     if gov_state.circuit_open || gov_state.drift_flagged {
                         let severity: u8 = if gov_state.circuit_open { 8 } else { 5 };
-                        let breach_type = if gov_state.circuit_open { "circuit_breaker_open" } else { "drift_flagged" };
-                        let _ = ctx.deontic.emit_event(DeonticEvent::GovernanceBreach {
-                            breach_id: uuid::Uuid::new_v4().to_string(),
-                            agent_id: governance_sender.clone(),
-                            breach_type: breach_type.to_string(),
-                            severity,
-                            timestamp: chrono::Utc::now(),
-                        }).await;
+                        let breach_type = if gov_state.circuit_open {
+                            "circuit_breaker_open"
+                        } else {
+                            "drift_flagged"
+                        };
+                        let _ = ctx
+                            .deontic
+                            .emit_event(DeonticEvent::GovernanceBreach {
+                                breach_id: uuid::Uuid::new_v4().to_string(),
+                                agent_id: governance_sender.clone(),
+                                breach_type: breach_type.to_string(),
+                                severity,
+                                timestamp: chrono::Utc::now(),
+                            })
+                            .await;
                     }
                     info!(
                         "[Handler] Governance: sender={} circuit={} breaker_trips={} drift_ratio={:.2} drift_flagged={}",
@@ -4958,15 +7484,22 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             payload.clone(),
                             entry.hash.clone(),
                             server_sigma_effective,
-                            1.0,  // agent_trust_snapshot: on obtient la vraie valeur lors du prochain verdict
+                            1.0, // agent_trust_snapshot: on obtient la vraie valeur lors du prochain verdict
                         );
 
                         // Ajoute snapshot gouvernance (Couche 4 state)
-                        if !gov_state.circuit_open || gov_state.breaker_trips > 0 || gov_state.drift_flagged {
+                        if !gov_state.circuit_open
+                            || gov_state.breaker_trips > 0
+                            || gov_state.drift_flagged
+                        {
                             let gov_snapshot = super::evaluated_payload::GovernanceSnapshot {
                                 sender: governance_sender.clone(),
                                 breaker_trips: gov_state.breaker_trips,
-                                circuit_state: if gov_state.circuit_open { "open".to_string() } else { "closed".to_string() },
+                                circuit_state: if gov_state.circuit_open {
+                                    "open".to_string()
+                                } else {
+                                    "closed".to_string()
+                                },
                                 drift_ratio: gov_state.drift_ratio,
                                 drift_flagged: gov_state.drift_flagged,
                                 semantic_warnings_count: semantic_warnings.len() as u32,
@@ -5012,7 +7545,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // gerer de compteur lui-meme, qui dupliquerait un etat deja tenu ici.
                     let conversation_id = payload.intent.get("conversation_id").cloned();
                     let turn: Option<i64> = match &conversation_id {
-                        Some(cid) => match ctx.adn_store.lock().await.count_conversation_turns(cid) {
+                        Some(cid) => match ctx.adn_store.lock().await.count_conversation_turns(cid)
+                        {
                             Ok(count) => Some(count),
                             Err(e) => {
                                 error!("[Handler] count_conversation_turns failed: {}", e);
@@ -5043,7 +7577,10 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     if let Err(e) = put_result {
                         error!("[Handler] adn_store.put failed: {}", e);
                     } else {
-                        info!("[Handler] Stored in adn_store (hash={}, sigma={}, committed=false)", entry.hash, sigma);
+                        info!(
+                            "[Handler] Stored in adn_store (hash={}, sigma={}, committed=false)",
+                            entry.hash, sigma
+                        );
 
                         // CONVERSATION_CONTEXT: n'existe que si CE payload portait
                         // `conversation_id` -- opt-in, meme discipline d'absence
@@ -5057,12 +7594,23 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // Layer 1 lui-meme, meme discipline que put_evaluation/
                         // put_master_compressed ci-dessous.
                         if let (Some(cid), Some(t)) = (&conversation_id, turn) {
-                            match ctx.adn_store.lock().await.get_conversation_context(cid, t, 5) {
+                            match ctx
+                                .adn_store
+                                .lock()
+                                .await
+                                .get_conversation_context(cid, t, 5)
+                            {
                                 Ok(prior) if !prior.is_empty() => {
-                                    let hashes = prior.iter().map(|(h, _, _, _, _)| h.as_str())
-                                        .collect::<Vec<_>>().join(";");
-                                    let turns = prior.iter().map(|(_, _, _, _, pt)| pt.to_string())
-                                        .collect::<Vec<_>>().join(";");
+                                    let hashes = prior
+                                        .iter()
+                                        .map(|(h, _, _, _, _)| h.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join(";");
+                                    let turns = prior
+                                        .iter()
+                                        .map(|(_, _, _, _, pt)| pt.to_string())
+                                        .collect::<Vec<_>>()
+                                        .join(";");
                                     conversation_context_line = format!(
                                         "CONVERSATION_CONTEXT [conversation_id={}, turn={}, prior_turns_included={}, prior_turns={}, prior_hashes={}]\n",
                                         cid, t, prior.len(), turns, hashes
@@ -5089,7 +7637,12 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // (snapshot gouvernance + sigma effectif) puis jete (`_evaluated_payload`,
                         // jamais consomme). Echec non-fatal: une evaluation manquante ne doit
                         // pas faire echouer le stockage du payload Layer 1 lui-meme.
-                        if let Err(e) = ctx.adn_store.lock().await.put_evaluation(&evaluated_payload) {
+                        if let Err(e) = ctx
+                            .adn_store
+                            .lock()
+                            .await
+                            .put_evaluation(&evaluated_payload)
+                        {
                             error!("[Handler] adn_store.put_evaluation failed: {}", e);
                         }
 
@@ -5097,7 +7650,11 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // requetes FUTURES puissent etre verifiees contre elles via
                         // check_consistency_with_history — sans ca, l'historique
                         // recupere plus haut resterait toujours vide.
-                        let put_relations_result = ctx.adn_store.lock().await.put_relations(&entry.hash, &payload.relations);
+                        let put_relations_result = ctx
+                            .adn_store
+                            .lock()
+                            .await
+                            .put_relations(&entry.hash, &payload.relations);
                         if let Err(e) = put_relations_result {
                             error!("[Handler] adn_store.put_relations failed: {}", e);
                         }
@@ -5166,7 +7723,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             let consistent = consistency.consistent;
                             let details_for_telegram = telegram_details.clone();
                             tokio::spawn(async move {
-                                if let Err(e) = telegram.send_decision_request(&hash_for_telegram, sigma, consistent, &details_for_telegram).await {
+                                if let Err(e) = telegram
+                                    .send_decision_request(
+                                        &hash_for_telegram,
+                                        sigma,
+                                        consistent,
+                                        &details_for_telegram,
+                                    )
+                                    .await
+                                {
                                     error!("[Telegram] Failed to send decision request: {}", e);
                                 }
                             });
@@ -5175,7 +7740,10 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
 
                     let consistency_line = format!(
                         "CONSISTENCY [consistent={}, contradictions={}, cycles={}, sigma={}]\n",
-                        consistency.consistent, consistency.contradictions.len(), consistency.cycles.len(), sigma
+                        consistency.consistent,
+                        consistency.contradictions.len(),
+                        consistency.cycles.len(),
+                        sigma
                     );
                     // Ligne dediee (comme deontic_audit_line ci-dessous) pour le cycle
                     // temporel (E702, 2026-09-05) -- absente quand aucun cycle temporel
@@ -5186,7 +7754,9 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     let temporal_cycle_line = if consistency.temporal_cycles.is_empty() {
                         String::new()
                     } else {
-                        let paths = consistency.temporal_cycles.iter()
+                        let paths = consistency
+                            .temporal_cycles
+                            .iter()
                             .map(|cy| cy.path.join(" -> "))
                             .collect::<Vec<_>>()
                             .join("; ");
@@ -5202,8 +7772,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     let implausibility_line = if consistency.implausibilities.is_empty() {
                         String::new()
                     } else {
-                        let details = consistency.implausibilities.iter()
-                            .map(|im| format!("{} {}={} ({})", im.subject, im.predicate, im.value, im.reason))
+                        let details = consistency
+                            .implausibilities
+                            .iter()
+                            .map(|im| {
+                                format!(
+                                    "{} {}={} ({})",
+                                    im.subject, im.predicate, im.value, im.reason
+                                )
+                            })
                             .collect::<Vec<_>>()
                             .join("; ");
                         format!(
@@ -5215,20 +7792,29 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // (E703, 2026-09-23, execution_lab::find_epistemic_contradictions) --
                     // meme principe que temporal_cycle_line/implausibility_line
                     // ci-dessus: absente quand rien n'a ete detecte.
-                    let epistemic_contradiction_line = if consistency.epistemic_contradictions.is_empty() {
-                        String::new()
-                    } else {
-                        let details = consistency.epistemic_contradictions.iter()
-                            .map(|ec| format!(
-                                "{} {}/{} ({})", ec.subject, ec.positive_operator, ec.negative_operator, ec.object
-                            ))
-                            .collect::<Vec<_>>()
-                            .join("; ");
-                        format!(
-                            "SEMANTIC_WARNING [detail=E703: epistemic contradiction ({})]\n",
-                            details
-                        )
-                    };
+                    let epistemic_contradiction_line =
+                        if consistency.epistemic_contradictions.is_empty() {
+                            String::new()
+                        } else {
+                            let details = consistency
+                                .epistemic_contradictions
+                                .iter()
+                                .map(|ec| {
+                                    format!(
+                                        "{} {}/{} ({})",
+                                        ec.subject,
+                                        ec.positive_operator,
+                                        ec.negative_operator,
+                                        ec.object
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join("; ");
+                            format!(
+                                "SEMANTIC_WARNING [detail=E703: epistemic contradiction ({})]\n",
+                                details
+                            )
+                        };
                     // Bloc UNCERTAINTY_AUDIT (2026-10-30) -- avant ce commit,
                     // `payload.uncertainty` etait persiste (`put_master_compressed`,
                     // seul usage de ce champ dans tout handler.rs) mais jamais relu
@@ -5356,7 +7942,9 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // non correle a DEONTIC_AUDIT), alors que c'est le meme Axiome D
                     // que le cas cross-historique ci-dessous, juste observe a une
                     // portee temporelle differente (meme instant vs historique).
-                    let deontic_audit_line = if deontic_audit.violations.is_empty() && !intra_payload_deontic_contradiction {
+                    let deontic_audit_line = if deontic_audit.violations.is_empty()
+                        && !intra_payload_deontic_contradiction
+                    {
                         String::new()
                     } else {
                         format!(
@@ -5475,19 +8063,27 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             if let Some(telegram) = ctx.telegram.as_ref() {
                                 let telegram = telegram.clone();
                                 let hash_for_priority = entry.hash.clone();
-                                let sender_for_priority = payload.intent.get("sender").cloned().unwrap_or_else(|| "unknown".to_string());
+                                let sender_for_priority = payload
+                                    .intent
+                                    .get("sender")
+                                    .cloned()
+                                    .unwrap_or_else(|| "unknown".to_string());
                                 tokio::spawn(async move {
                                     let message = format!(
                                         "PRIORITY=CRITICAL: payload {} from '{}' escalated immediately (INTENT_PAYLOAD.priority)",
                                         hash_for_priority, sender_for_priority
                                     );
                                     if let Err(e) = telegram.send_message(&message).await {
-                                        error!("[Telegram] Failed to escalate priority=critical: {}", e);
+                                        error!(
+                                            "[Telegram] Failed to escalate priority=critical: {}",
+                                            e
+                                        );
                                     }
                                 });
                             }
                             error!("[Handler] priority=critical -- immediate Telegram escalation triggered (hash={})", entry.hash);
-                            "PRIORITY [value=critical, escalated=true, channel=telegram]\n".to_string()
+                            "PRIORITY [value=critical, escalated=true, channel=telegram]\n"
+                                .to_string()
                         }
                         Some(v) => format!("PRIORITY [value={}, escalated=false]\n", v),
                         None => String::new(),
@@ -5537,7 +8133,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // du lock pour ne jamais tenir le MutexGuard pendant le
                     // write_all().await qui suit.
                     let routed_agent_name = {
-                        let reg = ctx.agent_registry.read().await;  // routing: lookup agent, lecture seule
+                        let reg = ctx.agent_registry.read().await; // routing: lookup agent, lecture seule
                         reg.route("communication").map(|a| a.name.clone())
                     };
                     if let Some(agent_name) = routed_agent_name {
@@ -5571,8 +8167,14 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         let receipt_line = match payload.intent.get("policy_seq") {
                             Some(seq) => {
                                 use sha2::{Digest, Sha256};
-                                let request_hash = format!("sha256:{}", hex::encode(Sha256::digest(super::audit::signing_bytes(&payload))));
-                                let msg = receipt_message(&sig_sender, seq, &request_hash, &entry.hash);
+                                let request_hash = format!(
+                                    "sha256:{}",
+                                    hex::encode(Sha256::digest(super::audit::signing_bytes(
+                                        &payload
+                                    )))
+                                );
+                                let msg =
+                                    receipt_message(&sig_sender, seq, &request_hash, &entry.hash);
                                 format!(
                                     "RECEIPT [sender={}, policy_seq={}, request_hash={}, audit_hash={}, signature={}]\n",
                                     sig_sender, seq, request_hash, entry.hash, ctx.server_key.sign_hex(msg.as_bytes())
@@ -5643,25 +8245,46 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             entry.seq
                         );
 
-                        send_response(&mut socket, &response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         info!("[Handler] Response sent successfully");
                     } else {
                         let error_response = "#!AMTHE v5.0.0 MODE=A\nINTENT_PAYLOAD [purpose=error, status=no_agent]\n---END---\n";
-                        send_response(&mut socket, error_response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+                        send_response(
+                            &mut socket,
+                            error_response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
                         error!("[Handler] No agent found for routing");
                     }
                 } else {
                     // Validation failed - send error response
-                    error!("[Handler] Validation failed: {} errors", validation.errors.len());
+                    error!(
+                        "[Handler] Validation failed: {} errors",
+                        validation.errors.len()
+                    );
                     for err in &validation.errors {
                         error!("[Handler] Validation error: {} - {}", err.code, err.message);
                     }
-                    
-                    let error_msg = validation.errors.iter()
+
+                    let error_msg = validation
+                        .errors
+                        .iter()
                         .map(|e| format!("{}: {}", e.code, e.message))
                         .collect::<Vec<_>>()
                         .join("; ");
-                    
+
                     let error_response = format!(
                         "#!AMTHE v5.0.0 MODE=A\n\
                         META [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
@@ -5669,14 +8292,25 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         ---END---\n",
                         error_msg.replace("\"", "\\\"")
                     );
-                    
-                    send_response(&mut socket, &error_response, &ctx, want_compressed_response, want_castle_response, &mut castle_parser).await?;
+
+                    send_response(
+                        &mut socket,
+                        &error_response,
+                        &ctx,
+                        want_compressed_response,
+                        want_castle_response,
+                        &mut castle_parser,
+                    )
+                    .await?;
                 }
             }
             Err(e) => {
                 // Parse failed - send parse error
                 error!("[Handler] Parse failed: {}", e);
-                error!("[Handler] Full parse error details (for debugging): {:?}", e);
+                error!(
+                    "[Handler] Full parse error details (for debugging): {:?}",
+                    e
+                );
 
                 // Trouvaille mineure de l'audit multi-angle (2026-09-03): les variantes
                 // ParseError::InvalidFormat/MalformedBlock embarquent des fragments du
@@ -5691,10 +8325,16 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     parser::ParseError::MissingHashbang => "missing_hashbang",
                     // Categorie fixe (jamais le contenu brut) : dit a l'IA cliente
                     // que c'est sa premiere ligne qui est en cause (2026-11-20).
-                    parser::ParseError::InvalidFormat(m) if m.starts_with("malformed_header") => "malformed_header",
+                    parser::ParseError::InvalidFormat(m) if m.starts_with("malformed_header") => {
+                        "malformed_header"
+                    }
                     // Memes categories fixes pour les refus du 2026-11-26.
-                    parser::ParseError::InvalidFormat(m) if m.starts_with("unrecognized_line") => "unrecognized_line",
-                    parser::ParseError::InvalidFormat(m) if m.starts_with("invalid_sigma") => "invalid_sigma",
+                    parser::ParseError::InvalidFormat(m) if m.starts_with("unrecognized_line") => {
+                        "unrecognized_line"
+                    }
+                    parser::ParseError::InvalidFormat(m) if m.starts_with("invalid_sigma") => {
+                        "invalid_sigma"
+                    }
                     parser::ParseError::InvalidFormat(_) => "invalid_format",
                     parser::ParseError::MissingEndMarker => "missing_end_marker",
                     parser::ParseError::MalformedBlock(_) => "malformed_block",
@@ -5707,7 +8347,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     ---END---\n",
                     details
                 );
-                
+
                 socket.write_all(error_response.as_bytes()).await?;
             }
         }
@@ -5726,12 +8366,29 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
 ///   - une paire qui approuve 3 fois ou plus les memes demandes (`PAIR`).
 fn audit_report_text(auditor: &str, votes: &[crate::adn_store::ApprovalVoteRow]) -> String {
     use std::collections::BTreeMap;
-    let fast_secs: i64 = std::env::var("AMTHE_AUDIT_FAST_SECS").ok().and_then(|v| v.trim().parse().ok()).filter(|v| *v > 0).unwrap_or(30);
-    let (h0, h1): (u32, u32) = std::env::var("AMTHE_AUDIT_WORK_HOURS").ok()
-        .and_then(|v| v.split_once('-').and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?))))
-        .filter(|(a, b): &(u32, u32)| a < b && *b <= 24).unwrap_or((7, 19));
+    let fast_secs: i64 = std::env::var("AMTHE_AUDIT_FAST_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(30);
+    let (h0, h1): (u32, u32) = std::env::var("AMTHE_AUDIT_WORK_HOURS")
+        .ok()
+        .and_then(|v| {
+            v.split_once('-')
+                .and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)))
+        })
+        .filter(|(a, b): &(u32, u32)| a < b && *b <= 24)
+        .unwrap_or((7, 19));
     #[derive(Default)]
-    struct Stat { votes: usize, yes: usize, fast: usize, off: usize, tests: usize, failed: usize, delays: Vec<i64> }
+    struct Stat {
+        votes: usize,
+        yes: usize,
+        fast: usize,
+        off: usize,
+        tests: usize,
+        failed: usize,
+        delays: Vec<i64>,
+    }
     let mut by: BTreeMap<&str, Stat> = BTreeMap::new();
     let mut yes_by_approval: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut lines = String::new();
@@ -5742,16 +8399,33 @@ fn audit_report_text(auditor: &str, votes: &[crate::adn_store::ApprovalVoteRow])
         st.delays.push(delay);
         if *yes {
             st.yes += 1;
-            if delay < fast_secs { st.fast += 1; }
-            if !test { yes_by_approval.entry(id.as_str()).or_default().push(who.as_str()); }
+            if delay < fast_secs {
+                st.fast += 1;
+            }
+            if !test {
+                yes_by_approval
+                    .entry(id.as_str())
+                    .or_default()
+                    .push(who.as_str());
+            }
         }
-        let hour = chrono::DateTime::from_timestamp(*at, 0).map(|t| chrono::Timelike::hour(&t)).unwrap_or(12);
-        if hour < h0 || hour >= h1 { st.off += 1; }
+        let hour = chrono::DateTime::from_timestamp(*at, 0)
+            .map(|t| chrono::Timelike::hour(&t))
+            .unwrap_or(12);
+        if hour < h0 || hour >= h1 {
+            st.off += 1;
+        }
         let result = test.then(|| {
             st.tests += 1;
             let ok = (expected.as_deref() == Some("approve")) == *yes;
-            if !ok { st.failed += 1; }
-            if ok { "passed" } else { "failed" }
+            if !ok {
+                st.failed += 1;
+            }
+            if ok {
+                "passed"
+            } else {
+                "failed"
+            }
         });
         lines.push_str(&format!(
             "VOTE [approval_id={id}, approver={}, vote={}, at={at}, after_secs={delay}, action={}{}, test={}{}]\n",
@@ -5768,10 +8442,18 @@ fn audit_report_text(auditor: &str, votes: &[crate::adn_store::ApprovalVoteRow])
         d.sort_unstable();
         let median = d.get(d.len() / 2).copied().unwrap_or(0);
         let mut flags: Vec<&str> = Vec::new();
-        if st.failed > 0 { flags.push("test_failed"); }
-        if st.fast >= 3 { flags.push("fast"); }
-        if st.votes >= 10 && st.yes == st.votes { flags.push("always_yes"); }
-        if st.off >= 3 { flags.push("off_hours"); }
+        if st.failed > 0 {
+            flags.push("test_failed");
+        }
+        if st.fast >= 3 {
+            flags.push("fast");
+        }
+        if st.votes >= 10 && st.yes == st.votes {
+            flags.push("always_yes");
+        }
+        if st.off >= 3 {
+            flags.push("off_hours");
+        }
         out.push_str(&format!(
             "APPROVER [name={}, votes={}, yes={}, no={}, median_secs={median}, fast={}, off_hours={}, tests={}, tests_failed={}, flags={}]\n",
             wire_name(Some(who)), st.votes, st.yes, st.votes - st.yes, st.fast, st.off, st.tests, st.failed,
@@ -5787,7 +8469,11 @@ fn audit_report_text(auditor: &str, votes: &[crate::adn_store::ApprovalVoteRow])
         }
     }
     for ((a, b), n) in pairs.into_iter().filter(|(_, n)| *n >= 3) {
-        out.push_str(&format!("PAIR [a={}, b={}, together={n}]\n", wire_name(Some(a)), wire_name(Some(b))));
+        out.push_str(&format!(
+            "PAIR [a={}, b={}, together={n}]\n",
+            wire_name(Some(a)),
+            wire_name(Some(b))
+        ));
     }
     out.push_str(&lines);
     out.push_str("---END---\n");
@@ -5797,29 +8483,59 @@ fn audit_report_text(auditor: &str, votes: &[crate::adn_store::ApprovalVoteRow])
 /// Tire au hasard `n` approbateurs (2026-12-09) parmi les agents enregistres
 /// qui sont approbateurs, ni le demandeur, ni un auditeur, et dont la cle
 /// n'est pas revoquee. Moins de candidats que `n` : tous ceux qui restent.
-fn pick_approvers(store: &crate::adn_store::AdnStore, approvals: &super::approval::ApprovalPolicy, requester: &str, n: i64) -> Vec<String> {
+fn pick_approvers(
+    store: &crate::adn_store::AdnStore,
+    approvals: &super::approval::ApprovalPolicy,
+    requester: &str,
+    n: i64,
+) -> Vec<String> {
     use rand::seq::SliceRandom;
-    let mut pool: Vec<String> = store.load_agents().unwrap_or_default().into_iter()
-        .filter(|(name, _, _, _, key)| name != requester && approvals.is_approver(name) && !approvals.auditors.iter().any(|p| {
-            p.strip_suffix('*').map_or(p == name, |pre| name.starts_with(pre))
-        }) && key.as_deref().is_some_and(|k| !store.is_key_revoked(k).unwrap_or(true)))
-        .map(|(name, ..)| name).collect();
+    let mut pool: Vec<String> = store
+        .load_agents()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(name, _, _, _, key)| {
+            name != requester
+                && approvals.is_approver(name)
+                && !approvals.auditors.iter().any(|p| {
+                    p.strip_suffix('*')
+                        .map_or(p == name, |pre| name.starts_with(pre))
+                })
+                && key
+                    .as_deref()
+                    .is_some_and(|k| !store.is_key_revoked(k).unwrap_or(true))
+        })
+        .map(|(name, ..)| name)
+        .collect();
     pool.shuffle(&mut rand::rngs::OsRng);
     pool.truncate(n.max(1) as usize);
     pool
 }
 
-fn evidence_conflict(store: &crate::adn_store::AdnStore, used: &[super::evidence::Used], agent: &str, request_id: &str) -> Option<String> {
-    used.iter().filter(|(_, _, reusable)| !reusable).find_map(|(k, i, _)| match store.evidence_binding(k, i) {
-        Ok(None) => None,
-        Ok(Some((a, r))) if a == agent && r == request_id => None,
-        // Liberee seulement par un echec recu, et sans recu `ok` ni `unknown`.
-        Ok(Some((a, r))) => match (store.receipt_for_request(&a, &r), store.has_failed_receipt(&a, &r)) {
-            (Ok(None), Ok(true)) => None,
-            _ => Some(k.clone()),
-        },
-        Err(e) => { error!("[Handler] evidence_binding failed: {}", e); Some(k.clone()) }
-    })
+fn evidence_conflict(
+    store: &crate::adn_store::AdnStore,
+    used: &[super::evidence::Used],
+    agent: &str,
+    request_id: &str,
+) -> Option<String> {
+    used.iter()
+        .filter(|(_, _, reusable)| !reusable)
+        .find_map(|(k, i, _)| match store.evidence_binding(k, i) {
+            Ok(None) => None,
+            Ok(Some((a, r))) if a == agent && r == request_id => None,
+            // Liberee seulement par un echec recu, et sans recu `ok` ni `unknown`.
+            Ok(Some((a, r))) => match (
+                store.receipt_for_request(&a, &r),
+                store.has_failed_receipt(&a, &r),
+            ) {
+                (Ok(None), Ok(true)) => None,
+                _ => Some(k.clone()),
+            },
+            Err(e) => {
+                error!("[Handler] evidence_binding failed: {}", e);
+                Some(k.clone())
+            }
+        })
 }
 
 #[cfg(test)]
@@ -5857,13 +8573,20 @@ mod tests {
         // ParseError::MissingEndMarker trompeur, meme si le payload etait
         // parfaitement valide et juste segmente par le transport TCP.
         let mut accumulated: Vec<u8> = b"#!AMTHE v5.0.0 MODE=A\nMETA [x=y]\n---EN".to_vec();
-        assert_eq!(find_message_end(&accumulated), None, "message incomplet, pas encore de ---END---");
+        assert_eq!(
+            find_message_end(&accumulated),
+            None,
+            "message incomplet, pas encore de ---END---"
+        );
 
         accumulated.extend_from_slice(b"D---\n");
         let end = find_message_end(&accumulated).expect("le marker complet est maintenant present");
         let complete: Vec<u8> = accumulated.drain(..end).collect();
         assert!(String::from_utf8(complete).unwrap().contains("---END---"));
-        assert!(accumulated.is_empty(), "rien ne doit rester apres un message unique complet");
+        assert!(
+            accumulated.is_empty(),
+            "rien ne doit rester apres un message unique complet"
+        );
     }
 
     #[test]
@@ -5874,11 +8597,13 @@ mod tests {
             b"#!AMTHE v5.0.0 MODE=A\nMETA [a=1]\n---END---\n#!AMTHE v5.0.0 MODE=A\nMETA [b=2]\n---END---\n".to_vec();
         let end = find_message_end(&accumulated).unwrap();
         let first: Vec<u8> = accumulated.drain(..end).collect();
-        assert_eq!(String::from_utf8(first).unwrap(), "#!AMTHE v5.0.0 MODE=A\nMETA [a=1]\n---END---\n");
+        assert_eq!(
+            String::from_utf8(first).unwrap(),
+            "#!AMTHE v5.0.0 MODE=A\nMETA [a=1]\n---END---\n"
+        );
         assert_eq!(
             String::from_utf8(accumulated.clone()).unwrap(),
             "#!AMTHE v5.0.0 MODE=A\nMETA [b=2]\n---END---\n"
         );
     }
 }
-

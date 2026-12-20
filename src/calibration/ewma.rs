@@ -27,7 +27,10 @@ impl EwmaCalibration {
     /// Initialize a new EWMA calibration for an agent
     pub fn new(agent_name: String, initial_score: f64, alpha: f64) -> Self {
         assert!(alpha > 0.0 && alpha <= 1.0, "alpha must be in (0.0, 1.0]");
-        assert!((0.0..=1.0).contains(&initial_score), "score must be in [0.0, 1.0]");
+        assert!(
+            (0.0..=1.0).contains(&initial_score),
+            "score must be in [0.0, 1.0]"
+        );
 
         Self {
             agent_name,
@@ -43,7 +46,8 @@ impl EwmaCalibration {
     /// where verdict = 1.0 if correct, 0.0 if incorrect
     pub fn update(&mut self, is_correct: bool) {
         let verdict_val = if is_correct { 1.0 } else { 0.0 };
-        self.accuracy_score = (self.alpha * verdict_val) + ((1.0 - self.alpha) * self.accuracy_score);
+        self.accuracy_score =
+            (self.alpha * verdict_val) + ((1.0 - self.alpha) * self.accuracy_score);
         self.sample_count += 1;
     }
 
@@ -98,12 +102,14 @@ impl SigmaCalibrator {
     }
 
     /// Get or create EWMA calibration for an agent
-    pub fn get_or_create_calibration(&mut self, agent_name: String, initial_score: f64) -> &mut EwmaCalibration {
+    pub fn get_or_create_calibration(
+        &mut self,
+        agent_name: String,
+        initial_score: f64,
+    ) -> &mut EwmaCalibration {
         self.calibrations
             .entry(agent_name.clone())
-            .or_insert_with(|| {
-                EwmaCalibration::new(agent_name, initial_score, self.default_alpha)
-            })
+            .or_insert_with(|| EwmaCalibration::new(agent_name, initial_score, self.default_alpha))
     }
 
     /// Update the calibration after receiving ground truth about a payload
@@ -199,7 +205,11 @@ mod tests {
         }
 
         // Should converge towards 1.0
-        assert!(ewma.score() > 0.9, "After 10 correct verdicts, score should be > 0.9, got {}", ewma.score());
+        assert!(
+            ewma.score() > 0.9,
+            "After 10 correct verdicts, score should be > 0.9, got {}",
+            ewma.score()
+        );
     }
 
     #[test]
@@ -212,7 +222,11 @@ mod tests {
         }
 
         // Should decay from 1.0
-        assert!(ewma.score() < 0.5, "After 5 wrong verdicts, score should drop, got {}", ewma.score());
+        assert!(
+            ewma.score() < 0.5,
+            "After 5 wrong verdicts, score should drop, got {}",
+            ewma.score()
+        );
     }
 
     #[test]
@@ -221,7 +235,10 @@ mod tests {
 
         // Initial state: unknown agent, neutral accuracy
         let sigma1 = calibrator.compute_effective_sigma("agent_a", 0.9);
-        assert_eq!(sigma1, 0.5, "Unknown agent with neutral accuracy should give 0.5");
+        assert_eq!(
+            sigma1, 0.5,
+            "Unknown agent with neutral accuracy should give 0.5"
+        );
 
         // Simulate the agent being correct many times -- au-dela du seuil de
         // convergence (50+ echantillons a alpha=0.2, voir is_converged())
@@ -236,7 +253,11 @@ mod tests {
 
         // Now high sigma should be trusted
         let sigma2 = calibrator.compute_effective_sigma("agent_a", 0.9);
-        assert!(sigma2 > 0.8, "After proving accuracy over enough samples, 0.9 sigma should be trusted, got {}", sigma2);
+        assert!(
+            sigma2 > 0.8,
+            "After proving accuracy over enough samples, 0.9 sigma should be trusted, got {}",
+            sigma2
+        );
     }
 
     #[test]
@@ -261,7 +282,11 @@ mod tests {
             "Avec un seul echantillon, sigma_effective doit rester pres du neutre (0.5), got {}",
             sigma
         );
-        assert!(sigma > 0.5, "Le signal positif doit quand meme tirer legerement au-dessus de 0.5, got {}", sigma);
+        assert!(
+            sigma > 0.5,
+            "Le signal positif doit quand meme tirer legerement au-dessus de 0.5, got {}",
+            sigma
+        );
     }
 
     #[test]
@@ -276,7 +301,10 @@ mod tests {
             ewma.update(true);
         }
 
-        assert!(ewma.is_converged(), "Should converge after 50+ samples with alpha=0.2");
+        assert!(
+            ewma.is_converged(),
+            "Should converge after 50+ samples with alpha=0.2"
+        );
     }
 
     #[test]
@@ -290,7 +318,10 @@ mod tests {
         }
 
         let margin_100 = ewma.confidence_margin();
-        assert!(margin_100 < margin_1, "Confidence margin should decrease with more samples");
+        assert!(
+            margin_100 < margin_1,
+            "Confidence margin should decrease with more samples"
+        );
     }
 
     #[test]
@@ -303,12 +334,18 @@ mod tests {
             ewma.update(true);
         }
         // Even with extreme alpha, score should be clamped
-        assert!(ewma.score() >= 0.0 && ewma.score() <= 1.0, "Score must be in [0.0, 1.0]");
+        assert!(
+            ewma.score() >= 0.0 && ewma.score() <= 1.0,
+            "Score must be in [0.0, 1.0]"
+        );
 
         // Feed many wrongs to push towards 0.0
         for _ in 0..20 {
             ewma.update(false);
         }
-        assert!(ewma.score() >= 0.0 && ewma.score() <= 1.0, "Score must be in [0.0, 1.0]");
+        assert!(
+            ewma.score() >= 0.0 && ewma.score() <= 1.0,
+            "Score must be in [0.0, 1.0]"
+        );
     }
 }

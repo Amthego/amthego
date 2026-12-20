@@ -9,13 +9,13 @@
 //!
 //! Pré-requis Python: cryptography, installable via pip3 install cryptography
 
+use serde_json::json;
 use std::collections::HashMap;
 use std::process::Command;
-use serde_json::json;
 
 // Imports Rust AMTHE
-use amthe_parser::server::parser::AmthePayload;
 use amthe_parser::server::audit::signing_bytes;
+use amthe_parser::server::parser::AmthePayload;
 use amthe_parser::signing::{check_signature, SignatureCheck};
 use ed25519_dalek::Signer;
 
@@ -28,7 +28,10 @@ fn mk_base_payload() -> AmthePayload {
     intent.insert("purpose".to_string(), "cross_validation".to_string());
     intent.insert("sender".to_string(), "rust_signer".to_string());
     intent.insert("receiver".to_string(), "python_verifier".to_string());
-    intent.insert("message".to_string(), "Hello from Rust, verified by Python".to_string());
+    intent.insert(
+        "message".to_string(),
+        "Hello from Rust, verified by Python".to_string(),
+    );
 
     AmthePayload {
         version: "v5.0.0".to_string(),
@@ -63,11 +66,18 @@ fn payload_to_json(payload: &AmthePayload) -> serde_json::Value {
 fn python_cmd() -> Command {
     let exe = std::env::var("AMTHE_PYTHON").unwrap_or_else(|_| "python3".to_string());
     let mut cmd = Command::new(exe);
-    cmd.env("AMTHE_SDK_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/sdk/python"));
+    cmd.env(
+        "AMTHE_SDK_DIR",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/sdk/python"),
+    );
     cmd
 }
 
-fn call_python_verify(payload_json: &str, pub_key_hex: &str, sig_hex: &str) -> Result<bool, String> {
+fn call_python_verify(
+    payload_json: &str,
+    pub_key_hex: &str,
+    sig_hex: &str,
+) -> Result<bool, String> {
     //! Appelle Python pour vérifier une signature en utilisant amthe_llm_agent.verify_signature
 
     let python_script = format!(
@@ -150,7 +160,9 @@ fn test_rust_signs_python_verifies() {
 
     // Rust crée un payload et le signe
     let mut payload = mk_base_payload();
-    payload.meta.insert("public_key".to_string(), pub_key_hex.clone());
+    payload
+        .meta
+        .insert("public_key".to_string(), pub_key_hex.clone());
 
     let message = signing_bytes(&payload);
     let signature = signing_key.sign(&message);
@@ -160,11 +172,17 @@ fn test_rust_signs_python_verifies() {
     eprintln!("  sig: {}", sig_hex);
 
     // Ajoute la signature au payload pour qu'elle soit dans le JSON
-    payload.intent.insert("signature".to_string(), sig_hex.clone());
+    payload
+        .intent
+        .insert("signature".to_string(), sig_hex.clone());
 
     // Vérifie localement en Rust (sanity check)
     let check = check_signature(&payload);
-    assert_eq!(check, SignatureCheck::Valid, "Rust verification should succeed");
+    assert_eq!(
+        check,
+        SignatureCheck::Valid,
+        "Rust verification should succeed"
+    );
     eprintln!("[Rust] Local verification: OK");
 
     // Appelle Python pour vérifier
@@ -176,8 +194,8 @@ fn test_rust_signs_python_verifies() {
             intent_map.remove("signature");
         }
     }
-    let verify_payload_str = serde_json::to_string(&verify_payload_json)
-        .expect("Failed to serialize verify payload");
+    let verify_payload_str =
+        serde_json::to_string(&verify_payload_json).expect("Failed to serialize verify payload");
 
     match call_python_verify(&verify_payload_str, &pub_key_hex, &sig_hex) {
         Ok(true) => eprintln!("[Python] Verification: OK"),
@@ -226,12 +244,12 @@ print(f"{priv_hex},{pub_hex}")
 
     // Rust crée un payload (sans clé publique — Python va la fournir)
     let payload = mk_base_payload();
-    let payload_json = serde_json::to_string(&payload_to_json(&payload))
-        .expect("Failed to serialize payload");
+    let payload_json =
+        serde_json::to_string(&payload_to_json(&payload)).expect("Failed to serialize payload");
 
     // Python signe
-    let (py_pub_hex, sig_hex) = call_python_sign(&payload_json, &priv_key_hex)
-        .expect("Python signing failed");
+    let (py_pub_hex, sig_hex) =
+        call_python_sign(&payload_json, &priv_key_hex).expect("Python signing failed");
 
     eprintln!("[Python] Signed payload");
     eprintln!("  sig: {}", sig_hex);
@@ -239,11 +257,19 @@ print(f"{priv_hex},{pub_hex}")
 
     // Rust reconstruit le payload avec la signature et vérifie
     let mut verify_payload = mk_base_payload();
-    verify_payload.meta.insert("public_key".to_string(), pub_key_hex.clone());
-    verify_payload.intent.insert("signature".to_string(), sig_hex.clone());
+    verify_payload
+        .meta
+        .insert("public_key".to_string(), pub_key_hex.clone());
+    verify_payload
+        .intent
+        .insert("signature".to_string(), sig_hex.clone());
 
     let check = check_signature(&verify_payload);
-    assert_eq!(check, SignatureCheck::Valid, "Rust verification of Python signature should succeed");
+    assert_eq!(
+        check,
+        SignatureCheck::Valid,
+        "Rust verification of Python signature should succeed"
+    );
 
     eprintln!("[Rust] Verification: OK");
     eprintln!("=== ✅ Python→Rust signature validation passed ===\n");
@@ -262,8 +288,10 @@ fn test_signing_bytes_canonicalization_matches_rust_implementation() {
     // Les deux canonicalisations doivent produire les MÊMES bytes
     let rust_bytes = rust_signing_bytes(&payload);
 
-    eprintln!("[Canonicalization] Rust bytes (first 100): {:?}",
-        String::from_utf8_lossy(&rust_bytes[..100.min(rust_bytes.len())]));
+    eprintln!(
+        "[Canonicalization] Rust bytes (first 100): {:?}",
+        String::from_utf8_lossy(&rust_bytes[..100.min(rust_bytes.len())])
+    );
 
     // Vérifie que c'est du texte UTF-8 valide (canonicalisation textuelle)
     let rust_text = String::from_utf8(rust_bytes).expect("Rust signing_bytes must be UTF-8");

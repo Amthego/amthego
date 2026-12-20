@@ -36,11 +36,15 @@ use tokio_rustls::TlsConnector;
 
 fn parse_cert_chain(pem: &[u8]) -> Vec<CertificateDer<'static>> {
     let mut reader = std::io::Cursor::new(pem);
-    rustls_pemfile::certs(&mut reader).collect::<Result<Vec<_>, _>>().expect("PEM cert valide")
+    rustls_pemfile::certs(&mut reader)
+        .collect::<Result<Vec<_>, _>>()
+        .expect("PEM cert valide")
 }
 fn parse_private_key(pem: &[u8]) -> PrivateKeyDer<'static> {
     let mut reader = std::io::Cursor::new(pem);
-    rustls_pemfile::private_key(&mut reader).expect("parsing cle").expect("cle presente")
+    rustls_pemfile::private_key(&mut reader)
+        .expect("parsing cle")
+        .expect("cle presente")
 }
 
 fn make_test_server(port: u16, tls: TlsServer) -> AmtheNativeServer {
@@ -92,7 +96,11 @@ async fn read_response(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> Stri
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -117,8 +125,11 @@ async fn main() {
     // Deux chaines de confiance DISTINCTES -- la deuxieme (`other_pki`) sert
     // uniquement au scenario 3 (certificat signe par une CA que le serveur
     // ne connait pas).
-    let pki = generate_test_pki(vec!["localhost".to_string(), "127.0.0.1".to_string()], "tls-smoke-client")
-        .expect("generation de la PKI principale doit reussir");
+    let pki = generate_test_pki(
+        vec!["localhost".to_string(), "127.0.0.1".to_string()],
+        "tls-smoke-client",
+    )
+    .expect("generation de la PKI principale doit reussir");
     let other_pki = generate_test_pki(vec!["localhost".to_string()], "untrusted-client")
         .expect("generation de la PKI secondaire doit reussir");
 
@@ -128,7 +139,8 @@ async fn main() {
         client_ca_pem: Some(pki.ca_cert_pem.clone()),
         require_mutual_auth: true,
     };
-    let tls_server = TlsServer::new(tls_config).expect("configuration TLS serveur doit reussir avec des certs reels");
+    let tls_server = TlsServer::new(tls_config)
+        .expect("configuration TLS serveur doit reussir avec des certs reels");
 
     let server = make_test_server(port, tls_server);
     tokio::spawn(async move {
@@ -145,7 +157,10 @@ async fn main() {
         let roots = root_store_with(&pki.ca_cert_pem);
         let client_config = ClientConfig::builder()
             .with_root_certificates(roots)
-            .with_client_auth_cert(parse_cert_chain(&pki.client_cert_pem), parse_private_key(&pki.client_key_pem))
+            .with_client_auth_cert(
+                parse_cert_chain(&pki.client_cert_pem),
+                parse_private_key(&pki.client_key_pem),
+            )
             .expect("configuration client avec cert valide doit reussir");
         let connector = TlsConnector::from(Arc::new(client_config));
 
@@ -170,9 +185,13 @@ async fn main() {
     println!("[2/4] Client SANS certificat (mutual auth exigee -> handshake doit echouer)...");
     {
         let roots = root_store_with(&pki.ca_cert_pem);
-        let client_config = ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
+        let client_config = ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
         let connector = TlsConnector::from(Arc::new(client_config));
-        let tcp = TcpStream::connect(("127.0.0.1", port)).await.expect("connexion TCP");
+        let tcp = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connexion TCP");
         // Note (trouvaille live): en TLS 1.3, `connect()` cote CLIENT peut
         // retourner Ok des que le client a envoye son propre Finished --
         // AVANT que le serveur ait fini de valider (ou rejeter) le
@@ -186,7 +205,8 @@ async fn main() {
                     tls_stream.write_all(AMTHE_PING.as_bytes()).await?;
                     let mut buf = [0u8; 256];
                     tls_stream.read(&mut buf).await
-                }.await;
+                }
+                .await;
                 match io_result {
                     Ok(0) | Err(_) => println!("      rejet detecte a l'echange applicatif (connexion fermee/alerte TLS), comme attendu"),
                     Ok(n) => failures.push(format!("scenario 2: le serveur ne doit jamais accepter d'echange applicatif sans certificat client -- {} octets recus", n)),
@@ -207,14 +227,17 @@ async fn main() {
             .with_client_auth_cert(parse_cert_chain(&other_pki.client_cert_pem), parse_private_key(&other_pki.client_key_pem))
             .expect("configuration client doit construire (la validation cote serveur vient au handshake)");
         let connector = TlsConnector::from(Arc::new(client_config));
-        let tcp = TcpStream::connect(("127.0.0.1", port)).await.expect("connexion TCP");
+        let tcp = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connexion TCP");
         match connector.connect(server_name.clone(), tcp).await {
             Ok(mut tls_stream) => {
                 let io_result = async {
                     tls_stream.write_all(AMTHE_PING.as_bytes()).await?;
                     let mut buf = [0u8; 256];
                     tls_stream.read(&mut buf).await
-                }.await;
+                }
+                .await;
                 match io_result {
                     Ok(0) | Err(_) => println!("      rejet detecte a l'echange applicatif (connexion fermee/alerte TLS), comme attendu"),
                     Ok(n) => failures.push(format!("scenario 3: le serveur ne doit jamais accepter un certificat signe par une CA inconnue -- {} octets recus", n)),
@@ -227,15 +250,20 @@ async fn main() {
     // ---- Scenario 4: client TCP brut (pas de TLS du tout) ----
     println!("[4/4] Client TCP brut (sans TLS) contre un port TLS...");
     {
-        let mut tcp = TcpStream::connect(("127.0.0.1", port)).await.expect("connexion TCP");
-        tcp.write_all(AMTHE_PING.as_bytes()).await.expect("ecriture TCP brute");
+        let mut tcp = TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("connexion TCP");
+        tcp.write_all(AMTHE_PING.as_bytes())
+            .await
+            .expect("ecriture TCP brute");
         // Le serveur attend un ClientHello TLS, pas du texte AMTHE en clair --
         // soit la connexion se ferme sans reponse, soit read() renvoie 0.
         // Timeout court: si le serveur repondait en clair (ce qu'il ne doit
         // JAMAIS faire sur un port TLS), ce test le detecterait comme un
         // echec plutot que de bloquer indefiniment.
         let mut buf = [0u8; 256];
-        let result = tokio::time::timeout(std::time::Duration::from_secs(2), tcp.read(&mut buf)).await;
+        let result =
+            tokio::time::timeout(std::time::Duration::from_secs(2), tcp.read(&mut buf)).await;
         match result {
             Ok(Ok(0)) => println!("      connexion fermee par le serveur comme attendu (handshake TLS jamais complete)"),
             Ok(Ok(n)) => {

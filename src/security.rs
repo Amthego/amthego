@@ -2,8 +2,8 @@
 
 /// Security scan result
 pub struct SecurityReport {
-    pub cleaned:  String,
-    pub errors:   Vec<String>,
+    pub cleaned: String,
+    pub errors: Vec<String>,
     pub warnings: Vec<String>,
 }
 
@@ -23,8 +23,8 @@ fn is_dangerous(ch: char) -> bool {
 /// Q2: Strip zero-width and bidi control characters
 fn strip_dangerous(text: &str) -> (String, Vec<String>) {
     let mut cleaned = String::with_capacity(text.len());
-    let mut warns   = Vec::new();
-    let mut col     = 0usize;
+    let mut warns = Vec::new();
+    let mut col = 0usize;
 
     for ch in text.chars() {
         if is_dangerous(ch) {
@@ -45,19 +45,25 @@ fn strip_dangerous(text: &str) -> (String, Vec<String>) {
 fn check_homoglyphs(text: &str) -> Vec<String> {
     let mut warns = Vec::new();
     for (line_no, line) in text.lines().enumerate() {
-        let word: String = line.chars()
+        let word: String = line
+            .chars()
             .take_while(|c| c.is_alphanumeric() || *c == '_')
             .collect();
-        if word.is_empty() { continue; }
+        if word.is_empty() {
+            continue;
+        }
         let non_ascii: Vec<char> = word.chars().filter(|c| *c as u32 > 0x7F).collect();
         if !non_ascii.is_empty() {
-            let cps: Vec<String> = non_ascii.iter()
+            let cps: Vec<String> = non_ascii
+                .iter()
                 .map(|c| format!("U+{:04X}", *c as u32))
                 .collect();
             warns.push(format!(
                 "SEC_Q1: non-ASCII in keyword position {:?} at line {} — \
                  homoglyph attack? codepoints={}",
-                word, line_no + 1, cps.join(" ")
+                word,
+                line_no + 1,
+                cps.join(" ")
             ));
         }
     }
@@ -75,7 +81,8 @@ fn check_nested_meta(text: &str) -> Vec<String> {
             && (trimmed.len() == 4 || !trimmed.chars().nth(4).unwrap_or(' ').is_alphanumeric())
         {
             errors.push(format!(
-                "SEC_Q4: nested META block at line {} — injection attempt", i + 1
+                "SEC_Q4: nested META block at line {} — injection attempt",
+                i + 1
             ));
         }
         // META keyword inside a value assignment
@@ -83,7 +90,8 @@ fn check_nested_meta(text: &str) -> Vec<String> {
             let after = &line[eq_pos..];
             if after.contains("META [") || after.contains("META[") {
                 errors.push(format!(
-                    "SEC_Q4: META keyword with block in string value at line {}", i + 1
+                    "SEC_Q4: META keyword with block in string value at line {}",
+                    i + 1
                 ));
             }
         }
@@ -94,14 +102,15 @@ fn check_nested_meta(text: &str) -> Vec<String> {
 /// Q5: Check bracket nesting depth
 fn check_nesting_depth(text: &str, max_depth: usize) -> Vec<String> {
     let mut errors = Vec::new();
-    let mut depth  = 0usize;
+    let mut depth = 0usize;
 
     for (i, ch) in text.chars().enumerate() {
         if ch == '[' {
             depth += 1;
             if depth > max_depth {
                 errors.push(format!(
-                    "SEC: nesting depth {} exceeds max {} at char {}", depth, max_depth, i
+                    "SEC: nesting depth {} exceeds max {} at char {}",
+                    depth, max_depth, i
                 ));
                 break;
             }
@@ -114,7 +123,7 @@ fn check_nesting_depth(text: &str, max_depth: usize) -> Vec<String> {
 
 /// Full security pipeline (Sessions #6 + #7)
 pub fn security_scan(text: &str) -> SecurityReport {
-    let mut errors   = Vec::new();
+    let mut errors = Vec::new();
     let mut warnings = Vec::new();
 
     // Q2: Strip dangerous codepoints
@@ -130,5 +139,9 @@ pub fn security_scan(text: &str) -> SecurityReport {
     // Q5: Nesting depth (max 32 — ratified Session #6)
     errors.extend(check_nesting_depth(&cleaned, 32));
 
-    SecurityReport { cleaned, errors, warnings }
+    SecurityReport {
+        cleaned,
+        errors,
+        warnings,
+    }
 }

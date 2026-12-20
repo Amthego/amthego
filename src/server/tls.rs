@@ -119,7 +119,9 @@ impl TlsServer {
             }
             let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
                 .build()
-                .map_err(|e| format!("construction du verificateur de certificat client echouee: {e}"))?;
+                .map_err(|e| {
+                    format!("construction du verificateur de certificat client echouee: {e}")
+                })?;
             builder.with_client_cert_verifier(verifier)
         } else {
             builder.with_no_client_auth()
@@ -127,7 +129,11 @@ impl TlsServer {
 
         let config = builder
             .with_single_cert(cert_chain, private_key)
-            .map_err(|e| format!("certificat/cle serveur invalides (chaine et cle doivent correspondre): {e}"))?;
+            .map_err(|e| {
+                format!(
+                    "certificat/cle serveur invalides (chaine et cle doivent correspondre): {e}"
+                )
+            })?;
 
         Ok(TlsServer {
             rustls_config: Arc::new(config),
@@ -154,7 +160,9 @@ pub fn client_config(
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let mut roots = RootCertStore::empty();
     for c in parse_cert_chain(trust_pem)? {
-        roots.add(c).map_err(|e| format!("certificat de confiance invalide: {e}"))?;
+        roots
+            .add(c)
+            .map_err(|e| format!("certificat de confiance invalide: {e}"))?;
     }
     if roots.is_empty() {
         return Err("aucun certificat de confiance".into());
@@ -218,10 +226,14 @@ pub struct TestPki {
 /// `TlsConfig::client_ca_pem` pour accepter `client_cert_pem`/`client_key_pem`
 /// cote client ET pour que le CLIENT verifie `server_cert_pem` a son tour
 /// (meme CA, confiance mutuelle reelle -- pas juste serveur->client).
-pub fn generate_test_pki(server_names: Vec<String>, client_common_name: &str) -> Result<TestPki, String> {
-    use rcgen::{BasicConstraints, CertificateParams, Issuer, IsCa, KeyPair};
+pub fn generate_test_pki(
+    server_names: Vec<String>,
+    client_common_name: &str,
+) -> Result<TestPki, String> {
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 
-    let ca_key = KeyPair::generate().map_err(|e| format!("generation de la cle CA echouee: {e}"))?;
+    let ca_key =
+        KeyPair::generate().map_err(|e| format!("generation de la cle CA echouee: {e}"))?;
     let mut ca_params = CertificateParams::new(Vec::<String>::new())
         .map_err(|e| format!("parametres CA invalides: {e}"))?;
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -230,17 +242,21 @@ pub fn generate_test_pki(server_names: Vec<String>, client_common_name: &str) ->
         .map_err(|e| format!("auto-signature de la CA echouee: {e}"))?;
     let issuer = Issuer::from_params(&ca_params, &ca_key);
 
-    let server_key = KeyPair::generate().map_err(|e| format!("generation de la cle serveur echouee: {e}"))?;
+    let server_key =
+        KeyPair::generate().map_err(|e| format!("generation de la cle serveur echouee: {e}"))?;
     let server_params = CertificateParams::new(server_names)
         .map_err(|e| format!("parametres de certificat serveur invalides: {e}"))?;
     let server_cert = server_params
         .signed_by(&server_key, &issuer)
         .map_err(|e| format!("signature du certificat serveur echouee: {e}"))?;
 
-    let client_key = KeyPair::generate().map_err(|e| format!("generation de la cle client echouee: {e}"))?;
+    let client_key =
+        KeyPair::generate().map_err(|e| format!("generation de la cle client echouee: {e}"))?;
     let mut client_params = CertificateParams::new(Vec::<String>::new())
         .map_err(|e| format!("parametres de certificat client invalides: {e}"))?;
-    client_params.distinguished_name.push(rcgen::DnType::CommonName, client_common_name);
+    client_params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, client_common_name);
     let client_cert = client_params
         .signed_by(&client_key, &issuer)
         .map_err(|e| format!("signature du certificat client echouee: {e}"))?;
@@ -264,31 +280,51 @@ pub fn generate_test_pki(server_names: Vec<String>, client_common_name: &str) ->
 ///   `<base>.tls.key`     sa cle privee, mode 0600.
 /// La cle de l'autorite n'est jamais ecrite : elle ne sert qu'une fois.
 /// Renvoie (certificat PEM, cle PEM, chemin du certificat de l'autorite).
-pub fn auto_server_tls(base: &str, names: Vec<String>) -> Result<(Vec<u8>, Vec<u8>, String), String> {
-    use rcgen::{BasicConstraints, CertificateParams, Issuer, IsCa, KeyPair};
-    let (ca_path, cert_path, key_path) = (format!("{base}.tls_ca.crt"), format!("{base}.tls.crt"), format!("{base}.tls.key"));
+pub fn auto_server_tls(
+    base: &str,
+    names: Vec<String>,
+) -> Result<(Vec<u8>, Vec<u8>, String), String> {
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
+    let (ca_path, cert_path, key_path) = (
+        format!("{base}.tls_ca.crt"),
+        format!("{base}.tls.crt"),
+        format!("{base}.tls.key"),
+    );
     if let (Ok(c), Ok(k)) = (std::fs::read(&cert_path), std::fs::read(&key_path)) {
         if std::path::Path::new(&ca_path).exists() {
             return Ok((c, k, ca_path));
         }
     }
     let ca_key = KeyPair::generate().map_err(|e| format!("cle de l'autorite : {e}"))?;
-    let mut ca_params = CertificateParams::new(Vec::<String>::new()).map_err(|e| format!("autorite : {e}"))?;
+    let mut ca_params =
+        CertificateParams::new(Vec::<String>::new()).map_err(|e| format!("autorite : {e}"))?;
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-    ca_params.distinguished_name.push(rcgen::DnType::CommonName, "AMTHE server local CA");
-    ca_params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign, rcgen::KeyUsagePurpose::CrlSign,
-                                rcgen::KeyUsagePurpose::DigitalSignature];
-    let ca_cert = ca_params.self_signed(&ca_key).map_err(|e| format!("autorite : {e}"))?;
+    ca_params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "AMTHE server local CA");
+    ca_params.key_usages = vec![
+        rcgen::KeyUsagePurpose::KeyCertSign,
+        rcgen::KeyUsagePurpose::CrlSign,
+        rcgen::KeyUsagePurpose::DigitalSignature,
+    ];
+    let ca_cert = ca_params
+        .self_signed(&ca_key)
+        .map_err(|e| format!("autorite : {e}"))?;
     let issuer = Issuer::from_params(&ca_params, &ca_key);
     let key = KeyPair::generate().map_err(|e| format!("cle TLS : {e}"))?;
-    let mut params = CertificateParams::new(names).map_err(|e| format!("noms du certificat : {e}"))?;
-    params.distinguished_name.push(rcgen::DnType::CommonName, "AMTHE server");
+    let mut params =
+        CertificateParams::new(names).map_err(|e| format!("noms du certificat : {e}"))?;
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "AMTHE server");
     // Verification stricte (Python 3.13, VERIFY_X509_STRICT) : identifiant de
     // la cle de l'autorite, usages de la cle et usage serveur.
     params.use_authority_key_identifier_extension = true;
     params.key_usages = vec![rcgen::KeyUsagePurpose::DigitalSignature];
     params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ServerAuth];
-    let cert = params.signed_by(&key, &issuer).map_err(|e| format!("certificat : {e}"))?;
+    let cert = params
+        .signed_by(&key, &issuer)
+        .map_err(|e| format!("certificat : {e}"))?;
     let write = |path: &str, data: &[u8], private: bool| -> Result<(), String> {
         use std::io::Write;
         let tmp = format!("{path}.tmp");
@@ -314,10 +350,16 @@ pub fn auto_server_tls(base: &str, names: Vec<String>) -> Result<(Vec<u8>, Vec<u
 /// s'il est precis, et `AMTHE_TLS_SANS` (liste separee par des virgules).
 pub fn auto_server_names(bind_host: &str) -> Vec<String> {
     let mut names = vec!["localhost".to_string(), "127.0.0.1".to_string()];
-    if !matches!(bind_host, "0.0.0.0" | "::" | "[::]" | "" | "localhost" | "127.0.0.1") {
+    if !matches!(
+        bind_host,
+        "0.0.0.0" | "::" | "[::]" | "" | "localhost" | "127.0.0.1"
+    ) {
         names.push(bind_host.trim_matches(['[', ']']).to_string());
     }
-    for n in std::env::var("AMTHE_TLS_SANS").unwrap_or_default().split(',') {
+    for n in std::env::var("AMTHE_TLS_SANS")
+        .unwrap_or_default()
+        .split(',')
+    {
         let n = n.trim();
         if !n.is_empty() && !names.iter().any(|x| x == n) {
             names.push(n.to_string());
@@ -335,18 +377,33 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("amthe_autotls_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let base = dir.join("amthe_adn.db").to_string_lossy().to_string();
-        let (c1, k1, ca) = auto_server_tls(&base, vec!["localhost".into(), "10.0.0.5".into()]).unwrap();
-        assert!(TlsServer::new(TlsConfig { cert_chain_pem: c1.clone(), private_key_pem: k1, client_ca_pem: None,
-                                           require_mutual_auth: false }).is_ok());
-        assert!(!parse_cert_chain(&std::fs::read(&ca).unwrap()).unwrap().is_empty());
+        let (c1, k1, ca) =
+            auto_server_tls(&base, vec!["localhost".into(), "10.0.0.5".into()]).unwrap();
+        assert!(TlsServer::new(TlsConfig {
+            cert_chain_pem: c1.clone(),
+            private_key_pem: k1,
+            client_ca_pem: None,
+            require_mutual_auth: false
+        })
+        .is_ok());
+        assert!(!parse_cert_chain(&std::fs::read(&ca).unwrap())
+            .unwrap()
+            .is_empty());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(format!("{base}.tls.key")).unwrap().permissions().mode() & 0o777;
+            let mode = std::fs::metadata(format!("{base}.tls.key"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
             assert_eq!(mode, 0o600);
         }
         let (c2, _, _) = auto_server_tls(&base, vec!["localhost".into()]).unwrap();
-        assert_eq!(c1, c2, "reutilise au redemarrage : les clients gardent le meme epinglage");
+        assert_eq!(
+            c1, c2,
+            "reutilise au redemarrage : les clients gardent le meme epinglage"
+        );
         assert!(auto_server_names("0.0.0.0").contains(&"localhost".to_string()));
         assert!(auto_server_names("10.1.2.3").contains(&"10.1.2.3".to_string()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -378,7 +435,10 @@ mod tests {
             Err(e) => e,
             Ok(_) => panic!("certificat vide doit etre rejete"),
         };
-        assert!(err.contains("certificat serveur vide"), "message inattendu: {err}");
+        assert!(
+            err.contains("certificat serveur vide"),
+            "message inattendu: {err}"
+        );
     }
 
     #[test]
@@ -394,7 +454,10 @@ mod tests {
             Err(e) => e,
             Ok(_) => panic!("mutual auth sans CA doit etre rejete"),
         };
-        assert!(err.contains("require_mutual_auth=true exige client_ca_pem"), "message inattendu: {err}");
+        assert!(
+            err.contains("require_mutual_auth=true exige client_ca_pem"),
+            "message inattendu: {err}"
+        );
     }
 
     #[test]
@@ -408,19 +471,24 @@ mod tests {
             client_ca_pem: None,
             require_mutual_auth: false,
         };
-        assert!(TlsServer::new(config).is_err(), "du PEM invalide doit etre rejete, pas accepte silencieusement");
+        assert!(
+            TlsServer::new(config).is_err(),
+            "du PEM invalide doit etre rejete, pas accepte silencieusement"
+        );
     }
 
     #[test]
     fn test_tls_server_accepts_real_generated_cert_without_mutual_auth() {
-        let pki = generate_test_pki(vec!["localhost".to_string(), "127.0.0.1".to_string()], "c").unwrap();
+        let pki =
+            generate_test_pki(vec!["localhost".to_string(), "127.0.0.1".to_string()], "c").unwrap();
         let config = TlsConfig {
             cert_chain_pem: pki.server_cert_pem,
             private_key_pem: pki.server_key_pem,
             client_ca_pem: None,
             require_mutual_auth: false,
         };
-        TlsServer::new(config).expect("un certificat/cle serveur reels et valides doivent etre acceptes");
+        TlsServer::new(config)
+            .expect("un certificat/cle serveur reels et valides doivent etre acceptes");
     }
 
     #[test]
@@ -450,6 +518,9 @@ mod tests {
             client_ca_pem: None,
             require_mutual_auth: false,
         };
-        assert!(TlsServer::new(config).is_err(), "cle privee ne correspondant pas au certificat doit etre rejetee");
+        assert!(
+            TlsServer::new(config).is_err(),
+            "cle privee ne correspondant pas au certificat doit etre rejetee"
+        );
     }
 }

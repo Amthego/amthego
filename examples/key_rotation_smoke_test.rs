@@ -40,7 +40,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -60,7 +62,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -122,7 +128,13 @@ fn agent_register_payload(
     )
 }
 
-fn born_in_payload(sender: &str, subject: &str, city: &str, pubkey_hex: &str, sig_hex: &str) -> String {
+fn born_in_payload(
+    sender: &str,
+    subject: &str,
+    city: &str,
+    pubkey_hex: &str,
+    sig_hex: &str,
+) -> String {
     format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest, public_key={pubkey_hex}]\n\
@@ -132,7 +144,13 @@ fn born_in_payload(sender: &str, subject: &str, city: &str, pubkey_hex: &str, si
     )
 }
 
-fn sign_ordinary_payload(sk: &SigningKey, sender: &str, subject: &str, city: &str, pubkey_hex: &str) -> String {
+fn sign_ordinary_payload(
+    sk: &SigningKey,
+    sender: &str,
+    subject: &str,
+    city: &str,
+    pubkey_hex: &str,
+) -> String {
     let unsigned = format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest, public_key={pubkey_hex}]\n\
@@ -142,7 +160,13 @@ fn sign_ordinary_payload(sk: &SigningKey, sender: &str, subject: &str, city: &st
     );
     let parsed = parse_payload(&unsigned).expect("brouillon doit parser");
     let sig = sk.sign(&signing_bytes(&parsed));
-    born_in_payload(sender, subject, city, pubkey_hex, &hex::encode(sig.to_bytes()))
+    born_in_payload(
+        sender,
+        subject,
+        city,
+        pubkey_hex,
+        &hex::encode(sig.to_bytes()),
+    )
 }
 
 #[tokio::main]
@@ -165,16 +189,27 @@ async fn main() {
 
     // ---- Scenario 1: premier enregistrement (aucune cle existante) ----
     println!("[1/5] Premier enregistrement (aucune cle existante, aucune rotation requise)...");
-    let resp1 = send(port, &agent_register_payload(agent_name, &old_key, &old_pubkey_hex, None)).await;
+    let resp1 = send(
+        port,
+        &agent_register_payload(agent_name, &old_key, &old_pubkey_hex, None),
+    )
+    .await;
     let purpose1 = extract_field(&resp1, "INTENT_PAYLOAD", "purpose");
     println!("      purpose={:?}", purpose1);
     if purpose1.as_deref() != Some("agent_register_ack") {
-        failures.push("scenario 1: premier enregistrement doit etre accepte sans rotation_signature".to_string());
+        failures.push(
+            "scenario 1: premier enregistrement doit etre accepte sans rotation_signature"
+                .to_string(),
+        );
     }
 
     // ---- Scenario 2: meme nom, MEME cle -> pas une rotation ----
     println!("[2/5] Re-enregistrement avec la MEME cle (rafraichir capabilities)...");
-    let resp2 = send(port, &agent_register_payload(agent_name, &old_key, &old_pubkey_hex, None)).await;
+    let resp2 = send(
+        port,
+        &agent_register_payload(agent_name, &old_key, &old_pubkey_hex, None),
+    )
+    .await;
     let purpose2 = extract_field(&resp2, "INTENT_PAYLOAD", "purpose");
     println!("      purpose={:?}", purpose2);
     if purpose2.as_deref() != Some("agent_register_ack") {
@@ -183,11 +218,17 @@ async fn main() {
 
     // ---- Scenario 3: NOUVELLE cle, SANS rotation_signature -> rejete ----
     println!("[3/5] Re-enregistrement avec une NOUVELLE cle, SANS rotation_signature...");
-    let resp3 = send(port, &agent_register_payload(agent_name, &new_key, &new_pubkey_hex, None)).await;
+    let resp3 = send(
+        port,
+        &agent_register_payload(agent_name, &new_key, &new_pubkey_hex, None),
+    )
+    .await;
     let purpose3 = extract_field(&resp3, "INTENT_PAYLOAD", "purpose");
     let reason3 = extract_field(&resp3, "INTENT_PAYLOAD", "reason");
     println!("      purpose={:?} reason={:?}", purpose3, reason3);
-    if purpose3.as_deref() != Some("agent_register_rejected") || reason3.as_deref() != Some("rotation_proof_required") {
+    if purpose3.as_deref() != Some("agent_register_rejected")
+        || reason3.as_deref() != Some("rotation_proof_required")
+    {
         failures.push("scenario 3: rotation sans rotation_signature doit etre rejetee (rotation_proof_required)".to_string());
     }
 
@@ -202,19 +243,42 @@ async fn main() {
     let parsed_for_rotation = parse_payload(&unsigned_for_rotation).expect("brouillon doit parser");
     let fake_rotation_sig = impostor_key.sign(&signing_bytes(&parsed_for_rotation));
     let fake_rotation_sig_hex = hex::encode(fake_rotation_sig.to_bytes());
-    let resp4 = send(port, &agent_register_payload(agent_name, &new_key, &new_pubkey_hex, Some(&fake_rotation_sig_hex))).await;
+    let resp4 = send(
+        port,
+        &agent_register_payload(
+            agent_name,
+            &new_key,
+            &new_pubkey_hex,
+            Some(&fake_rotation_sig_hex),
+        ),
+    )
+    .await;
     let purpose4 = extract_field(&resp4, "INTENT_PAYLOAD", "purpose");
     let reason4 = extract_field(&resp4, "INTENT_PAYLOAD", "reason");
     println!("      purpose={:?} reason={:?}", purpose4, reason4);
-    if purpose4.as_deref() != Some("agent_register_rejected") || reason4.as_deref() != Some("rotation_proof_invalid") {
+    if purpose4.as_deref() != Some("agent_register_rejected")
+        || reason4.as_deref() != Some("rotation_proof_invalid")
+    {
         failures.push("scenario 4: rotation_signature d'un imposteur doit etre rejetee (rotation_proof_invalid)".to_string());
     }
 
     // Verifie qu'apres les scenarios 3 et 4 (tous deux rejetes), l'ANCIENNE
     // cle est toujours celle en registre: un payload ordinaire signe avec
     // old_key doit encore passer.
-    println!("      (verification: la cle en registre est toujours l'ANCIENNE apres les rejets 3 et 4)");
-    let resp_check = send(port, &sign_ordinary_payload(&old_key, agent_name, "key_rotation_subject_check", "Lisbonne", &old_pubkey_hex)).await;
+    println!(
+        "      (verification: la cle en registre est toujours l'ANCIENNE apres les rejets 3 et 4)"
+    );
+    let resp_check = send(
+        port,
+        &sign_ordinary_payload(
+            &old_key,
+            agent_name,
+            "key_rotation_subject_check",
+            "Lisbonne",
+            &old_pubkey_hex,
+        ),
+    )
+    .await;
     let status_check = extract_field(&resp_check, "META", "status");
     if status_check.as_deref() != Some("processed") {
         failures.push("apres rejet: un payload signe avec l'ANCIENNE cle doit encore etre accepte (la rotation n'a pas eu lieu)".to_string());
@@ -224,27 +288,65 @@ async fn main() {
     println!("[5/5] Re-enregistrement avec une NOUVELLE cle, VRAIE rotation_signature (signee par l'ancienne cle privee)...");
     let real_rotation_sig = old_key.sign(&signing_bytes(&parsed_for_rotation));
     let real_rotation_sig_hex = hex::encode(real_rotation_sig.to_bytes());
-    let resp5 = send(port, &agent_register_payload(agent_name, &new_key, &new_pubkey_hex, Some(&real_rotation_sig_hex))).await;
+    let resp5 = send(
+        port,
+        &agent_register_payload(
+            agent_name,
+            &new_key,
+            &new_pubkey_hex,
+            Some(&real_rotation_sig_hex),
+        ),
+    )
+    .await;
     let purpose5 = extract_field(&resp5, "INTENT_PAYLOAD", "purpose");
     println!("      purpose={:?}", purpose5);
     if purpose5.as_deref() != Some("agent_register_ack") {
-        failures.push("scenario 5: rotation avec une VRAIE rotation_signature doit etre acceptee".to_string());
+        failures.push(
+            "scenario 5: rotation avec une VRAIE rotation_signature doit etre acceptee".to_string(),
+        );
     }
 
     // Verifie que la cle en registre est maintenant la NOUVELLE: un payload
     // signe avec new_key passe, un payload signe avec old_key (desormais
     // perimee) est rejete.
     println!("      (verification: la cle en registre est maintenant la NOUVELLE)");
-    let resp_new = send(port, &sign_ordinary_payload(&new_key, agent_name, "key_rotation_subject_new", "Oslo", &new_pubkey_hex)).await;
+    let resp_new = send(
+        port,
+        &sign_ordinary_payload(
+            &new_key,
+            agent_name,
+            "key_rotation_subject_new",
+            "Oslo",
+            &new_pubkey_hex,
+        ),
+    )
+    .await;
     let status_new = extract_field(&resp_new, "META", "status");
     if status_new.as_deref() != Some("processed") {
-        failures.push("apres rotation: un payload signe avec la NOUVELLE cle doit etre accepte".to_string());
+        failures.push(
+            "apres rotation: un payload signe avec la NOUVELLE cle doit etre accepte".to_string(),
+        );
     }
-    let resp_old = send(port, &sign_ordinary_payload(&old_key, agent_name, "key_rotation_subject_old", "Helsinki", &old_pubkey_hex)).await;
+    let resp_old = send(
+        port,
+        &sign_ordinary_payload(
+            &old_key,
+            agent_name,
+            "key_rotation_subject_old",
+            "Helsinki",
+            &old_pubkey_hex,
+        ),
+    )
+    .await;
     let purpose_old = extract_field(&resp_old, "INTENT_PAYLOAD", "purpose");
     let reason_old = extract_field(&resp_old, "INTENT_PAYLOAD", "reason");
-    println!("      (post-rotation, ancienne cle) purpose={:?} reason={:?}", purpose_old, reason_old);
-    if purpose_old.as_deref() != Some("signature_rejected") || reason_old.as_deref() != Some("public_key_mismatch") {
+    println!(
+        "      (post-rotation, ancienne cle) purpose={:?} reason={:?}",
+        purpose_old, reason_old
+    );
+    if purpose_old.as_deref() != Some("signature_rejected")
+        || reason_old.as_deref() != Some("public_key_mismatch")
+    {
         failures.push("apres rotation: un payload signe avec l'ANCIENNE cle (desormais perimee) doit etre rejete".to_string());
     }
 

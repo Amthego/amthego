@@ -38,7 +38,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -71,7 +73,11 @@ fn payload_with_priority(priority: Option<&str>) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -118,7 +124,9 @@ async fn main() {
     println!("[1/6] payload sans priority -> aucune ligne PRIORITY (regression)...");
     let resp1 = send(port, &payload_with_priority(None)).await;
     if resp1.contains("PRIORITY [") {
-        failures.push(format!("1) ligne PRIORITY presente a tort sans champ priority -- reponse: {resp1}"));
+        failures.push(format!(
+            "1) ligne PRIORITY presente a tort sans champ priority -- reponse: {resp1}"
+        ));
     } else {
         println!("    OK: aucune ligne PRIORITY, comportement inchange");
     }
@@ -128,7 +136,9 @@ async fn main() {
     let resp2 = send(port, &payload_with_priority(Some("critical"))).await;
     match extract_field(&resp2, "PRIORITY", "escalated") {
         Some(v) if v == "true" => println!("    OK: escalated=true"),
-        other => failures.push(format!("2) attendu escalated=true, obtenu {other:?} -- reponse: {resp2}")),
+        other => failures.push(format!(
+            "2) attendu escalated=true, obtenu {other:?} -- reponse: {resp2}"
+        )),
     }
     match extract_field(&resp2, "PRIORITY", "value") {
         Some(v) if v == "critical" => println!("    OK: value=critical"),
@@ -141,7 +151,9 @@ async fn main() {
         let resp = send(port, &payload_with_priority(Some(p))).await;
         match extract_field(&resp, "PRIORITY", "escalated") {
             Some(v) if v == "false" => println!("    OK: escalated=false pour {p}"),
-            other => failures.push(format!("3) priority={p}: attendu escalated=false, obtenu {other:?} -- reponse: {resp}")),
+            other => failures.push(format!(
+                "3) priority={p}: attendu escalated=false, obtenu {other:?} -- reponse: {resp}"
+            )),
         }
     }
 
@@ -149,21 +161,29 @@ async fn main() {
     println!("[4/6] priority=urgent (hors enum) -> rejete avec E311...");
     let resp4 = send(port, &payload_with_priority(Some("urgent"))).await;
     if !resp4.contains("E311") {
-        failures.push(format!("4) E311 absent pour priority=urgent -- reponse: {resp4}"));
+        failures.push(format!(
+            "4) E311 absent pour priority=urgent -- reponse: {resp4}"
+        ));
     } else if !resp4.contains("validation_error") {
-        failures.push(format!("4) purpose=validation_error absent -- reponse: {resp4}"));
+        failures.push(format!(
+            "4) purpose=validation_error absent -- reponse: {resp4}"
+        ));
     } else {
         println!("    OK: rejete avec E311 (validation_error)");
     }
     if resp4.contains("PRIORITY [") {
-        failures.push(format!("4) ligne PRIORITY presente a tort sur un payload rejete -- reponse: {resp4}"));
+        failures.push(format!(
+            "4) ligne PRIORITY presente a tort sur un payload rejete -- reponse: {resp4}"
+        ));
     }
 
     // ---- Scenario 5: valeur hors enum insensible a un autre cas invalide ----
     println!("[5/6] priority=CRITICAL (majuscules, hors enum litteral) -> rejete avec E311...");
     let resp5 = send(port, &payload_with_priority(Some("CRITICAL"))).await;
     if !resp5.contains("E311") {
-        failures.push(format!("5) E311 absent pour priority=CRITICAL -- reponse: {resp5}"));
+        failures.push(format!(
+            "5) E311 absent pour priority=CRITICAL -- reponse: {resp5}"
+        ));
     } else {
         println!("    OK: rejete avec E311 (l'enum de la grammaire est en minuscules)");
     }
@@ -172,7 +192,9 @@ async fn main() {
     println!("[6/6] priority=critical -> le payload est quand meme route/traite normalement (pas juste l'escalade)...");
     let resp6 = send(port, &payload_with_priority(Some("critical"))).await;
     if !resp6.contains("AUDIT [hash=") {
-        failures.push(format!("6) bloc AUDIT absent -- le payload critical n'a pas ete traite normalement: {resp6}"));
+        failures.push(format!(
+            "6) bloc AUDIT absent -- le payload critical n'a pas ete traite normalement: {resp6}"
+        ));
     } else {
         println!("    OK: AUDIT present, traitement normal preserve en plus de l'escalade");
     }

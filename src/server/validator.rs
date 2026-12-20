@@ -51,7 +51,9 @@ pub fn validate_payload(payload: &AmthePayload) -> ValidationResult {
 
     // Validate INTENT_PAYLOAD block
     if payload.intent.is_empty() {
-        result.warnings.push("W001: Empty INTENT_PAYLOAD".to_string());
+        result
+            .warnings
+            .push("W001: Empty INTENT_PAYLOAD".to_string());
     }
 
     if !payload.intent.contains_key("purpose") {
@@ -122,7 +124,8 @@ pub fn validate_payload(payload: &AmthePayload) -> ValidationResult {
         if pk.len() != 64 || !pk.chars().all(|c| c.is_ascii_hexdigit()) {
             result.errors.push(ValidationError {
                 code: "E309".to_string(),
-                message: "META.public_key doit etre 64 caracteres hexadecimaux (32 octets)".to_string(),
+                message: "META.public_key doit etre 64 caracteres hexadecimaux (32 octets)"
+                    .to_string(),
             });
             result.valid = false;
         }
@@ -131,7 +134,9 @@ pub fn validate_payload(payload: &AmthePayload) -> ValidationResult {
         if sig.len() != 128 || !sig.chars().all(|c| c.is_ascii_hexdigit()) {
             result.errors.push(ValidationError {
                 code: "E310".to_string(),
-                message: "INTENT_PAYLOAD.signature doit etre 128 caracteres hexadecimaux (64 octets)".to_string(),
+                message:
+                    "INTENT_PAYLOAD.signature doit etre 128 caracteres hexadecimaux (64 octets)"
+                        .to_string(),
             });
             result.valid = false;
         }
@@ -177,8 +182,12 @@ pub fn validate_payload(payload: &AmthePayload) -> ValidationResult {
     // "E31\|E32\|W60\|W61" src/` au moment de cet ajout, aucune collision).
     validate_error_signal_request(payload, &mut result);
 
-    eprintln!("[Validator] Valid: {}, Errors: {}, Warnings: {}", 
-        result.valid, result.errors.len(), result.warnings.len());
+    eprintln!(
+        "[Validator] Valid: {}, Errors: {}, Warnings: {}",
+        result.valid,
+        result.errors.len(),
+        result.warnings.len()
+    );
 
     result
 }
@@ -227,7 +236,8 @@ fn validate_guardrail_reports(payload: &AmthePayload, result: &mut ValidationRes
                 // FONCTION du bloc (rendre le refus visible) reste remplie,
                 // juste moins utilement.
                 result.warnings.push(format!(
-                    "W606: GUARDRAIL_REPORT[{}] status={} sans champ 'reason'", idx, status
+                    "W606: GUARDRAIL_REPORT[{}] status={} sans champ 'reason'",
+                    idx, status
                 ));
             }
             _ => {}
@@ -250,7 +260,9 @@ fn validate_guardrail_reports(payload: &AmthePayload, result: &mut ValidationRes
 fn validate_scope_lock(payload: &AmthePayload, result: &mut ValidationResult) {
     const KNOWN_MODES: [&str; 2] = ["STRICT", "OPEN"];
 
-    let Some(lock) = &payload.scope_lock else { return; };
+    let Some(lock) = &payload.scope_lock else {
+        return;
+    };
     match lock.get("mode") {
         None => {
             result.errors.push(ValidationError {
@@ -289,7 +301,9 @@ fn validate_scope_lock(payload: &AmthePayload, result: &mut ValidationResult) {
 fn validate_error_signal_request(payload: &AmthePayload, result: &mut ValidationResult) {
     const KNOWN_CLIENT_ROLES: [&str; 1] = ["REQUEST"];
 
-    let Some(req) = &payload.error_signal_request else { return; };
+    let Some(req) = &payload.error_signal_request else {
+        return;
+    };
     match req.get("role") {
         None => {
             result.errors.push(ValidationError {
@@ -340,7 +354,9 @@ fn validate_error_signal_request(payload: &AmthePayload, result: &mut Validation
 pub fn check_sdl_operator_whitelist(payload: &AmthePayload) -> Vec<String> {
     fn looks_like_sdl_operator(tok: &str) -> bool {
         !tok.is_empty()
-            && tok.chars().all(|c| c.is_ascii_uppercase() || c == '.' || c == '_')
+            && tok
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c == '.' || c == '_')
             && tok.len() >= 2
     }
 
@@ -348,7 +364,10 @@ pub fn check_sdl_operator_whitelist(payload: &AmthePayload) -> Vec<String> {
     // Le parser ne conserve pas le numero de ligne du texte -- l'ajouter dans
     // la relation changerait les octets signes -- donc les erreurs affichaient
     // "ligne 0" pour toutes les relations. La position est exacte et utile.
-    let relations: Vec<AstRelation> = payload.relations.iter().enumerate()
+    let relations: Vec<AstRelation> = payload
+        .relations
+        .iter()
+        .enumerate()
         .filter_map(|(idx, r)| {
             let operator = r.get("type").cloned().unwrap_or_default();
             // SCHEMA (2026-11-22) : declaration de types reservee au serveur
@@ -391,9 +410,13 @@ pub fn check_sdl_operator_whitelist(payload: &AmthePayload) -> Vec<String> {
 /// jamais matcher par accident -- pas besoin de l'heuristique majuscules
 /// utilisee pour la whitelist generique.
 fn relations_to_ast_full(payload: &AmthePayload) -> Vec<AstRelation> {
-    payload.relations.iter().enumerate()
+    payload
+        .relations
+        .iter()
+        .enumerate()
         .map(|(idx, r)| {
-            let attrs: Vec<crate::ast::Field> = r.iter()
+            let attrs: Vec<crate::ast::Field> = r
+                .iter()
                 .filter(|(k, _)| !matches!(k.as_str(), "subject" | "type" | "object" | "modality"))
                 .map(|(k, v)| crate::ast::Field {
                     name: k.clone(),
@@ -470,7 +493,9 @@ pub fn check_extended_semantic_diagnostics(payload: &AmthePayload) -> Vec<String
 /// semantic.rs -- pas de collision, verifie contre §16.4 et les codes E/W
 /// deja emis par ce fichier et par semantic.rs).
 pub fn check_coref_with_references(payload: &AmthePayload) -> Vec<String> {
-    let defined_ids: std::collections::HashSet<&str> = payload.defines.iter()
+    let defined_ids: std::collections::HashSet<&str> = payload
+        .defines
+        .iter()
         .filter_map(|d| d.get("id").map(String::as_str))
         .collect();
 
@@ -508,11 +533,15 @@ pub fn check_coref_with_references(payload: &AmthePayload) -> Vec<String> {
 /// de reference contre laquelle comparer -- `mode=STRICT` seul confirme
 /// simplement le scope actif au client (voir handler.rs, ligne SCOPE_LOCK_ACK).
 pub fn check_scope_lock_drift(payload: &AmthePayload) -> Vec<String> {
-    let Some(lock) = &payload.scope_lock else { return Vec::new(); };
+    let Some(lock) = &payload.scope_lock else {
+        return Vec::new();
+    };
     if lock.get("mode").map(String::as_str) != Some("STRICT") {
         return Vec::new();
     }
-    let Some(allowed_raw) = lock.get("allowed_ids") else { return Vec::new(); };
+    let Some(allowed_raw) = lock.get("allowed_ids") else {
+        return Vec::new();
+    };
 
     let mut allowed: std::collections::HashSet<&str> = allowed_raw
         .split(';')
@@ -627,7 +656,10 @@ pub fn check_orphaned_entities(payload: &AmthePayload) -> Vec<String> {
 /// SDL Axiome D deja ecrit et teste (`semantic.rs`) au lieu de reinventer
 /// une verification de substring.
 fn validate_deontic_constraints(payload: &AmthePayload, result: &mut ValidationResult) {
-    let relations: Vec<AstRelation> = payload.relations.iter().enumerate()
+    let relations: Vec<AstRelation> = payload
+        .relations
+        .iter()
+        .enumerate()
         .map(|(idx, r)| AstRelation {
             subject: r.get("subject").cloned().unwrap_or_default(),
             operator: r.get("type").cloned().unwrap_or_default(),
@@ -647,7 +679,11 @@ fn validate_deontic_constraints(payload: &AmthePayload, result: &mut ValidationR
     }
 
     let validator = SemanticValidator::new(&relations);
-    for err in validator.check_axiom_d().into_iter().chain(validator.check_axiom_k_entailment()) {
+    for err in validator
+        .check_axiom_d()
+        .into_iter()
+        .chain(validator.check_axiom_k_entailment())
+    {
         result.errors.push(ValidationError {
             code: err.code, // "E107" ou "E110"
             message: err.message,
@@ -750,7 +786,10 @@ mod tests {
     // disambiguation SDL-operator (MAJUSCULES) vs predicat-KB (minuscule).
 
     fn relation(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
@@ -759,12 +798,26 @@ mod tests {
         // pas des operateurs SDL -- ne doivent JAMAIS declencher un warning
         // "operateur inconnu", meme s'ils sont absents des 35 officiels.
         let payload = AmthePayload {
-            version: "v5.0.0".into(), mode: "A".into(),
-            meta: HashMap::new(), intent: HashMap::new(),
+            version: "v5.0.0".into(),
+            mode: "A".into(),
+            meta: HashMap::new(),
+            intent: HashMap::new(),
             relations: vec![
-                relation(&[("subject", "paris"), ("type", "part_of"), ("object", "france")]),
-                relation(&[("subject", "paris"), ("type", "located_in"), ("object", "france")]),
-                relation(&[("subject", "alice"), ("type", "born_in"), ("object", "quebec")]),
+                relation(&[
+                    ("subject", "paris"),
+                    ("type", "part_of"),
+                    ("object", "france"),
+                ]),
+                relation(&[
+                    ("subject", "paris"),
+                    ("type", "located_in"),
+                    ("object", "france"),
+                ]),
+                relation(&[
+                    ("subject", "alice"),
+                    ("type", "born_in"),
+                    ("object", "quebec"),
+                ]),
             ],
             defines: vec![],
             parse_warnings: vec![],
@@ -775,17 +828,25 @@ mod tests {
             raw: String::new(),
         };
         let warnings = check_sdl_operator_whitelist(&payload);
-        assert!(warnings.is_empty(), "predicats KB minuscules ne doivent pas warner: {:?}", warnings);
+        assert!(
+            warnings.is_empty(),
+            "predicats KB minuscules ne doivent pas warner: {:?}",
+            warnings
+        );
     }
 
     #[test]
     fn test_known_sdl_operator_uppercase_produces_no_warning() {
         let payload = AmthePayload {
-            version: "v5.0.0".into(), mode: "A".into(),
-            meta: HashMap::new(), intent: HashMap::new(),
-            relations: vec![
-                relation(&[("subject", "x"), ("type", "EQUALS"), ("object", "y")]),
-            ],
+            version: "v5.0.0".into(),
+            mode: "A".into(),
+            meta: HashMap::new(),
+            intent: HashMap::new(),
+            relations: vec![relation(&[
+                ("subject", "x"),
+                ("type", "EQUALS"),
+                ("object", "y"),
+            ])],
             defines: vec![],
             parse_warnings: vec![],
             guardrail_reports: vec![],
@@ -795,17 +856,25 @@ mod tests {
             raw: String::new(),
         };
         let warnings = check_sdl_operator_whitelist(&payload);
-        assert!(warnings.is_empty(), "EQUALS est un operateur officiel: {:?}", warnings);
+        assert!(
+            warnings.is_empty(),
+            "EQUALS est un operateur officiel: {:?}",
+            warnings
+        );
     }
 
     #[test]
     fn test_unknown_uppercase_operator_warns() {
         let payload = AmthePayload {
-            version: "v5.0.0".into(), mode: "A".into(),
-            meta: HashMap::new(), intent: HashMap::new(),
-            relations: vec![
-                relation(&[("subject", "x"), ("type", "FOOBAR"), ("object", "y")]),
-            ],
+            version: "v5.0.0".into(),
+            mode: "A".into(),
+            meta: HashMap::new(),
+            intent: HashMap::new(),
+            relations: vec![relation(&[
+                ("subject", "x"),
+                ("type", "FOOBAR"),
+                ("object", "y"),
+            ])],
             defines: vec![],
             parse_warnings: vec![],
             guardrail_reports: vec![],
@@ -815,17 +884,25 @@ mod tests {
             raw: String::new(),
         };
         let warnings = check_sdl_operator_whitelist(&payload);
-        assert!(warnings.iter().any(|w| w.contains("FOOBAR")), "FOOBAR devrait warner: {:?}", warnings);
+        assert!(
+            warnings.iter().any(|w| w.contains("FOOBAR")),
+            "FOOBAR devrait warner: {:?}",
+            warnings
+        );
     }
 
     #[test]
     fn test_mutual_uppercase_warns_as_deprecated_via_real_pipeline_adapter() {
         let payload = AmthePayload {
-            version: "v5.0.0".into(), mode: "A".into(),
-            meta: HashMap::new(), intent: HashMap::new(),
-            relations: vec![
-                relation(&[("subject", "x"), ("type", "MUTUAL"), ("object", "y")]),
-            ],
+            version: "v5.0.0".into(),
+            mode: "A".into(),
+            meta: HashMap::new(),
+            intent: HashMap::new(),
+            relations: vec![relation(&[
+                ("subject", "x"),
+                ("type", "MUTUAL"),
+                ("object", "y"),
+            ])],
             defines: vec![],
             parse_warnings: vec![],
             guardrail_reports: vec![],
@@ -835,8 +912,13 @@ mod tests {
             raw: String::new(),
         };
         let warnings = check_sdl_operator_whitelist(&payload);
-        assert!(warnings.iter().any(|w| w.contains("MUTUAL") && w.contains("W601")),
-                "MUTUAL devrait warner W601 via l'adaptateur reel: {:?}", warnings);
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("MUTUAL") && w.contains("W601")),
+            "MUTUAL devrait warner W601 via l'adaptateur reel: {:?}",
+            warnings
+        );
     }
 
     // ── validate_deontic_constraints (branchement Axiome D sur le pipeline
@@ -846,7 +928,8 @@ mod tests {
 
     fn payload_with(relations: Vec<HashMap<String, String>>) -> AmthePayload {
         AmthePayload {
-            version: "v5.0.0".into(), mode: "A".into(),
+            version: "v5.0.0".into(),
+            mode: "A".into(),
             meta: {
                 let mut m = HashMap::new();
                 m.insert("encoder".to_string(), "Agent".to_string());
@@ -876,12 +959,22 @@ mod tests {
         // Regression directe du bug corrige: "MUST_NOT".contains("MUST") est
         // vrai en Rust -- avant ce fix, cette SEULE relation (aucun MUST
         // ailleurs) declenchait a tort E308. Doit desormais passer.
-        let payload = payload_with(vec![
-            relation(&[("subject", "agent_x"), ("type", "PERFORM"), ("object", "delete_prod_db"), ("modality", "MUST_NOT")]),
-        ]);
+        let payload = payload_with(vec![relation(&[
+            ("subject", "agent_x"),
+            ("type", "PERFORM"),
+            ("object", "delete_prod_db"),
+            ("modality", "MUST_NOT"),
+        ])]);
         let result = validate_payload(&payload);
-        assert!(result.valid, "un MUST_NOT isole ne doit plus etre un faux positif: {:?}", result.errors);
-        assert!(!result.errors.iter().any(|e| e.code == "E308"), "E308 (ancien check casse) ne doit plus jamais apparaitre");
+        assert!(
+            result.valid,
+            "un MUST_NOT isole ne doit plus etre un faux positif: {:?}",
+            result.errors
+        );
+        assert!(
+            !result.errors.iter().any(|e| e.code == "E308"),
+            "E308 (ancien check casse) ne doit plus jamais apparaitre"
+        );
     }
 
     #[test]
@@ -890,12 +983,29 @@ mod tests {
         // obligatoire (MUST) et interdit (MUST_NOT) -- doit etre rejete
         // via le vrai moteur SDL Axiome D (E107), pas l'ancien substring check.
         let payload = payload_with(vec![
-            relation(&[("subject", "agent_x"), ("type", "PERFORM"), ("object", "delete_prod_db"), ("modality", "MUST")]),
-            relation(&[("subject", "agent_x"), ("type", "PERFORM"), ("object", "delete_prod_db"), ("modality", "MUST_NOT")]),
+            relation(&[
+                ("subject", "agent_x"),
+                ("type", "PERFORM"),
+                ("object", "delete_prod_db"),
+                ("modality", "MUST"),
+            ]),
+            relation(&[
+                ("subject", "agent_x"),
+                ("type", "PERFORM"),
+                ("object", "delete_prod_db"),
+                ("modality", "MUST_NOT"),
+            ]),
         ]);
         let result = validate_payload(&payload);
-        assert!(!result.valid, "une vraie contradiction MUST/MUST_NOT doit etre rejetee");
-        assert!(result.errors.iter().any(|e| e.code == "E107"), "attendu E107 (Axiome D): {:?}", result.errors);
+        assert!(
+            !result.valid,
+            "une vraie contradiction MUST/MUST_NOT doit etre rejetee"
+        );
+        assert!(
+            result.errors.iter().any(|e| e.code == "E107"),
+            "attendu E107 (Axiome D): {:?}",
+            result.errors
+        );
     }
 
     #[test]
@@ -904,13 +1014,34 @@ mod tests {
         // payload -- E107 seul ne la voit pas (objets differents: drug_A vs
         // monitoring_required), E110 doit la detecter sur le vrai pipeline.
         let payload = payload_with(vec![
-            relation(&[("subject", "physician"), ("type", "PRESCRIBE"), ("object", "drug_A"), ("modality", "MUST")]),
-            relation(&[("subject", "drug_A"), ("type", "ENTAILS"), ("object", "monitoring_required")]),
-            relation(&[("subject", "physician"), ("type", "PERFORM"), ("object", "monitoring_required"), ("modality", "MUST_NOT")]),
+            relation(&[
+                ("subject", "physician"),
+                ("type", "PRESCRIBE"),
+                ("object", "drug_A"),
+                ("modality", "MUST"),
+            ]),
+            relation(&[
+                ("subject", "drug_A"),
+                ("type", "ENTAILS"),
+                ("object", "monitoring_required"),
+            ]),
+            relation(&[
+                ("subject", "physician"),
+                ("type", "PERFORM"),
+                ("object", "monitoring_required"),
+                ("modality", "MUST_NOT"),
+            ]),
         ]);
         let result = validate_payload(&payload);
-        assert!(!result.valid, "une contradiction distribuee via ENTAILS doit etre rejetee");
-        assert!(result.errors.iter().any(|e| e.code == "E110"), "attendu E110 (Axiome K): {:?}", result.errors);
+        assert!(
+            !result.valid,
+            "une contradiction distribuee via ENTAILS doit etre rejetee"
+        );
+        assert!(
+            result.errors.iter().any(|e| e.code == "E110"),
+            "attendu E110 (Axiome K): {:?}",
+            result.errors
+        );
     }
 
     #[test]
@@ -918,9 +1049,11 @@ mod tests {
         // Chemin rapide: aucune modalite -> aucun cout, aucune interference
         // avec la validation factuelle normale (regression sur tout le
         // trafic existant, qui ne porte jamais de champ modality).
-        let payload = payload_with(vec![
-            relation(&[("subject", "alice"), ("type", "born_in"), ("object", "quebec")]),
-        ]);
+        let payload = payload_with(vec![relation(&[
+            ("subject", "alice"),
+            ("type", "born_in"),
+            ("object", "quebec"),
+        ])]);
         let result = validate_payload(&payload);
         assert!(result.valid);
         assert!(result.errors.is_empty());
@@ -931,11 +1064,25 @@ mod tests {
         // MUST sur UN objet et MUST_NOT sur un objet DIFFERENT pour le meme
         // sujet: pas une contradiction (deux obligations distinctes).
         let payload = payload_with(vec![
-            relation(&[("subject", "agent_x"), ("type", "PERFORM"), ("object", "backup_db"), ("modality", "MUST")]),
-            relation(&[("subject", "agent_x"), ("type", "PERFORM"), ("object", "delete_prod_db"), ("modality", "MUST_NOT")]),
+            relation(&[
+                ("subject", "agent_x"),
+                ("type", "PERFORM"),
+                ("object", "backup_db"),
+                ("modality", "MUST"),
+            ]),
+            relation(&[
+                ("subject", "agent_x"),
+                ("type", "PERFORM"),
+                ("object", "delete_prod_db"),
+                ("modality", "MUST_NOT"),
+            ]),
         ]);
         let result = validate_payload(&payload);
-        assert!(result.valid, "objets differents ne doivent pas etre traites comme contradictoires: {:?}", result.errors);
+        assert!(
+            result.valid,
+            "objets differents ne doivent pas etre traites comme contradictoires: {:?}",
+            result.errors
+        );
     }
 
     // ── check_coref_with_references (R8, reconstruit le 2026-09-05 sur le
@@ -943,30 +1090,56 @@ mod tests {
     // fonction pour l'historique complet de la trouvaille du 2026-09-04) ──
 
     fn define(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
     fn test_r8_coref_with_valid_reference_no_warning() {
-        let mut payload = payload_with(vec![
-            relation(&[("subject", "e002"), ("type", "EQUALS"), ("object", "e001"), ("coref_with", "e001")]),
-        ]);
-        payload.defines = vec![define(&[("name", "patient"), ("entity_type", "human"), ("id", "e001")])];
+        let mut payload = payload_with(vec![relation(&[
+            ("subject", "e002"),
+            ("type", "EQUALS"),
+            ("object", "e001"),
+            ("coref_with", "e001"),
+        ])]);
+        payload.defines = vec![define(&[
+            ("name", "patient"),
+            ("entity_type", "human"),
+            ("id", "e001"),
+        ])];
 
         let warnings = check_coref_with_references(&payload);
-        assert!(warnings.is_empty(), "coref_with vers un DEFINE existant ne doit pas warner: {:?}", warnings);
+        assert!(
+            warnings.is_empty(),
+            "coref_with vers un DEFINE existant ne doit pas warner: {:?}",
+            warnings
+        );
     }
 
     #[test]
     fn test_r8_coref_with_undefined_reference_warns() {
-        let mut payload = payload_with(vec![
-            relation(&[("subject", "e003"), ("type", "EQUALS"), ("object", "e999"), ("coref_with", "e999")]),
-        ]);
-        payload.defines = vec![define(&[("name", "patient"), ("entity_type", "human"), ("id", "e001")])];
+        let mut payload = payload_with(vec![relation(&[
+            ("subject", "e003"),
+            ("type", "EQUALS"),
+            ("object", "e999"),
+            ("coref_with", "e999"),
+        ])]);
+        payload.defines = vec![define(&[
+            ("name", "patient"),
+            ("entity_type", "human"),
+            ("id", "e001"),
+        ])];
 
         let warnings = check_coref_with_references(&payload);
-        assert!(warnings.iter().any(|w| w.starts_with("R8:") && w.contains("e999")),
-                "coref_with orphelin (e999, jamais DEFINE) doit warner R8: {:?}", warnings);
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with("R8:") && w.contains("e999")),
+            "coref_with orphelin (e999, jamais DEFINE) doit warner R8: {:?}",
+            warnings
+        );
     }
 
     #[test]
@@ -974,9 +1147,11 @@ mod tests {
         // Chemin rapide implicite : aucune relation ne porte coref_with ->
         // aucun cout, aucune interference avec le trafic existant (qui n'a
         // jamais porte cet attribut jusqu'ici).
-        let payload = payload_with(vec![
-            relation(&[("subject", "alice"), ("type", "born_in"), ("object", "quebec")]),
-        ]);
+        let payload = payload_with(vec![relation(&[
+            ("subject", "alice"),
+            ("type", "born_in"),
+            ("object", "quebec"),
+        ])]);
         let warnings = check_coref_with_references(&payload);
         assert!(warnings.is_empty());
     }
@@ -988,15 +1163,25 @@ mod tests {
 
     #[test]
     fn test_w608_all_entities_referenced_no_warning() {
-        let mut payload = payload_with(vec![
-            relation(&[("subject", "Tenant"), ("type", "MUST"), ("object", "Rent")]),
-        ]);
+        let mut payload = payload_with(vec![relation(&[
+            ("subject", "Tenant"),
+            ("type", "MUST"),
+            ("object", "Rent"),
+        ])]);
         payload.defines = vec![
             define(&[("name", "Tenant"), ("entity_type", "Party"), ("id", "e001")]),
-            define(&[("name", "Rent"), ("entity_type", "Obligation"), ("id", "e002")]),
+            define(&[
+                ("name", "Rent"),
+                ("entity_type", "Obligation"),
+                ("id", "e002"),
+            ]),
         ];
         let warnings = check_orphaned_entities(&payload);
-        assert!(warnings.is_empty(), "toutes les entites sont referencees, pas de warning attendu: {:?}", warnings);
+        assert!(
+            warnings.is_empty(),
+            "toutes les entites sont referencees, pas de warning attendu: {:?}",
+            warnings
+        );
     }
 
     #[test]
@@ -1004,18 +1189,43 @@ mod tests {
         // Reproduit exactement legal_003 : Agreement (e004) defini mais
         // jamais utilise -- la RELATION porte sur e001 (Party) a la place.
         let mut payload = payload_with(vec![
-            relation(&[("subject", "e001"), ("type", "TERMINATES_IF"), ("object", "e003")]),
-            relation(&[("subject", "e003"), ("type", "REQUIRES"), ("object", "e002")]),
+            relation(&[
+                ("subject", "e001"),
+                ("type", "TERMINATES_IF"),
+                ("object", "e003"),
+            ]),
+            relation(&[
+                ("subject", "e003"),
+                ("type", "REQUIRES"),
+                ("object", "e002"),
+            ]),
         ]);
         payload.defines = vec![
             define(&[("name", "Party"), ("entity_type", "Entity"), ("id", "e001")]),
-            define(&[("name", "Competitor"), ("entity_type", "Entity"), ("id", "e002")]),
-            define(&[("name", "Acquisition"), ("entity_type", "Event"), ("id", "e003")]),
-            define(&[("name", "Agreement"), ("entity_type", "Contract"), ("id", "e004")]),
+            define(&[
+                ("name", "Competitor"),
+                ("entity_type", "Entity"),
+                ("id", "e002"),
+            ]),
+            define(&[
+                ("name", "Acquisition"),
+                ("entity_type", "Event"),
+                ("id", "e003"),
+            ]),
+            define(&[
+                ("name", "Agreement"),
+                ("entity_type", "Contract"),
+                ("id", "e004"),
+            ]),
         ];
         let warnings = check_orphaned_entities(&payload);
-        assert!(warnings.iter().any(|w| w.starts_with("W608:") && w.contains("e004") && w.contains("Agreement")),
-                "Agreement (e004) jamais reference doit warner W608: {:?}", warnings);
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with("W608:") && w.contains("e004") && w.contains("Agreement")),
+            "Agreement (e004) jamais reference doit warner W608: {:?}",
+            warnings
+        );
     }
 
     #[test]
@@ -1023,15 +1233,25 @@ mod tests {
         // Le format tolere subject/object par nom (voir legal_001) -- une
         // entite referencee par son NAME plutot que son ID ne doit pas
         // warner a tort.
-        let mut payload = payload_with(vec![
-            relation(&[("subject", "Tenant"), ("type", "MUST"), ("object", "Rent")]),
-        ]);
+        let mut payload = payload_with(vec![relation(&[
+            ("subject", "Tenant"),
+            ("type", "MUST"),
+            ("object", "Rent"),
+        ])]);
         payload.defines = vec![
             define(&[("name", "Tenant"), ("entity_type", "Party"), ("id", "e001")]),
-            define(&[("name", "Rent"), ("entity_type", "Obligation"), ("id", "e002")]),
+            define(&[
+                ("name", "Rent"),
+                ("entity_type", "Obligation"),
+                ("id", "e002"),
+            ]),
         ];
         let warnings = check_orphaned_entities(&payload);
-        assert!(warnings.is_empty(), "reference par name doit compter comme referencee: {:?}", warnings);
+        assert!(
+            warnings.is_empty(),
+            "reference par name doit compter comme referencee: {:?}",
+            warnings
+        );
     }
 
     #[test]
@@ -1040,15 +1260,21 @@ mod tests {
         // comparaison, aucun avertissement (evite un faux positif massif
         // sur tout payload DEFINE-seul, ex. contexte pose sans relation).
         let mut payload = payload_with(vec![]);
-        payload.defines = vec![define(&[("name", "Tenant"), ("entity_type", "Party"), ("id", "e001")])];
+        payload.defines = vec![define(&[
+            ("name", "Tenant"),
+            ("entity_type", "Party"),
+            ("id", "e001"),
+        ])];
         assert!(check_orphaned_entities(&payload).is_empty());
     }
 
     #[test]
     fn test_w608_no_defines_no_warning() {
-        let payload = payload_with(vec![
-            relation(&[("subject", "alice"), ("type", "born_in"), ("object", "quebec")]),
-        ]);
+        let payload = payload_with(vec![relation(&[
+            ("subject", "alice"),
+            ("type", "born_in"),
+            ("object", "quebec"),
+        ])]);
         assert!(check_orphaned_entities(&payload).is_empty());
     }
 
@@ -1071,17 +1297,27 @@ mod tests {
             let mut payload = payload_with(vec![]);
             payload.intent.insert("priority".to_string(), v.to_string());
             let result = validate_payload(&payload);
-            assert!(result.valid, "priority={} devrait etre valide: {:?}", v, result.errors);
+            assert!(
+                result.valid,
+                "priority={} devrait etre valide: {:?}",
+                v, result.errors
+            );
         }
     }
 
     #[test]
     fn test_priority_invalid_value_rejected_e311() {
         let mut payload = payload_with(vec![]);
-        payload.intent.insert("priority".to_string(), "urgent".to_string());
+        payload
+            .intent
+            .insert("priority".to_string(), "urgent".to_string());
         let result = validate_payload(&payload);
         assert!(!result.valid);
-        assert!(result.errors.iter().any(|e| e.code == "E311"), "attendu E311: {:?}", result.errors);
+        assert!(
+            result.errors.iter().any(|e| e.code == "E311"),
+            "attendu E311: {:?}",
+            result.errors
+        );
     }
 
     #[test]
@@ -1089,7 +1325,9 @@ mod tests {
         // La grammaire (§6) liste des litteraux minuscules -- CRITICAL en
         // majuscules n'est pas une valeur valide de l'enum.
         let mut payload = payload_with(vec![]);
-        payload.intent.insert("priority".to_string(), "CRITICAL".to_string());
+        payload
+            .intent
+            .insert("priority".to_string(), "CRITICAL".to_string());
         let result = validate_payload(&payload);
         assert!(!result.valid);
         assert!(result.errors.iter().any(|e| e.code == "E311"));
@@ -1100,9 +1338,12 @@ mod tests {
         // Payload qui utilise coref_with sans avoir JAMAIS defini l'entite
         // (aucun DEFINE du tout, pas seulement le mauvais id) -- doit quand
         // meme warner, pas planter ni faire un faux-negatif silencieux.
-        let payload = payload_with(vec![
-            relation(&[("subject", "e002"), ("type", "EQUALS"), ("object", "e001"), ("coref_with", "e001")]),
-        ]);
+        let payload = payload_with(vec![relation(&[
+            ("subject", "e002"),
+            ("type", "EQUALS"),
+            ("object", "e001"),
+            ("coref_with", "e001"),
+        ])]);
         assert!(payload.defines.is_empty());
 
         let warnings = check_coref_with_references(&payload);
@@ -1115,7 +1356,10 @@ mod tests {
     #[test]
     fn test_guardrail_report_valid_status_and_reason_no_error() {
         let mut payload = payload_with(vec![]);
-        payload.guardrail_reports = vec![define(&[("status", "BLOCKED"), ("reason", "policy_violation")])];
+        payload.guardrail_reports = vec![define(&[
+            ("status", "BLOCKED"),
+            ("reason", "policy_violation"),
+        ])];
         let result = validate_payload(&payload);
         assert!(result.valid, "{:?}", result.errors);
     }
@@ -1126,7 +1370,11 @@ mod tests {
         payload.guardrail_reports = vec![define(&[("reason", "x")])];
         let result = validate_payload(&payload);
         assert!(!result.valid);
-        assert!(result.errors.iter().any(|e| e.code.starts_with("E311")), "{:?}", result.errors);
+        assert!(
+            result.errors.iter().any(|e| e.code.starts_with("E311")),
+            "{:?}",
+            result.errors
+        );
     }
 
     #[test]
@@ -1135,7 +1383,11 @@ mod tests {
         payload.guardrail_reports = vec![define(&[("status", "MAYBE")])];
         let result = validate_payload(&payload);
         assert!(!result.valid);
-        assert!(result.errors.iter().any(|e| e.code.starts_with("E312")), "{:?}", result.errors);
+        assert!(
+            result.errors.iter().any(|e| e.code.starts_with("E312")),
+            "{:?}",
+            result.errors
+        );
     }
 
     #[test]
@@ -1143,8 +1395,16 @@ mod tests {
         let mut payload = payload_with(vec![]);
         payload.guardrail_reports = vec![define(&[("status", "BLOCKED")])];
         let result = validate_payload(&payload);
-        assert!(result.valid, "l'absence de reason est un avertissement, pas une erreur: {:?}", result.errors);
-        assert!(result.warnings.iter().any(|w| w.starts_with("W606")), "{:?}", result.warnings);
+        assert!(
+            result.valid,
+            "l'absence de reason est un avertissement, pas une erreur: {:?}",
+            result.errors
+        );
+        assert!(
+            result.warnings.iter().any(|w| w.starts_with("W606")),
+            "{:?}",
+            result.warnings
+        );
     }
 
     #[test]
@@ -1170,7 +1430,11 @@ mod tests {
         payload.scope_lock = Some(define(&[("allowed_ids", "e001")]));
         let result = validate_payload(&payload);
         assert!(!result.valid);
-        assert!(result.errors.iter().any(|e| e.code == "E313"), "{:?}", result.errors);
+        assert!(
+            result.errors.iter().any(|e| e.code == "E313"),
+            "{:?}",
+            result.errors
+        );
     }
 
     #[test]
@@ -1179,16 +1443,22 @@ mod tests {
         payload.scope_lock = Some(define(&[("mode", "LOOSE")]));
         let result = validate_payload(&payload);
         assert!(!result.valid);
-        assert!(result.errors.iter().any(|e| e.code == "E314"), "{:?}", result.errors);
+        assert!(
+            result.errors.iter().any(|e| e.code == "E314"),
+            "{:?}",
+            result.errors
+        );
     }
 
     #[test]
     fn test_no_scope_lock_no_error_no_warning() {
         // Chemin rapide implicite : aucun SCOPE_LOCK -> aucun cout, aucune
         // interference avec le trafic existant (qui n'a jamais porte ce bloc).
-        let payload = payload_with(vec![
-            relation(&[("subject", "alice"), ("type", "born_in"), ("object", "quebec")]),
-        ]);
+        let payload = payload_with(vec![relation(&[
+            ("subject", "alice"),
+            ("type", "born_in"),
+            ("object", "quebec"),
+        ])]);
         let result = validate_payload(&payload);
         assert!(result.valid);
         assert!(check_scope_lock_drift(&payload).is_empty());
@@ -1198,32 +1468,52 @@ mod tests {
 
     #[test]
     fn test_scope_lock_drift_detects_relation_outside_allowed_ids() {
-        let mut payload = payload_with(vec![
-            relation(&[("subject", "e001"), ("type", "EQUALS"), ("object", "e999")]),
-        ]);
+        let mut payload = payload_with(vec![relation(&[
+            ("subject", "e001"),
+            ("type", "EQUALS"),
+            ("object", "e999"),
+        ])]);
         payload.scope_lock = Some(define(&[("mode", "STRICT"), ("allowed_ids", "e001")]));
         let warnings = check_scope_lock_drift(&payload);
-        assert!(warnings.iter().any(|w| w.starts_with("W607:") && w.contains("e999")), "{:?}", warnings);
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with("W607:") && w.contains("e999")),
+            "{:?}",
+            warnings
+        );
     }
 
     #[test]
     fn test_scope_lock_drift_allows_ids_from_defines_too() {
         // Un DEFINE de ce meme payload elargit implicitement le scope, sans
         // avoir besoin d'etre repete dans allowed_ids.
-        let mut payload = payload_with(vec![
-            relation(&[("subject", "e001"), ("type", "EQUALS"), ("object", "e002")]),
-        ]);
-        payload.defines = vec![define(&[("name", "physician"), ("entity_type", "agent"), ("id", "e002")])];
+        let mut payload = payload_with(vec![relation(&[
+            ("subject", "e001"),
+            ("type", "EQUALS"),
+            ("object", "e002"),
+        ])]);
+        payload.defines = vec![define(&[
+            ("name", "physician"),
+            ("entity_type", "agent"),
+            ("id", "e002"),
+        ])];
         payload.scope_lock = Some(define(&[("mode", "STRICT"), ("allowed_ids", "e001")]));
         let warnings = check_scope_lock_drift(&payload);
-        assert!(warnings.is_empty(), "e002 est DEFINE dans ce payload, pas de derive: {:?}", warnings);
+        assert!(
+            warnings.is_empty(),
+            "e002 est DEFINE dans ce payload, pas de derive: {:?}",
+            warnings
+        );
     }
 
     #[test]
     fn test_scope_lock_open_mode_never_warns_on_drift() {
-        let mut payload = payload_with(vec![
-            relation(&[("subject", "e001"), ("type", "EQUALS"), ("object", "e999")]),
-        ]);
+        let mut payload = payload_with(vec![relation(&[
+            ("subject", "e001"),
+            ("type", "EQUALS"),
+            ("object", "e999"),
+        ])]);
         payload.scope_lock = Some(define(&[("mode", "OPEN"), ("allowed_ids", "e001")]));
         assert!(check_scope_lock_drift(&payload).is_empty());
     }
@@ -1232,9 +1522,11 @@ mod tests {
     fn test_scope_lock_strict_without_allowed_ids_never_warns() {
         // Sans allowed_ids, aucune reference contre laquelle comparer --
         // mode=STRICT seul ne peut pas produire de faux-positif par defaut.
-        let mut payload = payload_with(vec![
-            relation(&[("subject", "e001"), ("type", "EQUALS"), ("object", "e999")]),
-        ]);
+        let mut payload = payload_with(vec![relation(&[
+            ("subject", "e001"),
+            ("type", "EQUALS"),
+            ("object", "e999"),
+        ])]);
         payload.scope_lock = Some(define(&[("mode", "STRICT")]));
         assert!(check_scope_lock_drift(&payload).is_empty());
     }
@@ -1255,7 +1547,11 @@ mod tests {
         payload.error_signal_request = Some(define(&[]));
         let result = validate_payload(&payload);
         assert!(!result.valid);
-        assert!(result.errors.iter().any(|e| e.code == "E315"), "{:?}", result.errors);
+        assert!(
+            result.errors.iter().any(|e| e.code == "E315"),
+            "{:?}",
+            result.errors
+        );
     }
 
     #[test]
@@ -1266,7 +1562,11 @@ mod tests {
         payload.error_signal_request = Some(define(&[("role", "REPORT")]));
         let result = validate_payload(&payload);
         assert!(!result.valid);
-        assert!(result.errors.iter().any(|e| e.code == "E316"), "{:?}", result.errors);
+        assert!(
+            result.errors.iter().any(|e| e.code == "E316"),
+            "{:?}",
+            result.errors
+        );
     }
 
     #[test]
@@ -1275,7 +1575,11 @@ mod tests {
         payload.error_signal_request = Some(define(&[("role", "BOGUS")]));
         let result = validate_payload(&payload);
         assert!(!result.valid);
-        assert!(result.errors.iter().any(|e| e.code == "E316"), "{:?}", result.errors);
+        assert!(
+            result.errors.iter().any(|e| e.code == "E316"),
+            "{:?}",
+            result.errors
+        );
     }
 
     #[test]
@@ -1294,15 +1598,28 @@ mod tests {
         p.relations.push(rel.clone());
         let r = validate_payload(&p);
         assert!(!r.valid);
-        assert!(r.errors.iter().any(|e| e.code == "E317[0]"), "{:?}", r.errors);
+        assert!(
+            r.errors.iter().any(|e| e.code == "E317[0]"),
+            "{:?}",
+            r.errors
+        );
 
         rel.insert("object".to_string(), "   ".to_string());
         p.relations[0] = rel.clone();
-        assert!(validate_payload(&p).errors.iter().any(|e| e.code == "E317[0]"), "objet vide");
+        assert!(
+            validate_payload(&p)
+                .errors
+                .iter()
+                .any(|e| e.code == "E317[0]"),
+            "objet vide"
+        );
 
         rel.insert("object".to_string(), "alive".to_string());
         p.relations[0] = rel;
-        assert!(!validate_payload(&p).errors.iter().any(|e| e.code.starts_with("E317")));
+        assert!(!validate_payload(&p)
+            .errors
+            .iter()
+            .any(|e| e.code.starts_with("E317")));
     }
 
     fn valid_minimal_payload_for_e317() -> AmthePayload {

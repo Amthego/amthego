@@ -1,8 +1,8 @@
 //! AMTHE-Native Server
 //! Main entry point - starts TCP listener on port 5050 (5000 est souvent pris par AirPlay Receiver sur macOS)
 
-use amthe_parser::server::AmtheNativeServer;
 use amthe_parser::agent_discovery::AgentCard;
+use amthe_parser::server::AmtheNativeServer;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -43,7 +43,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     if let Some(c) = &signed_config {
-        eprintln!("🔏 Configuration signee par {} (config_seq={}, {} reglage(s))", c.owner, c.seq, c.settings.len());
+        eprintln!(
+            "🔏 Configuration signee par {} (config_seq={}, {} reglage(s))",
+            c.owner,
+            c.seq,
+            c.settings.len()
+        );
     }
     // 2026-12-02 (revue d'attaque) : sans AMTHE_ACTION_DEFAULT=deny, une action
     // sans regle est permise. `amthe serve`, `amthe cloud` et compose.yaml
@@ -60,7 +65,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Decideur externe (2026-12-06) : une configuration illisible arrete tout.
     match amthe_parser::server::external_decider::init() {
-        Ok(Some(d)) => eprintln!("⚖️  Decideur externe : {} pour {}", d.name(), d.actions.join(",")),
+        Ok(Some(d)) => eprintln!(
+            "⚖️  Decideur externe : {} pour {}",
+            d.name(),
+            d.actions.join(",")
+        ),
         Ok(None) => {}
         Err(e) => {
             eprintln!("❌ Demarrage impossible (decideur externe) : {e}");
@@ -144,18 +153,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
             Ok(true) => {
-                let (entry, _) = server.chain.lock().await.append_with_replay_flag(&c.payload);
+                let (entry, _) = server
+                    .chain
+                    .lock()
+                    .await
+                    .append_with_replay_flag(&c.payload);
                 let store = server.adn_store.lock().await;
                 let raw = c.payload.raw.clone();
-                let recorded = store.save_audit_entry(&entry)
-                    .and_then(|_| store.put(&entry.hash, &raw, Some("amthe_config"), Some(&c.owner), 1.0,
-                                            Some(&entry.parent_hash), None, None))
+                let recorded = store
+                    .save_audit_entry(&entry)
+                    .and_then(|_| {
+                        store.put(
+                            &entry.hash,
+                            &raw,
+                            Some("amthe_config"),
+                            Some(&c.owner),
+                            1.0,
+                            Some(&entry.parent_hash),
+                            None,
+                            None,
+                        )
+                    })
                     .and_then(|_| store.put_relations(&entry.hash, &c.payload.relations));
                 if let Err(e) = recorded {
                     eprintln!("❌ Configuration non inscrite dans l'audit : {e}");
                     std::process::exit(1);
                 }
-                eprintln!("🔏 Nouvelle configuration inscrite dans l'audit (seq={})", entry.seq);
+                eprintln!(
+                    "🔏 Nouvelle configuration inscrite dans l'audit (seq={})",
+                    entry.seq
+                );
             }
             Ok(false) => {}
         }
@@ -167,7 +194,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // pouvait reprendre leur nom avec sa propre cle (verifie en direct).
     if amthe_parser::server::dev_mode() {
         let mut registry = server.agent_registry.write().await;
-        for (name, caps, trust) in [("alice", ["communication", "arbitration"], 0.95), ("bob", ["communication", "fact_checking"], 0.85)] {
+        for (name, caps, trust) in [
+            ("alice", ["communication", "arbitration"], 0.95),
+            ("bob", ["communication", "fact_checking"], 0.85),
+        ] {
             if !registry.agents.iter().any(|a| a.name == name) {
                 registry.register(AgentCard {
                     name: name.to_string(),
@@ -222,7 +252,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             sigma_calibrator_for_rest,
             "127.0.0.1",
             rest_port,
-        ).await {
+        )
+        .await
+        {
             eprintln!("❌ REST API server error: {}", e);
         }
     });

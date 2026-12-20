@@ -56,20 +56,37 @@ impl ReplicaReport {
 /// `<db>.server_key.rotations` a cote) avec la cle publique `public_hex`.
 /// `expect` : un maillon (seq, hash) de la copie precedente, qui doit s'y
 /// trouver a l'identique.
-pub fn verify(db_path: &str, public_hex: &str, expect: Option<(u64, String)>) -> Result<ReplicaReport, String> {
+pub fn verify(
+    db_path: &str,
+    public_hex: &str,
+    expect: Option<(u64, String)>,
+) -> Result<ReplicaReport, String> {
     if !Path::new(db_path).exists() {
         return Err(format!("base '{db_path}' absente"));
     }
     let key_path = std::path::PathBuf::from(format!("{db_path}.server_key"));
     let key = std::sync::Arc::new(ServerKey::public_only(&key_path, public_hex)?);
-    let mut store = AdnStore::open(db_path).map_err(|e| format!("base '{db_path}' illisible : {e}"))?;
-    let chain = store.load_chain().map_err(|e| format!("chaine d'audit illisible : {e}"))?;
-    let has_signed = store.has_signed_audit_entries().map_err(|e| e.to_string())?;
+    let mut store =
+        AdnStore::open(db_path).map_err(|e| format!("base '{db_path}' illisible : {e}"))?;
+    let chain = store
+        .load_chain()
+        .map_err(|e| format!("chaine d'audit illisible : {e}"))?;
+    let has_signed = store
+        .has_signed_audit_entries()
+        .map_err(|e| e.to_string())?;
     let mut problems = Vec::new();
     let marker = match key.read_audit_marker()? {
         Some(m) => m,
-        None if has_signed => return Err("marqueur de la chaine absent alors que la base contient des maillons signes".into()),
-        None => crate::server::server_key::AuditMarker { since: chain.entries.len() as u64, head: None },
+        None if has_signed => {
+            return Err(
+                "marqueur de la chaine absent alors que la base contient des maillons signes"
+                    .into(),
+            )
+        }
+        None => crate::server::server_key::AuditMarker {
+            since: chain.entries.len() as u64,
+            head: None,
+        },
     };
     store.set_audit_signer(key, marker);
     let integrity = store.verify_integrity(&chain).map_err(|e| e.to_string())?;
@@ -96,18 +113,29 @@ pub fn verify(db_path: &str, public_hex: &str, expect: Option<(u64, String)>) ->
 /// dans `AMTHE_SERVER_PUBLIC_KEY`. Ecrit le rapport JSON sur la sortie
 /// standard ; code de sortie 0 si la copie est saine, 1 sinon.
 pub fn cli(args: &[String]) -> i32 {
-    let value_after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+    let value_after = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
     let Some(db) = value_after("--verify-replica") else {
         eprintln!("usage : amthe_parser --verify-replica <base> [--expect seq:hash]  (AMTHE_SERVER_PUBLIC_KEY requis)");
         return 2;
     };
-    let Some(public) = std::env::var("AMTHE_SERVER_PUBLIC_KEY").ok().filter(|v| !v.trim().is_empty()) else {
+    let Some(public) = std::env::var("AMTHE_SERVER_PUBLIC_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+    else {
         eprintln!("AMTHE_SERVER_PUBLIC_KEY requis : la cle publique du primaire, recue hors bande");
         return 2;
     };
     let expect = match value_after("--expect") {
         None => None,
-        Some(v) => match v.split_once(':').and_then(|(s, h)| s.parse::<u64>().ok().map(|s| (s, h.to_string()))) {
+        Some(v) => match v
+            .split_once(':')
+            .and_then(|(s, h)| s.parse::<u64>().ok().map(|s| (s, h.to_string())))
+        {
             Some(x) => Some(x),
             None => {
                 eprintln!("--expect attend seq:hash");
@@ -118,7 +146,11 @@ pub fn cli(args: &[String]) -> i32 {
     match verify(&db, &public, expect) {
         Ok(report) => {
             println!("{}", report.to_json());
-            if report.ok() { 0 } else { 1 }
+            if report.ok() {
+                0
+            } else {
+                1
+            }
         }
         Err(e) => {
             println!("{}", json!({"ok": false, "problems": [e]}));

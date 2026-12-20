@@ -28,7 +28,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -62,7 +64,11 @@ fn payload(purpose: &str, relations: &[&str]) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -107,10 +113,16 @@ async fn main() {
 
     // ---- Scenario 1: purpose=PROPOSE (performatif FIPA reconnu) ----
     println!("[1/4] purpose=PROPOSE avec 2 relations -> bloc PERFORMATIVE attendu...");
-    let resp1 = send(port, &payload("PROPOSE", &["flight_is_direct", "price_is_optimal"])).await;
+    let resp1 = send(
+        port,
+        &payload("PROPOSE", &["flight_is_direct", "price_is_optimal"]),
+    )
+    .await;
     match extract_field(&resp1, "PERFORMATIVE", "type") {
         Some(t) if t == "PROPOSE" => println!("    OK: PERFORMATIVE [type=PROPOSE] present"),
-        other => failures.push(format!("1) attendu PERFORMATIVE[type=PROPOSE], obtenu {other:?} -- reponse: {resp1}")),
+        other => failures.push(format!(
+            "1) attendu PERFORMATIVE[type=PROPOSE], obtenu {other:?} -- reponse: {resp1}"
+        )),
     }
     match extract_field(&resp1, "PERFORMATIVE", "relations_attached") {
         Some(n) if n == "2" => println!("    OK: relations_attached=2 (compte reel)"),
@@ -118,10 +130,14 @@ async fn main() {
     }
 
     // ---- Scenario 2: purpose arbitraire non-FIPA -- regression ----
-    println!("[2/4] purpose=smoke_test_arbitraire -> AUCUN bloc PERFORMATIVE attendu (regression)...");
+    println!(
+        "[2/4] purpose=smoke_test_arbitraire -> AUCUN bloc PERFORMATIVE attendu (regression)..."
+    );
     let resp2 = send(port, &payload("smoke_test_arbitraire", &["x"])).await;
     if resp2.contains("PERFORMATIVE") {
-        failures.push(format!("2) bloc PERFORMATIVE present a tort pour un purpose non-FIPA -- reponse: {resp2}"));
+        failures.push(format!(
+            "2) bloc PERFORMATIVE present a tort pour un purpose non-FIPA -- reponse: {resp2}"
+        ));
     } else {
         println!("    OK: aucun bloc PERFORMATIVE (comportement inchange pour le trafic existant)");
     }
@@ -131,10 +147,14 @@ async fn main() {
     let resp3 = send(port, &payload("refuse", &[])).await;
     match extract_field(&resp3, "PERFORMATIVE", "type") {
         Some(t) if t == "REFUSE" => println!("    OK: reconnu et normalise en majuscules (REFUSE)"),
-        other => failures.push(format!("3) attendu PERFORMATIVE[type=REFUSE], obtenu {other:?} -- reponse: {resp3}")),
+        other => failures.push(format!(
+            "3) attendu PERFORMATIVE[type=REFUSE], obtenu {other:?} -- reponse: {resp3}"
+        )),
     }
     match extract_field(&resp3, "PERFORMATIVE", "relations_attached") {
-        Some(n) if n == "0" => println!("    OK: relations_attached=0 (aucune RELATION jointe, compte exact)"),
+        Some(n) if n == "0" => {
+            println!("    OK: relations_attached=0 (aucune RELATION jointe, compte exact)")
+        }
         other => failures.push(format!("3) attendu relations_attached=0, obtenu {other:?}")),
     }
 
@@ -144,7 +164,9 @@ async fn main() {
     // bloc PERFORMATIVE n'apparait, peu importe le sort de l'enregistrement.
     let resp4 = send(port, &payload("agent_register", &[])).await;
     if resp4.contains("PERFORMATIVE") {
-        failures.push(format!("4) bloc PERFORMATIVE present a tort pour purpose=agent_register -- reponse: {resp4}"));
+        failures.push(format!(
+            "4) bloc PERFORMATIVE present a tort pour purpose=agent_register -- reponse: {resp4}"
+        ));
     } else {
         println!("    OK: agent_register reste un purpose de controle, jamais confondu avec un performatif");
     }

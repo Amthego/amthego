@@ -62,7 +62,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -102,7 +104,13 @@ fn born_in_draft(sender: &str, subject: &str, city: &str, pubkey_hex: &str) -> S
     )
 }
 
-fn born_in_signed(sender: &str, subject: &str, city: &str, pubkey_hex: &str, sig_hex: &str) -> String {
+fn born_in_signed(
+    sender: &str,
+    subject: &str,
+    city: &str,
+    pubkey_hex: &str,
+    sig_hex: &str,
+) -> String {
     format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest, public_key={pubkey_hex}]\n\
@@ -112,7 +120,13 @@ fn born_in_signed(sender: &str, subject: &str, city: &str, pubkey_hex: &str, sig
     )
 }
 
-fn sign_born_in(sk: &SigningKey, sender: &str, subject: &str, city: &str, pubkey_hex: &str) -> String {
+fn sign_born_in(
+    sk: &SigningKey,
+    sender: &str,
+    subject: &str,
+    city: &str,
+    pubkey_hex: &str,
+) -> String {
     let draft = born_in_draft(sender, subject, city, pubkey_hex);
     let parsed = parse_payload(&draft).expect("le brouillon born_in doit parser");
     let sig = sk.sign(&signing_bytes(&parsed));
@@ -121,7 +135,12 @@ fn sign_born_in(sk: &SigningKey, sender: &str, subject: &str, city: &str, pubkey
 }
 
 /// Brouillon non signe d'un council_decision, avec public_key embarquee.
-fn council_decision_draft(sender: &str, target_hash: &str, decision: &str, pubkey_hex: &str) -> String {
+fn council_decision_draft(
+    sender: &str,
+    target_hash: &str,
+    decision: &str,
+    pubkey_hex: &str,
+) -> String {
     format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest, public_key={pubkey_hex}]\n\
@@ -131,7 +150,13 @@ fn council_decision_draft(sender: &str, target_hash: &str, decision: &str, pubke
 }
 
 /// Meme payload, avec une signature ajoutee au bout de INTENT_PAYLOAD.
-fn council_decision_signed(sender: &str, target_hash: &str, decision: &str, pubkey_hex: &str, sig_hex: &str) -> String {
+fn council_decision_signed(
+    sender: &str,
+    target_hash: &str,
+    decision: &str,
+    pubkey_hex: &str,
+    sig_hex: &str,
+) -> String {
     format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest, public_key={pubkey_hex}]\n\
@@ -142,7 +167,13 @@ fn council_decision_signed(sender: &str, target_hash: &str, decision: &str, pubk
 
 /// Signe un council_decision avec la cle donnee -- reproduit exactement ce
 /// qu'un vrai client ferait (parser son propre brouillon, signer, injecter).
-fn sign_council_decision(sk: &SigningKey, sender: &str, target_hash: &str, decision: &str, pubkey_hex: &str) -> String {
+fn sign_council_decision(
+    sk: &SigningKey,
+    sender: &str,
+    target_hash: &str,
+    decision: &str,
+    pubkey_hex: &str,
+) -> String {
     let draft = council_decision_draft(sender, target_hash, decision, pubkey_hex);
     let parsed = parse_payload(&draft).expect("le brouillon council_decision doit parser");
     let sig = sk.sign(&signing_bytes(&parsed));
@@ -153,7 +184,11 @@ fn sign_council_decision(sk: &SigningKey, sender: &str, target_hash: &str, decis
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -171,7 +206,11 @@ fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
 /// (nom, cle publique) fourni dans son AgentRegistry -- c'est cette
 /// inscription qui rend un vote de ce nom verifiable contre une cle
 /// specifique (pas seulement "une cle quelconque").
-fn make_test_server(port: u16, council: RestrictedCouncil, council_members: &[(&str, &str)]) -> AmtheNativeServer {
+fn make_test_server(
+    port: u16,
+    council: RestrictedCouncil,
+    council_members: &[(&str, &str)],
+) -> AmtheNativeServer {
     // with_data_path(":memory:") plutot que new()+override: depuis que
     // audit_store/chain sont aussi seedes au demarrage (Couche 5, 2026-09-04),
     // new() ferait un vrai open+load sur le fichier "amthe_adn.db" reel du
@@ -238,7 +277,11 @@ async fn main() {
     let port_b: u16 = 15151;
     let server_b = make_test_server(
         port_b,
-        RestrictedCouncil::new(vec!["alice_h".to_string(), "bob_h".to_string(), "carol_h".to_string()]),
+        RestrictedCouncil::new(vec![
+            "alice_h".to_string(),
+            "bob_h".to_string(),
+            "carol_h".to_string(),
+        ]),
         &[("alice_h", &pk_alice), ("bob_h", &pk_bob)], // carol_h volontairement PAS enregistree
     );
     tokio::spawn(async move {
@@ -251,7 +294,11 @@ async fn main() {
 
     // ---- Scenario 1: payload normal et coherent ----
     println!("[1/8] Payload normal, coherent...");
-    let resp1 = send(port_a, &born_in_payload("agent_gov_1", "governance_smoke_subject_1", "Varsovie")).await;
+    let resp1 = send(
+        port_a,
+        &born_in_payload("agent_gov_1", "governance_smoke_subject_1", "Varsovie"),
+    )
+    .await;
     let status1 = extract_field(&resp1, "META", "status");
     let circuit1 = extract_field(&resp1, "GOVERNANCE", "circuit");
     println!("      status={:?} circuit={:?}", status1, circuit1);
@@ -262,7 +309,11 @@ async fn main() {
     // ---- Scenario 2: incoherence repetee -> breaker ouvert, jamais rejete ----
     println!("[2/8] Incoherence repetee (meme sujet, villes differentes)...");
     let subject2 = "governance_smoke_subject_2";
-    let _ = send(port_a, &born_in_payload("agent_gov_2", subject2, "Varsovie")).await; // baseline
+    let _ = send(
+        port_a,
+        &born_in_payload("agent_gov_2", subject2, "Varsovie"),
+    )
+    .await; // baseline
     let _ = send(port_a, &born_in_payload("agent_gov_2", subject2, "Paris")).await; // trip 1
     let _ = send(port_a, &born_in_payload("agent_gov_2", subject2, "Berlin")).await; // trip 2
     let resp2 = send(port_a, &born_in_payload("agent_gov_2", subject2, "Londres")).await; // trip 3 -> open
@@ -270,47 +321,95 @@ async fn main() {
     let circuit2 = extract_field(&resp2, "GOVERNANCE", "circuit");
     let trips2 = extract_field(&resp2, "GOVERNANCE", "breaker_trips");
     let has_audit2 = resp2.contains("AUDIT [hash=");
-    println!("      status={:?} circuit={:?} breaker_trips={:?} audit_present={}", status2, circuit2, trips2, has_audit2);
+    println!(
+        "      status={:?} circuit={:?} breaker_trips={:?} audit_present={}",
+        status2, circuit2, trips2, has_audit2
+    );
     if status2.as_deref() != Some("processed") {
-        failures.push("scenario 2: le payload a ete rejete -- la couche 2 ne doit JAMAIS bloquer".to_string());
+        failures.push(
+            "scenario 2: le payload a ete rejete -- la couche 2 ne doit JAMAIS bloquer".to_string(),
+        );
     }
     if circuit2.as_deref() != Some("open") || trips2.as_deref() != Some("3") {
         failures.push("scenario 2: circuit breaker attendu ouvert avec 3 trips".to_string());
     }
     if !has_audit2 {
-        failures.push("scenario 2: bloc AUDIT absent -- le payload aurait du etre traite normalement".to_string());
+        failures.push(
+            "scenario 2: bloc AUDIT absent -- le payload aurait du etre traite normalement"
+                .to_string(),
+        );
     }
 
     // ---- Scenario 3: quorum 2/3 sur serveur B, votes SIGNES ----
     println!("[3/8] Quorum 2/3 (council a 2 membres, votes signes)...");
-    let resp_seed = send(port_b, &born_in_payload("agent_gov_3", "governance_smoke_subject_3", "Rome")).await;
+    let resp_seed = send(
+        port_b,
+        &born_in_payload("agent_gov_3", "governance_smoke_subject_3", "Rome"),
+    )
+    .await;
     let target_hash = extract_field(&resp_seed, "AUDIT", "hash").expect("hash pour scenario 3");
-    let vote1 = send(port_b, &sign_council_decision(&sk_alice, "alice_h", &target_hash, "commit", &pk_alice)).await;
+    let vote1 = send(
+        port_b,
+        &sign_council_decision(&sk_alice, "alice_h", &target_hash, "commit", &pk_alice),
+    )
+    .await;
     let purpose1 = extract_field(&vote1, "INTENT_PAYLOAD", "purpose");
     let quorum1 = extract_field(&vote1, "INTENT_PAYLOAD", "quorum");
     let committed1 = extract_field(&vote1, "INTENT_PAYLOAD", "committed");
-    println!("      vote 1 (alice_h): purpose={:?} quorum={:?} committed={:?}", purpose1, quorum1, committed1);
-    if purpose1.as_deref() != Some("council_decision_recorded") || quorum1.as_deref() != Some("1/2") || committed1.as_deref() != Some("false") {
-        failures.push("scenario 3: premier vote aurait du etre 'recorded', quorum=1/2, committed=false".to_string());
+    println!(
+        "      vote 1 (alice_h): purpose={:?} quorum={:?} committed={:?}",
+        purpose1, quorum1, committed1
+    );
+    if purpose1.as_deref() != Some("council_decision_recorded")
+        || quorum1.as_deref() != Some("1/2")
+        || committed1.as_deref() != Some("false")
+    {
+        failures.push(
+            "scenario 3: premier vote aurait du etre 'recorded', quorum=1/2, committed=false"
+                .to_string(),
+        );
     }
-    let vote2 = send(port_b, &sign_council_decision(&sk_bob, "bob_h", &target_hash, "commit", &pk_bob)).await;
+    let vote2 = send(
+        port_b,
+        &sign_council_decision(&sk_bob, "bob_h", &target_hash, "commit", &pk_bob),
+    )
+    .await;
     let purpose2 = extract_field(&vote2, "INTENT_PAYLOAD", "purpose");
     let quorum2 = extract_field(&vote2, "INTENT_PAYLOAD", "quorum");
     let committed2 = extract_field(&vote2, "INTENT_PAYLOAD", "committed");
-    println!("      vote 2 (bob_h):   purpose={:?} quorum={:?} committed={:?}", purpose2, quorum2, committed2);
-    if purpose2.as_deref() != Some("council_decision_applied") || quorum2.as_deref() != Some("2/2") || committed2.as_deref() != Some("true") {
-        failures.push("scenario 3: deuxieme vote distinct aurait du atteindre le quorum et committer".to_string());
+    println!(
+        "      vote 2 (bob_h):   purpose={:?} quorum={:?} committed={:?}",
+        purpose2, quorum2, committed2
+    );
+    if purpose2.as_deref() != Some("council_decision_applied")
+        || quorum2.as_deref() != Some("2/2")
+        || committed2.as_deref() != Some("true")
+    {
+        failures.push(
+            "scenario 3: deuxieme vote distinct aurait du atteindre le quorum et committer"
+                .to_string(),
+        );
     }
 
     // ---- Scenario 4: config a 1 membre (aujourd'hui), vote SIGNE -- aucune regression ----
     println!("[4/8] Config a 1 membre, vote signe (comportement d'avant ce changement)...");
-    let resp_seed4 = send(port_a, &born_in_payload("agent_gov_4", "governance_smoke_subject_4", "Tokyo")).await;
+    let resp_seed4 = send(
+        port_a,
+        &born_in_payload("agent_gov_4", "governance_smoke_subject_4", "Tokyo"),
+    )
+    .await;
     let target_hash4 = extract_field(&resp_seed4, "AUDIT", "hash").expect("hash pour scenario 4");
-    let vote4 = send(port_a, &sign_council_decision(&sk_olivier, "Olivier", &target_hash4, "commit", &pk_olivier)).await;
+    let vote4 = send(
+        port_a,
+        &sign_council_decision(&sk_olivier, "Olivier", &target_hash4, "commit", &pk_olivier),
+    )
+    .await;
     let purpose4 = extract_field(&vote4, "INTENT_PAYLOAD", "purpose");
     let committed4 = extract_field(&vote4, "INTENT_PAYLOAD", "committed");
     println!("      purpose={:?} committed={:?}", purpose4, committed4);
-    if purpose4.as_deref() != Some("council_decision_applied") || committed4.as_deref() != Some("true") {
+    if purpose4.as_deref() != Some("council_decision_applied")
+        || committed4.as_deref() != Some("true")
+    {
         failures.push("scenario 4: un seul commit signe en config a 1 membre doit committer immediatement (regression)".to_string());
     }
 
@@ -320,8 +419,14 @@ async fn main() {
     // pour un sender DEJA enregistre avec une cle -- ce n'est justement PAS
     // le cas ici, donc si le bloc council ne verifiait pas lui-meme, ce
     // vote non authentifie passerait).
-    println!("[5/8] Vote NON signe d'un membre autorise mais jamais enregistre (doit etre rejete)...");
-    let resp_seed5 = send(port_b, &born_in_payload("agent_gov_5", "governance_smoke_subject_5", "Vienne")).await;
+    println!(
+        "[5/8] Vote NON signe d'un membre autorise mais jamais enregistre (doit etre rejete)..."
+    );
+    let resp_seed5 = send(
+        port_b,
+        &born_in_payload("agent_gov_5", "governance_smoke_subject_5", "Vienne"),
+    )
+    .await;
     let target_hash5 = extract_field(&resp_seed5, "AUDIT", "hash").expect("hash pour scenario 5");
     let unsigned_vote = format!(
         "#!AMTHE v5.0.0 MODE=A\n\
@@ -333,7 +438,9 @@ async fn main() {
     let purpose5 = extract_field(&resp5, "INTENT_PAYLOAD", "purpose");
     let reason5 = extract_field(&resp5, "INTENT_PAYLOAD", "reason");
     println!("      purpose={:?} reason={:?}", purpose5, reason5);
-    if purpose5.as_deref() != Some("council_decision_rejected") || reason5.as_deref() != Some("signature_required") {
+    if purpose5.as_deref() != Some("council_decision_rejected")
+        || reason5.as_deref() != Some("signature_required")
+    {
         failures.push("scenario 5: un council_decision non signe d'un membre autorise-mais-non-enregistre doit etre rejete par le bloc council lui-meme (signature_required)".to_string());
     }
 
@@ -345,24 +452,50 @@ async fn main() {
     // d'atteindre le bloc council_decision -- le reason reste identique
     // (public_key_mismatch), seul le purpose change par rapport a avant
     // cette extension.
-    println!("[6/8] Vote signe par une cle d'imposteur, sender=alice_h usurpe (doit etre rejete)...");
-    let resp_seed6 = send(port_b, &born_in_payload("agent_gov_6", "governance_smoke_subject_6", "Madrid")).await;
+    println!(
+        "[6/8] Vote signe par une cle d'imposteur, sender=alice_h usurpe (doit etre rejete)..."
+    );
+    let resp_seed6 = send(
+        port_b,
+        &born_in_payload("agent_gov_6", "governance_smoke_subject_6", "Madrid"),
+    )
+    .await;
     let target_hash6 = extract_field(&resp_seed6, "AUDIT", "hash").expect("hash pour scenario 6");
     // sk_impostor signe valablement -- le message EST auto-coherent (sa
     // signature correspond a SA cle, pk_impostor, embarquee dans META) --
     // mais pk_impostor != la cle enregistree pour "alice_h" (pk_alice).
-    let impostor_vote = sign_council_decision(&sk_impostor, "alice_h", &target_hash6, "commit", &pk_impostor);
+    let impostor_vote = sign_council_decision(
+        &sk_impostor,
+        "alice_h",
+        &target_hash6,
+        "commit",
+        &pk_impostor,
+    );
     let resp6 = send(port_b, &impostor_vote).await;
     let purpose6 = extract_field(&resp6, "INTENT_PAYLOAD", "purpose");
     let reason6 = extract_field(&resp6, "INTENT_PAYLOAD", "reason");
     println!("      purpose={:?} reason={:?}", purpose6, reason6);
-    if purpose6.as_deref() != Some("signature_rejected") || reason6.as_deref() != Some("public_key_mismatch") {
+    if purpose6.as_deref() != Some("signature_rejected")
+        || reason6.as_deref() != Some("public_key_mismatch")
+    {
         failures.push("scenario 6: un vote signe par une cle differente de celle enregistree pour ce nom doit etre rejete (public_key_mismatch, intercepte des STEP 2a)".to_string());
     }
 
     // ---- Scenario 7: trafic ORDINAIRE, alice_h signe avec SA VRAIE cle ----
-    println!("[7/8] Trafic ordinaire signe correctement par un agent enregistre (aucune regression)...");
-    let resp7 = send(port_b, &sign_born_in(&sk_alice, "alice_h", "governance_smoke_subject_7", "Lisbonne", &pk_alice)).await;
+    println!(
+        "[7/8] Trafic ordinaire signe correctement par un agent enregistre (aucune regression)..."
+    );
+    let resp7 = send(
+        port_b,
+        &sign_born_in(
+            &sk_alice,
+            "alice_h",
+            "governance_smoke_subject_7",
+            "Lisbonne",
+            &pk_alice,
+        ),
+    )
+    .await;
     let status7 = extract_field(&resp7, "META", "status");
     println!("      status={:?}", status7);
     if status7.as_deref() != Some("processed") {
@@ -373,11 +506,23 @@ async fn main() {
     // Preuve directe de l'extension du 2026-09-04 (deuxieme passe): la
     // protection cle<->registre ne se limite plus a council_decision.
     println!("[8/8] Trafic ordinaire signe par un imposteur usurpant sender=alice_h (doit etre rejete)...");
-    let resp8 = send(port_b, &sign_born_in(&sk_impostor, "alice_h", "governance_smoke_subject_8", "Athenes", &pk_impostor)).await;
+    let resp8 = send(
+        port_b,
+        &sign_born_in(
+            &sk_impostor,
+            "alice_h",
+            "governance_smoke_subject_8",
+            "Athenes",
+            &pk_impostor,
+        ),
+    )
+    .await;
     let purpose8 = extract_field(&resp8, "INTENT_PAYLOAD", "purpose");
     let reason8 = extract_field(&resp8, "INTENT_PAYLOAD", "reason");
     println!("      purpose={:?} reason={:?}", purpose8, reason8);
-    if purpose8.as_deref() != Some("signature_rejected") || reason8.as_deref() != Some("public_key_mismatch") {
+    if purpose8.as_deref() != Some("signature_rejected")
+        || reason8.as_deref() != Some("public_key_mismatch")
+    {
         failures.push("scenario 8: un payload ordinaire signe par la cle d'un imposteur usurpant un sender deja enregistre doit etre rejete (public_key_mismatch)".to_string());
     }
 

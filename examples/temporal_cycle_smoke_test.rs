@@ -29,7 +29,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -49,7 +51,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -107,34 +113,60 @@ async fn main() {
     let cyclic_relations = "RELATION [type=BEFORE, subject=EventA, object=EventB]\n\
                              RELATION [type=BEFORE, subject=EventB, object=EventC]\n\
                              RELATION [type=BEFORE, subject=EventC, object=EventA]";
-    let resp1 = send(port, &payload("agent_1", "temporal_cycle_smoke", cyclic_relations)).await;
+    let resp1 = send(
+        port,
+        &payload("agent_1", "temporal_cycle_smoke", cyclic_relations),
+    )
+    .await;
     let status1 = extract_field(&resp1, "META", "status");
     let has_e702 = resp1.contains("E702");
     println!("      status={:?} E702_present={}", status1, has_e702);
     println!("      reponse brute:\n{}", resp1);
     if status1.as_deref() != Some("processed") {
-        failures.push("scenario 1: un cycle temporel ne doit PAS etre rejete (avertissement seul)".to_string());
+        failures.push(
+            "scenario 1: un cycle temporel ne doit PAS etre rejete (avertissement seul)"
+                .to_string(),
+        );
     }
     if !has_e702 {
-        failures.push("scenario 1: un cycle A->B->C->A doit produire un SEMANTIC_WARNING E702".to_string());
+        failures.push(
+            "scenario 1: un cycle A->B->C->A doit produire un SEMANTIC_WARNING E702".to_string(),
+        );
     }
 
     // ---- Scenario 2: cycle ferme a travers deux payloads (historique) ----
     println!("[2/4] Cycle temporel ferme a travers deux payloads separes...");
     let first_half = "RELATION [type=BEFORE, subject=Hist1, object=Hist2]";
-    let resp2a = send(port, &payload("agent_2", "temporal_cycle_smoke", first_half)).await;
+    let resp2a = send(
+        port,
+        &payload("agent_2", "temporal_cycle_smoke", first_half),
+    )
+    .await;
     let has_e702_first = resp2a.contains("E702");
-    println!("      1er payload (Hist1 BEFORE Hist2): E702_present={} (attendu: false)", has_e702_first);
+    println!(
+        "      1er payload (Hist1 BEFORE Hist2): E702_present={} (attendu: false)",
+        has_e702_first
+    );
     if has_e702_first {
         failures.push("scenario 2: le premier payload seul ne forme aucun cycle, E702 ne devrait pas apparaitre".to_string());
     }
     let second_half = "RELATION [type=BEFORE, subject=Hist2, object=Hist1]";
-    let resp2b = send(port, &payload("agent_2", "temporal_cycle_smoke", second_half)).await;
+    let resp2b = send(
+        port,
+        &payload("agent_2", "temporal_cycle_smoke", second_half),
+    )
+    .await;
     let status2b = extract_field(&resp2b, "META", "status");
     let has_e702_second = resp2b.contains("E702");
-    println!("      2e payload (Hist2 BEFORE Hist1, ferme le cycle): status={:?} E702_present={}", status2b, has_e702_second);
+    println!(
+        "      2e payload (Hist2 BEFORE Hist1, ferme le cycle): status={:?} E702_present={}",
+        status2b, has_e702_second
+    );
     if status2b.as_deref() != Some("processed") {
-        failures.push("scenario 2: le payload qui ferme le cycle ne doit PAS etre rejete non plus".to_string());
+        failures.push(
+            "scenario 2: le payload qui ferme le cycle ne doit PAS etre rejete non plus"
+                .to_string(),
+        );
     }
     if !has_e702_second {
         failures.push("scenario 2: le cycle temporel ferme via l'historique de l'ADN store doit produire E702".to_string());
@@ -145,12 +177,20 @@ async fn main() {
     let non_cyclic = "RELATION [type=BEFORE, subject=ChainA, object=ChainB]\n\
                        RELATION [type=AFTER, subject=ChainC, object=ChainB]\n\
                        RELATION [type=BEFORE, subject=ChainC, object=ChainD]";
-    let resp3 = send(port, &payload("agent_3", "temporal_cycle_smoke", non_cyclic)).await;
+    let resp3 = send(
+        port,
+        &payload("agent_3", "temporal_cycle_smoke", non_cyclic),
+    )
+    .await;
     let status3 = extract_field(&resp3, "META", "status");
     let has_e702_3 = resp3.contains("E702");
-    println!("      status={:?} E702_present={} (attendu: false)", status3, has_e702_3);
+    println!(
+        "      status={:?} E702_present={} (attendu: false)",
+        status3, has_e702_3
+    );
     if status3.as_deref() != Some("processed") {
-        failures.push("scenario 3: une chaine non-cyclique doit etre traitee normalement".to_string());
+        failures
+            .push("scenario 3: une chaine non-cyclique doit etre traitee normalement".to_string());
     }
     if has_e702_3 {
         failures.push("scenario 3: une chaine BEFORE/AFTER non-cyclique ne doit PAS declencher E702 (faux positif)".to_string());
@@ -158,16 +198,23 @@ async fn main() {
 
     // ---- Scenario 4: payload propre (aucune relation temporelle) ----
     println!("[4/4] Payload propre (aucune relation BEFORE/AFTER)...");
-    let clean_rel = "RELATION [type=born_in, subject=temporal_cycle_smoke_subject_4, object=Vienne]";
+    let clean_rel =
+        "RELATION [type=born_in, subject=temporal_cycle_smoke_subject_4, object=Vienne]";
     let resp4 = send(port, &payload("agent_4", "temporal_cycle_smoke", clean_rel)).await;
     let status4 = extract_field(&resp4, "META", "status");
     let has_e702_4 = resp4.contains("E702");
-    println!("      status={:?} E702_present={} (attendu: false)", status4, has_e702_4);
+    println!(
+        "      status={:?} E702_present={} (attendu: false)",
+        status4, has_e702_4
+    );
     if status4.as_deref() != Some("processed") {
         failures.push("scenario 4: un payload propre doit etre traite normalement".to_string());
     }
     if has_e702_4 {
-        failures.push("scenario 4: un payload sans relation temporelle ne doit jamais declencher E702".to_string());
+        failures.push(
+            "scenario 4: un payload sans relation temporelle ne doit jamais declencher E702"
+                .to_string(),
+        );
     }
 
     println!();

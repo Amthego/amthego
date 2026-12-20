@@ -30,8 +30,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+use super::action_authorization::{
+    self as authz, Conditions, Decision, DefaultPolicy, PolicyAuthors, RequestContext, Rule,
+};
 use super::policy_expr::Entity;
-use super::action_authorization::{self as authz, Conditions, Decision, DefaultPolicy, PolicyAuthors, RequestContext, Rule};
 
 pub const BUNDLE_VERSION: &str = "amthe-policy-bundle-v1";
 
@@ -117,8 +119,12 @@ fn matches(pattern: &str, name: &str) -> bool {
 /// sequence, quota) : le paquet ne le contient pas. Ni des arguments de
 /// l'appel (devise, 2026-12-13) : la decision locale ne les recoit pas.
 fn needs_history(c: &Conditions) -> bool {
-    c.total_above.is_some() || c.total_at_most.is_some() || c.after_action.is_some()
-        || c.count_above.is_some() || c.count_at_most.is_some() || c.has_currency()
+    c.total_above.is_some()
+        || c.total_at_most.is_some()
+        || c.after_action.is_some()
+        || c.count_above.is_some()
+        || c.count_at_most.is_some()
+        || c.has_currency()
 }
 
 #[derive(Debug)]
@@ -135,10 +141,15 @@ impl std::fmt::Display for BundleError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BundleError::Encoding => write!(f, "paquet illisible (base64url attendu)"),
-            BundleError::BadSignature => write!(f, "signature du paquet invalide pour cette cle de serveur"),
+            BundleError::BadSignature => {
+                write!(f, "signature du paquet invalide pour cette cle de serveur")
+            }
             BundleError::WrongAgent => write!(f, "paquet emis pour un autre agent"),
             BundleError::Expired => write!(f, "paquet expire"),
-            BundleError::Rollback { had, got } => write!(f, "paquet plus ancien que le precedent (audit_seq {got} < {had})"),
+            BundleError::Rollback { had, got } => write!(
+                f,
+                "paquet plus ancien que le precedent (audit_seq {got} < {had})"
+            ),
             BundleError::Unreadable(e) => write!(f, "paquet illisible : {e}"),
         }
     }
@@ -166,19 +177,32 @@ pub struct LocalDecision {
 
 impl From<Decision> for LocalDecision {
     fn from(d: Decision) -> Self {
-        LocalDecision { allowed: d.allowed, reason: d.reason, rule: d.rule }
+        LocalDecision {
+            allowed: d.allowed,
+            reason: d.reason,
+            rule: d.rule,
+        }
     }
 }
 
 impl LocalDecider {
     /// `server_key_hex` : la cle publique du serveur, recue hors bande.
     pub fn new(server_key_hex: &str, agent: &str) -> Result<Self, String> {
-        let bytes: [u8; 32] = hex::decode(server_key_hex.trim()).ok().and_then(|b| b.try_into().ok())
+        let bytes: [u8; 32] = hex::decode(server_key_hex.trim())
+            .ok()
+            .and_then(|b| b.try_into().ok())
             .ok_or("cle publique du serveur : 64 caracteres hex attendus")?;
-        let server_key = ed25519_dalek::VerifyingKey::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let server_key =
+            ed25519_dalek::VerifyingKey::from_bytes(&bytes).map_err(|e| e.to_string())?;
         Ok(LocalDecider {
-            server_key, agent: agent.to_string(), bundle: None, rules: Vec::new(), ctx: RequestContext::default(),
-            default: DefaultPolicy::Deny, authors: PolicyAuthors::Anyone, governed: authz::GovernedActions::default(),
+            server_key,
+            agent: agent.to_string(),
+            bundle: None,
+            rules: Vec::new(),
+            ctx: RequestContext::default(),
+            default: DefaultPolicy::Deny,
+            authors: PolicyAuthors::Anyone,
+            governed: authz::GovernedActions::default(),
         })
     }
 
@@ -188,14 +212,28 @@ impl LocalDecider {
 
     /// Charge un paquet (`bundle` et `bundle_sig` de la reponse du serveur).
     /// Rien ne change si le paquet est refuse.
-    pub fn load(&mut self, bundle_b64: &str, signature_hex: &str, now: u64) -> Result<(), BundleError> {
-        let json = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(bundle_b64.trim()).map_err(|_| BundleError::Encoding)?;
-        let sig: [u8; 64] = hex::decode(signature_hex.trim()).ok().and_then(|b| b.try_into().ok()).ok_or(BundleError::BadSignature)?;
+    pub fn load(
+        &mut self,
+        bundle_b64: &str,
+        signature_hex: &str,
+        now: u64,
+    ) -> Result<(), BundleError> {
+        let json = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(bundle_b64.trim())
+            .map_err(|_| BundleError::Encoding)?;
+        let sig: [u8; 64] = hex::decode(signature_hex.trim())
+            .ok()
+            .and_then(|b| b.try_into().ok())
+            .ok_or(BundleError::BadSignature)?;
         use ed25519_dalek::Verifier;
         self.server_key
-            .verify(&Bundle::signing_bytes(&json), &ed25519_dalek::Signature::from_bytes(&sig))
+            .verify(
+                &Bundle::signing_bytes(&json),
+                &ed25519_dalek::Signature::from_bytes(&sig),
+            )
             .map_err(|_| BundleError::BadSignature)?;
-        let b: Bundle = serde_json::from_slice(&json).map_err(|e| BundleError::Unreadable(e.to_string()))?;
+        let b: Bundle =
+            serde_json::from_slice(&json).map_err(|e| BundleError::Unreadable(e.to_string()))?;
         if b.version != BUNDLE_VERSION {
             return Err(BundleError::Unreadable(format!("version {}", b.version)));
         }
@@ -206,34 +244,60 @@ impl LocalDecider {
             return Err(BundleError::Expired);
         }
         if let Some(prev) = &self.bundle {
-            if b.audit_seq < prev.audit_seq || (b.audit_seq == prev.audit_seq && b.issued_at < prev.issued_at) {
-                return Err(BundleError::Rollback { had: prev.audit_seq, got: b.audit_seq });
+            if b.audit_seq < prev.audit_seq
+                || (b.audit_seq == prev.audit_seq && b.issued_at < prev.issued_at)
+            {
+                return Err(BundleError::Rollback {
+                    had: prev.audit_seq,
+                    got: b.audit_seq,
+                });
             }
         }
-        self.rules = b.rules.iter().map(|r| {
-            let attrs: HashMap<String, String> = r.attrs.clone().into_iter().collect();
-            Rule {
-                subject: r.subject.clone(), object: r.object.clone(), modality: r.modality.clone(),
-                authorized: r.authorized, author: None, reason: r.reason.clone(),
-                why_ignored: (!r.authorized).then_some("not_policy_author"),
-                conditions: Conditions::from_attrs(&attrs),
-            }
-        }).collect();
+        self.rules = b
+            .rules
+            .iter()
+            .map(|r| {
+                let attrs: HashMap<String, String> = r.attrs.clone().into_iter().collect();
+                Rule {
+                    subject: r.subject.clone(),
+                    object: r.object.clone(),
+                    modality: r.modality.clone(),
+                    authorized: r.authorized,
+                    author: None,
+                    reason: r.reason.clone(),
+                    why_ignored: (!r.authorized).then_some("not_policy_author"),
+                    conditions: Conditions::from_attrs(&attrs),
+                }
+            })
+            .collect();
         let set = |v: &[String]| v.iter().cloned().collect::<HashSet<String>>();
         let mut ancestors = set(&b.principal_ancestors);
         ancestors.extend(b.groups.iter().map(|g| format!("group:{g}")));
         self.ctx = RequestContext {
-            facts: set(&b.facts_true), false_facts: set(&b.facts_false),
-            roles: set(&b.roles), groups: set(&b.groups),
+            facts: set(&b.facts_true),
+            false_facts: set(&b.facts_false),
+            roles: set(&b.roles),
+            groups: set(&b.groups),
             principal: Some(Entity {
                 id: format!("agent:{}", b.agent),
-                attrs: b.principal_attrs.as_ref().map(|m| m.clone().into_iter().collect()),
+                attrs: b
+                    .principal_attrs
+                    .as_ref()
+                    .map(|m| m.clone().into_iter().collect()),
                 ancestors,
             }),
             ..Default::default()
         };
-        self.default = if b.default == "allow" { DefaultPolicy::Allow } else { DefaultPolicy::Deny };
-        self.authors = if b.authors == "only" { PolicyAuthors::Only(vec!["*".into()]) } else { PolicyAuthors::Anyone };
+        self.default = if b.default == "allow" {
+            DefaultPolicy::Allow
+        } else {
+            DefaultPolicy::Deny
+        };
+        self.authors = if b.authors == "only" {
+            PolicyAuthors::Only(vec!["*".into()])
+        } else {
+            PolicyAuthors::Anyone
+        };
         self.governed = authz::GovernedActions::parse(Some(&b.governed.join(",")));
         self.bundle = Some(b);
         Ok(())
@@ -249,20 +313,42 @@ impl LocalDecider {
     /// `<type>:<id>`, ses attributs (`None` : inconnus) et ses ancetres, tels
     /// que l'application les connait. Sans eux, une condition `when` sur la
     /// ressource est inconnue : prudence, comme sur le serveur.
-    pub fn decide_on(&self, action: &str, amount: Option<f64>, resource: Option<&Entity>, now: u64) -> LocalDecision {
-        let deny = |reason| LocalDecision { allowed: false, reason, rule: None };
-        let Some(b) = &self.bundle else { return deny("no_bundle") };
+    pub fn decide_on(
+        &self,
+        action: &str,
+        amount: Option<f64>,
+        resource: Option<&Entity>,
+        now: u64,
+    ) -> LocalDecision {
+        let deny = |reason| LocalDecision {
+            allowed: false,
+            reason,
+            rule: None,
+        };
+        let Some(b) = &self.bundle else {
+            return deny("no_bundle");
+        };
         if now > b.expires_at {
             return deny("bundle_expired");
         }
         if !authz::is_valid_action(action) {
             return deny("missing_or_invalid_action");
         }
-        if let Some(scope) = super::emergency::covering(b.stops.iter().map(String::as_str), &b.agent, Some(action)) {
-            return LocalDecision { allowed: false, reason: "emergency_stop", rule: Some(scope.to_string()) };
+        if let Some(scope) =
+            super::emergency::covering(b.stops.iter().map(String::as_str), &b.agent, Some(action))
+        {
+            return LocalDecision {
+                allowed: false,
+                reason: "emergency_stop",
+                rule: Some(scope.to_string()),
+            };
         }
         if b.stops.iter().any(|s| s == "operator") {
-            return LocalDecision { allowed: false, reason: "emergency_stop", rule: Some("operator".into()) };
+            return LocalDecision {
+                allowed: false,
+                reason: "emergency_stop",
+                rule: Some("operator".into()),
+            };
         }
         if b.blocked.is_some() || b.server_only.iter().any(|p| matches(p, action)) {
             return deny("server_required");
@@ -270,12 +356,29 @@ impl LocalDecider {
         if resource.is_some_and(|r| !super::policy_expr::is_entity_id(&r.id)) {
             return deny("invalid_resource");
         }
-        let ctx = RequestContext { now, amount, resource: resource.cloned(), ..self.ctx.clone() };
-        let history_bound = self.rules.iter().any(|r| r.object == action && needs_history(&r.conditions));
+        let ctx = RequestContext {
+            now,
+            amount,
+            resource: resource.cloned(),
+            ..self.ctx.clone()
+        };
+        let history_bound = self
+            .rules
+            .iter()
+            .any(|r| r.object == action && needs_history(&r.conditions));
         if history_bound {
             return deny("server_required");
         }
-        let d = authz::decide(&b.agent, Some(action), true, true, &self.rules, self.default, &self.authors, &ctx);
+        let d = authz::decide(
+            &b.agent,
+            Some(action),
+            true,
+            true,
+            &self.rules,
+            self.default,
+            &self.authors,
+            &ctx,
+        );
         authz::govern(d, Some(action), &self.governed).into()
     }
 }
@@ -294,11 +397,19 @@ pub fn cli() -> i32 {
     let v: serde_json::Value = match serde_json::from_str(&input) {
         Ok(v) => v,
         Err(e) => {
-            println!("{}", serde_json::json!({"error": format!("entree illisible : {e}")}));
+            println!(
+                "{}",
+                serde_json::json!({"error": format!("entree illisible : {e}")})
+            );
             return 2;
         }
     };
-    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
     let mut d = match LocalDecider::new(&s("server_key"), &s("agent")) {
         Ok(d) => d,
         Err(e) => {
@@ -311,21 +422,48 @@ pub fn cli() -> i32 {
         println!("{}", serde_json::json!({"error": e.to_string()}));
         return 1;
     }
-    let out: Vec<serde_json::Value> = v.get("queries").and_then(|q| q.as_array()).cloned().unwrap_or_default().iter().map(|q| {
-        let action = q.get("action").and_then(|x| x.as_str()).unwrap_or_default();
-        let amount = q.get("amount").and_then(|x| x.as_f64());
-        let now = q.get("now").and_then(|x| x.as_u64()).unwrap_or(load_now);
-        let resource = q.get("resource").filter(|r| !r.is_null()).map(|r| Entity {
-            id: r.get("id").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
-            attrs: r.get("attrs").and_then(|a| a.as_object()).map(|m| {
-                m.iter().map(|(k, v)| (k.clone(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect()
-            }),
-            ancestors: r.get("ancestors").and_then(|a| a.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
-        });
-        let r = d.decide_on(action, amount, resource.as_ref(), now);
-        serde_json::json!({"allowed": r.allowed, "reason": r.reason, "rule": r.rule})
-    }).collect();
+    let out: Vec<serde_json::Value> = v
+        .get("queries")
+        .and_then(|q| q.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|q| {
+            let action = q.get("action").and_then(|x| x.as_str()).unwrap_or_default();
+            let amount = q.get("amount").and_then(|x| x.as_f64());
+            let now = q.get("now").and_then(|x| x.as_u64()).unwrap_or(load_now);
+            let resource = q.get("resource").filter(|r| !r.is_null()).map(|r| Entity {
+                id: r
+                    .get("id")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                attrs: r.get("attrs").and_then(|a| a.as_object()).map(|m| {
+                    m.iter()
+                        .map(|(k, v)| {
+                            (
+                                k.clone(),
+                                v.as_str()
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| v.to_string()),
+                            )
+                        })
+                        .collect()
+                }),
+                ancestors: r
+                    .get("ancestors")
+                    .and_then(|a| a.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            });
+            let r = d.decide_on(action, amount, resource.as_ref(), now);
+            serde_json::json!({"allowed": r.allowed, "reason": r.reason, "rule": r.rule})
+        })
+        .collect();
     println!("{}", serde_json::Value::Array(out));
     0
 }
@@ -348,71 +486,210 @@ pub fn context_cli() -> i32 {
     let cases: Vec<serde_json::Value> = match serde_json::from_str(&input) {
         Ok(v) => v,
         Err(e) => {
-            println!("{}", serde_json::json!({"error": format!("entree illisible : {e}")}));
+            println!(
+                "{}",
+                serde_json::json!({"error": format!("entree illisible : {e}")})
+            );
             return 2;
         }
     };
     let strs = |v: Option<&serde_json::Value>| -> Vec<String> {
-        v.and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default()
+        v.and_then(|x| x.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
     };
     let entity = |v: Option<&serde_json::Value>| -> Option<Entity> {
         let r = v.filter(|r| !r.is_null())?;
         Some(Entity {
-            id: r.get("id").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
+            id: r
+                .get("id")
+                .and_then(|x| x.as_str())
+                .unwrap_or_default()
+                .to_string(),
             attrs: r.get("attrs").and_then(|a| a.as_object()).map(|m| {
-                m.iter().map(|(k, v)| (k.clone(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect()
+                m.iter()
+                    .map(|(k, v)| {
+                        (
+                            k.clone(),
+                            v.as_str()
+                                .map(str::to_string)
+                                .unwrap_or_else(|| v.to_string()),
+                        )
+                    })
+                    .collect()
             }),
             ancestors: strs(r.get("ancestors")).into_iter().collect(),
         })
     };
-    let out: Vec<serde_json::Value> = cases.iter().map(|c| {
-        let s = |k: &str| c.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
-        let rules: Vec<Rule> = c.get("rules").and_then(|r| r.as_array()).cloned().unwrap_or_default().iter().map(|r| {
-            let attrs: HashMap<String, String> = r.get("attrs").and_then(|a| a.as_object())
-                .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect()).unwrap_or_default();
-            let authorized = r.get("authorized").and_then(|x| x.as_bool()).unwrap_or(true);
-            Rule {
-                subject: r.get("subject").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
-                object: r.get("object").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
-                modality: r.get("modality").and_then(|x| x.as_str()).unwrap_or_default().to_string(),
-                authorized, author: None, reason: None,
-                why_ignored: (!authorized).then_some("not_policy_author"),
-                conditions: Conditions::from_attrs(&attrs),
-            }
-        }).collect();
-        let x = c.get("ctx").cloned().unwrap_or_default();
-        let ctx = RequestContext {
-            now: x.get("now").and_then(|v| v.as_u64()).unwrap_or(0),
-            amount: x.get("amount").and_then(|v| v.as_str()).and_then(authz::parse_amount),
-            facts: strs(x.get("facts_true")).into_iter().collect(),
-            false_facts: strs(x.get("facts_false")).into_iter().collect(),
-            roles: strs(x.get("roles")).into_iter().collect(),
-            groups: strs(x.get("groups")).into_iter().collect(),
-            spent: x.get("spent").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|p| {
-                Some((p.get(0)?.as_u64()?, p.get(1)?.as_str().and_then(authz::parse_amount)?))
-            }).collect()).unwrap_or_default(),
-            spent_per: x.get("spent_per").and_then(|v| v.as_object()).map(|o| o.iter().map(|(arg, l)| {
-                (arg.clone(), l.as_array().map(|a| a.iter().filter_map(|p| {
-                    Some((p.get(0)?.as_u64()?, p.get(1)?.as_str().and_then(authz::parse_amount)?))
-                }).collect()).unwrap_or_default())
-            }).collect()).unwrap_or_default(),
-            spent_all: x.get("spent_all").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|p| {
-                Some((p.get(0)?.as_u64()?, p.get(1)?.as_str().and_then(authz::parse_amount)?))
-            }).collect()),
-            currencies: x.get("currencies").and_then(|v| v.as_object()).map(|o| o.iter().filter_map(|(arg, v)| {
-                Some((arg.clone(), authz::parse_currency(v.as_str()?)?))
-            }).collect()).unwrap_or_default(),
-            history: x.get("history").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|p| {
-                Some((p.get(0)?.as_u64()?, p.get(1)?.as_str()?.to_string()))
-            }).collect()).unwrap_or_default(),
-            resource: entity(x.get("resource")),
-            principal: entity(x.get("principal")),
-        };
-        let default = if s("default") == "allow" { DefaultPolicy::Allow } else { DefaultPolicy::Deny };
-        let authors = if s("authors") == "only" { PolicyAuthors::Only(vec!["*".into()]) } else { PolicyAuthors::Anyone };
-        let d = authz::decide(&s("agent"), Some(&s("action")), true, true, &rules, default, &authors, &ctx);
-        serde_json::json!({"allowed": d.allowed, "reason": d.reason, "rule": d.rule})
-    }).collect();
+    let out: Vec<serde_json::Value> = cases
+        .iter()
+        .map(|c| {
+            let s = |k: &str| {
+                c.get(k)
+                    .and_then(|x| x.as_str())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let rules: Vec<Rule> = c
+                .get("rules")
+                .and_then(|r| r.as_array())
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|r| {
+                    let attrs: HashMap<String, String> = r
+                        .get("attrs")
+                        .and_then(|a| a.as_object())
+                        .map(|m| {
+                            m.iter()
+                                .map(|(k, v)| {
+                                    (k.clone(), v.as_str().unwrap_or_default().to_string())
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let authorized = r
+                        .get("authorized")
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or(true);
+                    Rule {
+                        subject: r
+                            .get("subject")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        object: r
+                            .get("object")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        modality: r
+                            .get("modality")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or_default()
+                            .to_string(),
+                        authorized,
+                        author: None,
+                        reason: None,
+                        why_ignored: (!authorized).then_some("not_policy_author"),
+                        conditions: Conditions::from_attrs(&attrs),
+                    }
+                })
+                .collect();
+            let x = c.get("ctx").cloned().unwrap_or_default();
+            let ctx = RequestContext {
+                now: x.get("now").and_then(|v| v.as_u64()).unwrap_or(0),
+                amount: x
+                    .get("amount")
+                    .and_then(|v| v.as_str())
+                    .and_then(authz::parse_amount),
+                facts: strs(x.get("facts_true")).into_iter().collect(),
+                false_facts: strs(x.get("facts_false")).into_iter().collect(),
+                roles: strs(x.get("roles")).into_iter().collect(),
+                groups: strs(x.get("groups")).into_iter().collect(),
+                spent: x
+                    .get("spent")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|p| {
+                                Some((
+                                    p.get(0)?.as_u64()?,
+                                    p.get(1)?.as_str().and_then(authz::parse_amount)?,
+                                ))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                spent_per: x
+                    .get("spent_per")
+                    .and_then(|v| v.as_object())
+                    .map(|o| {
+                        o.iter()
+                            .map(|(arg, l)| {
+                                (
+                                    arg.clone(),
+                                    l.as_array()
+                                        .map(|a| {
+                                            a.iter()
+                                                .filter_map(|p| {
+                                                    Some((
+                                                        p.get(0)?.as_u64()?,
+                                                        p.get(1)?
+                                                            .as_str()
+                                                            .and_then(authz::parse_amount)?,
+                                                    ))
+                                                })
+                                                .collect()
+                                        })
+                                        .unwrap_or_default(),
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                spent_all: x.get("spent_all").and_then(|v| v.as_array()).map(|a| {
+                    a.iter()
+                        .filter_map(|p| {
+                            Some((
+                                p.get(0)?.as_u64()?,
+                                p.get(1)?.as_str().and_then(authz::parse_amount)?,
+                            ))
+                        })
+                        .collect()
+                }),
+                currencies: x
+                    .get("currencies")
+                    .and_then(|v| v.as_object())
+                    .map(|o| {
+                        o.iter()
+                            .filter_map(|(arg, v)| {
+                                Some((arg.clone(), authz::parse_currency(v.as_str()?)?))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                history: x
+                    .get("history")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|p| {
+                                Some((p.get(0)?.as_u64()?, p.get(1)?.as_str()?.to_string()))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                resource: entity(x.get("resource")),
+                principal: entity(x.get("principal")),
+            };
+            let default = if s("default") == "allow" {
+                DefaultPolicy::Allow
+            } else {
+                DefaultPolicy::Deny
+            };
+            let authors = if s("authors") == "only" {
+                PolicyAuthors::Only(vec!["*".into()])
+            } else {
+                PolicyAuthors::Anyone
+            };
+            let d = authz::decide(
+                &s("agent"),
+                Some(&s("action")),
+                true,
+                true,
+                &rules,
+                default,
+                &authors,
+                &ctx,
+            );
+            serde_json::json!({"allowed": d.allowed, "reason": d.reason, "rule": d.rule})
+        })
+        .collect();
     println!("{}", serde_json::Value::Array(out));
     0
 }
@@ -424,24 +701,55 @@ mod tests {
 
     fn sample(agent: &str, seq: u64, issued: u64) -> Bundle {
         let rule = |m: &str, o: &str, attrs: &[(&str, &str)]| BundleRule {
-            subject: agent.into(), object: o.into(), modality: m.into(), authorized: true, reason: None,
-            attrs: attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            subject: agent.into(),
+            object: o.into(),
+            modality: m.into(),
+            authorized: true,
+            reason: None,
+            attrs: attrs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
         };
         Bundle {
-            version: BUNDLE_VERSION.into(), agent: agent.into(), issued_at: issued, expires_at: issued + 60, audit_seq: seq,
-            default: "deny".into(), authors: "only".into(),
+            version: BUNDLE_VERSION.into(),
+            agent: agent.into(),
+            issued_at: issued,
+            expires_at: issued + 60,
+            audit_seq: seq,
+            default: "deny".into(),
+            authors: "only".into(),
             rules: vec![
                 rule("MAY", "refund_order", &[("amount_at_most", "100")]),
                 rule("MUST_NOT", "wipe_db", &[]),
                 rule("MAY", "liquidate", &[]),
                 rule("MUST_NOT", "liquidate", &[("if_fact", "incident_open")]),
                 rule("MAY", "send_email", &[("count_at_most", "3")]),
-                rule("MAY", "refund_ticket", &[("resource_type", "ticket"), ("when", "resource.owner == principal.client")]),
+                rule(
+                    "MAY",
+                    "refund_ticket",
+                    &[
+                        ("resource_type", "ticket"),
+                        ("when", "resource.owner == principal.client"),
+                    ],
+                ),
                 rule("MAY", "close_ticket", &[("when", "principal.level >= 2")]),
             ],
-            facts_true: vec![], facts_false: vec![], roles: vec![], groups: vec![], stops: vec![],
-            governed: vec![], server_only: vec!["wire_*".into()], blocked: None,
-            principal_attrs: Some([("client".to_string(), "c7".to_string()), ("level".to_string(), "3".to_string())].into()),
+            facts_true: vec![],
+            facts_false: vec![],
+            roles: vec![],
+            groups: vec![],
+            stops: vec![],
+            governed: vec![],
+            server_only: vec!["wire_*".into()],
+            blocked: None,
+            principal_attrs: Some(
+                [
+                    ("client".to_string(), "c7".to_string()),
+                    ("level".to_string(), "3".to_string()),
+                ]
+                .into(),
+            ),
             principal_ancestors: vec![],
         }
     }
@@ -452,38 +760,89 @@ mod tests {
         let mut d = LocalDecider::new(&hex::encode(key.verifying_key().to_bytes()), "bot").unwrap();
         let (b64, sig) = signed(&key, &sample("bot", 1, 1000));
         d.load(&b64, &sig, 1000).unwrap();
-        let t = |owner: &str| Entity { id: "ticket:9".into(), attrs: Some([("owner".to_string(), owner.to_string())].into()), ancestors: HashSet::new() };
-        assert!(d.decide_on("refund_ticket", None, Some(&t("c7")), 1001).allowed);
-        assert!(!d.decide_on("refund_ticket", None, Some(&t("c8")), 1001).allowed);
-        assert!(!d.decide("refund_ticket", None, 1001).allowed, "sans ressource : inconnu, pas de permission");
-        let other = Entity { id: "order:9".into(), attrs: Some([("owner".to_string(), "c7".to_string())].into()), ancestors: HashSet::new() };
-        assert!(!d.decide_on("refund_ticket", None, Some(&other), 1001).allowed, "autre type de ressource");
-        assert!(d.decide("close_ticket", None, 1001).allowed, "attribut de l'agent, dans le paquet");
-        let bad = Entity { id: "nocolon".into(), ..Default::default() };
-        assert_eq!(d.decide_on("close_ticket", None, Some(&bad), 1001).reason, "invalid_resource");
+        let t = |owner: &str| Entity {
+            id: "ticket:9".into(),
+            attrs: Some([("owner".to_string(), owner.to_string())].into()),
+            ancestors: HashSet::new(),
+        };
+        assert!(
+            d.decide_on("refund_ticket", None, Some(&t("c7")), 1001)
+                .allowed
+        );
+        assert!(
+            !d.decide_on("refund_ticket", None, Some(&t("c8")), 1001)
+                .allowed
+        );
+        assert!(
+            !d.decide("refund_ticket", None, 1001).allowed,
+            "sans ressource : inconnu, pas de permission"
+        );
+        let other = Entity {
+            id: "order:9".into(),
+            attrs: Some([("owner".to_string(), "c7".to_string())].into()),
+            ancestors: HashSet::new(),
+        };
+        assert!(
+            !d.decide_on("refund_ticket", None, Some(&other), 1001)
+                .allowed,
+            "autre type de ressource"
+        );
+        assert!(
+            d.decide("close_ticket", None, 1001).allowed,
+            "attribut de l'agent, dans le paquet"
+        );
+        let bad = Entity {
+            id: "nocolon".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            d.decide_on("close_ticket", None, Some(&bad), 1001).reason,
+            "invalid_resource"
+        );
     }
 
     fn signed(key: &ed25519_dalek::SigningKey, b: &Bundle) -> (String, String) {
         let (json, b64) = b.encode();
-        (b64, hex::encode(key.sign(&Bundle::signing_bytes(&json)).to_bytes()))
+        (
+            b64,
+            hex::encode(key.sign(&Bundle::signing_bytes(&json)).to_bytes()),
+        )
     }
 
     #[test]
     fn decides_locally_like_the_server_and_refuses_what_it_cannot_know() {
         let key = crate::signing::generate_signing_key();
         let mut d = LocalDecider::new(&hex::encode(key.verifying_key().to_bytes()), "bot").unwrap();
-        assert_eq!(d.decide("refund_order", Some(5.0), 1000).reason, "no_bundle");
+        assert_eq!(
+            d.decide("refund_order", Some(5.0), 1000).reason,
+            "no_bundle"
+        );
         let (b64, sig) = signed(&key, &sample("bot", 10, 1000));
         d.load(&b64, &sig, 1000).unwrap();
         assert!(d.decide("refund_order", Some(80.0), 1001).allowed);
-        assert_eq!(d.decide("refund_order", Some(500.0), 1001).reason, "conditions_not_met");
-        assert_eq!(d.decide("wipe_db", None, 1001).rule.as_deref(), Some("MUST_NOT"));
+        assert_eq!(
+            d.decide("refund_order", Some(500.0), 1001).reason,
+            "conditions_not_met"
+        );
+        assert_eq!(
+            d.decide("wipe_db", None, 1001).rule.as_deref(),
+            Some("MUST_NOT")
+        );
         // Fait inconnu : l'interdiction tient (prudence), comme sur le serveur.
         assert!(!d.decide("liquidate", None, 1001).allowed);
         assert_eq!(d.decide("send_email", None, 1001).reason, "server_required");
-        assert_eq!(d.decide("wire_transfer", Some(1.0), 1001).reason, "server_required");
-        assert_eq!(d.decide("other", None, 1001).reason, "default_deny_no_explicit_permission");
-        assert_eq!(d.decide("refund_order", Some(5.0), 2000).reason, "bundle_expired");
+        assert_eq!(
+            d.decide("wire_transfer", Some(1.0), 1001).reason,
+            "server_required"
+        );
+        assert_eq!(
+            d.decide("other", None, 1001).reason,
+            "default_deny_no_explicit_permission"
+        );
+        assert_eq!(
+            d.decide("refund_order", Some(5.0), 2000).reason,
+            "bundle_expired"
+        );
     }
 
     /// Vitesse : `cargo test --release --lib embedded::tests::speed -- --nocapture`.
@@ -497,7 +856,9 @@ mod tests {
         let t = std::time::Instant::now();
         let mut allowed = 0;
         for i in 0..n {
-            allowed += d.decide("refund_order", Some((i % 200) as f64), 1001).allowed as usize;
+            allowed += d
+                .decide("refund_order", Some((i % 200) as f64), 1001)
+                .allowed as usize;
         }
         let per = t.elapsed().as_secs_f64() / n as f64 * 1e6;
         eprintln!("[embedded] {per:.2} us par decision ({allowed} permises sur {n})");
@@ -512,19 +873,34 @@ mod tests {
         let (b64, sig) = signed(&key, &sample("bot", 10, 1000));
         d.load(&b64, &sig, 1000).unwrap();
         let (fb64, fsig) = signed(&other, &sample("bot", 11, 1001));
-        assert!(matches!(d.load(&fb64, &fsig, 1001), Err(BundleError::BadSignature)));
+        assert!(matches!(
+            d.load(&fb64, &fsig, 1001),
+            Err(BundleError::BadSignature)
+        ));
         // Contenu modifie apres signature.
         let mut tampered = sample("bot", 12, 1002);
         let (json, _) = tampered.encode();
         let good_sig = hex::encode(key.sign(&Bundle::signing_bytes(&json)).to_bytes());
         tampered.default = "allow".into();
-        assert!(matches!(d.load(&tampered.encode().1, &good_sig, 1002), Err(BundleError::BadSignature)));
+        assert!(matches!(
+            d.load(&tampered.encode().1, &good_sig, 1002),
+            Err(BundleError::BadSignature)
+        ));
         let (ob64, osig) = signed(&key, &sample("bot", 9, 1003));
-        assert!(matches!(d.load(&ob64, &osig, 1003), Err(BundleError::Rollback { .. })));
+        assert!(matches!(
+            d.load(&ob64, &osig, 1003),
+            Err(BundleError::Rollback { .. })
+        ));
         let (ab64, asig) = signed(&key, &sample("alice", 13, 1004));
-        assert!(matches!(d.load(&ab64, &asig, 1004), Err(BundleError::WrongAgent)));
+        assert!(matches!(
+            d.load(&ab64, &asig, 1004),
+            Err(BundleError::WrongAgent)
+        ));
         let (eb64, esig) = signed(&key, &sample("bot", 14, 1000));
-        assert!(matches!(d.load(&eb64, &esig, 5000), Err(BundleError::Expired)));
+        assert!(matches!(
+            d.load(&eb64, &esig, 5000),
+            Err(BundleError::Expired)
+        ));
         // Le premier paquet decide toujours.
         assert!(d.decide("refund_order", Some(80.0), 1010).allowed);
         // Arret d'urgence dans un paquet plus recent : tout est refuse.
@@ -532,6 +908,9 @@ mod tests {
         stopped.stops = vec!["agent:bot".into()];
         let (sb64, ssig) = signed(&key, &stopped);
         d.load(&sb64, &ssig, 1010).unwrap();
-        assert_eq!(d.decide("refund_order", Some(80.0), 1011).reason, "emergency_stop");
+        assert_eq!(
+            d.decide("refund_order", Some(80.0), 1011).reason,
+            "emergency_stop"
+        );
     }
 }

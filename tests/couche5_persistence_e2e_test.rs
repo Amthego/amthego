@@ -11,8 +11,8 @@
 //! 7. Verify council log persistence
 //! 8. Verify deontic modality persistence
 
-use amthe_parser::adn_store::AdnStore;
 use amthe_parser::adn_delta_detector::ADNDeltaDetector;
+use amthe_parser::adn_store::AdnStore;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -77,12 +77,24 @@ fn test_couche5_full_persistence_lifecycle() {
         for i in 0..10 {
             let (hash, payload, relations) = create_test_entry(
                 i,
-                0.5 + (i as f64 * 0.05),  // sigma: 0.5, 0.55, 0.6, ..., 0.95
-                if i > 0 { Some(make_test_hash(i - 1, "test")) } else { None },
+                0.5 + (i as f64 * 0.05), // sigma: 0.5, 0.55, 0.6, ..., 0.95
+                if i > 0 {
+                    Some(make_test_hash(i - 1, "test"))
+                } else {
+                    None
+                },
             );
 
-            let parent_hash_str = if i > 0 { make_test_hash(i - 1, "test") } else { String::new() };
-            let parent_hash_ref = if i > 0 { Some(parent_hash_str.as_str()) } else { None };
+            let parent_hash_str = if i > 0 {
+                make_test_hash(i - 1, "test")
+            } else {
+                String::new()
+            };
+            let parent_hash_ref = if i > 0 {
+                Some(parent_hash_str.as_str())
+            } else {
+                None
+            };
             let agent_str = format!("agent_{}", i % 3);
             let conv_str = format!("conv_{}", i / 2);
 
@@ -110,7 +122,11 @@ fn test_couche5_full_persistence_lifecycle() {
         for i in [0, 2, 4, 6, 8].iter() {
             let hash = make_test_hash(*i, "test");
             store
-                .commit(&hash, &format!("councilor_{}", i % 2), Some("Approved by council"))
+                .commit(
+                    &hash,
+                    &format!("councilor_{}", i % 2),
+                    Some("Approved by council"),
+                )
                 .expect("Failed to commit entry");
         }
 
@@ -253,12 +269,14 @@ fn test_couche5_full_persistence_lifecycle() {
             .council_log_for(&hash)
             .expect("Failed to get council log");
 
-        assert!(!log_entries.is_empty(), "Council log is empty for committed entry {}", i);
+        assert!(
+            !log_entries.is_empty(),
+            "Council log is empty for committed entry {}",
+            i
+        );
 
         // Check that at least one commit action exists
-        let has_commit = log_entries
-            .iter()
-            .any(|log| log.action == "commit");
+        let has_commit = log_entries.iter().any(|log| log.action == "commit");
         assert!(
             has_commit,
             "No commit action found in council log for entry {}",
@@ -275,10 +293,8 @@ fn test_couche5_full_persistence_lifecycle() {
 
     // 4E: Verify relations are persistent (with modality)
     for i in 0..10 {
-        let _hash = make_test_hash(i, "test");  // Create hash to match entry pattern below
-        let relations = store
-            .all_relations()
-            .expect("Failed to get all relations");
+        let _hash = make_test_hash(i, "test"); // Create hash to match entry pattern below
+        let relations = store.all_relations().expect("Failed to get all relations");
 
         // Should have at least some relations total (all 10 entries have one relation each)
         assert!(!relations.is_empty(), "Relations not persisted");
@@ -294,7 +310,8 @@ fn test_couche5_full_persistence_lifecycle() {
             .collect();
 
         assert_eq!(
-            entry_relations.len(), 1,
+            entry_relations.len(),
+            1,
             "Expected 1 relation for entry {}, found {}",
             i,
             entry_relations.len()
@@ -310,12 +327,17 @@ fn test_couche5_full_persistence_lifecycle() {
     let has_must = deontic_relations
         .iter()
         .any(|r| r.get("modality").map(|m| m == "MUST").unwrap_or(false));
-    let has_permission = deontic_relations
-        .iter()
-        .any(|r| r.get("modality").map(|m| m == "PERMISSION").unwrap_or(false));
+    let has_permission = deontic_relations.iter().any(|r| {
+        r.get("modality")
+            .map(|m| m == "PERMISSION")
+            .unwrap_or(false)
+    });
 
     assert!(has_must, "MUST modality not found in deontic relations");
-    assert!(has_permission, "PERMISSION modality not found in deontic relations");
+    assert!(
+        has_permission,
+        "PERMISSION modality not found in deontic relations"
+    );
 
     // ========== PHASE 5: TEST DELTA DETECTION ACROSS RESTART ==========
 
@@ -355,7 +377,10 @@ fn test_couche5_full_persistence_lifecycle() {
 
     assert_eq!(outcome1.distinct_voters, 1);
     assert_eq!(outcome1.quorum_size, 3);
-    assert!(!outcome1.quorum_reached, "Quorum should not be reached with 1 voter");
+    assert!(
+        !outcome1.quorum_reached,
+        "Quorum should not be reached with 1 voter"
+    );
 
     // Second vote from different voter
     let outcome2 = store_vote
@@ -363,7 +388,10 @@ fn test_couche5_full_persistence_lifecycle() {
         .expect("Failed to cast vote 2");
 
     assert_eq!(outcome2.distinct_voters, 2);
-    assert!(!outcome2.quorum_reached, "Quorum should not be reached with 2 voters");
+    assert!(
+        !outcome2.quorum_reached,
+        "Quorum should not be reached with 2 voters"
+    );
 
     // Third vote reaches quorum
     let outcome3 = store_vote
@@ -371,14 +399,20 @@ fn test_couche5_full_persistence_lifecycle() {
         .expect("Failed to cast vote 3");
 
     assert_eq!(outcome3.distinct_voters, 3);
-    assert!(outcome3.quorum_reached, "Quorum should be reached with 3 voters");
+    assert!(
+        outcome3.quorum_reached,
+        "Quorum should be reached with 3 voters"
+    );
 
     // Verify entry 7 is now committed
     let entry_7 = store_vote
         .get(&hash_7)
         .expect("Failed to get entry 7")
         .expect("Entry 7 not found");
-    assert!(entry_7.committed, "Entry 7 should be committed after quorum");
+    assert!(
+        entry_7.committed,
+        "Entry 7 should be committed after quorum"
+    );
 
     // ========== CLEANUP ==========
     if Path::new(db_path).exists() {
@@ -500,7 +534,10 @@ fn test_couche5_committed_flag_persistence_cycles() {
             .get(&hash)
             .expect("Failed to get entry (cycle 3)")
             .expect("Entry not found (cycle 3)");
-        assert!(!entry.committed, "Entry should be revoked (uncommitted) in cycle 3");
+        assert!(
+            !entry.committed,
+            "Entry should be revoked (uncommitted) in cycle 3"
+        );
     }
 
     // Cycle 4: Verify final state
@@ -511,7 +548,10 @@ fn test_couche5_committed_flag_persistence_cycles() {
             .expect("Failed to get entry (cycle 4)")
             .expect("Entry not found (cycle 4)");
 
-        assert!(!entry.committed, "Entry should remain uncommitted after revoke");
+        assert!(
+            !entry.committed,
+            "Entry should remain uncommitted after revoke"
+        );
 
         let log = store
             .council_log_for(&hash)
@@ -653,9 +693,7 @@ fn test_couche5_relations_modality_persistence() {
     {
         let store = AdnStore::open(db_path).expect("Failed to reopen database");
 
-        let all_relations = store
-            .all_relations()
-            .expect("Failed to get all relations");
+        let all_relations = store.all_relations().expect("Failed to get all relations");
 
         assert_eq!(all_relations.len(), 3, "Expected 3 relations to persist");
 
@@ -726,7 +764,16 @@ fn test_couche5_large_scale_persistence() {
             };
 
             store
-                .put(&hash, &payload, None, None, i as f64 / 100.0, parent.as_deref(), None, Some(i as i64))
+                .put(
+                    &hash,
+                    &payload,
+                    None,
+                    None,
+                    i as f64 / 100.0,
+                    parent.as_deref(),
+                    None,
+                    Some(i as i64),
+                )
                 .expect("Failed to insert entry");
 
             // Commit every 5th entry
@@ -770,7 +817,11 @@ fn test_couche5_large_scale_persistence() {
             }
 
             let should_be_committed = test_idx % 5 == 0;
-            assert_eq!(entry.committed, should_be_committed, "Committed flag mismatch for entry {}", test_idx);
+            assert_eq!(
+                entry.committed, should_be_committed,
+                "Committed flag mismatch for entry {}",
+                test_idx
+            );
         }
     }
 

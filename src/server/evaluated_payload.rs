@@ -7,9 +7,9 @@
 //! This module implements layer 2: the metadata wrapper that holds
 //! server calibration results without ever modifying the signed payload.
 
-use serde::{Deserialize, Serialize};
-use crate::server::parser::AmthePayload;
 use crate::calibration::EwmaCalibration;
+use crate::server::parser::AmthePayload;
+use serde::{Deserialize, Serialize};
 
 /// Layer 2: Server-side evaluation metadata
 ///
@@ -53,7 +53,7 @@ pub struct EvaluatedPayload {
 pub struct GovernanceSnapshot {
     pub sender: String,
     pub breaker_trips: u32,
-    pub circuit_state: String,  // "open", "closed", "half_open"
+    pub circuit_state: String, // "open", "closed", "half_open"
     pub drift_ratio: f64,
     pub drift_flagged: bool,
     pub semantic_warnings_count: u32,
@@ -64,8 +64,8 @@ pub struct GovernanceSnapshot {
 pub struct VerdictRecord {
     pub timestamp_utc: chrono::DateTime<chrono::Utc>,
     pub is_correct: bool,
-    pub verdict_source: String,  // "human_validation", "cross_model_consensus", "later_reconciliation"
-    pub confidence: f64,  // Verdict confidence (0.0..1.0)
+    pub verdict_source: String, // "human_validation", "cross_model_consensus", "later_reconciliation"
+    pub confidence: f64,        // Verdict confidence (0.0..1.0)
 }
 
 impl EvaluatedPayload {
@@ -149,7 +149,8 @@ impl EvaluatedPayload {
             return None;
         }
 
-        let weighted_correct: f64 = self.collected_verdicts
+        let weighted_correct: f64 = self
+            .collected_verdicts
             .iter()
             .map(|v| if v.is_correct { v.confidence } else { 0.0 })
             .sum();
@@ -168,27 +169,20 @@ mod tests {
     #[test]
     fn test_evaluated_payload_creation() {
         let raw = AmthePayload::default();
-        let evaluated = EvaluatedPayload::new(
-            raw,
-            "abc123".to_string(),
-            0.85,
-            0.9,
-        );
+        let evaluated = EvaluatedPayload::new(raw, "abc123".to_string(), 0.85, 0.9);
 
         assert_eq!(evaluated.server_sigma_effective, 0.85);
         assert_eq!(evaluated.agent_trust_snapshot, 0.9);
-        assert!(!evaluated.is_complete(), "Should not be complete without governance snapshot");
+        assert!(
+            !evaluated.is_complete(),
+            "Should not be complete without governance snapshot"
+        );
     }
 
     #[test]
     fn test_verdict_consensus() {
         let raw = AmthePayload::default();
-        let mut evaluated = EvaluatedPayload::new(
-            raw,
-            "abc123".to_string(),
-            0.85,
-            0.9,
-        );
+        let mut evaluated = EvaluatedPayload::new(raw, "abc123".to_string(), 0.85, 0.9);
 
         evaluated.add_verdict(true, "consensus".to_string(), 0.95);
         evaluated.add_verdict(true, "consensus".to_string(), 0.90);

@@ -74,7 +74,14 @@ async fn test_search_entity_resolves_marie_curie_on_real_wikidata() {
     // sujet est le chemin le plus court pour exercer search_entity() sans
     // dupliquer sa logique privee ici (elle n'est pas pub(crate)).
     let result = verifier
-        .verify_relation("Marie Curie", "unmapped_predicate_probe", "Marie Curie", "en", 1, 1)
+        .verify_relation(
+            "Marie Curie",
+            "unmapped_predicate_probe",
+            "Marie Curie",
+            "en",
+            1,
+            1,
+        )
         .await;
 
     eprintln!("resultat reel wikidata.org (self-check Marie Curie): {result:#?}");

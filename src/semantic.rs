@@ -32,14 +32,42 @@ pub const DEPRECATED_OPERATORS: &[&str] = &["MUTUAL"];
 /// d'opcodes plutot que de la dupliquer -- meme raison que
 /// `parser::VALID_CONSTRAINT_MODALITIES`/`VALID_UNCERTAINTY_STATUSES`.
 pub(crate) const OFFICIAL_OPERATORS: &[&str] = &[
-    "ARR", "ARR.CREATE", "ARR.JOIN", "ARR.PRODUCE", "ARR.ACCESS",
-    "INTENT", "MAINTAIN", "TRANSFORM", "RESIST", "AMP", "INH",
-    "PRESSURE", "CATALYZE", "TRANSMIT_FAITHFUL", "TRANSMIT_INFER",
-    "COMMAND", "ASK", "STATE", "PERFORM", "RECOMMEND",
-    "EQUALS", "POSSESSES", "RESEMBLES", "CO_LOCATES", "OPPOSES",
-    "COMPARES", "ENTAILS", "CONTRADICTS",
-    "KNOWS", "BELIEVES", "ASSUMES", "DOUBTS", "DISBELIEVES",
-    "BEFORE", "AFTER", "DURING",
+    "ARR",
+    "ARR.CREATE",
+    "ARR.JOIN",
+    "ARR.PRODUCE",
+    "ARR.ACCESS",
+    "INTENT",
+    "MAINTAIN",
+    "TRANSFORM",
+    "RESIST",
+    "AMP",
+    "INH",
+    "PRESSURE",
+    "CATALYZE",
+    "TRANSMIT_FAITHFUL",
+    "TRANSMIT_INFER",
+    "COMMAND",
+    "ASK",
+    "STATE",
+    "PERFORM",
+    "RECOMMEND",
+    "EQUALS",
+    "POSSESSES",
+    "RESEMBLES",
+    "CO_LOCATES",
+    "OPPOSES",
+    "COMPARES",
+    "ENTAILS",
+    "CONTRADICTS",
+    "KNOWS",
+    "BELIEVES",
+    "ASSUMES",
+    "DOUBTS",
+    "DISBELIEVES",
+    "BEFORE",
+    "AFTER",
+    "DURING",
     // AJOUTE EN DERNIER, JAMAIS INSERE AU MILIEU : structural.rs encode cet
     // operateur par SA POSITION dans ce tableau (un octet, voir
     // `OFFICIAL_OPERATORS.iter().position(...)` / `.get(op_byte as usize)`
@@ -137,13 +165,30 @@ pub fn official_operators() -> &'static [&'static str] {
 // mort par accident, retirer ce const casserait le garde-fou en silence.
 #[allow(dead_code)]
 pub(crate) const OPERATORS_WITH_FORMAL_SEMANTICS: &[&str] = &[
-    "ARR", "ARR.CREATE", "ARR.PRODUCE", "ARR.JOIN", "ARR.ACCESS", "PERFORM",
-    "MAINTAIN", "AMP", "INH",
-    "ENTAILS", "CONTRADICTS", "OPPOSES", "EQUALS",
-    "KNOWS", "BELIEVES", "DISBELIEVES", "DOUBTS",
-    "BEFORE", "AFTER", "DURING",
-    "RESEMBLES", "CO_LOCATES",
-    "REACTS", "INVOLVES",
+    "ARR",
+    "ARR.CREATE",
+    "ARR.PRODUCE",
+    "ARR.JOIN",
+    "ARR.ACCESS",
+    "PERFORM",
+    "MAINTAIN",
+    "AMP",
+    "INH",
+    "ENTAILS",
+    "CONTRADICTS",
+    "OPPOSES",
+    "EQUALS",
+    "KNOWS",
+    "BELIEVES",
+    "DISBELIEVES",
+    "DOUBTS",
+    "BEFORE",
+    "AFTER",
+    "DURING",
+    "RESEMBLES",
+    "CO_LOCATES",
+    "REACTS",
+    "INVOLVES",
     "EITHER_OR",
     "ASSUMES",
 ];
@@ -195,10 +240,19 @@ pub(crate) const OPERATORS_WITH_FORMAL_SEMANTICS: &[&str] = &[
 ///     pour prevenir.
 #[allow(dead_code)]
 pub(crate) const GRANDFATHERED_UNDEFINED_OPERATORS: &[&str] = &[
-    "INTENT", "TRANSFORM", "RESIST",
-    "PRESSURE", "CATALYZE", "TRANSMIT_FAITHFUL", "TRANSMIT_INFER",
-    "COMMAND", "ASK", "STATE", "RECOMMEND",
-    "POSSESSES", "COMPARES",
+    "INTENT",
+    "TRANSFORM",
+    "RESIST",
+    "PRESSURE",
+    "CATALYZE",
+    "TRANSMIT_FAITHFUL",
+    "TRANSMIT_INFER",
+    "COMMAND",
+    "ASK",
+    "STATE",
+    "RECOMMEND",
+    "POSSESSES",
+    "COMPARES",
     "SATISFIES",
 ];
 
@@ -380,10 +434,21 @@ pub const EPISTEMIC_ANTONYMS: &[(&str, &str)] = &[("BELIEVES", "DISBELIEVES")];
 /// au niveau INTENT_PAYLOAD (le type d'acte lui-meme) -- les deux couches
 /// deja separees par le format wire depuis le debut du projet.
 pub const FIPA_PERFORMATIVES: &[&str] = &[
-    "REQUEST", "INFORM", "QUERY_IF", "QUERY_REF",
-    "PROPOSE", "ACCEPT_PROPOSAL", "REJECT_PROPOSAL", "CFP",
-    "AGREE", "REFUSE", "CANCEL",
-    "CONFIRM", "DISCONFIRM", "FAILURE", "NOT_UNDERSTOOD",
+    "REQUEST",
+    "INFORM",
+    "QUERY_IF",
+    "QUERY_REF",
+    "PROPOSE",
+    "ACCEPT_PROPOSAL",
+    "REJECT_PROPOSAL",
+    "CFP",
+    "AGREE",
+    "REFUSE",
+    "CANCEL",
+    "CONFIRM",
+    "DISCONFIRM",
+    "FAILURE",
+    "NOT_UNDERSTOOD",
     "SUBSCRIBE",
 ];
 
@@ -446,7 +511,7 @@ pub fn negotiation_status_for(purpose: &str) -> Option<&'static str> {
 // listes et risquer qu'elles divergent de l'Axiome D intra-payload
 // (check_axiom_d ci-dessous).
 pub const FORBIDDEN_MODALITIES: &[&str] = &["MUST_NOT", "FORBID"];
-pub const REQUIRED_MODALITIES:  &[&str] = &["MUST", "REQUIRE"];
+pub const REQUIRED_MODALITIES: &[&str] = &["MUST", "REQUIRE"];
 // FIX 2026-10-28 : ARR.JOIN et ARR.ACCESS manquaient ici alors que
 // AMTHE_SPEC_v5_0.md ligne 378 les classe explicitement dans la MEME
 // categorie "Causalite" que ARR/ARR.CREATE/ARR.PRODUCE (les 5 ARR.*
@@ -459,24 +524,104 @@ pub const REQUIRED_MODALITIES:  &[&str] = &["MUST", "REQUIRE"];
 // "(monitor) ARR.ACCESS patient_record" au meme tau passait sans
 // detection -- exactement le genre de contradiction que ce check existe
 // pour attraper pour les 3 autres membres de la meme famille.
-const PERFORMED_OPERATORS:  &[&str] = &["PERFORM", "ARR", "ARR.CREATE", "ARR.PRODUCE", "ARR.JOIN", "ARR.ACCESS"];
+const PERFORMED_OPERATORS: &[&str] = &[
+    "PERFORM",
+    "ARR",
+    "ARR.CREATE",
+    "ARR.PRODUCE",
+    "ARR.JOIN",
+    "ARR.ACCESS",
+];
 const VALID_TAU: &[&str] = &["p", "n", "f", "p_past", "n_present", "f_future"];
 
 /// R9 (port depuis parser.py ATTRIBUTE_ONTOLOGY) — valeurs canoniques pour
 /// les 8 clés d'attributs sémantiques. Hors ontologie = warning, pas erreur.
 const ATTRIBUTE_ONTOLOGY: &[(&str, &[&str])] = &[
     ("polarity", &["positive", "negative", "neutral"]),
-    ("quantifier", &["universal", "existential", "negative", "partial", "plural", "singular", "definite", "indefinite"]),
-    ("frequency", &["always", "often", "sometimes", "rarely", "never", "occasional", "habitual", "exclusive"]),
-    ("scope", &["universal", "partial", "wide", "narrow", "distributive", "collective", "reflexive", "external"]),
-    ("mood", &["indicative", "imperative", "interrogative", "subjunctive", "conditional", "optative"]),
-    ("aspect", &["perfective", "imperfective", "progressive", "habitual", "iterative", "perfect"]),
-    ("epistemic", &["known", "unknown", "estimated", "inferred", "believed", "doubted", "certain"]),
-    ("evidential", &["visual", "hearsay", "inference", "direct", "report"]),
+    (
+        "quantifier",
+        &[
+            "universal",
+            "existential",
+            "negative",
+            "partial",
+            "plural",
+            "singular",
+            "definite",
+            "indefinite",
+        ],
+    ),
+    (
+        "frequency",
+        &[
+            "always",
+            "often",
+            "sometimes",
+            "rarely",
+            "never",
+            "occasional",
+            "habitual",
+            "exclusive",
+        ],
+    ),
+    (
+        "scope",
+        &[
+            "universal",
+            "partial",
+            "wide",
+            "narrow",
+            "distributive",
+            "collective",
+            "reflexive",
+            "external",
+        ],
+    ),
+    (
+        "mood",
+        &[
+            "indicative",
+            "imperative",
+            "interrogative",
+            "subjunctive",
+            "conditional",
+            "optative",
+        ],
+    ),
+    (
+        "aspect",
+        &[
+            "perfective",
+            "imperfective",
+            "progressive",
+            "habitual",
+            "iterative",
+            "perfect",
+        ],
+    ),
+    (
+        "epistemic",
+        &[
+            "known",
+            "unknown",
+            "estimated",
+            "inferred",
+            "believed",
+            "doubted",
+            "certain",
+        ],
+    ),
+    (
+        "evidential",
+        &["visual", "hearsay", "inference", "direct", "report"],
+    ),
 ];
 
 fn ontology_values(key: &str) -> Option<&'static [&'static str]> {
-    ATTRIBUTE_ONTOLOGY.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+    ATTRIBUTE_ONTOLOGY
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| *v)
 }
 
 /// R10 (port depuis parser.py, logique réelle à deux paliers) :
@@ -487,19 +632,21 @@ const ATTR_ERROR_THRESHOLD: usize = 12;
 
 #[derive(Debug, Clone)]
 pub struct SemanticError {
-    pub code:    String,
+    pub code: String,
     pub message: String,
-    pub line:    usize,
+    pub line: usize,
 }
 
 fn attr_sigma(rel: &Relation) -> Option<f64> {
-    rel.attrs.iter()
+    rel.attrs
+        .iter()
         .find(|f| f.name == "sigma" || f.name == "σ")
         .and_then(|f| f.value.parse::<f64>().ok())
 }
 
 fn attr_tau(rel: &Relation) -> Option<String> {
-    rel.attrs.iter()
+    rel.attrs
+        .iter()
         .find(|f| f.name == "tau" || f.name == "τ")
         .map(|f| f.value.clone())
 }
@@ -522,7 +669,10 @@ impl<'a> SemanticValidator<'a> {
     }
 
     pub fn with_domain(all: &'a [Relation], domain: &'a str) -> Self {
-        SemanticValidator { all, domain: Some(domain) }
+        SemanticValidator {
+            all,
+            domain: Some(domain),
+        }
     }
 
     fn constraints(&self) -> impl Iterator<Item = &Relation> {
@@ -597,16 +747,21 @@ impl<'a> SemanticValidator<'a> {
     /// bloc/valeur -- "sujet OP cible" en une seule string -- que le parser reel
     /// ne produit jamais) sur des Relation adaptees depuis un vrai AmthePayload.
     pub fn check_operator_whitelist(&self) -> Vec<SemanticError> {
-        let mut errors: Vec<SemanticError> = self.all.iter()
-            .filter(|r| !r.operator.is_empty())
-            .filter(|r| !OFFICIAL_OPERATORS.contains(&r.operator.as_str()))
-            .filter(|r| !DEPRECATED_OPERATORS.contains(&r.operator.as_str()))
-            .filter(|r| !self.domain
-                .map(|d| crate::domains::is_domain_operator(&r.operator, d))
-                .unwrap_or(false))
-            .map(|r| SemanticError {
-                code: "E101".to_string(),
-                message: format!(
+        let mut errors: Vec<SemanticError> =
+            self.all
+                .iter()
+                .filter(|r| !r.operator.is_empty())
+                .filter(|r| !OFFICIAL_OPERATORS.contains(&r.operator.as_str()))
+                .filter(|r| !DEPRECATED_OPERATORS.contains(&r.operator.as_str()))
+                .filter(|r| {
+                    !self
+                        .domain
+                        .map(|d| crate::domains::is_domain_operator(&r.operator, d))
+                        .unwrap_or(false)
+                })
+                .map(|r| SemanticError {
+                    code: "E101".to_string(),
+                    message: format!(
                     // 2026-10-30: etait un "36" code en dur, perime des que
                     // OFFICIAL_OPERATORS a grossi au-dela de ce compte sans
                     // que ce message ne soit mis a jour (trouve en direct en
@@ -615,9 +770,9 @@ impl<'a> SemanticValidator<'a> {
                     "Opérateur invalide '{}' — absent des {} opérateurs officiels (relation n°{})",
                     r.operator, OFFICIAL_OPERATORS.len(), r.line
                 ),
-                line: r.line,
-            })
-            .collect();
+                    line: r.line,
+                })
+                .collect();
 
         errors.extend(
             self.all.iter()
@@ -648,7 +803,9 @@ impl<'a> SemanticValidator<'a> {
         let constraints: Vec<&Relation> = self.constraints().collect();
         for c1 in &constraints {
             let Some(ref m1) = c1.modality else { continue };
-            if !REQUIRED_MODALITIES.contains(&m1.as_str()) { continue }
+            if !REQUIRED_MODALITIES.contains(&m1.as_str()) {
+                continue;
+            }
             for c2 in &constraints {
                 let Some(ref m2) = c2.modality else { continue };
                 if FORBIDDEN_MODALITIES.contains(&m2.as_str())
@@ -706,7 +863,10 @@ impl<'a> SemanticValidator<'a> {
         let mut entails_edges: HashMap<&str, Vec<&str>> = HashMap::new();
         for r in self.relations() {
             if r.operator == "ENTAILS" {
-                entails_edges.entry(r.subject.as_str()).or_default().push(r.object.as_str());
+                entails_edges
+                    .entry(r.subject.as_str())
+                    .or_default()
+                    .push(r.object.as_str());
             }
         }
         if entails_edges.is_empty() {
@@ -737,9 +897,13 @@ impl<'a> SemanticValidator<'a> {
         let constraints: Vec<&Relation> = self.constraints().collect();
         for c1 in &constraints {
             let Some(ref m1) = c1.modality else { continue };
-            if !REQUIRED_MODALITIES.contains(&m1.as_str()) { continue }
+            if !REQUIRED_MODALITIES.contains(&m1.as_str()) {
+                continue;
+            }
             let entailed = reachable(c1.object.as_str());
-            if entailed.is_empty() { continue }
+            if entailed.is_empty() {
+                continue;
+            }
             for c2 in &constraints {
                 let Some(ref m2) = c2.modality else { continue };
                 if FORBIDDEN_MODALITIES.contains(&m2.as_str())
@@ -766,7 +930,9 @@ impl<'a> SemanticValidator<'a> {
         let mut errors = Vec::new();
         for c in self.constraints() {
             let Some(ref m) = c.modality else { continue };
-            if !FORBIDDEN_MODALITIES.contains(&m.as_str()) { continue }
+            if !FORBIDDEN_MODALITIES.contains(&m.as_str()) {
+                continue;
+            }
             let c_tau = attr_tau(c);
             for r in self.relations() {
                 if PERFORMED_OPERATORS.contains(&r.operator.as_str())
@@ -787,7 +953,6 @@ impl<'a> SemanticValidator<'a> {
         }
         errors
     }
-
 
     fn check_contradicts_symmetry(&self) -> Vec<SemanticError> {
         let mut errors = Vec::new();
@@ -931,7 +1096,8 @@ impl<'a> SemanticValidator<'a> {
     /// l'application du contrat que l'operateur s'est deja donne au moment
     /// de son ajout, meme caractere que R9 (ontologie d'attributs) pour les
     /// 8 cles generiques, juste scope a cet operateur precis.
-    const REACTS_VALID_VALENCE: &'static [&'static str] = &["negative", "positive", "neutral", "mixed"];
+    const REACTS_VALID_VALENCE: &'static [&'static str] =
+        &["negative", "positive", "neutral", "mixed"];
 
     fn check_reacts_valence(&self) -> Vec<SemanticError> {
         let mut errors = Vec::new();
@@ -962,7 +1128,8 @@ impl<'a> SemanticValidator<'a> {
     /// commentaire d'ajout le dit explicitement), donc l'absence de
     /// l'attribut n'est jamais une erreur -- seulement une valeur presente
     /// mais hors de l'enumeration documentee.
-    const INVOLVES_VALID_ROLE: &'static [&'static str] = &["theme", "patient", "duration", "instrument"];
+    const INVOLVES_VALID_ROLE: &'static [&'static str] =
+        &["theme", "patient", "duration", "instrument"];
 
     fn check_involves_role(&self) -> Vec<SemanticError> {
         let mut errors = Vec::new();
@@ -1213,8 +1380,6 @@ impl<'a> SemanticValidator<'a> {
     // le commentaire de tete de ast.rs pour le detail complet de la
     // trouvaille.
 
-
-
     /// W502 — MAINTAIN avec τ=p
     fn check_maintain_tau(&self) -> Vec<SemanticError> {
         self.relations()
@@ -1223,7 +1388,10 @@ impl<'a> SemanticValidator<'a> {
                 let tau = attr_tau(r)?;
                 (tau == "p" || tau == "p_past").then(|| SemanticError {
                     code: "W502".to_string(),
-                    message: format!("MAINTAIN avec τ=p sémantiquement invalide (relation n°{})", r.line),
+                    message: format!(
+                        "MAINTAIN avec τ=p sémantiquement invalide (relation n°{})",
+                        r.line
+                    ),
                     line: r.line,
                 })
             })
@@ -1254,7 +1422,8 @@ impl<'a> SemanticValidator<'a> {
 
     /// W503 — tau hors {p, n, f}
     fn check_tau_values(&self) -> Vec<SemanticError> {
-        self.all.iter()
+        self.all
+            .iter()
             .filter_map(|r| {
                 let tau = attr_tau(r)?;
                 (!VALID_TAU.contains(&tau.as_str())).then(|| SemanticError {
@@ -1402,14 +1571,31 @@ mod tests {
     use super::*;
     use crate::ast::Field;
 
-    fn rel(subject: &str, op: &str, object: &str, sigma: f64, tau: &str, modality: Option<&str>) -> Relation {
+    fn rel(
+        subject: &str,
+        op: &str,
+        object: &str,
+        sigma: f64,
+        tau: &str,
+        modality: Option<&str>,
+    ) -> Relation {
         Relation {
             subject: subject.into(),
             operator: op.into(),
             object: object.into(),
             attrs: vec![
-                Field { name: "sigma".into(), type_hint: None, value: sigma.to_string(), line: 1 },
-                Field { name: "tau".into(), type_hint: None, value: tau.into(), line: 1 },
+                Field {
+                    name: "sigma".into(),
+                    type_hint: None,
+                    value: sigma.to_string(),
+                    line: 1,
+                },
+                Field {
+                    name: "tau".into(),
+                    type_hint: None,
+                    value: tau.into(),
+                    line: 1,
+                },
             ],
             modality: modality.map(String::from),
             line: 1,
@@ -1433,7 +1619,14 @@ mod tests {
     #[test]
     fn test_invalid_operator_in_constraint() {
         // Une contrainte utilise aussi `operator` pour le verbe : ex PRESCRIBE
-        let data = vec![rel("physician", "PRESCRIBEZ", "drug_A", 0.92, "n", Some("MUST"))];
+        let data = vec![rel(
+            "physician",
+            "PRESCRIBEZ",
+            "drug_A",
+            0.92,
+            "n",
+            Some("MUST"),
+        )];
         let v = SemanticValidator::new(&data);
         // PRESCRIBEZ n'est même pas dans la liste officielle des 36 —
         // ceci teste que la whitelist s'applique aussi aux CONSTRAINTS
@@ -1444,11 +1637,20 @@ mod tests {
     fn test_axiom_d_violation_detected() {
         let data = vec![
             rel("physician", "PRESCRIBE", "drug_A", 0.92, "n", Some("MUST")),
-            rel("physician", "PRESCRIBE", "drug_A", 1.0, "n", Some("MUST_NOT")),
+            rel(
+                "physician",
+                "PRESCRIBE",
+                "drug_A",
+                1.0,
+                "n",
+                Some("MUST_NOT"),
+            ),
         ];
         let v = SemanticValidator::new(&data);
-        assert!(v.validate().iter().any(|e| e.code == "E107"),
-                "Axiome D doit être détecté quand MUST et MUST_NOT partagent sujet+objet");
+        assert!(
+            v.validate().iter().any(|e| e.code == "E107"),
+            "Axiome D doit être détecté quand MUST et MUST_NOT partagent sujet+objet"
+        );
     }
 
     #[test]
@@ -1470,11 +1672,20 @@ mod tests {
         let data = vec![
             rel("physician", "PRESCRIBE", "drug_A", 0.92, "n", Some("MUST")),
             rel("drug_A", "ENTAILS", "monitoring_required", 0.95, "n", None),
-            rel("physician", "PERFORM", "monitoring_required", 1.0, "n", Some("MUST_NOT")),
+            rel(
+                "physician",
+                "PERFORM",
+                "monitoring_required",
+                1.0,
+                "n",
+                Some("MUST_NOT"),
+            ),
         ];
         let v = SemanticValidator::new(&data);
-        assert!(v.validate().iter().any(|e| e.code == "E110"),
-                "Axiome K doit etre detecte via une chaine ENTAILS directe");
+        assert!(
+            v.validate().iter().any(|e| e.code == "E110"),
+            "Axiome K doit etre detecte via une chaine ENTAILS directe"
+        );
     }
 
     #[test]
@@ -1484,12 +1695,28 @@ mod tests {
         let data = vec![
             rel("physician", "PRESCRIBE", "therapy", 0.92, "n", Some("MUST")),
             rel("therapy", "ENTAILS", "monitoring_required", 0.92, "n", None),
-            rel("monitoring_required", "ENTAILS", "renal_monitoring", 0.95, "n", None),
-            rel("physician", "PERFORM", "renal_monitoring", 1.0, "n", Some("MUST_NOT")),
+            rel(
+                "monitoring_required",
+                "ENTAILS",
+                "renal_monitoring",
+                0.95,
+                "n",
+                None,
+            ),
+            rel(
+                "physician",
+                "PERFORM",
+                "renal_monitoring",
+                1.0,
+                "n",
+                Some("MUST_NOT"),
+            ),
         ];
         let v = SemanticValidator::new(&data);
-        assert!(v.validate().iter().any(|e| e.code == "E110"),
-                "Axiome K doit etre detecte a travers une chaine ENTAILS transitive (2 sauts)");
+        assert!(
+            v.validate().iter().any(|e| e.code == "E110"),
+            "Axiome K doit etre detecte a travers une chaine ENTAILS transitive (2 sauts)"
+        );
     }
 
     #[test]
@@ -1499,7 +1726,14 @@ mod tests {
         let data = vec![
             rel("physician", "PRESCRIBE", "drug_A", 0.92, "n", Some("MUST")),
             rel("drug_A", "ENTAILS", "monitoring_required", 0.95, "n", None),
-            rel("nurse", "PERFORM", "monitoring_required", 1.0, "n", Some("MUST_NOT")),
+            rel(
+                "nurse",
+                "PERFORM",
+                "monitoring_required",
+                1.0,
+                "n",
+                Some("MUST_NOT"),
+            ),
         ];
         let v = SemanticValidator::new(&data);
         assert!(!v.validate().iter().any(|e| e.code == "E110"));
@@ -1511,7 +1745,14 @@ mod tests {
         // ENTAILS ne les relie -- pas de contradiction a inferer.
         let data = vec![
             rel("physician", "PRESCRIBE", "drug_A", 0.92, "n", Some("MUST")),
-            rel("physician", "PERFORM", "monitoring_required", 1.0, "n", Some("MUST_NOT")),
+            rel(
+                "physician",
+                "PERFORM",
+                "monitoring_required",
+                1.0,
+                "n",
+                Some("MUST_NOT"),
+            ),
         ];
         let v = SemanticValidator::new(&data);
         assert!(!v.validate().iter().any(|e| e.code == "E110"));
@@ -1524,13 +1765,22 @@ mod tests {
         // portee explicite exclut c1.object == c2.object).
         let data = vec![
             rel("physician", "PRESCRIBE", "drug_A", 0.92, "n", Some("MUST")),
-            rel("physician", "PRESCRIBE", "drug_A", 1.0, "n", Some("MUST_NOT")),
+            rel(
+                "physician",
+                "PRESCRIBE",
+                "drug_A",
+                1.0,
+                "n",
+                Some("MUST_NOT"),
+            ),
         ];
         let v = SemanticValidator::new(&data);
         let errors = v.validate();
         assert!(errors.iter().any(|e| e.code == "E107"));
-        assert!(!errors.iter().any(|e| e.code == "E110"),
-                "E110 ne doit pas dupliquer E107 sur le meme (subject, object)");
+        assert!(
+            !errors.iter().any(|e| e.code == "E110"),
+            "E110 ne doit pas dupliquer E107 sur le meme (subject, object)"
+        );
     }
 
     #[test]
@@ -1553,8 +1803,10 @@ mod tests {
             rel("alice", "DISBELIEVES", "bob_left_early", 0.80, "n", None),
         ];
         let v = SemanticValidator::new(&data);
-        assert!(v.validate().iter().any(|e| e.code == "E703"),
-                "BELIEVES et DISBELIEVES sur le meme (sujet, objet) doit etre detecte");
+        assert!(
+            v.validate().iter().any(|e| e.code == "E703"),
+            "BELIEVES et DISBELIEVES sur le meme (sujet, objet) doit etre detecte"
+        );
     }
 
     #[test]
@@ -1571,7 +1823,14 @@ mod tests {
     fn test_epistemic_antonym_different_objects_no_violation() {
         let data = vec![
             rel("alice", "BELIEVES", "bob_left_early", 0.80, "n", None),
-            rel("alice", "DISBELIEVES", "carla_arrived_late", 0.80, "n", None),
+            rel(
+                "alice",
+                "DISBELIEVES",
+                "carla_arrived_late",
+                0.80,
+                "n",
+                None,
+            ),
         ];
         let v = SemanticValidator::new(&data);
         assert!(!v.validate().iter().any(|e| e.code == "E703"));
@@ -1582,7 +1841,14 @@ mod tests {
         // DISBELIEVES est maintenant officiel (2026-09-23) -- avant ce fix,
         // il passait quand meme (E101 est un warning, jamais bloquant), mais
         // ce test verifie explicitement qu'il ne genere plus AUCUN warning.
-        let data = vec![rel("alice", "DISBELIEVES", "bob_left_early", 0.80, "n", None)];
+        let data = vec![rel(
+            "alice",
+            "DISBELIEVES",
+            "bob_left_early",
+            0.80,
+            "n",
+            None,
+        )];
         let v = SemanticValidator::new(&data);
         assert!(!v.validate().iter().any(|e| e.code == "E101"));
     }
@@ -1630,7 +1896,14 @@ mod tests {
         // SATISFIES est officiel depuis le 2026-10-05, meme audit --
         // POSSESSES surcharge par la satisfaction de precondition, ex.
         // complex_004 ("disclosure POSSESSES consent" -> desaccord de juge).
-        let data = vec![rel("disclosure", "SATISFIES", "consent", 0.90, "n", Some("UNLESS"))];
+        let data = vec![rel(
+            "disclosure",
+            "SATISFIES",
+            "consent",
+            0.90,
+            "n",
+            Some("UNLESS"),
+        )];
         let v = SemanticValidator::new(&data);
         assert!(!v.validate().iter().any(|e| e.code == "E101"));
     }
@@ -1653,21 +1926,46 @@ mod tests {
         // PRESCRIRE/ADMINISTRER en francais) -- mise a jour en miroir.
         let data = vec![
             rel("physician", "PRESCRIBE", "drug_A", 0.92, "n", Some("MUST")),
-            rel("patient", "ADMINISTER", "drug_A", 1.0, "n", Some("MUST_NOT")),
+            rel(
+                "patient",
+                "ADMINISTER",
+                "drug_A",
+                1.0,
+                "n",
+                Some("MUST_NOT"),
+            ),
             rel("patient", "POSSESSES", "risk", 0.85, "n", None),
             rel("physician", "KNOWS", "diagnosis", 0.97, "n", None),
         ];
         let v = SemanticValidator::with_domain(&data, "médical");
-        let hard: Vec<_> = v.validate().iter().filter(|e| e.code.starts_with('E')).cloned().collect();
+        let hard: Vec<_> = v
+            .validate()
+            .iter()
+            .filter(|e| e.code.starts_with('E'))
+            .cloned()
+            .collect();
         assert!(hard.is_empty(), "Payload propre : {:?}", hard);
     }
 
-    fn rel_with_attrs(subject: &str, op: &str, object: &str, extra_attrs: Vec<(&str, &str)>) -> Relation {
-        let mut attrs = vec![
-            Field { name: "sigma".into(), type_hint: None, value: "0.8".into(), line: 1 },
-        ];
+    fn rel_with_attrs(
+        subject: &str,
+        op: &str,
+        object: &str,
+        extra_attrs: Vec<(&str, &str)>,
+    ) -> Relation {
+        let mut attrs = vec![Field {
+            name: "sigma".into(),
+            type_hint: None,
+            value: "0.8".into(),
+            line: 1,
+        }];
         for (k, v) in extra_attrs {
-            attrs.push(Field { name: k.into(), type_hint: None, value: v.into(), line: 1 });
+            attrs.push(Field {
+                name: k.into(),
+                type_hint: None,
+                value: v.into(),
+                line: 1,
+            });
         }
         Relation {
             subject: subject.into(),
@@ -1681,14 +1979,24 @@ mod tests {
 
     #[test]
     fn test_r9_canonical_value_passes() {
-        let data = vec![rel_with_attrs("x", "STATE", "y", vec![("polarity", "positive")])];
+        let data = vec![rel_with_attrs(
+            "x",
+            "STATE",
+            "y",
+            vec![("polarity", "positive")],
+        )];
         let v = SemanticValidator::new(&data);
         assert!(!v.validate().iter().any(|e| e.code == "R9"));
     }
 
     #[test]
     fn test_r9_non_canonical_value_warns() {
-        let data = vec![rel_with_attrs("x", "STATE", "y", vec![("polarity", "maybe")])];
+        let data = vec![rel_with_attrs(
+            "x",
+            "STATE",
+            "y",
+            vec![("polarity", "maybe")],
+        )];
         let v = SemanticValidator::new(&data);
         assert!(v.validate().iter().any(|e| e.code == "R9"));
     }
@@ -1696,7 +2004,12 @@ mod tests {
     #[test]
     fn test_r9_unknown_key_ignored() {
         // Clé custom hors ontologie sémantique : permissif, pas de warning R9.
-        let data = vec![rel_with_attrs("x", "STATE", "y", vec![("custom_key", "anything")])];
+        let data = vec![rel_with_attrs(
+            "x",
+            "STATE",
+            "y",
+            vec![("custom_key", "anything")],
+        )];
         let v = SemanticValidator::new(&data);
         assert!(!v.validate().iter().any(|e| e.code == "R9"));
     }
@@ -1706,7 +2019,10 @@ mod tests {
         let extra: Vec<(&str, &str)> = (0..5).map(|_| ("modifier", "x")).collect();
         let data = vec![rel_with_attrs("x", "STATE", "y", extra)];
         let v = SemanticValidator::new(&data);
-        assert!(!v.validate().iter().any(|e| e.code == "R10" || e.code == "W504"));
+        assert!(!v
+            .validate()
+            .iter()
+            .any(|e| e.code == "R10" || e.code == "W504"));
     }
 
     #[test]
@@ -1716,8 +2032,14 @@ mod tests {
         let data = vec![rel_with_attrs("x", "STATE", "y", extra)];
         let v = SemanticValidator::new(&data);
         let errs = v.validate();
-        assert!(errs.iter().any(|e| e.code == "W504"), "devrait avertir (W504)");
-        assert!(!errs.iter().any(|e| e.code == "R10"), "ne devrait PAS être une erreur fatale à ce niveau");
+        assert!(
+            errs.iter().any(|e| e.code == "W504"),
+            "devrait avertir (W504)"
+        );
+        assert!(
+            !errs.iter().any(|e| e.code == "R10"),
+            "ne devrait PAS être une erreur fatale à ce niveau"
+        );
     }
 
     #[test]
@@ -1741,7 +2063,14 @@ mod tests {
         // cette contradiction (interdit de rejoindre l'equipe au meme tau
         // que l'acte reellement performe) passait inapercue.
         let data = vec![
-            rel("physician", "ARR.JOIN", "restricted_team", 0.9, "p", Some("MUST_NOT")),
+            rel(
+                "physician",
+                "ARR.JOIN",
+                "restricted_team",
+                0.9,
+                "p",
+                Some("MUST_NOT"),
+            ),
             rel("physician", "ARR.JOIN", "restricted_team", 0.9, "p", None),
         ];
         let v = SemanticValidator::new(&data);
@@ -1751,7 +2080,14 @@ mod tests {
     #[test]
     fn test_arr_access_now_covered_by_temporal_contradiction_e108() {
         let data = vec![
-            rel("monitor", "ARR.ACCESS", "patient_record", 0.9, "p", Some("MUST_NOT")),
+            rel(
+                "monitor",
+                "ARR.ACCESS",
+                "patient_record",
+                0.9,
+                "p",
+                Some("MUST_NOT"),
+            ),
             rel("monitor", "ARR.ACCESS", "patient_record", 0.9, "p", None),
         ];
         let v = SemanticValidator::new(&data);
@@ -1875,14 +2211,24 @@ mod tests {
 
     #[test]
     fn test_reacts_valid_valence_no_warning() {
-        let data = vec![rel_with_attrs("employees", "REACTS", "decision", vec![("valence", "negative")])];
+        let data = vec![rel_with_attrs(
+            "employees",
+            "REACTS",
+            "decision",
+            vec![("valence", "negative")],
+        )];
         let v = SemanticValidator::new(&data);
         assert!(!v.validate().iter().any(|e| e.code == "W611"));
     }
 
     #[test]
     fn test_reacts_invalid_valence_warns_w611() {
-        let data = vec![rel_with_attrs("employees", "REACTS", "decision", vec![("valence", "furious")])];
+        let data = vec![rel_with_attrs(
+            "employees",
+            "REACTS",
+            "decision",
+            vec![("valence", "furious")],
+        )];
         let v = SemanticValidator::new(&data);
         assert!(v.validate().iter().any(|e| e.code == "W611"));
     }
@@ -1898,14 +2244,24 @@ mod tests {
 
     #[test]
     fn test_involves_valid_role_no_warning() {
-        let data = vec![rel_with_attrs("signing", "INVOLVES", "contract", vec![("role", "theme")])];
+        let data = vec![rel_with_attrs(
+            "signing",
+            "INVOLVES",
+            "contract",
+            vec![("role", "theme")],
+        )];
         let v = SemanticValidator::new(&data);
         assert!(!v.validate().iter().any(|e| e.code == "W612"));
     }
 
     #[test]
     fn test_involves_invalid_role_warns_w612() {
-        let data = vec![rel_with_attrs("signing", "INVOLVES", "contract", vec![("role", "bystander")])];
+        let data = vec![rel_with_attrs(
+            "signing",
+            "INVOLVES",
+            "contract",
+            vec![("role", "bystander")],
+        )];
         let v = SemanticValidator::new(&data);
         assert!(v.validate().iter().any(|e| e.code == "W612"));
     }

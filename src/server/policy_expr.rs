@@ -96,7 +96,11 @@ impl Val {
             "null" => Some(Val::Null),
             "true" => Some(Val::Bool(true)),
             "false" => Some(Val::Bool(false)),
-            _ => Some(parse_num(t).map(Val::Num).unwrap_or_else(|| Val::Str(t.to_string()))),
+            _ => Some(
+                parse_num(t)
+                    .map(Val::Num)
+                    .unwrap_or_else(|| Val::Str(t.to_string())),
+            ),
         }
     }
 
@@ -114,7 +118,10 @@ impl Val {
 pub fn parse_num(t: &str) -> Option<f64> {
     let body = t.strip_prefix('-').unwrap_or(t);
     let (i, f) = body.split_once('.').unwrap_or((body, ""));
-    if i.is_empty() || !i.bytes().all(|b| b.is_ascii_digit()) || !f.bytes().all(|b| b.is_ascii_digit()) {
+    if i.is_empty()
+        || !i.bytes().all(|b| b.is_ascii_digit())
+        || !f.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     if body.contains('.') && f.is_empty() {
@@ -209,14 +216,24 @@ pub struct Env<'a> {
 
 /// Identifiant d'entite valide : `<type>:<id>`, type en minuscules.
 pub fn is_entity_id(s: &str) -> bool {
-    let Some((t, i)) = s.split_once(':') else { return false };
-    !t.is_empty() && t.len() <= 64 && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    let Some((t, i)) = s.split_once(':') else {
+        return false;
+    };
+    !t.is_empty()
+        && t.len() <= 64
+        && t.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         && t.as_bytes()[0].is_ascii_lowercase()
-        && !i.is_empty() && i.len() <= 128 && i.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b':'))
+        && !i.is_empty()
+        && i.len() <= 128
+        && i.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b':'))
 }
 
 fn is_attr_name(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         && !s.as_bytes()[0].is_ascii_digit()
 }
 
@@ -239,8 +256,14 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
         let c = b[i];
         match c {
             b' ' | b'\t' => i += 1,
-            b'(' => { out.push(Tok::LParen); i += 1; }
-            b')' => { out.push(Tok::RParen); i += 1; }
+            b'(' => {
+                out.push(Tok::LParen);
+                i += 1;
+            }
+            b')' => {
+                out.push(Tok::RParen);
+                i += 1;
+            }
             b'=' | b'!' | b'<' | b'>' => {
                 let two = b.get(i + 1) == Some(&b'=');
                 let op = match (c, two) {
@@ -250,24 +273,37 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                     (b'>', true) => Op::Ge,
                     (b'<', false) => Op::Lt,
                     (b'>', false) => Op::Gt,
-                    _ => return Err(format!("operateur inconnu a la position {i} (== != < <= > >=)")),
+                    _ => {
+                        return Err(format!(
+                            "operateur inconnu a la position {i} (== != < <= > >=)"
+                        ))
+                    }
                 };
                 out.push(Tok::Op(op));
                 i += if two { 2 } else { 1 };
             }
             b'\'' => {
-                let end = s[i + 1..].find('\'').ok_or_else(|| format!("texte non ferme a la position {i}"))?;
+                let end = s[i + 1..]
+                    .find('\'')
+                    .ok_or_else(|| format!("texte non ferme a la position {i}"))?;
                 out.push(Tok::Str(s[i + 1..i + 1 + end].to_string()));
                 i += end + 2;
             }
             _ if c.is_ascii_alphanumeric() || c == b'_' || c == b'-' => {
                 let start = i;
-                while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'.' | b':' | b'-')) {
+                while i < b.len()
+                    && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'_' | b'.' | b':' | b'-'))
+                {
                     i += 1;
                 }
                 out.push(Tok::Word(s[start..i].to_string()));
             }
-            _ => return Err(format!("caractere inattendu {:?} a la position {i}", c as char)),
+            _ => {
+                return Err(format!(
+                    "caractere inattendu {:?} a la position {i}",
+                    c as char
+                ))
+            }
         }
     }
     Ok(out)
@@ -293,7 +329,11 @@ impl P {
     }
     fn enter(&mut self) -> Result<(), String> {
         self.depth += 1;
-        if self.depth > MAX_DEPTH { Err(format!("expression trop profonde (au plus {MAX_DEPTH})")) } else { Ok(()) }
+        if self.depth > MAX_DEPTH {
+            Err(format!("expression trop profonde (au plus {MAX_DEPTH})"))
+        } else {
+            Ok(())
+        }
     }
 
     fn or(&mut self) -> Result<Expr, String> {
@@ -339,14 +379,20 @@ impl P {
                 self.pos += 1;
                 return match self.next() {
                     Some(Tok::Word(w)) if is_entity_id(&w) => Ok(Expr::In(scope, w)),
-                    _ => Err(format!("{} in : une entite <type>:<id> est attendue", scope.name())),
+                    _ => Err(format!(
+                        "{} in : une entite <type>:<id> est attendue",
+                        scope.name()
+                    )),
                 };
             }
             if self.word("has") {
                 self.pos += 1;
                 return match self.next() {
                     Some(Tok::Word(w)) if is_attr_name(&w) => Ok(Expr::Has(scope, w)),
-                    _ => Err(format!("{} has : un nom d'attribut est attendu", scope.name())),
+                    _ => Err(format!(
+                        "{} has : un nom d'attribut est attendu",
+                        scope.name()
+                    )),
                 };
             }
         }
@@ -368,21 +414,32 @@ impl P {
                     "resource" => return Ok(Operand::Ref(Scope::Resource, None)),
                     "principal" => return Ok(Operand::Ref(Scope::Principal, None)),
                     "context.amount" => return Ok(Operand::Amount),
-                    "and" | "or" | "not" | "in" | "has" => return Err(format!("mot reserve {w} a la place d'une valeur")),
+                    "and" | "or" | "not" | "in" | "has" => {
+                        return Err(format!("mot reserve {w} a la place d'une valeur"))
+                    }
                     _ => {}
                 }
                 if let Some(n) = parse_num(&w) {
                     return Ok(Operand::Lit(Val::Num(n)));
                 }
-                for (prefix, scope) in [("resource.", Scope::Resource), ("principal.", Scope::Principal)] {
+                for (prefix, scope) in [
+                    ("resource.", Scope::Resource),
+                    ("principal.", Scope::Principal),
+                ] {
                     if let Some(a) = w.strip_prefix(prefix) {
-                        return if is_attr_name(a) { Ok(Operand::Ref(scope, Some(a.to_string()))) } else { Err(format!("attribut illisible : {w}")) };
+                        return if is_attr_name(a) {
+                            Ok(Operand::Ref(scope, Some(a.to_string())))
+                        } else {
+                            Err(format!("attribut illisible : {w}"))
+                        };
                     }
                 }
                 if is_entity_id(&w) {
                     return Ok(Operand::Lit(Val::Str(w)));
                 }
-                Err(format!("valeur inconnue : {w} (texte entre apostrophes : 'texte')"))
+                Err(format!(
+                    "valeur inconnue : {w} (texte entre apostrophes : 'texte')"
+                ))
             }
             Some(t) => Err(format!("valeur attendue, trouve {t:?}")),
             None => Err("expression incomplete".into()),
@@ -393,16 +450,25 @@ impl P {
 /// Lit une expression `when=`.
 pub fn parse(s: &str) -> Result<Expr, String> {
     if s.len() > MAX_LEN {
-        return Err(format!("expression trop longue (au plus {MAX_LEN} caracteres)"));
+        return Err(format!(
+            "expression trop longue (au plus {MAX_LEN} caracteres)"
+        ));
     }
     let toks = lex(s)?;
     if toks.is_empty() {
         return Err("expression vide".into());
     }
-    let mut p = P { toks, pos: 0, depth: 0 };
+    let mut p = P {
+        toks,
+        pos: 0,
+        depth: 0,
+    };
     let e = p.or()?;
     if p.pos != p.toks.len() {
-        return Err(format!("texte en trop apres l'expression (element {})", p.pos + 1));
+        return Err(format!(
+            "texte en trop apres l'expression (element {})",
+            p.pos + 1
+        ));
     }
     Ok(e)
 }
@@ -430,7 +496,11 @@ fn value(o: &Operand, env: &Env) -> Option<Val> {
 
 /// Date ISO (avec un `-`), en secondes : les dates se comparent dans le temps.
 fn as_date(s: &str) -> Option<u64> {
-    if s.contains('-') { super::action_authorization::parse_time(s) } else { None }
+    if s.contains('-') {
+        super::action_authorization::parse_time(s)
+    } else {
+        None
+    }
 }
 
 fn compare(a: &Val, op: Op, b: &Val) -> Tri {
@@ -438,7 +508,13 @@ fn compare(a: &Val, op: Op, b: &Val) -> Tri {
     let ord: Option<Ordering> = match (a, b) {
         (Val::Null, Val::Null) => Some(Ordering::Equal),
         (Val::Null, _) | (_, Val::Null) => {
-            return if op.ordering() { Tri::Unknown } else if op == Op::Eq { Tri::False } else { Tri::True };
+            return if op.ordering() {
+                Tri::Unknown
+            } else if op == Op::Eq {
+                Tri::False
+            } else {
+                Tri::True
+            };
         }
         (Val::Num(x), Val::Num(y)) => x.partial_cmp(y),
         (Val::Bool(x), Val::Bool(y)) if !op.ordering() => Some(x.cmp(y)),
@@ -458,7 +534,11 @@ fn compare(a: &Val, op: Op, b: &Val) -> Tri {
         Op::Gt => o == Ordering::Greater,
         Op::Ge => o != Ordering::Less,
     };
-    if r { Tri::True } else { Tri::False }
+    if r {
+        Tri::True
+    } else {
+        Tri::False
+    }
 }
 
 pub fn eval(e: &Expr, env: &Env) -> Tri {
@@ -518,7 +598,11 @@ fn schema_kind(ty: &str) -> &'static str {
 }
 
 /// Type statique d'une operande : `Ok(None)` si inconnu (pas de schema).
-fn static_kind(o: &Operand, scope_type: &dyn Fn(Scope) -> Option<String>, schemas: &EntitySchemas) -> Result<Option<&'static str>, String> {
+fn static_kind(
+    o: &Operand,
+    scope_type: &dyn Fn(Scope) -> Option<String>,
+    schemas: &EntitySchemas,
+) -> Result<Option<&'static str>, String> {
     Ok(match o {
         Operand::Lit(v) => Some(match v {
             Val::Str(s) if as_date(s).is_some() => "date?",
@@ -532,14 +616,27 @@ fn static_kind(o: &Operand, scope_type: &dyn Fn(Scope) -> Option<String>, schema
                 match schemas.get(&t) {
                     Some(cols) => match cols.get(a) {
                         Some(ty) => Some(schema_kind(ty)),
-                        None => return Err(format!("{}.{a} : attribut absent du schema entity:{t}", scope.name())),
+                        None => {
+                            return Err(format!(
+                                "{}.{a} : attribut absent du schema entity:{t}",
+                                scope.name()
+                            ))
+                        }
                     },
                     None => None,
                 }
             } else {
                 // Type d'entite non fixe : un attribut declare partout du meme type le garde.
-                let kinds: HashSet<&'static str> = schemas.values().filter_map(|c| c.get(a)).map(|t| schema_kind(t)).collect();
-                if kinds.len() == 1 { kinds.into_iter().next() } else { None }
+                let kinds: HashSet<&'static str> = schemas
+                    .values()
+                    .filter_map(|c| c.get(a))
+                    .map(|t| schema_kind(t))
+                    .collect();
+                if kinds.len() == 1 {
+                    kinds.into_iter().next()
+                } else {
+                    None
+                }
             }
         }
     })
@@ -548,7 +645,11 @@ fn static_kind(o: &Operand, scope_type: &dyn Fn(Scope) -> Option<String>, schema
 /// Verifie une expression contre les schemas d'entites. `resource_type` :
 /// celui de la regle (`resource_type=`), s'il y en a un. Le type de l'agent
 /// est toujours `agent`.
-pub fn typecheck(e: &Expr, resource_type: Option<&str>, schemas: &EntitySchemas) -> Result<(), String> {
+pub fn typecheck(
+    e: &Expr,
+    resource_type: Option<&str>,
+    schemas: &EntitySchemas,
+) -> Result<(), String> {
     let scope_type = |s: Scope| -> Option<String> {
         match s {
             Scope::Resource => resource_type.map(str::to_string),
@@ -566,7 +667,10 @@ pub fn typecheck(e: &Expr, resource_type: Option<&str>, schemas: &EntitySchemas)
             if let Some(t) = scope_type(*scope) {
                 if let Some(cols) = schemas.get(&t) {
                     if !cols.contains_key(attr) {
-                        return Err(format!("{} has {attr} : attribut absent du schema entity:{t}", scope.name()));
+                        return Err(format!(
+                            "{} has {attr} : attribut absent du schema entity:{t}",
+                            scope.name()
+                        ));
                     }
                 }
             }
@@ -577,18 +681,36 @@ pub fn typecheck(e: &Expr, resource_type: Option<&str>, schemas: &EntitySchemas)
             Some(k) => Err(format!("{} seul n'est pas un booleen (type {k})", show(o))),
         },
         Expr::Cmp(a, op, b) => {
-            let (ka, kb) = (static_kind(a, &scope_type, schemas)?, static_kind(b, &scope_type, schemas)?);
+            let (ka, kb) = (
+                static_kind(a, &scope_type, schemas)?,
+                static_kind(b, &scope_type, schemas)?,
+            );
             let norm = |k: &'static str| if k == "date?" { "str" } else { k };
             if let (Some(x), Some(y)) = (ka, kb) {
                 let compatible = norm(x) == norm(y)
-                    || x == "null" || y == "null"
-                    || (x == "date" && (y == "date?" || y == "date")) || (y == "date" && (x == "date?" || x == "date"));
+                    || x == "null"
+                    || y == "null"
+                    || (x == "date" && (y == "date?" || y == "date"))
+                    || (y == "date" && (x == "date?" || x == "date"));
                 if !compatible {
-                    return Err(format!("{} {} {} : types incompatibles ({x} et {y})", show(a), op_str(*op), show(b)));
+                    return Err(format!(
+                        "{} {} {} : types incompatibles ({x} et {y})",
+                        show(a),
+                        op_str(*op),
+                        show(b)
+                    ));
                 }
                 let dateish = |k: &str| k == "date" || k == "date?";
-                if op.ordering() && !(norm(x) == "num" && norm(y) == "num") && !(dateish(x) && dateish(y)) {
-                    return Err(format!("{} {} {} : < <= > >= ne comparent que des nombres ou des dates", show(a), op_str(*op), show(b)));
+                if op.ordering()
+                    && !(norm(x) == "num" && norm(y) == "num")
+                    && !(dateish(x) && dateish(y))
+                {
+                    return Err(format!(
+                        "{} {} {} : < <= > >= ne comparent que des nombres ou des dates",
+                        show(a),
+                        op_str(*op),
+                        show(b)
+                    ));
                 }
             }
             Ok(())
@@ -627,7 +749,10 @@ pub fn uses_resource(e: &Expr) -> bool {
         Expr::Not(a) => uses_resource(a),
         Expr::In(s, _) | Expr::Has(s, _) => *s == Scope::Resource,
         Expr::Test(o) => matches!(o, Operand::Ref(Scope::Resource, _)),
-        Expr::Cmp(a, _, b) => matches!(a, Operand::Ref(Scope::Resource, _)) || matches!(b, Operand::Ref(Scope::Resource, _)),
+        Expr::Cmp(a, _, b) => {
+            matches!(a, Operand::Ref(Scope::Resource, _))
+                || matches!(b, Operand::Ref(Scope::Resource, _))
+        }
     }
 }
 
@@ -636,7 +761,16 @@ mod tests {
     use super::*;
 
     fn ent(id: &str, attrs: &[(&str, &str)]) -> Entity {
-        Entity { id: id.into(), attrs: Some(attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()), ancestors: HashSet::new() }
+        Entity {
+            id: id.into(),
+            attrs: Some(
+                attrs
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+            ),
+            ancestors: HashSet::new(),
+        }
     }
 
     fn ev(src: &str, env: &Env) -> Tri {
@@ -645,22 +779,55 @@ mod tests {
 
     #[test]
     fn owner_matches_client() {
-        let r = ent("order:42", &[("owner", "client_7"), ("total", "80"), ("paid", "true")]);
+        let r = ent(
+            "order:42",
+            &[("owner", "client_7"), ("total", "80"), ("paid", "true")],
+        );
         let p = ent("agent:bot", &[("client", "client_7")]);
-        let env = Env { resource: Some(&r), principal: Some(&p), amount: Some(80.0) };
+        let env = Env {
+            resource: Some(&r),
+            principal: Some(&p),
+            amount: Some(80.0),
+        };
         assert_eq!(ev("resource.owner == principal.client", &env), Tri::True);
-        assert_eq!(ev("resource.owner == principal.client and resource.total <= 100", &env), Tri::True);
+        assert_eq!(
+            ev(
+                "resource.owner == principal.client and resource.total <= 100",
+                &env
+            ),
+            Tri::True
+        );
         assert_eq!(ev("resource.total > context.amount", &env), Tri::False);
         assert_eq!(ev("resource.paid", &env), Tri::True);
-        assert_eq!(ev("not (resource.paid or resource.missing == 1)", &env), Tri::False);
-        assert_eq!(ev("resource.type == 'order' and resource.id == '42' and resource == order:42", &env), Tri::True);
-        assert_eq!(ev("resource has owner and not (resource has nope)", &env), Tri::True);
+        assert_eq!(
+            ev("not (resource.paid or resource.missing == 1)", &env),
+            Tri::False
+        );
+        assert_eq!(
+            ev(
+                "resource.type == 'order' and resource.id == '42' and resource == order:42",
+                &env
+            ),
+            Tri::True
+        );
+        assert_eq!(
+            ev("resource has owner and not (resource has nope)", &env),
+            Tri::True
+        );
     }
 
     #[test]
     fn unknown_is_three_valued() {
-        let undeclared = Entity { id: "order:9".into(), attrs: None, ancestors: HashSet::new() };
-        let env = Env { resource: Some(&undeclared), principal: None, amount: None };
+        let undeclared = Entity {
+            id: "order:9".into(),
+            attrs: None,
+            ancestors: HashSet::new(),
+        };
+        let env = Env {
+            resource: Some(&undeclared),
+            principal: None,
+            amount: None,
+        };
         assert_eq!(ev("resource.owner == 'a'", &env), Tri::Unknown);
         assert_eq!(ev("not (resource.owner == 'a')", &env), Tri::Unknown);
         assert_eq!(ev("resource.owner == 'a' and false", &env), Tri::False);
@@ -671,21 +838,35 @@ mod tests {
         let none = Env::default();
         assert_eq!(ev("resource in account:acme", &none), Tri::Unknown);
         let r = ent("order:1", &[("x", "?"), ("n", "null"), ("s", "abc")]);
-        let env = Env { resource: Some(&r), ..Default::default() };
+        let env = Env {
+            resource: Some(&r),
+            ..Default::default()
+        };
         assert_eq!(ev("resource.x == 1", &env), Tri::Unknown, "? : inconnu");
         assert_eq!(ev("resource has x", &env), Tri::Unknown);
         assert_eq!(ev("resource.n == null", &env), Tri::True);
         assert_eq!(ev("resource.n != 3", &env), Tri::True);
         assert_eq!(ev("resource.n < 3", &env), Tri::Unknown);
-        assert_eq!(ev("resource.s < 'b'", &env), Tri::Unknown, "pas d'ordre sur le texte");
-        assert_eq!(ev("resource.s == 3", &env), Tri::Unknown, "types differents : inconnu");
+        assert_eq!(
+            ev("resource.s < 'b'", &env),
+            Tri::Unknown,
+            "pas d'ordre sur le texte"
+        );
+        assert_eq!(
+            ev("resource.s == 3", &env),
+            Tri::Unknown,
+            "types differents : inconnu"
+        );
     }
 
     #[test]
     fn hierarchy_and_dates() {
         let mut r = ent("order:42", &[("due", "2026-12-31")]);
         r.ancestors.insert("account:acme".into());
-        let env = Env { resource: Some(&r), ..Default::default() };
+        let env = Env {
+            resource: Some(&r),
+            ..Default::default()
+        };
         assert_eq!(ev("resource in account:acme", &env), Tri::True);
         assert_eq!(ev("resource in account:other", &env), Tri::False);
         assert_eq!(ev("resource in order:42", &env), Tri::True);
@@ -694,8 +875,20 @@ mod tests {
 
     #[test]
     fn bad_expressions_are_refused() {
-        for bad in ["", "resource.owner ==", "(a", "resource.owner = 'x'", "resource.owner == \"x\"", "resource in 'x'",
-                    "foo == 1", "resource.owner == 'x' extra", "resource has", "and", "resource.a.b == 1", "1 == 1 or"] {
+        for bad in [
+            "",
+            "resource.owner ==",
+            "(a",
+            "resource.owner = 'x'",
+            "resource.owner == \"x\"",
+            "resource in 'x'",
+            "foo == 1",
+            "resource.owner == 'x' extra",
+            "resource has",
+            "and",
+            "resource.a.b == 1",
+            "1 == 1 or",
+        ] {
             assert!(parse(bad).is_err(), "{bad:?} devrait etre refusee");
         }
         let deep = format!("{}true{}", "(".repeat(40), ")".repeat(40));
@@ -706,19 +899,51 @@ mod tests {
     #[test]
     fn typing_against_entity_schemas() {
         let schemas: EntitySchemas = [
-            ("order".to_string(), [("owner", "str"), ("total", "num"), ("paid", "bool"), ("due", "date")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()),
-            ("agent".to_string(), [("client", "str"), ("level", "int")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()),
-        ].into();
+            (
+                "order".to_string(),
+                [
+                    ("owner", "str"),
+                    ("total", "num"),
+                    ("paid", "bool"),
+                    ("due", "date"),
+                ]
+                .iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect(),
+            ),
+            (
+                "agent".to_string(),
+                [("client", "str"), ("level", "int")]
+                    .iter()
+                    .map(|(a, b)| (a.to_string(), b.to_string()))
+                    .collect(),
+            ),
+        ]
+        .into();
         let ok = |s: &str| typecheck(&parse(s).unwrap(), Some("order"), &schemas);
-        assert!(ok("resource.owner == principal.client and resource.total <= 500 and resource.paid").is_ok());
+        assert!(ok(
+            "resource.owner == principal.client and resource.total <= 500 and resource.paid"
+        )
+        .is_ok());
         assert!(ok("resource.due < '2027-01-01' and principal.level >= 2").is_ok());
-        assert!(ok("resource.total == 'beaucoup'").unwrap_err().contains("incompatibles"));
-        assert!(ok("resource.owner < 'b'").unwrap_err().contains("nombres ou des dates"));
-        assert!(ok("resource.ownr == 'x'").unwrap_err().contains("absent du schema"));
+        assert!(ok("resource.total == 'beaucoup'")
+            .unwrap_err()
+            .contains("incompatibles"));
+        assert!(ok("resource.owner < 'b'")
+            .unwrap_err()
+            .contains("nombres ou des dates"));
+        assert!(ok("resource.ownr == 'x'")
+            .unwrap_err()
+            .contains("absent du schema"));
         assert!(ok("resource.total").unwrap_err().contains("booleen"));
         assert!(ok("principal has nope").is_err());
         // Sans resource_type : l'attribut garde le type de ses declarations.
         assert!(typecheck(&parse("resource.total == 'x'").unwrap(), None, &schemas).is_err());
-        assert!(typecheck(&parse("resource.unknown_attr == 'x'").unwrap(), None, &schemas).is_ok());
+        assert!(typecheck(
+            &parse("resource.unknown_attr == 'x'").unwrap(),
+            None,
+            &schemas
+        )
+        .is_ok());
     }
 }

@@ -21,7 +21,9 @@ impl RestrictedCouncil {
 
     /// Conseil à un seul membre — le cas d'usage actuel (bootstrap).
     pub fn single_member(name: &str) -> Self {
-        Self { authorized_members: vec![name.to_string()] }
+        Self {
+            authorized_members: vec![name.to_string()],
+        }
     }
 
     pub fn is_authorized(&self, sender: &str) -> bool {
@@ -123,16 +125,18 @@ mod tests {
 
     #[test]
     fn test_quorum_size_three_members_is_two() {
-        let council = RestrictedCouncil::new(
-            vec!["a".to_string(), "b".to_string(), "c".to_string()],
-        );
+        let council =
+            RestrictedCouncil::new(vec!["a".to_string(), "b".to_string(), "c".to_string()]);
         assert_eq!(council.quorum_size(), 2);
     }
 
     #[test]
     fn test_quorum_size_four_members_is_three() {
         let council = RestrictedCouncil::new(vec![
-            "a".to_string(), "b".to_string(), "c".to_string(), "d".to_string(),
+            "a".to_string(),
+            "b".to_string(),
+            "c".to_string(),
+            "d".to_string(),
         ]);
         assert_eq!(council.quorum_size(), 3);
     }

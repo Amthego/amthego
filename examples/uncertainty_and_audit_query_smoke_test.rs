@@ -34,7 +34,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -54,7 +56,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -146,16 +152,33 @@ async fn main() {
 
     // ---- 1a. MEASURED vs INFERRED -> weighted_confidence different ----
     println!("[1a] MEASURED vs INFERRED...");
-    let resp_measured = send(tcp_port, &uncertainty_payload("agent_m", "MEASURED", "r001")).await;
-    let resp_inferred = send(tcp_port, &uncertainty_payload("agent_i", "INFERRED", "r001")).await;
+    let resp_measured = send(
+        tcp_port,
+        &uncertainty_payload("agent_m", "MEASURED", "r001"),
+    )
+    .await;
+    let resp_inferred = send(
+        tcp_port,
+        &uncertainty_payload("agent_i", "INFERRED", "r001"),
+    )
+    .await;
     let wc_measured = extract_field(&resp_measured, "UNCERTAINTY_AUDIT", "weighted_confidence");
     let wc_inferred = extract_field(&resp_inferred, "UNCERTAINTY_AUDIT", "weighted_confidence");
-    println!("     MEASURED -> {:?}, INFERRED -> {:?}", wc_measured, wc_inferred);
+    println!(
+        "     MEASURED -> {:?}, INFERRED -> {:?}",
+        wc_measured, wc_inferred
+    );
     if wc_measured.as_deref() != Some("1.00") {
-        failures.push(format!("MEASURED devrait donner weighted_confidence=1.00, obtenu {:?}", wc_measured));
+        failures.push(format!(
+            "MEASURED devrait donner weighted_confidence=1.00, obtenu {:?}",
+            wc_measured
+        ));
     }
     if wc_inferred.as_deref() != Some("0.40") {
-        failures.push(format!("INFERRED devrait donner weighted_confidence=0.40, obtenu {:?}", wc_inferred));
+        failures.push(format!(
+            "INFERRED devrait donner weighted_confidence=0.40, obtenu {:?}",
+            wc_inferred
+        ));
     }
     if wc_measured == wc_inferred {
         failures.push("MEASURED et INFERRED ne devraient PAS produire la meme valeur".to_string());
@@ -163,18 +186,28 @@ async fn main() {
 
     // ---- 1b. target_relation dangling ----
     println!("[1b] target_relation pointant vers une relation inexistante...");
-    let resp_dangling = send(tcp_port, &uncertainty_payload("agent_d", "ESTIMATED", "r999_n_existe_pas")).await;
+    let resp_dangling = send(
+        tcp_port,
+        &uncertainty_payload("agent_d", "ESTIMATED", "r999_n_existe_pas"),
+    )
+    .await;
     let dangling = extract_field(&resp_dangling, "UNCERTAINTY_AUDIT", "dangling");
     println!("     dangling -> {:?}", dangling);
     if dangling.as_deref() != Some("1") {
-        failures.push(format!("target_relation inexistant devrait donner dangling=1, obtenu {:?}", dangling));
+        failures.push(format!(
+            "target_relation inexistant devrait donner dangling=1, obtenu {:?}",
+            dangling
+        ));
     }
 
     // ---- 1c. Pas de bloc UNCERTAINTY -> pas de ligne UNCERTAINTY_AUDIT ----
     println!("[1c] Payload sans UNCERTAINTY...");
     let resp_plain = send(tcp_port, &plain_payload("agent_p")).await;
     if resp_plain.contains("UNCERTAINTY_AUDIT") {
-        failures.push("Un payload sans bloc UNCERTAINTY ne devrait PAS produire UNCERTAINTY_AUDIT".to_string());
+        failures.push(
+            "Un payload sans bloc UNCERTAINTY ne devrait PAS produire UNCERTAINTY_AUDIT"
+                .to_string(),
+        );
     } else {
         println!("     absent, comme attendu");
     }
@@ -208,10 +241,16 @@ async fn main() {
         annotated_stacked, unique_stacked, wc_stacked
     );
     if annotated_stacked.as_deref() != Some("7") {
-        failures.push(format!("annotated devrait rester 7 (compte brut), obtenu {:?}", annotated_stacked));
+        failures.push(format!(
+            "annotated devrait rester 7 (compte brut), obtenu {:?}",
+            annotated_stacked
+        ));
     }
     if unique_stacked.as_deref() != Some("2") {
-        failures.push(format!("unique_targets devrait etre 2 (r004, r999), obtenu {:?}", unique_stacked));
+        failures.push(format!(
+            "unique_targets devrait etre 2 (r004, r999), obtenu {:?}",
+            unique_stacked
+        ));
     }
     // Groupe r004: min(UNKNOWN=0.1, MEASURED=1.0 x5) = 0.1. Groupe r999 (dangling): INFERRED=0.4.
     // (0.1 + 0.4) / 2 = 0.25 -- PAS 0.79, qui serait le resultat (faux) d'une moyenne sans dedup.
@@ -227,28 +266,46 @@ async fn main() {
     let hash_field = extract_field(&resp_measured, "AUDIT", "hash").unwrap_or_default();
     println!("     hash envoye par le serveur: {}", hash_field);
     let client = reqwest::Client::builder()
-        .default_headers(std::iter::once((reqwest::header::AUTHORIZATION,
-            reqwest::header::HeaderValue::from_str(&format!("Bearer {REST_TOKEN}")).unwrap())).collect())
+        .default_headers(
+            std::iter::once((
+                reqwest::header::AUTHORIZATION,
+                reqwest::header::HeaderValue::from_str(&format!("Bearer {REST_TOKEN}")).unwrap(),
+            ))
+            .collect(),
+        )
         .build()
         .unwrap();
-    let url = format!("http://127.0.0.1:{}/audit/query?hash={}", rest_port, hash_field);
+    let url = format!(
+        "http://127.0.0.1:{}/audit/query?hash={}",
+        rest_port, hash_field
+    );
     match client.post(&url).send().await {
         Ok(resp) => {
             let status = resp.status();
             let text = resp.text().await.unwrap_or_default();
             println!("     status: {}, corps brut: {}", status, text);
-            let body: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
-            let total = body.get("total_count").and_then(|v| v.as_u64()).unwrap_or(0);
+            let body: serde_json::Value =
+                serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+            let total = body
+                .get("total_count")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
             let found_sender = body
                 .get("results")
                 .and_then(|r| r.get(0))
                 .and_then(|e| e.get("sender"))
                 .and_then(|s| s.as_str());
             if total != 1 {
-                failures.push(format!("/audit/query?hash=... devrait retourner total_count=1, obtenu {}", total));
+                failures.push(format!(
+                    "/audit/query?hash=... devrait retourner total_count=1, obtenu {}",
+                    total
+                ));
             }
             if found_sender != Some("agent_m") {
-                failures.push(format!("/audit/query?hash=... devrait retrouver sender=agent_m, obtenu {:?}", found_sender));
+                failures.push(format!(
+                    "/audit/query?hash=... devrait retrouver sender=agent_m, obtenu {:?}",
+                    found_sender
+                ));
             }
         }
         Err(e) => failures.push(format!("Requete /audit/query a echoue: {}", e)),

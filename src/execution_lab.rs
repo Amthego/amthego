@@ -117,7 +117,11 @@ impl ConsistencyReport {
     /// sigma appliqué selon le diagramme du README: 0.75 si validé cohérent,
     /// ~0.09 si contradiction/cycle détecté (jamais supprimé, juste dégradé).
     pub fn sigma_adjustment(&self) -> f64 {
-        if self.consistent { 0.75 } else { 0.09 }
+        if self.consistent {
+            0.75
+        } else {
+            0.09
+        }
     }
 }
 
@@ -126,9 +130,14 @@ fn find_cycles(relations: &[HashMap<String, String>]) -> Vec<Cycle> {
     for rel in relations {
         let (Some(subject), Some(predicate), Some(object)) =
             (rel.get("subject"), rel.get("type"), rel.get("object"))
-        else { continue };
+        else {
+            continue;
+        };
         if CHAINABLE_PREDICATES.contains(&predicate.as_str()) {
-            by_predicate.entry(predicate.clone()).or_default().push((subject.clone(), object.clone()));
+            by_predicate
+                .entry(predicate.clone())
+                .or_default()
+                .push((subject.clone(), object.clone()));
         }
     }
 
@@ -171,7 +180,10 @@ fn find_cycles(relations: &[HashMap<String, String>]) -> Vec<Cycle> {
 /// Nouvelle version: vraie recherche en profondeur avec backtracking explicite --
 /// on essaie CHAQUE successeur du noeud courant, pas seulement le premier, et on
 /// revient en arriere (path.pop()/on_path.remove()) si une branche n'aboutit pas.
-fn dfs_find_cycle<'a>(start: &'a str, adjacency: &HashMap<&'a str, Vec<&'a str>>) -> Option<Vec<&'a str>> {
+fn dfs_find_cycle<'a>(
+    start: &'a str,
+    adjacency: &HashMap<&'a str, Vec<&'a str>>,
+) -> Option<Vec<&'a str>> {
     fn dfs<'a>(
         current: &'a str,
         start: &'a str,
@@ -222,7 +234,9 @@ fn normalize_temporal_edges(relations: &[HashMap<String, String>]) -> Vec<(Strin
     for rel in relations {
         let (Some(subject), Some(predicate), Some(object)) =
             (rel.get("subject"), rel.get("type"), rel.get("object"))
-        else { continue };
+        else {
+            continue;
+        };
         match predicate.as_str() {
             "BEFORE" => edges.push((subject.clone(), object.clone())),
             "AFTER" => edges.push((object.clone(), subject.clone())),
@@ -291,7 +305,10 @@ pub fn relevant_predicates() -> Vec<&'static str> {
         .collect()
 }
 
-fn edges_set(relations: &[HashMap<String, String>], predicates: &[&str]) -> HashSet<(String, String, String)> {
+fn edges_set(
+    relations: &[HashMap<String, String>],
+    predicates: &[&str],
+) -> HashSet<(String, String, String)> {
     // (predicate, subject, object)
     let mut set = HashSet::new();
     for rel in relations {
@@ -361,7 +378,9 @@ pub fn check_consistency_with_history(
     for rel in new_relations {
         let (Some(subject), Some(predicate), Some(object)) =
             (rel.get("subject"), rel.get("type"), rel.get("object"))
-        else { continue };
+        else {
+            continue;
+        };
         if !FUNCTIONAL_PREDICATES.contains(&predicate.as_str()) {
             continue;
         }
@@ -388,15 +407,15 @@ pub fn check_consistency_with_history(
     let cycles: Vec<Cycle> = find_cycles(&combined)
         .into_iter()
         .filter(|cycle| {
-            cycle
-                .path
-                .windows(2)
-                .any(|edge| new_edges.contains(&(cycle.predicate.clone(), edge[0].clone(), edge[1].clone())))
+            cycle.path.windows(2).any(|edge| {
+                new_edges.contains(&(cycle.predicate.clone(), edge[0].clone(), edge[1].clone()))
+            })
         })
         .collect();
 
-    let new_temporal_edges: HashSet<(String, String)> =
-        normalize_temporal_edges(new_relations).into_iter().collect();
+    let new_temporal_edges: HashSet<(String, String)> = normalize_temporal_edges(new_relations)
+        .into_iter()
+        .collect();
     let temporal_cycles: Vec<Cycle> = find_temporal_cycles(&combined)
         .into_iter()
         .filter(|cycle| {
@@ -407,11 +426,11 @@ pub fn check_consistency_with_history(
         })
         .collect();
 
-    let implausibilities = crate::domain_simulator::check_domain_plausibility(new_relations, history_relations)
-        .violations;
+    let implausibilities =
+        crate::domain_simulator::check_domain_plausibility(new_relations, history_relations)
+            .violations;
 
-    let epistemic_contradictions =
-        find_epistemic_contradictions(new_relations, history_relations);
+    let epistemic_contradictions = find_epistemic_contradictions(new_relations, history_relations);
 
     ConsistencyReport {
         consistent: contradictions.is_empty()
@@ -450,12 +469,14 @@ fn find_epistemic_contradictions(
         let mut established: HashMap<(String, String), bool> = HashMap::new();
 
         let record = |rel: &HashMap<String, String>,
-                           established: &mut HashMap<(String, String), bool>,
-                           contradictions: &mut Vec<EpistemicContradiction>,
-                           report_contradictions: bool| {
+                      established: &mut HashMap<(String, String), bool>,
+                      contradictions: &mut Vec<EpistemicContradiction>,
+                      report_contradictions: bool| {
             let (Some(subject), Some(predicate), Some(object)) =
                 (rel.get("subject"), rel.get("type"), rel.get("object"))
-            else { return };
+            else {
+                return;
+            };
             let is_positive = predicate == positive;
             let is_negative = predicate == negative;
             if !is_positive && !is_negative {
@@ -544,25 +565,39 @@ pub fn check_deontic_consistency_with_history(
     let mut established: HashMap<(String, String), (bool, String)> = HashMap::new(); // bool: is_required
 
     let classify = |m: &str| -> Option<bool> {
-        if REQUIRED_MODALITIES.contains(&m) { Some(true) }
-        else if FORBIDDEN_MODALITIES.contains(&m) { Some(false) }
-        else { None }
+        if REQUIRED_MODALITIES.contains(&m) {
+            Some(true)
+        } else if FORBIDDEN_MODALITIES.contains(&m) {
+            Some(false)
+        } else {
+            None
+        }
     };
 
     for rel in history_relations {
         let (Some(subject), Some(object), Some(modality)) =
             (rel.get("subject"), rel.get("object"), rel.get("modality"))
-        else { continue };
-        let Some(is_required) = classify(modality) else { continue };
-        established.entry((subject.clone(), object.clone())).or_insert((is_required, modality.clone()));
+        else {
+            continue;
+        };
+        let Some(is_required) = classify(modality) else {
+            continue;
+        };
+        established
+            .entry((subject.clone(), object.clone()))
+            .or_insert((is_required, modality.clone()));
     }
 
     let mut violations = Vec::new();
     for rel in new_relations {
         let (Some(subject), Some(object), Some(modality)) =
             (rel.get("subject"), rel.get("object"), rel.get("modality"))
-        else { continue };
-        let Some(is_required) = classify(modality) else { continue };
+        else {
+            continue;
+        };
+        let Some(is_required) = classify(modality) else {
+            continue;
+        };
         let key = (subject.clone(), object.clone());
         match established.get(&key) {
             Some((prev_is_required, prev_modality)) if *prev_is_required != is_required => {
@@ -585,7 +620,10 @@ pub fn check_deontic_consistency_with_history(
         }
     }
 
-    DeonticAuditReport { consistent: violations.is_empty(), violations }
+    DeonticAuditReport {
+        consistent: violations.is_empty(),
+        violations,
+    }
 }
 
 #[cfg(test)]
@@ -609,12 +647,25 @@ mod tests {
         // voir domain_simulator::relevant_predicates pour le detail des 7.
         let preds = relevant_predicates();
         assert_eq!(preds.len(), 17);
-        for p in ["born_in", "died_in", "spouse", "capital_of", "part_of", "located_in", "BEFORE", "AFTER",
-                  "BELIEVES", "DISBELIEVES"] {
+        for p in [
+            "born_in",
+            "died_in",
+            "spouse",
+            "capital_of",
+            "part_of",
+            "located_in",
+            "BEFORE",
+            "AFTER",
+            "BELIEVES",
+            "DISBELIEVES",
+        ] {
             assert!(preds.contains(&p), "predicat manquant: {p}");
         }
         for p in crate::domain_simulator::relevant_predicates() {
-            assert!(preds.contains(&p), "predicat domain_simulator manquant: {p}");
+            assert!(
+                preds.contains(&p),
+                "predicat domain_simulator manquant: {p}"
+            );
         }
     }
 
@@ -674,8 +725,10 @@ mod tests {
         ];
         let new_relations = vec![rel("alice", "KNOWS", "unrelated_fact")];
         let report = check_consistency_with_history(&new_relations, &history);
-        assert!(report.epistemic_contradictions.is_empty(),
-                "une contradiction deja entierement dans l'historique ne doit pas etre re-signalee");
+        assert!(
+            report.epistemic_contradictions.is_empty(),
+            "une contradiction deja entierement dans l'historique ne doit pas etre re-signalee"
+        );
     }
 
     // ── Integration avec domain_simulator (2026-09-08) ──
@@ -695,7 +748,10 @@ mod tests {
 
     #[test]
     fn test_plausible_numeric_relations_stay_consistent() {
-        let relations = vec![rel("Marie Curie", "age", "66"), rel("Marie Curie", "born_in", "Warsaw")];
+        let relations = vec![
+            rel("Marie Curie", "age", "66"),
+            rel("Marie Curie", "born_in", "Warsaw"),
+        ];
         let report = check_consistency_with_history(&relations, &[]);
         assert!(report.consistent);
         assert!(report.implausibilities.is_empty());
@@ -740,16 +796,11 @@ mod tests {
 
     #[test]
     fn test_detects_two_node_cycle() {
-        let relations = vec![
-            rel("A", "part_of", "B"),
-            rel("B", "part_of", "A"),
-        ];
+        let relations = vec![rel("A", "part_of", "B"), rel("B", "part_of", "A")];
         let report = check_consistency_with_history(&relations, &[]);
         assert!(!report.consistent);
         assert_eq!(report.cycles.len(), 1);
     }
-
-
 
     #[test]
     fn test_detects_cycle_missed_by_first_successor_only_traversal() {
@@ -764,7 +815,10 @@ mod tests {
             rel("C", "part_of", "A"),
         ];
         let report = check_consistency_with_history(&relations, &[]);
-        assert!(!report.consistent, "le cycle A->C->A doit etre detecte malgre le successeur B qui n'aboutit pas");
+        assert!(
+            !report.consistent,
+            "le cycle A->C->A doit etre detecte malgre le successeur B qui n'aboutit pas"
+        );
         assert_eq!(report.cycles.len(), 1);
         assert_eq!(report.sigma_adjustment(), 0.09);
     }
@@ -879,7 +933,10 @@ mod tests {
             rel("C", "BEFORE", "A"),
         ];
         let report = check_consistency_with_history(&relations, &[]);
-        assert!(!report.consistent, "le cycle A->B->C->A doit etre detecte malgre le melange BEFORE/AFTER");
+        assert!(
+            !report.consistent,
+            "le cycle A->B->C->A doit etre detecte malgre le melange BEFORE/AFTER"
+        );
         assert_eq!(report.temporal_cycles.len(), 1);
     }
 
@@ -972,7 +1029,11 @@ mod tests {
         ];
         let new_relations = vec![deontic_rel("agent_y", "other_action", "MUST")];
         let report = check_deontic_consistency_with_history(&new_relations, &history);
-        assert!(report.consistent, "une contradiction deja presente dans l'historique ne doit pas etre re-signalee: {:?}", report.violations);
+        assert!(
+            report.consistent,
+            "une contradiction deja presente dans l'historique ne doit pas etre re-signalee: {:?}",
+            report.violations
+        );
     }
 
     #[test]

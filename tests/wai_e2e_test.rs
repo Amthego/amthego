@@ -1,5 +1,7 @@
-use amthe_parser::compression::{WaiEncoder, WaiDecoder, WaiCoreError};
-use amthe_parser::compression::{encode_varint, decode_varint, zigzag_encode, zigzag_decode, delta_encode, delta_decode};
+use amthe_parser::compression::{
+    decode_varint, delta_decode, delta_encode, encode_varint, zigzag_decode, zigzag_encode,
+};
+use amthe_parser::compression::{WaiCoreError, WaiDecoder, WaiEncoder};
 
 #[test]
 fn test_wai_complete_roundtrip() {
@@ -15,7 +17,11 @@ fn test_wai_complete_roundtrip() {
     assert_eq!(encoded[3], 0x01, "Invalid WAI version");
 
     let decode_result = WaiDecoder::decode(&encoded);
-    assert!(decode_result.is_ok(), "Decoding failed: {:?}", decode_result);
+    assert!(
+        decode_result.is_ok(),
+        "Decoding failed: {:?}",
+        decode_result
+    );
 
     let decoded = decode_result.unwrap();
     assert!(!decoded.is_empty(), "Decoded payload is empty");
@@ -33,7 +39,12 @@ fn test_varint_compression_roundtrip() {
         let (decoded, consumed) = decode_varint(&encoded)
             .unwrap_or_else(|_| panic!("Failed to decode varint for {}", value));
         assert_eq!(decoded, value, "Varint roundtrip failed for {}", value);
-        assert_eq!(consumed, encoded.len(), "Varint consumed wrong bytes for {}", value);
+        assert_eq!(
+            consumed,
+            encoded.len(),
+            "Varint consumed wrong bytes for {}",
+            value
+        );
     }
 }
 
@@ -60,18 +71,30 @@ fn test_zigzag_compression() {
 
 #[test]
 fn test_delta_compression_realistic() {
-    let timestamps = vec![1694865123u32, 1694865124, 1694865125, 1694865128, 1694865130];
+    let timestamps = vec![
+        1694865123u32,
+        1694865124,
+        1694865125,
+        1694865128,
+        1694865130,
+    ];
 
     let deltas = delta_encode(&timestamps);
     assert_eq!(deltas.len(), timestamps.len(), "Delta count mismatch");
     assert_eq!(deltas[0], 1694865123, "First value should match");
-    assert!(deltas[1] < 10 && deltas[2] < 10, "Small deltas for close timestamps");
+    assert!(
+        deltas[1] < 10 && deltas[2] < 10,
+        "Small deltas for close timestamps"
+    );
 
     let varints: Vec<usize> = deltas.iter().map(|d| encode_varint(*d).len()).collect();
     let varint_size: usize = varints.iter().sum();
 
     let raw_size = std::mem::size_of_val(&timestamps[..]);
-    assert!(varint_size < raw_size, "Delta+varint should compress better than raw");
+    assert!(
+        varint_size < raw_size,
+        "Delta+varint should compress better than raw"
+    );
 
     let recovered = delta_decode(&deltas);
     assert_eq!(recovered, timestamps, "Delta roundtrip failed");
@@ -85,14 +108,24 @@ fn test_header_validation() {
 
     assert_eq!(&encoded[0..3], b"WAI", "Magic bytes mismatch");
     assert_eq!(encoded[3], 0x01, "Version byte mismatch");
-    assert_eq!(encoded[4] & 0x07, 0x03, "Flags mismatch (expected delta + zigzag)");
+    assert_eq!(
+        encoded[4] & 0x07,
+        0x03,
+        "Flags mismatch (expected delta + zigzag)"
+    );
 
     let dict_hash_bytes = &encoded[5..69];
-    let dict_hash_str = std::str::from_utf8(dict_hash_bytes)
-        .expect("Dictionary hash should be valid UTF-8");
-    assert_eq!(dict_hash_str.len(), 64, "Dictionary hash should be 64 hex chars");
-    assert!(dict_hash_str.chars().all(|c| c.is_ascii_hexdigit()),
-            "Dictionary hash should be valid hex");
+    let dict_hash_str =
+        std::str::from_utf8(dict_hash_bytes).expect("Dictionary hash should be valid UTF-8");
+    assert_eq!(
+        dict_hash_str.len(),
+        64,
+        "Dictionary hash should be 64 hex chars"
+    );
+    assert!(
+        dict_hash_str.chars().all(|c| c.is_ascii_hexdigit()),
+        "Dictionary hash should be valid hex"
+    );
 }
 
 #[test]
@@ -100,7 +133,10 @@ fn test_decoder_rejects_wrong_magic() {
     let mut bad_data = vec![b'X', b'A', b'I', 0x01];
     bad_data.resize(71, 0);
     let result = WaiDecoder::decode(&bad_data);
-    assert!(matches!(result, Err(WaiCoreError::InvalidMagic)), "Should reject wrong magic");
+    assert!(
+        matches!(result, Err(WaiCoreError::InvalidMagic)),
+        "Should reject wrong magic"
+    );
 }
 
 #[test]
@@ -108,7 +144,10 @@ fn test_decoder_rejects_wrong_version() {
     let mut bad_data = vec![b'W', b'A', b'I', 0xFF];
     bad_data.resize(71, 0);
     let result = WaiDecoder::decode(&bad_data);
-    assert!(matches!(result, Err(WaiCoreError::InvalidVersion)), "Should reject wrong version");
+    assert!(
+        matches!(result, Err(WaiCoreError::InvalidVersion)),
+        "Should reject wrong version"
+    );
 }
 
 #[test]
@@ -133,8 +172,17 @@ fn test_compression_achieves_target() {
     let compressed_size = encoded.len();
     let ratio = (compressed_size as f64) / (raw_size as f64);
 
-    println!("Raw size: {}, Compressed: {}, Ratio: {:.2}%", raw_size, compressed_size, ratio * 100.0);
-    assert!(ratio < 0.85, "Compression should achieve < 85% ratio, got {:.2}%", ratio * 100.0);
+    println!(
+        "Raw size: {}, Compressed: {}, Ratio: {:.2}%",
+        raw_size,
+        compressed_size,
+        ratio * 100.0
+    );
+    assert!(
+        ratio < 0.85,
+        "Compression should achieve < 85% ratio, got {:.2}%",
+        ratio * 100.0
+    );
 }
 
 #[test]
@@ -157,5 +205,8 @@ fn test_escaped_tokens_preserved() {
     let decoded = WaiDecoder::decode(&encoded).unwrap();
 
     assert!(decoded.contains("alice"), "Known symbol should be present");
-    assert!(decoded.contains("approved"), "Known symbol should be present");
+    assert!(
+        decoded.contains("approved"),
+        "Known symbol should be present"
+    );
 }

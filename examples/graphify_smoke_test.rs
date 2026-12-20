@@ -34,7 +34,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send_amthe(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -98,16 +100,29 @@ async fn main() {
         server.start().await.expect("TCP server start");
     });
     tokio::spawn(async move {
-        amthe_parser::server::rest_api::start_rest_api(adn_store_for_rest, chain_for_rest, deontic_for_rest, wai_registry_for_rest, sigma_calibrator_for_rest, "127.0.0.1", rest_port)
-            .await
-            .expect("REST API start");
+        amthe_parser::server::rest_api::start_rest_api(
+            adn_store_for_rest,
+            chain_for_rest,
+            deontic_for_rest,
+            wai_registry_for_rest,
+            sigma_calibrator_for_rest,
+            "127.0.0.1",
+            rest_port,
+        )
+        .await
+        .expect("REST API start");
     });
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
     let mut failures = Vec::new();
     let http = reqwest::Client::builder()
-        .default_headers(std::iter::once((reqwest::header::AUTHORIZATION,
-            reqwest::header::HeaderValue::from_str(&format!("Bearer {REST_TOKEN}")).unwrap())).collect())
+        .default_headers(
+            std::iter::once((
+                reqwest::header::AUTHORIZATION,
+                reqwest::header::HeaderValue::from_str(&format!("Bearer {REST_TOKEN}")).unwrap(),
+            ))
+            .collect(),
+        )
         .build()
         .unwrap();
     let export_url = format!("http://127.0.0.1:{}/graphify/export", rest_port);
@@ -122,7 +137,10 @@ async fn main() {
             let node_count = body["metadata"]["node_count"].as_u64();
             println!("      status={} node_count={:?}", status, node_count);
             if !status.is_success() || node_count != Some(0) {
-                failures.push(format!("scenario 1: graphe vide attendu (0 noeuds), recu node_count={:?} status={}", node_count, status));
+                failures.push(format!(
+                    "scenario 1: graphe vide attendu (0 noeuds), recu node_count={:?} status={}",
+                    node_count, status
+                ));
             }
         }
         Err(e) => failures.push(format!("scenario 1: requete HTTP echouee: {e}")),
@@ -140,13 +158,19 @@ async fn main() {
             let node_count = body["metadata"]["node_count"].as_u64();
             let edge_count = body["metadata"]["edge_count"].as_u64();
             let nodes = body["nodes"].as_array().map(|a| a.len()).unwrap_or(0);
-            println!("      node_count={:?} edge_count={:?} (nodes.len()={})", node_count, edge_count, nodes);
+            println!(
+                "      node_count={:?} edge_count={:?} (nodes.len()={})",
+                node_count, edge_count, nodes
+            );
             // 3 audit_entry + alice + bob + le receiver "server" = 6 noeuds.
             if node_count != Some(6) {
                 failures.push(format!("scenario 2: 6 noeuds attendus (3 audit_entry + alice + bob + server), recu {:?}", node_count));
             }
             if nodes as u64 != node_count.unwrap_or(0) {
-                failures.push("scenario 2: metadata.node_count doit correspondre a nodes.len() reel".to_string());
+                failures.push(
+                    "scenario 2: metadata.node_count doit correspondre a nodes.len() reel"
+                        .to_string(),
+                );
             }
         }
         Err(e) => failures.push(format!("scenario 2: requete HTTP echouee: {e}")),
@@ -178,7 +202,10 @@ async fn main() {
             let body: serde_json::Value = resp.json().await.expect("JSON valide");
             let total_nodes = body["total_nodes"].as_u64();
             let agents = body["agents"].as_u64();
-            println!("      status={} total_nodes={:?} agents={:?}", status, total_nodes, agents);
+            println!(
+                "      status={} total_nodes={:?} agents={:?}",
+                status, total_nodes, agents
+            );
             // 4 payloads envoyes au total maintenant (3 + 1 du scenario 3) +
             // alice/bob/server = 4 audit_entry + 3 agents = 7 noeuds.
             if total_nodes != Some(7) || agents != Some(3) {

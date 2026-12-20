@@ -18,7 +18,10 @@ use amthe_parser::server::AmtheNativeServer;
 
 fn make_db_path() -> String {
     std::env::temp_dir()
-        .join(format!("amthe_agent_persistence_test_{}.db", std::process::id()))
+        .join(format!(
+            "amthe_agent_persistence_test_{}.db",
+            std::process::id()
+        ))
         .to_str()
         .unwrap()
         .to_string()
@@ -49,21 +52,36 @@ async fn main() {
 
         let in_memory_after_save = {
             let reg = server.agent_registry.read().await;
-            reg.agents.iter().find(|a| a.name == "alice").map(|a| a.public_key.clone())
+            reg.agents
+                .iter()
+                .find(|a| a.name == "alice")
+                .map(|a| a.public_key.clone())
         };
-        println!("registre en memoire juste apres save_agent (pas encore relu): {:?}", in_memory_after_save);
+        println!(
+            "registre en memoire juste apres save_agent (pas encore relu): {:?}",
+            in_memory_after_save
+        );
         // `server` est droppe ici -- "arret" du serveur. Le registre en
         // memoire disparait avec lui; seule la base SQLite sur disque
         // survit.
     }
 
-    println!("\n=== Demarrage #2 (meme fichier '{}'): simule un redemarrage ===", db_path);
+    println!(
+        "\n=== Demarrage #2 (meme fichier '{}'): simule un redemarrage ===",
+        db_path
+    );
     let server2 = AmtheNativeServer::try_with_data_path(0, &db_path).expect("demarrage #2");
     let restored_pubkey = {
         let reg = server2.agent_registry.read().await;
-        reg.agents.iter().find(|a| a.name == "alice").map(|a| a.public_key.clone())
+        reg.agents
+            .iter()
+            .find(|a| a.name == "alice")
+            .map(|a| a.public_key.clone())
     };
-    println!("cle publique d'alice restauree au redemarrage (AVANT tout message reseau): {:?}", restored_pubkey);
+    println!(
+        "cle publique d'alice restauree au redemarrage (AVANT tout message reseau): {:?}",
+        restored_pubkey
+    );
 
     assert_eq!(
         restored_pubkey,

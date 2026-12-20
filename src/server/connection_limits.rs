@@ -89,7 +89,9 @@ impl ConnectionLimits {
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
             .and_then(NonZeroU32::new)
-            .unwrap_or_else(|| NonZeroU32::new(DEFAULT_RATE_LIMIT_PER_IP_PER_MINUTE).expect("constante non nulle"));
+            .unwrap_or_else(|| {
+                NonZeroU32::new(DEFAULT_RATE_LIMIT_PER_IP_PER_MINUTE).expect("constante non nulle")
+            });
 
         eprintln!(
             "[ConnectionLimits] max_connexions_simultanees={} debit_par_ip={}/min",
@@ -140,14 +142,23 @@ mod tests {
 
         let p1 = limits.try_admit(ip(1));
         let p2 = limits.try_admit(ip(2));
-        assert!(p1.is_ok() && p2.is_ok(), "les 2 premieres connexions doivent passer (plafond=2)");
+        assert!(
+            p1.is_ok() && p2.is_ok(),
+            "les 2 premieres connexions doivent passer (plafond=2)"
+        );
 
         let p3 = limits.try_admit(ip(3));
-        assert!(matches!(p3, Err(RejectionReason::ServerAtCapacity)), "la 3e doit etre refusee (plafond atteint)");
+        assert!(
+            matches!(p3, Err(RejectionReason::ServerAtCapacity)),
+            "la 3e doit etre refusee (plafond atteint)"
+        );
 
         drop(p1);
         let p4 = limits.try_admit(ip(4));
-        assert!(p4.is_ok(), "liberer un permit doit en reouvrir un (differente IP)");
+        assert!(
+            p4.is_ok(),
+            "liberer un permit doit en reouvrir un (differente IP)"
+        );
     }
 
     #[test]
@@ -158,8 +169,14 @@ mod tests {
         };
 
         let same_ip = ip(42);
-        assert!(limits.try_admit(same_ip).is_ok(), "1ere connexion de cette IP doit passer");
-        assert!(limits.try_admit(same_ip).is_ok(), "2e connexion (burst=2) doit passer");
+        assert!(
+            limits.try_admit(same_ip).is_ok(),
+            "1ere connexion de cette IP doit passer"
+        );
+        assert!(
+            limits.try_admit(same_ip).is_ok(),
+            "2e connexion (burst=2) doit passer"
+        );
         assert!(
             matches!(limits.try_admit(same_ip), Err(RejectionReason::RateLimited)),
             "3e connexion de la MEME IP dans la meme fenetre doit etre refusee"
@@ -179,6 +196,9 @@ mod tests {
             "IP 1 a deja epuise son budget (quota=1)"
         );
         // IP differente -- budget independant, ne doit PAS etre affectee par IP 1.
-        assert!(limits.try_admit(ip(2)).is_ok(), "IP 2 doit avoir son propre budget, non partage avec IP 1");
+        assert!(
+            limits.try_admit(ip(2)).is_ok(),
+            "IP 2 doit avoir son propre budget, non partage avec IP 1"
+        );
     }
 }

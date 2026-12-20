@@ -38,7 +38,9 @@ fn extract_qids(query: &str) -> Vec<String> {
     while let Some(pos) = rest.find("wd:") {
         let abs_start = consumed + pos + 3;
         let tail = &query[abs_start..];
-        let end = tail.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(tail.len());
+        let end = tail
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(tail.len());
         if end > 0 {
             qids.push(tail[..end].to_string());
         }
@@ -130,7 +132,8 @@ impl Respond for SparqlResponder {
                 .set_body_json(serde_json::json!({ "results": { "bindings": bindings } }));
         }
 
-        ResponseTemplate::new(200).set_body_json(serde_json::json!({ "results": { "bindings": [] } }))
+        ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({ "results": { "bindings": [] } }))
     }
 }
 
@@ -195,7 +198,10 @@ async fn test_detect_entanglement_against_mock_wikidata_positive_and_negative() 
     assert_eq!(h.object_label.as_deref(), Some("Irene Joliot-Curie (mock)"));
     assert_eq!(h.common_neighbors, 3); // {Q10,Q11,Q12}
     assert!((h.overlap_coefficient - 0.75).abs() < 1e-9); // 3 / min(4,4)
-    assert!(h.sigma <= 0.35, "sigma ne doit jamais depasser le plafond ASSUMES");
+    assert!(
+        h.sigma <= 0.35,
+        "sigma ne doit jamais depasser le plafond ASSUMES"
+    );
 
     let relation = h.to_amthe_relation();
     assert!(relation.contains("type=ASSUMES"));
@@ -282,34 +288,59 @@ impl Respond for FlakySearch {
 #[tokio::test]
 async fn test_rate_limited_search_is_retried_then_succeeds() {
     let server = MockServer::start().await;
-    Mock::given(method("GET")).and(path("/w/api.php"))
-        .respond_with(FlakySearch { calls: Default::default(), fail_first: 1 })
-        .mount(&server).await;
-    Mock::given(method("GET")).and(path("/sparql"))
+    Mock::given(method("GET"))
+        .and(path("/w/api.php"))
+        .respond_with(FlakySearch {
+            calls: Default::default(),
+            fail_first: 1,
+        })
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sparql"))
         // false : "n'est pas une page d'homonymie" -> l'entite est retenue.
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"boolean": false})))
-        .mount(&server).await;
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"boolean": false})),
+        )
+        .mount(&server)
+        .await;
     let verifier = KbVerifier::with_endpoints(
         format!("{}/w/api.php", server.uri()),
         format!("{}/sparql", server.uri()),
     );
-    let r = verifier.verify_relation("thing_a", "spouse", "thing_b", "en", 1, 1).await;
-    assert!(r.subject_qid.is_some(), "apres un 429 puis 200, l'entite doit etre resolue: {r:?}");
+    let r = verifier
+        .verify_relation("thing_a", "spouse", "thing_b", "en", 1, 1)
+        .await;
+    assert!(
+        r.subject_qid.is_some(),
+        "apres un 429 puis 200, l'entite doit etre resolue: {r:?}"
+    );
 }
 
 #[tokio::test]
 async fn test_persistent_rate_limit_reports_rate_limited_not_decode_error() {
     let server = MockServer::start().await;
-    Mock::given(method("GET")).and(path("/w/api.php"))
-        .respond_with(FlakySearch { calls: Default::default(), fail_first: usize::MAX })
-        .mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/w/api.php"))
+        .respond_with(FlakySearch {
+            calls: Default::default(),
+            fail_first: usize::MAX,
+        })
+        .mount(&server)
+        .await;
     let verifier = KbVerifier::with_endpoints(
         format!("{}/w/api.php", server.uri()),
         format!("{}/sparql", server.uri()),
     );
-    let r = verifier.verify_relation("thing_a", "spouse", "thing_b", "en", 1, 1).await;
+    let r = verifier
+        .verify_relation("thing_a", "spouse", "thing_b", "en", 1, 1)
+        .await;
     assert_eq!(r.verified, "unchallenged_unproven");
-    assert!(r.reason.contains("rate_limited (HTTP 429)"), "raison explicite attendue: {}", r.reason);
+    assert!(
+        r.reason.contains("rate_limited (HTTP 429)"),
+        "raison explicite attendue: {}",
+        r.reason
+    );
     assert!(!r.reason.contains("decoding"), "{}", r.reason);
 }
 
@@ -321,7 +352,8 @@ struct CountingSearch(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 impl Respond for CountingSearch {
     fn respond(&self, _request: &Request) -> ResponseTemplate {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        ResponseTemplate::new(200).set_body_json(serde_json::json!({"search": [{"id": "Q1", "label": "Thing"}]}))
+        ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({"search": [{"id": "Q1", "label": "Thing"}]}))
     }
 }
 
@@ -329,21 +361,34 @@ impl Respond for CountingSearch {
 async fn test_resolved_entities_are_cached_across_relations() {
     let server = MockServer::start().await;
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    Mock::given(method("GET")).and(path("/w/api.php"))
+    Mock::given(method("GET"))
+        .and(path("/w/api.php"))
         .respond_with(CountingSearch(calls.clone()))
-        .mount(&server).await;
-    Mock::given(method("GET")).and(path("/sparql"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"boolean": false})))
-        .mount(&server).await;
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/sparql"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"boolean": false})),
+        )
+        .mount(&server)
+        .await;
     let verifier = KbVerifier::with_endpoints(
         format!("{}/w/api.php", server.uri()),
         format!("{}/sparql", server.uri()),
     );
-    verifier.verify_relation("Albert Einstein", "spouse", "Paris", "en", 1, 1).await;
+    verifier
+        .verify_relation("Albert Einstein", "spouse", "Paris", "en", 1, 1)
+        .await;
     let after_first = calls.load(std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(after_first, 2, "2 entites resolues par la premiere relation");
+    assert_eq!(
+        after_first, 2,
+        "2 entites resolues par la premiere relation"
+    );
     // Memes entites (casse differente) : aucune nouvelle recherche.
-    verifier.verify_relation("albert einstein", "spouse", "PARIS", "en", 1, 1).await;
+    verifier
+        .verify_relation("albert einstein", "spouse", "PARIS", "en", 1, 1)
+        .await;
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), after_first);
     assert_eq!(verifier.cached_entities(), 2);
 }
@@ -351,13 +396,24 @@ async fn test_resolved_entities_are_cached_across_relations() {
 #[tokio::test]
 async fn test_rate_limit_is_not_cached() {
     let server = MockServer::start().await;
-    Mock::given(method("GET")).and(path("/w/api.php"))
-        .respond_with(FlakySearch { calls: Default::default(), fail_first: usize::MAX })
-        .mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/w/api.php"))
+        .respond_with(FlakySearch {
+            calls: Default::default(),
+            fail_first: usize::MAX,
+        })
+        .mount(&server)
+        .await;
     let verifier = KbVerifier::with_endpoints(
         format!("{}/w/api.php", server.uri()),
         format!("{}/sparql", server.uri()),
     );
-    verifier.verify_relation("thing_a", "spouse", "thing_b", "en", 1, 1).await;
-    assert_eq!(verifier.cached_entities(), 0, "un 429 ne doit jamais etre memorise");
+    verifier
+        .verify_relation("thing_a", "spouse", "thing_b", "en", 1, 1)
+        .await;
+    assert_eq!(
+        verifier.cached_entities(),
+        0,
+        "un 429 ne doit jamais etre memorise"
+    );
 }

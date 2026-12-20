@@ -21,7 +21,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -41,7 +43,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -89,7 +95,11 @@ async fn register_sybil(port: u16, name: &str) -> SigningKey {
          ---END---\n"
     );
     let resp = send(port, &signed).await;
-    assert_eq!(extract_field(&resp, "INTENT_PAYLOAD", "purpose"), Some("agent_register_ack".to_string()), "echec enregistrement de {name}");
+    assert_eq!(
+        extract_field(&resp, "INTENT_PAYLOAD", "purpose"),
+        Some("agent_register_ack".to_string()),
+        "echec enregistrement de {name}"
+    );
     sk
 }
 
@@ -116,7 +126,9 @@ async fn main() {
     });
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 
-    println!("=== UN SEUL ACTEUR enregistre 3 agents sybils (3 cles Ed25519 fraiches, zero cout) ===");
+    println!(
+        "=== UN SEUL ACTEUR enregistre 3 agents sybils (3 cles Ed25519 fraiches, zero cout) ==="
+    );
     let sk1 = register_sybil(port, "sybil_1").await;
     let sk2 = register_sybil(port, "sybil_2").await;
     let _sk3 = register_sybil(port, "sybil_3").await;
@@ -126,7 +138,12 @@ async fn main() {
     let pk1_hex = hex::encode(sk1.verifying_key().to_bytes());
     let propose = signed_payload(&sk1, &pk1_hex, "INTENT_PAYLOAD [purpose=quorum_propose, sender=sybil_1, receiver=server, proposal_id=p1, description=attaque_sybil");
     let resp = send(port, &propose).await;
-    println!("reponse propose: {}", resp.lines().find(|l| l.starts_with("INTENT_PAYLOAD")).unwrap_or(""));
+    println!(
+        "reponse propose: {}",
+        resp.lines()
+            .find(|l| l.starts_with("INTENT_PAYLOAD"))
+            .unwrap_or("")
+    );
     let threshold = extract_field(&resp, "INTENT_PAYLOAD", "threshold");
     let member_count = extract_field(&resp, "INTENT_PAYLOAD", "member_count");
     println!("member_count={:?} threshold={:?} -- ce sont les 3 sybils du MEME attaquant, personne d'autre", member_count, threshold);
@@ -134,16 +151,29 @@ async fn main() {
     println!("\n=== sybil_1 et sybil_2 votent yea (threshold=2 attendu avec 3 membres sybils) ===");
     let vote1 = signed_payload(&sk1, &pk1_hex, "INTENT_PAYLOAD [purpose=quorum_vote, sender=sybil_1, receiver=server, proposal_id=p1, decision=yea");
     let r1 = send(port, &vote1).await;
-    println!("vote 1: {}", r1.lines().find(|l| l.starts_with("INTENT_PAYLOAD")).unwrap_or(""));
+    println!(
+        "vote 1: {}",
+        r1.lines()
+            .find(|l| l.starts_with("INTENT_PAYLOAD"))
+            .unwrap_or("")
+    );
 
     let pk2_hex = hex::encode(sk2.verifying_key().to_bytes());
     let vote2 = signed_payload(&sk2, &pk2_hex, "INTENT_PAYLOAD [purpose=quorum_vote, sender=sybil_2, receiver=server, proposal_id=p1, decision=yea");
     let r2 = send(port, &vote2).await;
-    println!("vote 2: {}", r2.lines().find(|l| l.starts_with("INTENT_PAYLOAD")).unwrap_or(""));
+    println!(
+        "vote 2: {}",
+        r2.lines()
+            .find(|l| l.starts_with("INTENT_PAYLOAD"))
+            .unwrap_or("")
+    );
 
     let consensus_reached = extract_field(&r2, "INTENT_PAYLOAD", "consensus_reached");
     let final_decision = extract_field(&r2, "INTENT_PAYLOAD", "final_decision");
-    println!("\nconsensus_reached={:?} final_decision={:?}", consensus_reached, final_decision);
+    println!(
+        "\nconsensus_reached={:?} final_decision={:?}",
+        consensus_reached, final_decision
+    );
 
     if consensus_reached.as_deref() == Some("true") && final_decision.as_deref() == Some("yea") {
         println!("\n!!! CONFIRME: consensus BFT 'atteint' avec sybil_3 qui n'a jamais vote -- 2 des 3 'membres' suffisent, et les 3 appartiennent au MEME attaquant. Le seuil 2/3 ne protege de rien quand l'identite est gratuite.");

@@ -9,10 +9,10 @@
 //! PAS encore fait (honnête, pas caché): retrieval TF-IDF, get_primer()/load_context(),
 //! ADNDeltaDetector. Ces pièces restent à construire si on en a besoin plus tard.
 
+use crate::payload_compression::{compress_payload, decompress_payload, should_compress};
+use crate::server::audit::{AuditEntry, HashChain};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
-use crate::server::audit::{AuditEntry, HashChain};
-use crate::payload_compression::{compress_payload, decompress_payload, should_compress};
 
 /// (agent, action, cle de l'agent, expiration) d'un jeton delivre.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,8 +39,16 @@ pub struct ReceiptRow {
 impl ReceiptRow {
     fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(ReceiptRow {
-            audit_hash: r.get(0)?, agent: r.get(1)?, action: r.get(2)?, request_id: r.get(3)?, executor: r.get(4)?,
-            status: r.get(5)?, result_sha256: r.get(6)?, detail: r.get(7)?, at: r.get(8)?, receipt_hash: r.get(9)?,
+            audit_hash: r.get(0)?,
+            agent: r.get(1)?,
+            action: r.get(2)?,
+            request_id: r.get(3)?,
+            executor: r.get(4)?,
+            status: r.get(5)?,
+            result_sha256: r.get(6)?,
+            detail: r.get(7)?,
+            at: r.get(8)?,
+            receipt_hash: r.get(9)?,
         })
     }
 }
@@ -146,7 +154,7 @@ pub struct ArbitrageCase {
     pub case_id: String,
     pub initiator: String,
     pub subject: String,
-    pub status: String,  // "Open", "Assigned", "Submitted", "PeerReview", "Finalized"
+    pub status: String, // "Open", "Assigned", "Submitted", "PeerReview", "Finalized"
     pub created_at: i64,
     pub updated_at: i64,
     pub assigned_arbiters: Option<String>,
@@ -159,7 +167,7 @@ pub struct DbArbitrationRuling {
     pub case_id: String,
     pub ruling_text: String,
     pub decided_by: String,
-    pub status: String,  // "Pending", "Approved", "Rejected", "Finalized"
+    pub status: String, // "Pending", "Approved", "Rejected", "Finalized"
     pub created_at: i64,
 }
 
@@ -179,7 +187,7 @@ pub struct DbPeerReviewSignature {
     pub ruling_id: String,
     pub reviewer_id: String,
     pub signature: String,
-    pub approval_status: String,  // "Approved", "Rejected", "Abstain"
+    pub approval_status: String, // "Approved", "Rejected", "Abstain"
     pub reviewed_at: i64,
 }
 
@@ -228,20 +236,49 @@ const APPROVAL_COLS: &str = "id, agent, action, amount, requested_at, status, de
 /// Demande de confirmation : (fournisseur, type, identifiant, champs JSON, date).
 pub type ConfirmationRow = (String, String, String, String, i64);
 
-pub type ApprovalVoteRow = (String, String, bool, i64, i64, String, Option<String>, bool, Option<String>);
+pub type ApprovalVoteRow = (
+    String,
+    String,
+    bool,
+    i64,
+    i64,
+    String,
+    Option<String>,
+    bool,
+    Option<String>,
+);
 
 impl ApprovalRow {
     fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
         Ok(ApprovalRow {
-            id: r.get(0)?, agent: r.get(1)?, action: r.get(2)?, amount: r.get(3)?, requested_at: r.get(4)?,
-            status: r.get(5)?, decided_by: r.get(6)?, reason: r.get(7)?, consumed: r.get::<_, i64>(8)? != 0,
-            args_sha256: r.get(9)?, args_b64: r.get(10)?, decided_at: r.get(11)?,
+            id: r.get(0)?,
+            agent: r.get(1)?,
+            action: r.get(2)?,
+            amount: r.get(3)?,
+            requested_at: r.get(4)?,
+            status: r.get(5)?,
+            decided_by: r.get(6)?,
+            reason: r.get(7)?,
+            consumed: r.get::<_, i64>(8)? != 0,
+            args_sha256: r.get(9)?,
+            args_b64: r.get(10)?,
+            decided_at: r.get(11)?,
             needed: r.get::<_, Option<i64>>(12)?.unwrap_or(1).max(1),
-            approved_by: r.get::<_, Option<String>>(13)?.unwrap_or_default().split(',')
-                .filter(|v| !v.is_empty()).map(str::to_string).collect(),
+            approved_by: r
+                .get::<_, Option<String>>(13)?
+                .unwrap_or_default()
+                .split(',')
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+                .collect(),
             note: r.get(14)?,
-            assigned_to: r.get::<_, Option<String>>(15)?.unwrap_or_default().split(',')
-                .filter(|v| !v.is_empty()).map(str::to_string).collect(),
+            assigned_to: r
+                .get::<_, Option<String>>(15)?
+                .unwrap_or_default()
+                .split(',')
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+                .collect(),
             test: r.get::<_, Option<i64>>(16)?.unwrap_or(0) != 0,
             agent_reason: r.get(17)?,
         })
@@ -249,7 +286,9 @@ impl ApprovalRow {
 
     /// L'accord porte-t-il sur une valeur jamais approuvee ?
     pub fn is_new_value(&self) -> bool {
-        self.note.as_deref().is_some_and(|n| n.split(", ").any(|f| f.starts_with("new_values=")))
+        self.note
+            .as_deref()
+            .is_some_and(|n| n.split(", ").any(|f| f.starts_with("new_values=")))
     }
 }
 
@@ -354,11 +393,17 @@ impl AdnStore {
         // et synchronisait le disque plusieurs fois. `synchronous=FULL` est
         // garde : une decision est sur le disque avant la reponse, comme
         // avant. AMTHE_SQLITE_WAL=0 revient a l'ancien journal.
-        if path != ":memory:" && std::env::var("AMTHE_SQLITE_WAL").map(|v| v != "0").unwrap_or(true) {
+        if path != ":memory:"
+            && std::env::var("AMTHE_SQLITE_WAL")
+                .map(|v| v != "0")
+                .unwrap_or(true)
+        {
             // AMTHE_SQLITE_SYNC=normal (2026-12-05, explicite) : plus d'attente du
             // disque a chaque decision ; une coupure de COURANT (pas un arret du
             // processus) peut perdre les dernieres decisions. Voir AGENTS.md.
-            let normal = std::env::var("AMTHE_SQLITE_SYNC").map(|v| v.eq_ignore_ascii_case("normal")).unwrap_or(false);
+            let normal = std::env::var("AMTHE_SQLITE_SYNC")
+                .map(|v| v.eq_ignore_ascii_case("normal"))
+                .unwrap_or(false);
             conn.execute_batch(if normal {
                 "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;"
             } else {
@@ -956,7 +1001,10 @@ impl AdnStore {
         if let Err(e) = conn.execute("ALTER TABLE adn_relations ADD COLUMN modality TEXT", []) {
             let msg = e.to_string();
             if !msg.contains("duplicate column name") {
-                eprintln!("[AdnStore] ⚠️  migration modality echouee (inattendu): {}", msg);
+                eprintln!(
+                    "[AdnStore] ⚠️  migration modality echouee (inattendu): {}",
+                    msg
+                );
             }
         }
         // Migration idempotente (2026-09-22): les 9 attributs autorises sur une
@@ -990,7 +1038,10 @@ impl AdnStore {
             ) {
                 let msg = e.to_string();
                 if !msg.contains("duplicate column name") {
-                    eprintln!("[AdnStore] ⚠️  migration adn_relations.{} echouee (inattendu): {}", col, msg);
+                    eprintln!(
+                        "[AdnStore] ⚠️  migration adn_relations.{} echouee (inattendu): {}",
+                        col, msg
+                    );
                 }
             }
         }
@@ -1015,7 +1066,10 @@ impl AdnStore {
             );
             CREATE INDEX IF NOT EXISTS idx_arbiters_active ON arbiters(is_active);",
         ) {
-            eprintln!("[AdnStore] ⚠️  migration table arbiters echouee (inattendu): {}", e);
+            eprintln!(
+                "[AdnStore] ⚠️  migration table arbiters echouee (inattendu): {}",
+                e
+            );
         }
         // Migration idempotente (2026-09-14, Couche 5: compression de payloads):
         // `adn_store` peut exister sans colonne `payload_compressed` sur les bases
@@ -1024,19 +1078,33 @@ impl AdnStore {
         // la colonne existe deja).
         // Accords lies aux arguments exacts (2026-12-05), meme patron ; plusieurs
         // approbateurs et motif (2026-12-10) ; valeurs connues (2026-12-09/10).
-        for (table, col, ty) in [("approvals", "args_sha256", "TEXT"), ("approvals", "args_b64", "TEXT"),
-                                 ("approvals", "needed", "INTEGER"), ("approvals", "approved_by", "TEXT"),
-                                 ("approvals", "note", "TEXT"), ("known_values", "max_amount", "REAL"),
-                                 ("approvals", "assigned_to", "TEXT"), ("approvals", "test", "INTEGER"),
-                                 ("approvals", "test_expected", "TEXT"), ("approvals", "test_by", "TEXT"),
-                                 ("known_values", "last_used_at", "INTEGER"), ("known_values", "grp", "TEXT"),
-                                 ("known_values", "hint", "TEXT"), ("supplier_signers", "dossier", "TEXT"),
-                                 ("supplier_enroll_proposals", "dossier", "TEXT"), ("known_values", "country", "TEXT"),
-                                 ("approvals", "agent_reason", "TEXT")] {
-            if let Err(e) = conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"), []) {
+        for (table, col, ty) in [
+            ("approvals", "args_sha256", "TEXT"),
+            ("approvals", "args_b64", "TEXT"),
+            ("approvals", "needed", "INTEGER"),
+            ("approvals", "approved_by", "TEXT"),
+            ("approvals", "note", "TEXT"),
+            ("known_values", "max_amount", "REAL"),
+            ("approvals", "assigned_to", "TEXT"),
+            ("approvals", "test", "INTEGER"),
+            ("approvals", "test_expected", "TEXT"),
+            ("approvals", "test_by", "TEXT"),
+            ("known_values", "last_used_at", "INTEGER"),
+            ("known_values", "grp", "TEXT"),
+            ("known_values", "hint", "TEXT"),
+            ("supplier_signers", "dossier", "TEXT"),
+            ("supplier_enroll_proposals", "dossier", "TEXT"),
+            ("known_values", "country", "TEXT"),
+            ("approvals", "agent_reason", "TEXT"),
+        ] {
+            if let Err(e) = conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"), [])
+            {
                 let msg = e.to_string();
                 if !msg.contains("duplicate column name") && !msg.contains("no such table") {
-                    eprintln!("[AdnStore] ⚠️  migration {table}.{col} echouee (inattendu): {}", msg);
+                    eprintln!(
+                        "[AdnStore] ⚠️  migration {table}.{col} echouee (inattendu): {}",
+                        msg
+                    );
                 }
             }
         }
@@ -1045,11 +1113,24 @@ impl AdnStore {
         // + arguments (2026-12-14) : le grand livre compare le beneficiaire.
         // + empreinte de la signature (2026-12-18, audit 2) : `consume=true` doit la
         //   presenter, l'audit_hash seul (visible dans le journal) ne suffit plus.
-        for col in ["policy_hash", "amount", "mandate", "request_id", "args_b64", "sig_sha256"] {
-            if let Err(e) = conn.execute(&format!("ALTER TABLE issued_tokens ADD COLUMN {col} TEXT"), []) {
+        for col in [
+            "policy_hash",
+            "amount",
+            "mandate",
+            "request_id",
+            "args_b64",
+            "sig_sha256",
+        ] {
+            if let Err(e) = conn.execute(
+                &format!("ALTER TABLE issued_tokens ADD COLUMN {col} TEXT"),
+                [],
+            ) {
                 let msg = e.to_string();
                 if !msg.contains("duplicate column name") && !msg.contains("no such table") {
-                    eprintln!("[AdnStore] ⚠️  migration issued_tokens.{col} echouee (inattendu): {}", msg);
+                    eprintln!(
+                        "[AdnStore] ⚠️  migration issued_tokens.{col} echouee (inattendu): {}",
+                        msg
+                    );
                 }
             }
         }
@@ -1057,7 +1138,10 @@ impl AdnStore {
         if let Err(e) = conn.execute("ALTER TABLE issued_tokens ADD COLUMN used_at INTEGER", []) {
             let msg = e.to_string();
             if !msg.contains("duplicate column name") && !msg.contains("no such table") {
-                eprintln!("[AdnStore] ⚠️  migration issued_tokens.used_at echouee (inattendu): {}", msg);
+                eprintln!(
+                    "[AdnStore] ⚠️  migration issued_tokens.used_at echouee (inattendu): {}",
+                    msg
+                );
             }
         }
         // Etape ouverte (2026-12-15) : jetons d'un agent par request_id.
@@ -1068,10 +1152,16 @@ impl AdnStore {
             }
         }
         // Signature du serveur sur chaque maillon (2026-11-20), meme patron.
-        if let Err(e) = conn.execute("ALTER TABLE audit_trail ADD COLUMN server_signature TEXT", []) {
+        if let Err(e) = conn.execute(
+            "ALTER TABLE audit_trail ADD COLUMN server_signature TEXT",
+            [],
+        ) {
             let msg = e.to_string();
             if !msg.contains("duplicate column name") {
-                eprintln!("[AdnStore] ⚠️  migration server_signature echouee (inattendu): {}", msg);
+                eprintln!(
+                    "[AdnStore] ⚠️  migration server_signature echouee (inattendu): {}",
+                    msg
+                );
             }
         }
         if let Err(e) = conn.execute(
@@ -1080,10 +1170,17 @@ impl AdnStore {
         ) {
             let msg = e.to_string();
             if !msg.contains("duplicate column name") {
-                eprintln!("[AdnStore] ⚠️  migration payload_compressed echouee (inattendu): {}", msg);
+                eprintln!(
+                    "[AdnStore] ⚠️  migration payload_compressed echouee (inattendu): {}",
+                    msg
+                );
             }
         }
-        Ok(Self { conn, authors_cache: std::sync::Mutex::new(HashMap::new()), audit_signer: None })
+        Ok(Self {
+            conn,
+            authors_cache: std::sync::Mutex::new(HashMap::new()),
+            audit_signer: None,
+        })
     }
 
     /// Helper pour tests: créer un AdnStore depuis une connexion existante
@@ -1210,7 +1307,11 @@ impl AdnStore {
                 updated_at INTEGER NOT NULL
             );",
         )?;
-        Ok(Self { conn, authors_cache: std::sync::Mutex::new(HashMap::new()), audit_signer: None })
+        Ok(Self {
+            conn,
+            authors_cache: std::sync::Mutex::new(HashMap::new()),
+            audit_signer: None,
+        })
     }
 
     /// Stocke un payload (ASSUMES / non-commité par défaut). Idempotent sur `hash`:
@@ -1248,7 +1349,10 @@ impl AdnStore {
                 }
                 Err(_) => {
                     // Erreur de compression: stocker le brut et continuer
-                    eprintln!("[AdnStore] Compression failed for hash {}: storing uncompressed", hash);
+                    eprintln!(
+                        "[AdnStore] Compression failed for hash {}: storing uncompressed",
+                        hash
+                    );
                     (payload.as_bytes().to_vec(), false)
                 }
             }
@@ -1282,9 +1386,10 @@ impl AdnStore {
         ep: &crate::server::evaluated_payload::EvaluatedPayload,
     ) -> Result<(), rusqlite::Error> {
         let governance_snapshot_json = match &ep.governance_state_snapshot {
-            Some(snapshot) => Some(serde_json::to_string(snapshot).map_err(|e| {
-                rusqlite::Error::ToSqlConversionFailure(Box::new(e))
-            })?),
+            Some(snapshot) => Some(
+                serde_json::to_string(snapshot)
+                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+            ),
             None => None,
         };
         self.conn.execute(
@@ -1304,7 +1409,10 @@ impl AdnStore {
     }
 
     /// Relit une evaluation persistee par `put_evaluation`.
-    pub fn get_evaluation(&self, payload_hash: &str) -> Result<Option<GovernanceEvaluationRow>, rusqlite::Error> {
+    pub fn get_evaluation(
+        &self,
+        payload_hash: &str,
+    ) -> Result<Option<GovernanceEvaluationRow>, rusqlite::Error> {
         self.conn
             .query_row(
                 "SELECT payload_hash, server_sigma_effective, agent_trust_snapshot, parent_payload_hash, governance_snapshot_json, evaluated_at
@@ -1346,14 +1454,26 @@ impl AdnStore {
         uncertainty: &[HashMap<String, String>],
         reference_payload_text_len: usize,
     ) -> Result<(), rusqlite::Error> {
-        let compressed = crate::compression::master::master_compress(defines, relations, uncertainty)
-            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(e.to_string()))))?;
+        let compressed = crate::compression::master::master_compress(
+            defines,
+            relations,
+            uncertainty,
+        )
+        .map_err(|e| {
+            rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(e.to_string())))
+        })?;
         let compressed_len = compressed.len() as i64;
         self.conn.execute(
             "INSERT OR IGNORE INTO master_compressed
                 (hash, compressed, reference_payload_text_len, compressed_len, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![hash, compressed, reference_payload_text_len as i64, compressed_len, now_unix()],
+            params![
+                hash,
+                compressed,
+                reference_payload_text_len as i64,
+                compressed_len,
+                now_unix()
+            ],
         )?;
         Ok(())
     }
@@ -1362,7 +1482,10 @@ impl AdnStore {
     /// compresses bruts -- decompresser avec
     /// `compression::master::master_decompress` retourne le triple
     /// `(defines, relations, uncertainty)` d'origine).
-    pub fn get_master_compressed(&self, hash: &str) -> Result<Option<MasterCompressedRow>, rusqlite::Error> {
+    pub fn get_master_compressed(
+        &self,
+        hash: &str,
+    ) -> Result<Option<MasterCompressedRow>, rusqlite::Error> {
         self.conn
             .query_row(
                 "SELECT hash, compressed, reference_payload_text_len, compressed_len, created_at
@@ -1407,7 +1530,8 @@ impl AdnStore {
     /// un corpus est deja assez gros pour servir a un reentrainement, sans
     /// devoir ouvrir la base SQLite a la main.
     pub fn count_response_corpus_entries(&self) -> Result<i64, rusqlite::Error> {
-        self.conn.query_row("SELECT COUNT(*) FROM response_corpus", [], |row| row.get(0))
+        self.conn
+            .query_row("SELECT COUNT(*) FROM response_corpus", [], |row| row.get(0))
     }
 
     /// Exporte jusqu'a `limit` reponses (les plus RECENTES d'abord), pour
@@ -1495,8 +1619,10 @@ impl AdnStore {
                         circuit_breaker_active: row.get::<_, i64>(6)? != 0,
                         circuit_breaker_reason: row.get(7)?,
                         final_decision: row.get(8)?,
-                        created_at: DateTime::from_timestamp(created_at, 0).unwrap_or_else(Utc::now),
-                        updated_at: DateTime::from_timestamp(updated_at, 0).unwrap_or_else(Utc::now),
+                        created_at: DateTime::from_timestamp(created_at, 0)
+                            .unwrap_or_else(Utc::now),
+                        updated_at: DateTime::from_timestamp(updated_at, 0)
+                            .unwrap_or_else(Utc::now),
                     })
                 },
             )
@@ -1801,7 +1927,12 @@ impl AdnStore {
     /// Ancrage humain (RestrictedCouncil). Rien n'est ancré sans ce commit explicite —
     /// aucune logique de quorum n'appelle encore cette fonction automatiquement:
     /// le quorum 2/3 humain (RestrictedCouncil) n'est pas construit dans cette passe.
-    pub fn commit(&self, hash: &str, by_whom: &str, note: Option<&str>) -> Result<(), rusqlite::Error> {
+    pub fn commit(
+        &self,
+        hash: &str,
+        by_whom: &str,
+        note: Option<&str>,
+    ) -> Result<(), rusqlite::Error> {
         let now = now_unix();
         self.conn.execute(
             "UPDATE adn_store SET committed = 1, committed_by = ?2, committed_at = ?3 WHERE hash = ?1",
@@ -1844,10 +1975,19 @@ impl AdnStore {
                 params![hash, by_whom, now],
             )?;
         }
-        Ok(VoteOutcome { distinct_voters, quorum_size, quorum_reached })
+        Ok(VoteOutcome {
+            distinct_voters,
+            quorum_size,
+            quorum_reached,
+        })
     }
 
-    pub fn revoke(&self, hash: &str, by_whom: &str, note: Option<&str>) -> Result<(), rusqlite::Error> {
+    pub fn revoke(
+        &self,
+        hash: &str,
+        by_whom: &str,
+        note: Option<&str>,
+    ) -> Result<(), rusqlite::Error> {
         let now = now_unix();
         self.conn.execute(
             "UPDATE adn_store SET committed = 0, committed_by = NULL, committed_at = NULL WHERE hash = ?1",
@@ -1887,10 +2027,19 @@ impl AdnStore {
     }
 
     pub fn stats(&self) -> Result<AdnStats, rusqlite::Error> {
-        let total: u64 = self.conn.query_row("SELECT COUNT(*) FROM adn_store", [], |r| r.get(0))?;
-        let committed: u64 =
-            self.conn.query_row("SELECT COUNT(*) FROM adn_store WHERE committed = 1", [], |r| r.get(0))?;
-        Ok(AdnStats { total, committed, pending: total - committed })
+        let total: u64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM adn_store", [], |r| r.get(0))?;
+        let committed: u64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM adn_store WHERE committed = 1",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(AdnStats {
+            total,
+            committed,
+            pending: total - committed,
+        })
     }
 
     /// Persiste les relations d'un payload deja stocke (via `put`), pour que
@@ -1901,7 +2050,11 @@ impl AdnStore {
     /// (`modality=MUST|MUST_NOT|...`, Couche 8 -- audit deontique historique,
     /// 2026-09-04) -- NULL sinon (l'immense majorite des relations
     /// factuelles), colonne ajoutee par la migration idempotente dans open().
-    pub fn put_relations(&self, hash: &str, relations: &[HashMap<String, String>]) -> Result<(), rusqlite::Error> {
+    pub fn put_relations(
+        &self,
+        hash: &str,
+        relations: &[HashMap<String, String>],
+    ) -> Result<(), rusqlite::Error> {
         // REJEU (2026-11-23) : un message deja stocke (meme hash canonique) qu'on
         // renvoie ne doit PAS reinscrire ses relations. Sinon elles deviennent
         // les plus recentes : rejouer un ancien engagement tree_commit signe
@@ -1910,7 +2063,10 @@ impl AdnStore {
         // leve depuis par un MUST_NOT) l'aurait remise en vigueur. La date
         // d'une relation est celle du PREMIER envoi de son message.
         let already: bool = self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM adn_relations WHERE hash = ?1)", params![hash], |r| r.get(0))?;
+            "SELECT EXISTS(SELECT 1 FROM adn_relations WHERE hash = ?1)",
+            params![hash],
+            |r| r.get(0),
+        )?;
         if already {
             return Ok(());
         }
@@ -1922,8 +2078,16 @@ impl AdnStore {
         // custom hors ontologie) va dans `extra_attrs` en JSON -- extensible
         // sans nouvelle migration a chaque nouvelle cle.
         const FIXED_KEYS: &[&str] = &[
-            "subject", "type", "object", "modality",
-            "sigma", "tau", "layer", "weight", "id", "coref_with",
+            "subject",
+            "type",
+            "object",
+            "modality",
+            "sigma",
+            "tau",
+            "layer",
+            "weight",
+            "id",
+            "coref_with",
         ];
         for rel in relations {
             if let (Some(subject), Some(predicate), Some(object)) =
@@ -1965,7 +2129,9 @@ impl AdnStore {
     /// reception), pas seulement constatee presente. Cle : hash du message.
     /// Valeur : (statut "valid" | "invalid" | "absent" | "unparsable",
     /// cle publique embarquee si presente).
-    pub fn crypto_provenance(&self) -> Result<HashMap<String, (String, Option<String>)>, rusqlite::Error> {
+    pub fn crypto_provenance(
+        &self,
+    ) -> Result<HashMap<String, (String, Option<String>)>, rusqlite::Error> {
         let hashes: Vec<String> = {
             let mut stmt = self.conn.prepare("SELECT hash FROM adn_store")?;
             let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
@@ -1973,7 +2139,9 @@ impl AdnStore {
         };
         let mut out = HashMap::new();
         for hash in hashes {
-            let Some(entry) = self.get(&hash)? else { continue };
+            let Some(entry) = self.get(&hash)? else {
+                continue;
+            };
             let info = match crate::server::parser::parse_payload(&entry.payload) {
                 Ok(p) => {
                     let status = match crate::signing::check_signature(&p) {
@@ -2002,7 +2170,14 @@ impl AdnStore {
              ORDER BY r.id",
         )?;
         let rows = stmt.query_map([], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
         })?;
         rows.collect()
     }
@@ -2016,7 +2191,10 @@ impl AdnStore {
     /// Relations d'un ARBRE (2026-11-22, mode arbre du AMTHE compact) : celles
     /// qui portent l'attribut `tree=<tree>`, du DERNIER message qui l'a envoye
     /// (un arbre renvoye remplace le precedent), dans l'ordre d'envoi.
-    pub fn tree_relations(&self, tree: &str) -> Result<Vec<HashMap<String, String>>, rusqlite::Error> {
+    pub fn tree_relations(
+        &self,
+        tree: &str,
+    ) -> Result<Vec<HashMap<String, String>>, rusqlite::Error> {
         self.tree_relations_from(tree, None)
     }
 
@@ -2025,20 +2203,35 @@ impl AdnStore {
     /// acceptee contre son engagement signe (2026-11-23). Deux sources -- ou un
     /// tiers sans source -- peuvent employer le meme nom d'arbre sans se
     /// masquer l'une l'autre.
-    pub fn tree_relations_from(&self, tree: &str, source: Option<&str>) -> Result<Vec<HashMap<String, String>>, rusqlite::Error> {
+    pub fn tree_relations_from(
+        &self,
+        tree: &str,
+        source: Option<&str>,
+    ) -> Result<Vec<HashMap<String, String>>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
             "SELECT hash, subject, predicate, object, modality, extra_attrs FROM adn_relations
              WHERE extra_attrs LIKE ?1 ORDER BY id",
         )?;
-        let pattern = format!("%\"tree\":{}%", serde_json::to_string(tree).unwrap_or_default());
+        let pattern = format!(
+            "%\"tree\":{}%",
+            serde_json::to_string(tree).unwrap_or_default()
+        );
         let rows = stmt.query_map([pattern], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?,
-                row.get::<_, Option<String>>(4)?, row.get::<_, Option<String>>(5)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
         })?;
         let mut out: Vec<(String, HashMap<String, String>)> = Vec::new();
         for r in rows {
             let (hash, subject, predicate, object, modality, extra) = r?;
-            let extra: HashMap<String, String> = extra.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+            let extra: HashMap<String, String> = extra
+                .and_then(|j| serde_json::from_str(&j).ok())
+                .unwrap_or_default();
             if extra.get("tree").map(String::as_str) != Some(tree) {
                 continue;
             }
@@ -2046,18 +2239,30 @@ impl AdnStore {
             m.insert("subject".into(), subject);
             m.insert("type".into(), predicate);
             m.insert("object".into(), object);
-            if let Some(v) = modality { m.insert("modality".into(), v); }
+            if let Some(v) = modality {
+                m.insert("modality".into(), v);
+            }
             out.push((hash, m));
         }
         let last = match source {
             None => out.last().map(|(h, _)| h.clone()),
-            Some(src) => out.iter().rev().find(|(_, m)| {
-                m.get("type").map(String::as_str) == Some("tree_root")
-                    && m.get("tree_source").map(String::as_str) == Some(src)
-            }).map(|(h, _)| h.clone()),
+            Some(src) => out
+                .iter()
+                .rev()
+                .find(|(_, m)| {
+                    m.get("type").map(String::as_str) == Some("tree_root")
+                        && m.get("tree_source").map(String::as_str) == Some(src)
+                })
+                .map(|(h, _)| h.clone()),
         };
-        let Some(last) = last else { return Ok(Vec::new()) };
-        Ok(out.into_iter().filter(|(h, _)| *h == last).map(|(_, m)| m).collect())
+        let Some(last) = last else {
+            return Ok(Vec::new());
+        };
+        Ok(out
+            .into_iter()
+            .filter(|(h, _)| *h == last)
+            .map(|(_, m)| m)
+            .collect())
     }
 
     pub fn all_relations_full(&self) -> Result<Vec<HashMap<String, String>>, rusqlite::Error> {
@@ -2070,13 +2275,27 @@ impl AdnStore {
             m.insert("subject".to_string(), row.get::<_, String>(0)?);
             m.insert("type".to_string(), row.get::<_, String>(1)?);
             m.insert("object".to_string(), row.get::<_, String>(2)?);
-            if let Some(v) = row.get::<_, Option<String>>(3)? { m.insert("modality".to_string(), v); }
-            if let Some(v) = row.get::<_, Option<f64>>(4)? { m.insert("sigma".to_string(), v.to_string()); }
-            if let Some(v) = row.get::<_, Option<String>>(5)? { m.insert("tau".to_string(), v); }
-            if let Some(v) = row.get::<_, Option<String>>(6)? { m.insert("layer".to_string(), v); }
-            if let Some(v) = row.get::<_, Option<String>>(7)? { m.insert("weight".to_string(), v); }
-            if let Some(v) = row.get::<_, Option<String>>(8)? { m.insert("id".to_string(), v); }
-            if let Some(v) = row.get::<_, Option<String>>(9)? { m.insert("coref_with".to_string(), v); }
+            if let Some(v) = row.get::<_, Option<String>>(3)? {
+                m.insert("modality".to_string(), v);
+            }
+            if let Some(v) = row.get::<_, Option<f64>>(4)? {
+                m.insert("sigma".to_string(), v.to_string());
+            }
+            if let Some(v) = row.get::<_, Option<String>>(5)? {
+                m.insert("tau".to_string(), v);
+            }
+            if let Some(v) = row.get::<_, Option<String>>(6)? {
+                m.insert("layer".to_string(), v);
+            }
+            if let Some(v) = row.get::<_, Option<String>>(7)? {
+                m.insert("weight".to_string(), v);
+            }
+            if let Some(v) = row.get::<_, Option<String>>(8)? {
+                m.insert("id".to_string(), v);
+            }
+            if let Some(v) = row.get::<_, Option<String>>(9)? {
+                m.insert("coref_with".to_string(), v);
+            }
             let extra_json: Option<String> = row.get(10)?;
             Ok((m, extra_json))
         })?;
@@ -2102,7 +2321,9 @@ impl AdnStore {
     /// `server/validator.rs::validate_deontic_constraints`). Meme filtre SQL
     /// que `relations_for_predicates` (charge seulement ce qui compte, pas
     /// tout `adn_relations`).
-    pub fn deontic_relations_history(&self) -> Result<Vec<HashMap<String, String>>, rusqlite::Error> {
+    pub fn deontic_relations_history(
+        &self,
+    ) -> Result<Vec<HashMap<String, String>>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
             "SELECT subject, predicate, object, modality FROM adn_relations WHERE modality IS NOT NULL",
         )?;
@@ -2132,7 +2353,14 @@ impl AdnStore {
     /// (`total_above` / `total_at_most`). `audit_hash` : le maillon d'audit
     /// de la demande. Limite connue : cette table n'est pas couverte par la
     /// verification d'integrite au demarrage.
-    pub fn record_authorization(&self, agent: &str, action: &str, amount: f64, ts: u64, audit_hash: &str) -> Result<(), rusqlite::Error> {
+    pub fn record_authorization(
+        &self,
+        agent: &str,
+        action: &str,
+        amount: f64,
+        ts: u64,
+        audit_hash: &str,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT INTO authorizations (agent, action, amount, ts, audit_hash) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![agent, action, amount, ts as i64, audit_hash],
@@ -2147,12 +2375,20 @@ impl AdnStore {
     /// 10 000 lectures anodines faisaient sortir de la fenetre le paiement
     /// compte par `count_at_most`, ou le `read_secrets` qu'une sequence
     /// `after_action` interdisait de suivre d'un envoi.
-    pub fn authorized_history(&self, agent: &str, actions: &[&str], since: i64) -> Result<Vec<(u64, String)>, rusqlite::Error> {
+    pub fn authorized_history(
+        &self,
+        agent: &str,
+        actions: &[&str],
+        since: i64,
+    ) -> Result<Vec<(u64, String)>, rusqlite::Error> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT ts, action FROM authorizations WHERE agent = ?1 AND action = ?2 AND ts >= ?3")?;
+            "SELECT ts, action FROM authorizations WHERE agent = ?1 AND action = ?2 AND ts >= ?3",
+        )?;
         let mut out = Vec::new();
         for action in actions {
-            let rows = stmt.query_map(params![agent, action, since], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, String>(1)?)))?;
+            let rows = stmt.query_map(params![agent, action, since], |r| {
+                Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, String>(1)?))
+            })?;
             for row in rows {
                 out.push(row?);
             }
@@ -2163,7 +2399,16 @@ impl AdnStore {
     /// Montant autorise pour une valeur d'argument (2026-12-13, `total_per`).
     /// `value_key` : `approval::value_key(arg, valeur normalisee)`.
     #[allow(clippy::too_many_arguments)]
-    pub fn record_authorization_value(&self, agent: &str, action: &str, arg: &str, value_key: &str, amount: f64, ts: u64, audit_hash: &str) -> Result<(), rusqlite::Error> {
+    pub fn record_authorization_value(
+        &self,
+        agent: &str,
+        action: &str,
+        arg: &str,
+        value_key: &str,
+        amount: f64,
+        ts: u64,
+        audit_hash: &str,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT INTO authorization_values (agent, action, arg, value_key, amount, ts, audit_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![agent, action, arg, value_key, amount, ts as i64, audit_hash],
@@ -2173,30 +2418,48 @@ impl AdnStore {
 
     /// (secondes unix, montant) deja autorises pour `action` et cette valeur,
     /// TOUS agents confondus.
-    pub fn authorized_amounts_for_value(&self, action: &str, value_key: &str) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
+    pub fn authorized_amounts_for_value(
+        &self,
+        action: &str,
+        value_key: &str,
+    ) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
         let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorization_values WHERE action = ?1 AND value_key = ?2 \
              AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed' \
              AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL))")?;
-        let rows = stmt.query_map(params![action, value_key], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?)))?;
+        let rows = stmt.query_map(params![action, value_key], |r| {
+            Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?))
+        })?;
         rows.collect()
     }
 
     /// (secondes unix, montant) deja autorises pour `action`, TOUS agents
     /// confondus (2026-12-14, `total_scope=all`), depuis `since`.
-    pub fn authorized_amounts_all(&self, action: &str, since: i64) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
+    pub fn authorized_amounts_all(
+        &self,
+        action: &str,
+        since: i64,
+    ) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
         let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorizations WHERE action = ?1 AND ts >= ?2 \
              AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed' \
              AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL))")?;
-        let rows = stmt.query_map(params![action, since], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?)))?;
+        let rows = stmt.query_map(params![action, since], |r| {
+            Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?))
+        })?;
         rows.collect()
     }
 
     /// (secondes unix, montant) deja autorises a `agent` pour `action`.
-    pub fn authorized_amounts(&self, agent: &str, action: &str) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
+    pub fn authorized_amounts(
+        &self,
+        agent: &str,
+        action: &str,
+    ) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
         let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorizations WHERE agent = ?1 AND action = ?2 \
              AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed' \
              AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL))")?;
-        let rows = stmt.query_map(params![agent, action], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?)))?;
+        let rows = stmt.query_map(params![agent, action], |r| {
+            Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?))
+        })?;
         rows.collect()
     }
 
@@ -2237,7 +2500,10 @@ impl AdnStore {
     pub fn entity_relations(&self, ids: &[&str]) -> Result<Vec<DeonticRuleRow>, rusqlite::Error> {
         let mut rows = Vec::new();
         for id in ids {
-            rows.extend(self.authored_relations("modality IS NULL AND predicate = 'entity' AND subject = ?1", &[id])?);
+            rows.extend(self.authored_relations(
+                "modality IS NULL AND predicate = 'entity' AND subject = ?1",
+                &[id],
+            )?);
         }
         rows.extend(self.authored_relations(
             "modality IS NULL AND predicate = 'member_of' AND subject LIKE '%:%' AND subject NOT LIKE 'group:%'", &[])?);
@@ -2262,7 +2528,14 @@ impl AdnStore {
     /// Revocation d'une cle d'agent (2026-11-25). Definitive : une cle
     /// revoquee ne signe plus rien (aucun message, aucune rotation), et les
     /// regles qu'elle a signees ne comptent plus. `Ok(false)` : deja revoquee.
-    pub fn revoke_key(&self, public_key: &str, agent: &str, revoked_by: &str, reason: Option<&str>, at: i64) -> Result<bool, rusqlite::Error> {
+    pub fn revoke_key(
+        &self,
+        public_key: &str,
+        agent: &str,
+        revoked_by: &str,
+        reason: Option<&str>,
+        at: i64,
+    ) -> Result<bool, rusqlite::Error> {
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO revoked_keys (public_key, agent, revoked_by, reason, at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![public_key.to_ascii_lowercase(), agent, revoked_by, reason, at],
@@ -2271,8 +2544,13 @@ impl AdnStore {
     }
 
     pub fn is_key_revoked(&self, public_key: &str) -> Result<bool, rusqlite::Error> {
-        Ok(self.conn
-            .query_row("SELECT 1 FROM revoked_keys WHERE public_key = ?1", [public_key.to_ascii_lowercase()], |_| Ok(()))
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM revoked_keys WHERE public_key = ?1",
+                [public_key.to_ascii_lowercase()],
+                |_| Ok(()),
+            )
             .optional()?
             .is_some())
     }
@@ -2286,7 +2564,13 @@ impl AdnStore {
     /// Nouvelle cle d'un agent dont la cle est revoquee, approuvee par un
     /// auteur de politique : le prochain `agent_register` avec EXACTEMENT
     /// cette cle passe sans preuve de rotation (l'ancienne cle est compromise).
-    pub fn enroll_key(&self, agent: &str, public_key: &str, enrolled_by: &str, at: i64) -> Result<(), rusqlite::Error> {
+    pub fn enroll_key(
+        &self,
+        agent: &str,
+        public_key: &str,
+        enrolled_by: &str,
+        at: i64,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT INTO key_enrollments (agent, public_key, enrolled_by, at) VALUES (?1, ?2, ?3, ?4) \
              ON CONFLICT(agent) DO UPDATE SET public_key = excluded.public_key, enrolled_by = excluded.enrolled_by, at = excluded.at",
@@ -2308,8 +2592,18 @@ impl AdnStore {
     /// d'accord. `amount` : le montant normalise, ou None.
     /// `args_sha256` / `args_b64` (2026-12-05) : les arguments exacts.
     #[allow(clippy::too_many_arguments)]
-    pub fn create_approval(&self, id: &str, agent: &str, action: &str, amount: Option<&str>, at: i64,
-                           args_sha256: Option<&str>, args_b64: Option<&str>, needed: i64, note: Option<&str>) -> Result<(), rusqlite::Error> {
+    pub fn create_approval(
+        &self,
+        id: &str,
+        agent: &str,
+        action: &str,
+        amount: Option<&str>,
+        at: i64,
+        args_sha256: Option<&str>,
+        args_b64: Option<&str>,
+        needed: i64,
+        note: Option<&str>,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT INTO approvals (id, agent, action, amount, requested_at, status, args_sha256, args_b64, needed, note) \
              VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7, ?8, ?9)",
@@ -2320,46 +2614,98 @@ impl AdnStore {
 
     /// Raison donnee par l'agent, deja nettoyee (2026-12-14).
     pub fn set_approval_agent_reason(&self, id: &str, reason: &str) -> Result<(), rusqlite::Error> {
-        self.conn.execute("UPDATE approvals SET agent_reason = ?2 WHERE id = ?1", params![id, reason]).map(|_| ())
+        self.conn
+            .execute(
+                "UPDATE approvals SET agent_reason = ?2 WHERE id = ?1",
+                params![id, reason],
+            )
+            .map(|_| ())
     }
 
     /// Tire au hasard les approbateurs d'une demande (2026-12-09).
     pub fn assign_approval(&self, id: &str, approvers: &[String]) -> Result<(), rusqlite::Error> {
-        self.conn.execute("UPDATE approvals SET assigned_to = ?2 WHERE id = ?1", params![id, approvers.join(",")]).map(|_| ())
+        self.conn
+            .execute(
+                "UPDATE approvals SET assigned_to = ?2 WHERE id = ?1",
+                params![id, approvers.join(",")],
+            )
+            .map(|_| ())
     }
 
     /// Marque une demande comme piege d'un auditeur : `expected` est la
     /// bonne reponse (`reject` ou `approve`).
-    pub fn mark_approval_test(&self, id: &str, by: &str, expected: &str) -> Result<(), rusqlite::Error> {
-        self.conn.execute("UPDATE approvals SET test = 1, test_by = ?2, test_expected = ?3 WHERE id = ?1",
-                          params![id, by, expected]).map(|_| ())
+    pub fn mark_approval_test(
+        &self,
+        id: &str,
+        by: &str,
+        expected: &str,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn
+            .execute(
+                "UPDATE approvals SET test = 1, test_by = ?2, test_expected = ?3 WHERE id = ?1",
+                params![id, by, expected],
+            )
+            .map(|_| ())
     }
 
     /// Votes recents, pour l'audit des approbateurs (le plus ancien d'abord).
-    pub fn approval_votes_since(&self, since: i64, limit: usize) -> Result<Vec<ApprovalVoteRow>, rusqlite::Error> {
+    pub fn approval_votes_since(
+        &self,
+        since: i64,
+        limit: usize,
+    ) -> Result<Vec<ApprovalVoteRow>, rusqlite::Error> {
         let mut st = self.conn.prepare(
             "SELECT v.approval_id, v.approver, v.vote, v.at, a.requested_at, a.action, a.amount, COALESCE(a.test, 0), a.test_expected \
              FROM approval_votes v JOIN approvals a ON a.id = v.approval_id WHERE v.at >= ?1 ORDER BY v.at, v.rowid LIMIT ?2")?;
-        let rows = st.query_map(params![since, limit as i64], |r| Ok((
-            r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?,
-            r.get::<_, i64>(7)? != 0, r.get(8)?)))?;
+        let rows = st.query_map(params![since, limit as i64], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get::<_, i64>(2)? != 0,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get::<_, i64>(7)? != 0,
+                r.get(8)?,
+            ))
+        })?;
         rows.collect()
     }
 
     /// Un secret du serveur, cree au premier appel (32 octets aleatoires, hex).
     pub fn server_secret(&self, key: &str) -> Result<String, rusqlite::Error> {
-        if let Some(v) = self.conn.query_row("SELECT value FROM server_meta WHERE key = ?1", [key], |r| r.get(0)).optional()? {
+        if let Some(v) = self
+            .conn
+            .query_row("SELECT value FROM server_meta WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()?
+        {
             return Ok(v);
         }
         let mut b = [0u8; 32];
         rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut b);
-        self.conn.execute("INSERT OR IGNORE INTO server_meta (key, value) VALUES (?1, ?2)", params![key, hex::encode(b)])?;
-        self.conn.query_row("SELECT value FROM server_meta WHERE key = ?1", [key], |r| r.get(0))
+        self.conn.execute(
+            "INSERT OR IGNORE INTO server_meta (key, value) VALUES (?1, ?2)",
+            params![key, hex::encode(b)],
+        )?;
+        self.conn
+            .query_row("SELECT value FROM server_meta WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
     }
 
     /// Le serveur demande au fournisseur inscrit de confirmer une preuve
     /// (2026-12-09). Une meme demande n'est gardee qu'une fois.
-    pub fn add_confirmation_request(&self, supplier: &str, kind: &str, id: &str, fields: &str, at: i64) -> Result<(), rusqlite::Error> {
+    pub fn add_confirmation_request(
+        &self,
+        supplier: &str,
+        kind: &str,
+        id: &str,
+        fields: &str,
+        at: i64,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT INTO confirmation_requests (supplier, kind, evidence_id, fields, at) VALUES (?1, ?2, ?3, ?4, ?5) \
              ON CONFLICT(supplier, kind, evidence_id) DO UPDATE SET fields = excluded.fields, at = excluded.at",
@@ -2368,45 +2714,80 @@ impl AdnStore {
 
     /// Demandes de confirmation des fournisseurs dont `agent` est l'agent
     /// inscrit et actif : (fournisseur, type, identifiant, champs JSON, date).
-    pub fn confirmation_requests_for(&self, agent: &str, since: i64) -> Result<Vec<ConfirmationRow>, rusqlite::Error> {
+    pub fn confirmation_requests_for(
+        &self,
+        agent: &str,
+        since: i64,
+    ) -> Result<Vec<ConfirmationRow>, rusqlite::Error> {
         let mut st = self.conn.prepare(
             "SELECT c.supplier, c.kind, c.evidence_id, c.fields, c.at FROM confirmation_requests c \
              JOIN supplier_signers s ON s.supplier = c.supplier AND s.active = 1 AND s.agent = ?1 \
              WHERE c.at >= ?2 ORDER BY c.at LIMIT 200")?;
-        let rows = st.query_map(params![agent, since], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        let rows = st.query_map(params![agent, since], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
         rows.collect()
     }
 
     /// Le fournisseur a repondu (preuve deposee) : la demande est close.
     pub fn close_confirmation_requests(&self, kind: &str, id: &str) -> Result<(), rusqlite::Error> {
-        self.conn.execute("DELETE FROM confirmation_requests WHERE kind = ?1 AND evidence_id = ?2", params![kind, id]).map(|_| ())
+        self.conn
+            .execute(
+                "DELETE FROM confirmation_requests WHERE kind = ?1 AND evidence_id = ?2",
+                params![kind, id],
+            )
+            .map(|_| ())
     }
 
     pub fn get_approval(&self, id: &str) -> Result<Option<ApprovalRow>, rusqlite::Error> {
         self.conn
-            .query_row(&format!("SELECT {APPROVAL_COLS} FROM approvals WHERE id = ?1"), [id], ApprovalRow::from_row)
+            .query_row(
+                &format!("SELECT {APPROVAL_COLS} FROM approvals WHERE id = ?1"),
+                [id],
+                ApprovalRow::from_row,
+            )
             .optional()
     }
 
     /// Un oui ou un non sur une demande EN ATTENTE. Un non decide tout de
     /// suite ; un oui ne decide qu'une fois `needed` approbateurs DIFFERENTS
     /// d'accord (2026-12-10). Atomique : une seule transaction.
-    pub fn decide_approval(&self, id: &str, approve: bool, by: &str, reason: Option<&str>, at: i64) -> Result<ApprovalVote, rusqlite::Error> {
+    pub fn decide_approval(
+        &self,
+        id: &str,
+        approve: bool,
+        by: &str,
+        reason: Option<&str>,
+        at: i64,
+    ) -> Result<ApprovalVote, rusqlite::Error> {
         let tx = self.conn.unchecked_transaction()?;
-        let row: Option<(String, Option<i64>, Option<String>)> = tx.query_row(
-            "SELECT status, needed, approved_by FROM approvals WHERE id = ?1", [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
-        let Some((status, needed, list)) = row else { return Ok(ApprovalVote::NotPending) };
+        let row: Option<(String, Option<i64>, Option<String>)> = tx
+            .query_row(
+                "SELECT status, needed, approved_by FROM approvals WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((status, needed, list)) = row else {
+            return Ok(ApprovalVote::NotPending);
+        };
         if status != "pending" {
             return Ok(ApprovalVote::NotPending);
         }
-        let mut voters: Vec<String> = list.unwrap_or_default().split(',').filter(|v| !v.is_empty()).map(str::to_string).collect();
+        let mut voters: Vec<String> = list
+            .unwrap_or_default()
+            .split(',')
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+            .collect();
         let needed = needed.unwrap_or(1).max(1);
         if approve && voters.iter().any(|v| v == by) {
             return Ok(ApprovalVote::AlreadyVoted);
         }
-        tx.execute("INSERT INTO approval_votes (approval_id, approver, vote, at) VALUES (?1, ?2, ?3, ?4)",
-                   params![id, by, approve as i64, at])?;
+        tx.execute(
+            "INSERT INTO approval_votes (approval_id, approver, vote, at) VALUES (?1, ?2, ?3, ?4)",
+            params![id, by, approve as i64, at],
+        )?;
         let vote = if !approve {
             tx.execute("UPDATE approvals SET status = 'rejected', decided_by = ?2, reason = ?3, decided_at = ?4 WHERE id = ?1",
                        params![id, by, reason, at])?;
@@ -2419,7 +2800,10 @@ impl AdnStore {
                            params![id, by, reason, at, voters.join(",")])?;
                 ApprovalVote::Decided
             } else {
-                tx.execute("UPDATE approvals SET approved_by = ?2 WHERE id = ?1", params![id, voters.join(",")])?;
+                tx.execute(
+                    "UPDATE approvals SET approved_by = ?2 WHERE id = ?1",
+                    params![id, voters.join(",")],
+                )?;
                 ApprovalVote::Partial(n, needed)
             }
         };
@@ -2433,23 +2817,40 @@ impl AdnStore {
     /// humain a approuve pour elle (`None` : approuvee sans montant), `last` le
     /// moment du dernier jeton delivre pour elle.
     pub fn known_value(&self, key: &str) -> Result<Option<KnownValue>, rusqlite::Error> {
-        self.conn.query_row("SELECT max_amount, last_used_at FROM known_values WHERE key = ?1", [key],
-                            |r| Ok((r.get::<_, Option<f64>>(0)?, r.get::<_, Option<i64>>(1)?))).optional()
+        self.conn
+            .query_row(
+                "SELECT max_amount, last_used_at FROM known_values WHERE key = ?1",
+                [key],
+                |r| Ok((r.get::<_, Option<f64>>(0)?, r.get::<_, Option<i64>>(1)?)),
+            )
+            .optional()
     }
 
     /// Note qu'un jeton vient d'etre delivre pour cette valeur (fenetre de
     /// refroidissement). Sans effet sur une valeur inconnue.
     pub fn touch_known_value(&self, key: &str, at: i64) -> Result<(), rusqlite::Error> {
-        self.conn.execute("UPDATE known_values SET last_used_at = ?2 WHERE key = ?1", params![key, at])?;
+        self.conn.execute(
+            "UPDATE known_values SET last_used_at = ?2 WHERE key = ?1",
+            params![key, at],
+        )?;
         Ok(())
     }
 
     /// Retient une valeur approuvee, et le plus grand montant approuve pour
     /// elle : une nouvelle approbation d'un montant plus haut releve le plafond.
     #[allow(clippy::too_many_arguments)]
-    pub fn add_known_value(&self, key: &str, arg: &str, action: &str, approved_by: Option<&str>,
-                           approval_id: &str, at: i64, amount: Option<f64>, group: Option<(&str, &str)>,
-                           country: Option<&str>) -> Result<(), rusqlite::Error> {
+    pub fn add_known_value(
+        &self,
+        key: &str,
+        arg: &str,
+        action: &str,
+        approved_by: Option<&str>,
+        approval_id: &str,
+        at: i64,
+        amount: Option<f64>,
+        group: Option<(&str, &str)>,
+        country: Option<&str>,
+    ) -> Result<(), rusqlite::Error> {
         let (grp, hint) = group.unzip();
         self.conn.execute(
             "INSERT INTO known_values (key, arg, action, approved_by, approval_id, at, max_amount, grp, hint, country) \
@@ -2467,7 +2868,11 @@ impl AdnStore {
 
     /// Pays des AUTRES comptes deja approuves pour ce fournisseur (2026-12-14).
     /// Vide : aucun connu (ou approuves avant que le pays soit retenu).
-    pub fn group_countries(&self, grp: &str, except_key: &str) -> Result<Vec<String>, rusqlite::Error> {
+    pub fn group_countries(
+        &self,
+        grp: &str,
+        except_key: &str,
+    ) -> Result<Vec<String>, rusqlite::Error> {
         let mut st = self.conn.prepare(
             "SELECT DISTINCT country FROM known_values WHERE grp = ?1 AND key != ?2 AND country IS NOT NULL ORDER BY country LIMIT 20")?;
         let rows = st.query_map(params![grp, except_key], |r| r.get::<_, String>(0))?;
@@ -2476,8 +2881,18 @@ impl AdnStore {
 
     /// Un paiement autorise a ce fournisseur (2026-12-14), pour reconnaitre
     /// plus tard un montant inhabituel.
-    pub fn record_group_payment(&self, grp: &str, amount: f64, at: i64) -> Result<(), rusqlite::Error> {
-        self.conn.execute("INSERT INTO group_payments (grp, amount, at) VALUES (?1, ?2, ?3)", params![grp, amount, at]).map(|_| ())
+    pub fn record_group_payment(
+        &self,
+        grp: &str,
+        amount: f64,
+        at: i64,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn
+            .execute(
+                "INSERT INTO group_payments (grp, amount, at) VALUES (?1, ?2, ?3)",
+                params![grp, amount, at],
+            )
+            .map(|_| ())
     }
 
     /// Les derniers montants payes a ce fournisseur (au plus 100).
@@ -2490,8 +2905,16 @@ impl AdnStore {
     /// Preuve deposee par une source (2026-12-10, server/evidence.rs). Chaque
     /// depot s'ajoute ; la plus recente d'un (type, identifiant) fait foi.
     #[allow(clippy::too_many_arguments)]
-    pub fn add_evidence(&self, kind: &str, id: &str, source: &str, status: &str, fields: &str,
-                        reason: Option<&str>, at: i64) -> Result<(), rusqlite::Error> {
+    pub fn add_evidence(
+        &self,
+        kind: &str,
+        id: &str,
+        source: &str,
+        status: &str,
+        fields: &str,
+        reason: Option<&str>,
+        at: i64,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT INTO evidence (kind, evidence_id, source, status, fields, reason, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![kind, id, source, status, fields, reason, at],
@@ -2502,18 +2925,33 @@ impl AdnStore {
     /// La preuve la plus recente : (source, statut, champs JSON).
     /// La demande qui a deja obtenu un jeton avec cette preuve (2026-12-10) :
     /// une preuve ne justifie qu'un paiement.
-    pub fn evidence_binding(&self, kind: &str, id: &str) -> Result<Option<(String, String)>, rusqlite::Error> {
-        self.conn.query_row(
-            "SELECT agent, request_id FROM evidence_use WHERE kind = ?1 AND evidence_id = ?2",
-            params![kind, id], |r| Ok((r.get(0)?, r.get(1)?)),
-        ).optional()
+    pub fn evidence_binding(
+        &self,
+        kind: &str,
+        id: &str,
+    ) -> Result<Option<(String, String)>, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT agent, request_id FROM evidence_use WHERE kind = ?1 AND evidence_id = ?2",
+                params![kind, id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
     }
 
     /// Fournisseur inscrit (2026-12-10) : l'agent et la cle qui signent ses
     /// factures, verifies par un humain (un auteur de politique).
     #[allow(clippy::too_many_arguments)]
-    pub fn set_supplier_signer(&self, supplier: &str, agent: &str, public_key: &str, by: &str, at: i64,
-                               active: bool, dossier: Option<&str>) -> Result<(), rusqlite::Error> {
+    pub fn set_supplier_signer(
+        &self,
+        supplier: &str,
+        agent: &str,
+        public_key: &str,
+        by: &str,
+        at: i64,
+        active: bool,
+        dossier: Option<&str>,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT OR REPLACE INTO supplier_signers (supplier, agent, public_key, enrolled_by, at, active, dossier) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -2524,43 +2962,77 @@ impl AdnStore {
     /// Cle a bouton d'un approbateur (2026-12-14) : un auteur propose
     /// l'inscription (`data` : tout ce qui sera inscrit) ; renvoie (nouvelle
     /// proposition ?, auteurs qui proposent exactement la meme chose).
-    pub fn propose_device(&self, credential_id: &str, data: &str, by: &str, at: i64, since: i64)
-                          -> Result<(bool, Vec<String>), rusqlite::Error> {
-        self.conn.execute("DELETE FROM device_enroll_proposals WHERE at < ?1", params![since])?;
+    pub fn propose_device(
+        &self,
+        credential_id: &str,
+        data: &str,
+        by: &str,
+        at: i64,
+        since: i64,
+    ) -> Result<(bool, Vec<String>), rusqlite::Error> {
+        self.conn.execute(
+            "DELETE FROM device_enroll_proposals WHERE at < ?1",
+            params![since],
+        )?;
         let fresh = self.conn.execute(
             "INSERT OR IGNORE INTO device_enroll_proposals (credential_id, data, proposed_by, at) VALUES (?1, ?2, ?3, ?4)",
             params![credential_id, data, by, at])? > 0;
         let mut stmt = self.conn.prepare(
             "SELECT proposed_by FROM device_enroll_proposals WHERE credential_id = ?1 AND data = ?2 ORDER BY at, rowid")?;
-        let by: Vec<String> = stmt.query_map(params![credential_id, data], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let by: Vec<String> = stmt
+            .query_map(params![credential_id, data], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
         Ok((fresh, by))
     }
 
     /// Un AUTRE auteur propose deja cette cle avec d'autres donnees.
-    pub fn device_proposal_conflict(&self, credential_id: &str, data: &str, by: &str) -> Result<bool, rusqlite::Error> {
+    pub fn device_proposal_conflict(
+        &self,
+        credential_id: &str,
+        data: &str,
+        by: &str,
+    ) -> Result<bool, rusqlite::Error> {
         let n: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM device_enroll_proposals WHERE credential_id = ?1 AND data != ?2 AND proposed_by != ?3",
             params![credential_id, data, by], |r| r.get(0))?;
         Ok(n > 0)
     }
 
-    pub fn set_device(&self, d: &crate::server::device::Device, enrolled_by: &str, at: i64) -> Result<(), rusqlite::Error> {
+    pub fn set_device(
+        &self,
+        d: &crate::server::device::Device,
+        enrolled_by: &str,
+        at: i64,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT OR REPLACE INTO approver_devices (credential_id, approver, alg, public_key, rp_id, origin, require_uv, counter, enrolled_by, at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
             params![d.credential_id, d.approver, d.alg.name(), d.public_key.to_ascii_lowercase(), d.rp_id, d.origin,
                     d.require_uv as i64, enrolled_by, at])?;
-        self.conn.execute("DELETE FROM device_enroll_proposals WHERE credential_id = ?1", params![d.credential_id])?;
+        self.conn.execute(
+            "DELETE FROM device_enroll_proposals WHERE credential_id = ?1",
+            params![d.credential_id],
+        )?;
         Ok(())
     }
 
     /// Retirer une cle (perdue, volee) : un seul auteur suffit.
     pub fn remove_device(&self, credential_id: &str) -> Result<bool, rusqlite::Error> {
-        self.conn.execute("DELETE FROM device_enroll_proposals WHERE credential_id = ?1", params![credential_id])?;
-        Ok(self.conn.execute("DELETE FROM approver_devices WHERE credential_id = ?1", params![credential_id])? > 0)
+        self.conn.execute(
+            "DELETE FROM device_enroll_proposals WHERE credential_id = ?1",
+            params![credential_id],
+        )?;
+        Ok(self.conn.execute(
+            "DELETE FROM approver_devices WHERE credential_id = ?1",
+            params![credential_id],
+        )? > 0)
     }
 
-    pub fn device(&self, approver: &str, credential_id: &str) -> Result<Option<crate::server::device::Device>, rusqlite::Error> {
+    pub fn device(
+        &self,
+        approver: &str,
+        credential_id: &str,
+    ) -> Result<Option<crate::server::device::Device>, rusqlite::Error> {
         self.conn.query_row(
             "SELECT credential_id, approver, alg, public_key, rp_id, origin, require_uv, counter FROM approver_devices \
              WHERE approver = ?1 AND credential_id = ?2", params![approver, credential_id],
@@ -2575,9 +3047,15 @@ impl AdnStore {
     }
 
     /// Le compteur ne peut que monter (le plus grand gagne).
-    pub fn bump_device_counter(&self, credential_id: &str, counter: u32) -> Result<(), rusqlite::Error> {
-        self.conn.execute("UPDATE approver_devices SET counter = MAX(counter, ?2) WHERE credential_id = ?1",
-                          params![credential_id, counter as i64])?;
+    pub fn bump_device_counter(
+        &self,
+        credential_id: &str,
+        counter: u32,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "UPDATE approver_devices SET counter = MAX(counter, ?2) WHERE credential_id = ?1",
+            params![credential_id, counter as i64],
+        )?;
         Ok(())
     }
 
@@ -2586,8 +3064,16 @@ impl AdnStore {
     /// Retourne (nouvelle pour cet auteur ?, auteurs distincts qui la proposent
     /// depuis `since`).
     #[allow(clippy::too_many_arguments)]
-    pub fn propose_supplier_signer(&self, supplier: &str, agent: &str, public_key: &str, by: &str, at: i64,
-                                   since: i64, dossier: &str) -> Result<(bool, Vec<String>), rusqlite::Error> {
+    pub fn propose_supplier_signer(
+        &self,
+        supplier: &str,
+        agent: &str,
+        public_key: &str,
+        by: &str,
+        at: i64,
+        since: i64,
+        dossier: &str,
+    ) -> Result<(bool, Vec<String>), rusqlite::Error> {
         let key = public_key.to_ascii_lowercase();
         self.conn.execute(
             "DELETE FROM supplier_enroll_proposals WHERE supplier = ?1 AND at < ?2",
@@ -2602,15 +3088,23 @@ impl AdnStore {
             "SELECT proposed_by FROM supplier_enroll_proposals \
              WHERE supplier = ?1 AND agent = ?2 AND public_key = ?3 AND dossier = ?4 ORDER BY at, rowid",
         )?;
-        let by: Vec<String> = stmt.query_map(params![supplier, agent, key, dossier], |r| r.get(0))?
+        let by: Vec<String> = stmt
+            .query_map(params![supplier, agent, key, dossier], |r| r.get(0))?
             .collect::<Result<_, _>>()?;
         Ok((fresh, by))
     }
 
     /// Un AUTRE auteur propose deja ce fournisseur avec un dossier different
     /// (et personne avec celui-ci) : les deux n'ont pas verifie la meme chose.
-    pub fn supplier_dossier_conflict(&self, supplier: &str, agent: &str, public_key: &str, by: &str,
-                                     dossier: &str, since: i64) -> Result<bool, rusqlite::Error> {
+    pub fn supplier_dossier_conflict(
+        &self,
+        supplier: &str,
+        agent: &str,
+        public_key: &str,
+        by: &str,
+        dossier: &str,
+        since: i64,
+    ) -> Result<bool, rusqlite::Error> {
         let key = public_key.to_ascii_lowercase();
         let (other, same): (i64, i64) = self.conn.query_row(
             "SELECT COALESCE(SUM(dossier IS NOT ?5), 0), COALESCE(SUM(dossier IS ?5), 0) FROM supplier_enroll_proposals \
@@ -2622,36 +3116,62 @@ impl AdnStore {
 
     /// Efface les propositions en attente pour ce fournisseur.
     pub fn clear_supplier_proposals(&self, supplier: &str) -> Result<(), rusqlite::Error> {
-        self.conn.execute("DELETE FROM supplier_enroll_proposals WHERE supplier = ?1", params![supplier]).map(|_| ())
+        self.conn
+            .execute(
+                "DELETE FROM supplier_enroll_proposals WHERE supplier = ?1",
+                params![supplier],
+            )
+            .map(|_| ())
     }
 
     /// (agent, cle) du fournisseur inscrit et actif.
-    pub fn supplier_signer(&self, supplier: &str) -> Result<Option<(String, String)>, rusqlite::Error> {
-        self.conn.query_row(
-            "SELECT agent, public_key FROM supplier_signers WHERE supplier = ?1 AND active = 1",
-            params![supplier], |r| Ok((r.get(0)?, r.get(1)?)),
-        ).optional()
+    pub fn supplier_signer(
+        &self,
+        supplier: &str,
+    ) -> Result<Option<(String, String)>, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT agent, public_key FROM supplier_signers WHERE supplier = ?1 AND active = 1",
+                params![supplier],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
     }
 
     /// Cet agent signe-t-il pour un fournisseur inscrit et actif ?
     pub fn is_supplier_signer_agent(&self, agent: &str) -> Result<bool, rusqlite::Error> {
         self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM supplier_signers WHERE agent = ?1 AND active = 1)",
-            params![agent], |r| r.get(0),
+            params![agent],
+            |r| r.get(0),
         )
     }
 
     /// La cle enregistree d'un agent (table `agents`).
     pub fn agent_public_key(&self, name: &str) -> Result<Option<String>, rusqlite::Error> {
-        self.conn.query_row("SELECT public_key FROM agents WHERE name = ?1", params![name], |r| r.get::<_, Option<String>>(0))
-            .optional().map(Option::flatten)
+        self.conn
+            .query_row(
+                "SELECT public_key FROM agents WHERE name = ?1",
+                params![name],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map(Option::flatten)
     }
 
     /// Depense sur une preuve reutilisable (2026-12-10) : une commande payee
     /// en plusieurs fois. Une meme demande ne compte qu'une fois.
     #[allow(clippy::too_many_arguments)]
-    pub fn record_spend(&self, kind: &str, id: &str, field: &str, agent: &str, request_id: &str,
-                        value: f64, at: i64) -> Result<(), rusqlite::Error> {
+    pub fn record_spend(
+        &self,
+        kind: &str,
+        id: &str,
+        field: &str,
+        agent: &str,
+        request_id: &str,
+        value: f64,
+        at: i64,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT OR REPLACE INTO evidence_spend (kind, evidence_id, field, agent, request_id, value, at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -2660,22 +3180,40 @@ impl AdnStore {
     }
 
     /// (agent, request_id, valeur) des depenses deja accordees sur cette preuve.
-    pub fn spends(&self, kind: &str, id: &str, field: &str) -> Result<Vec<(String, String, f64)>, rusqlite::Error> {
+    pub fn spends(
+        &self,
+        kind: &str,
+        id: &str,
+        field: &str,
+    ) -> Result<Vec<(String, String, f64)>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
             "SELECT agent, request_id, value FROM evidence_spend WHERE kind = ?1 AND evidence_id = ?2 AND field = ?3",
         )?;
-        let rows = stmt.query_map(params![kind, id, field], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let rows = stmt.query_map(params![kind, id, field], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
         rows.collect()
     }
 
-    pub fn bind_evidence(&self, kind: &str, id: &str, agent: &str, request_id: &str, at: i64) -> Result<(), rusqlite::Error> {
+    pub fn bind_evidence(
+        &self,
+        kind: &str,
+        id: &str,
+        agent: &str,
+        request_id: &str,
+        at: i64,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT OR REPLACE INTO evidence_use (kind, evidence_id, agent, request_id, at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![kind, id, agent, request_id, at],
         ).map(|_| ())
     }
 
-    pub fn latest_evidence(&self, kind: &str, id: &str) -> Result<Option<(String, String, String)>, rusqlite::Error> {
+    pub fn latest_evidence(
+        &self,
+        kind: &str,
+        id: &str,
+    ) -> Result<Option<(String, String, String)>, rusqlite::Error> {
         self.conn.query_row(
             "SELECT source, status, fields FROM evidence WHERE kind = ?1 AND evidence_id = ?2 ORDER BY seq DESC LIMIT 1",
             params![kind, id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -2700,11 +3238,15 @@ impl AdnStore {
     }
 
     /// Demandes en attente, les plus anciennes d'abord.
-    pub fn pending_approvals(&self, since: i64, limit: usize) -> Result<Vec<ApprovalRow>, rusqlite::Error> {
-        let mut st = self.conn.prepare(
-            &format!("SELECT {APPROVAL_COLS} FROM approvals \
-             WHERE status = 'pending' AND requested_at >= ?1 ORDER BY requested_at, id LIMIT ?2"),
-        )?;
+    pub fn pending_approvals(
+        &self,
+        since: i64,
+        limit: usize,
+    ) -> Result<Vec<ApprovalRow>, rusqlite::Error> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {APPROVAL_COLS} FROM approvals \
+             WHERE status = 'pending' AND requested_at >= ?1 ORDER BY requested_at, id LIMIT ?2"
+        ))?;
         let rows = st.query_map(params![since, limit as i64], ApprovalRow::from_row)?;
         rows.collect()
     }
@@ -2712,9 +3254,18 @@ impl AdnStore {
     /// Jeton delivre (2026-11-25), pour que le systeme qui execute puisse
     /// demander s'il vaut encore (cle revoquee, arret d'urgence).
     #[allow(clippy::too_many_arguments)]
-    pub fn record_issued_token(&self, audit_hash: &str, agent: &str, action: &str, agent_key: Option<&str>, expires_at: i64,
-                               policy_hash: Option<&str>, amount: Option<&str>, mandate: Option<&str>,
-                               request_id: Option<&str>) -> Result<(), rusqlite::Error> {
+    pub fn record_issued_token(
+        &self,
+        audit_hash: &str,
+        agent: &str,
+        action: &str,
+        agent_key: Option<&str>,
+        expires_at: i64,
+        policy_hash: Option<&str>,
+        amount: Option<&str>,
+        mandate: Option<&str>,
+        request_id: Option<&str>,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT OR REPLACE INTO issued_tokens (audit_hash, agent, action, agent_key, expires_at, policy_hash, amount, mandate, request_id) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -2725,19 +3276,35 @@ impl AdnStore {
 
     /// (mandat, request_id) d'un jeton delivre (2026-12-06).
     #[allow(clippy::type_complexity)]
-    pub fn issued_token_extra(&self, audit_hash: &str) -> Result<Option<(Option<String>, Option<String>)>, rusqlite::Error> {
+    pub fn issued_token_extra(
+        &self,
+        audit_hash: &str,
+    ) -> Result<Option<(Option<String>, Option<String>)>, rusqlite::Error> {
         self.conn
-            .query_row("SELECT mandate, request_id FROM issued_tokens WHERE audit_hash = ?1", [audit_hash],
-                       |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(
+                "SELECT mandate, request_id FROM issued_tokens WHERE audit_hash = ?1",
+                [audit_hash],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .optional()
     }
 
     /// Recu d'execution (2026-12-06, spec 7.11). Un seul recu par jeton ; un
     /// recu `unknown` peut etre complete UNE fois par le meme executant.
     #[allow(clippy::too_many_arguments)]
-    pub fn record_receipt(&self, audit_hash: &str, agent: &str, action: &str, request_id: Option<&str>, executor: &str,
-                          status: &str, result_sha256: Option<&str>, detail: Option<&str>, at: i64,
-                          receipt_hash: &str) -> Result<ReceiptWrite, rusqlite::Error> {
+    pub fn record_receipt(
+        &self,
+        audit_hash: &str,
+        agent: &str,
+        action: &str,
+        request_id: Option<&str>,
+        executor: &str,
+        status: &str,
+        result_sha256: Option<&str>,
+        detail: Option<&str>,
+        at: i64,
+        receipt_hash: &str,
+    ) -> Result<ReceiptWrite, rusqlite::Error> {
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO execution_receipts (audit_hash, agent, action, request_id, executor, status, result_sha256, detail, at, receipt_hash) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -2771,7 +3338,11 @@ impl AdnStore {
     }
 
     /// Pour l'idempotence : un recu `ok` (sinon `unknown`) pour cette demande de l'agent.
-    pub fn receipt_for_request(&self, agent: &str, request_id: &str) -> Result<Option<ReceiptRow>, rusqlite::Error> {
+    pub fn receipt_for_request(
+        &self,
+        agent: &str,
+        request_id: &str,
+    ) -> Result<Option<ReceiptRow>, rusqlite::Error> {
         self.conn
             .query_row(
                 "SELECT audit_hash, agent, action, request_id, executor, status, result_sha256, detail, at, receipt_hash \
@@ -2786,7 +3357,11 @@ impl AdnStore {
     /// pour ce request_id, sans aucun recu. Un jeton UTILISE sans recu passe
     /// en premier : l'action a peut-etre eu lieu. (audit_hash, expires_at, used_at).
     #[allow(clippy::type_complexity)]
-    pub fn open_step(&self, agent: &str, request_id: &str) -> Result<Option<(String, i64, Option<i64>)>, rusqlite::Error> {
+    pub fn open_step(
+        &self,
+        agent: &str,
+        request_id: &str,
+    ) -> Result<Option<(String, i64, Option<i64>)>, rusqlite::Error> {
         self.conn
             .query_row(
                 "SELECT t.audit_hash, t.expires_at, t.used_at FROM issued_tokens t \
@@ -2800,7 +3375,11 @@ impl AdnStore {
     }
 
     /// Un recu `failed` existe-t-il pour ce request_id (preuve a usage unique liberee) ?
-    pub fn has_failed_receipt(&self, agent: &str, request_id: &str) -> Result<bool, rusqlite::Error> {
+    pub fn has_failed_receipt(
+        &self,
+        agent: &str,
+        request_id: &str,
+    ) -> Result<bool, rusqlite::Error> {
         self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM execution_receipts WHERE agent = ?1 AND request_id = ?2 AND status = 'failed' \
              AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL))",
@@ -2809,23 +3388,40 @@ impl AdnStore {
     }
 
     /// Arguments exacts d'un jeton (base64url du JSON), pour le grand livre.
-    pub fn set_issued_token_args(&self, audit_hash: &str, args_b64: &str) -> Result<(), rusqlite::Error> {
-        self.conn.execute("UPDATE issued_tokens SET args_b64 = ?2 WHERE audit_hash = ?1", params![audit_hash, args_b64])?;
+    pub fn set_issued_token_args(
+        &self,
+        audit_hash: &str,
+        args_b64: &str,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "UPDATE issued_tokens SET args_b64 = ?2 WHERE audit_hash = ?1",
+            params![audit_hash, args_b64],
+        )?;
         Ok(())
     }
 
     /// (montant, arguments base64url) d'un jeton delivre.
     #[allow(clippy::type_complexity)]
-    pub fn issued_token_terms(&self, audit_hash: &str) -> Result<Option<(Option<String>, Option<String>)>, rusqlite::Error> {
+    pub fn issued_token_terms(
+        &self,
+        audit_hash: &str,
+    ) -> Result<Option<(Option<String>, Option<String>)>, rusqlite::Error> {
         self.conn
-            .query_row("SELECT amount, args_b64 FROM issued_tokens WHERE audit_hash = ?1", [audit_hash],
-                       |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(
+                "SELECT amount, args_b64 FROM issued_tokens WHERE audit_hash = ?1",
+                [audit_hash],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .optional()
     }
 
     /// Entree du grand livre (2026-12-14, server/ledger.rs). `Ok(false)` : cette
     /// reference de cette source existe deja (renvoi du webhook).
-    pub fn record_ledger_entry(&self, r: &crate::server::ledger::Record, entry_hash: &str) -> Result<bool, rusqlite::Error> {
+    pub fn record_ledger_entry(
+        &self,
+        r: &crate::server::ledger::Record,
+        entry_hash: &str,
+    ) -> Result<bool, rusqlite::Error> {
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO ledger_entries (source, ledger_ref, audit_hash, agent, action, status, amount, currency, \
              payee_arg, payee_sha256, verdict, at, entry_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
@@ -2836,7 +3432,11 @@ impl AdnStore {
     }
 
     /// Mouvements `settled` deja inscrits pour ce jeton (autres references).
-    pub fn ledger_settled_count(&self, audit_hash: &str, except_ref: &str) -> Result<usize, rusqlite::Error> {
+    pub fn ledger_settled_count(
+        &self,
+        audit_hash: &str,
+        except_ref: &str,
+    ) -> Result<usize, rusqlite::Error> {
         self.conn.query_row(
             "SELECT COUNT(*) FROM ledger_entries WHERE audit_hash = ?1 AND status = 'settled' AND ledger_ref != ?2",
             params![audit_hash, except_ref], |r| r.get::<_, i64>(0)).map(|n| n.max(0) as usize)
@@ -2854,19 +3454,28 @@ impl AdnStore {
 
     /// Actions executees par `agent` (jeton consomme ou recu `ok`/`unknown`) au
     /// plus tard a `before`, sans aucune entree du grand livre.
-    pub fn unverified_executions(&self, agent: &str, before: i64) -> Result<Vec<(String, String)>, rusqlite::Error> {
+    pub fn unverified_executions(
+        &self,
+        agent: &str,
+        before: i64,
+    ) -> Result<Vec<(String, String)>, rusqlite::Error> {
         let mut st = self.conn.prepare_cached(
             "SELECT t.audit_hash, t.action FROM issued_tokens t WHERE t.agent = ?1 \
              AND ((t.used_at IS NOT NULL AND t.used_at <= ?2) \
                   OR EXISTS (SELECT 1 FROM execution_receipts r WHERE r.audit_hash = t.audit_hash \
                              AND r.status IN ('ok', 'unknown') AND r.at <= ?2)) \
-             AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.audit_hash = t.audit_hash)")?;
+             AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.audit_hash = t.audit_hash)",
+        )?;
         let rows = st.query_map(params![agent, before], |r| Ok((r.get(0)?, r.get(1)?)))?;
         rows.collect()
     }
 
     /// Le dernier jeton delivre a l'agent pour ce request_id.
-    pub fn token_for_request(&self, agent: &str, request_id: &str) -> Result<Option<String>, rusqlite::Error> {
+    pub fn token_for_request(
+        &self,
+        agent: &str,
+        request_id: &str,
+    ) -> Result<Option<String>, rusqlite::Error> {
         self.conn
             .query_row("SELECT audit_hash FROM issued_tokens WHERE agent = ?1 AND request_id = ?2 ORDER BY expires_at DESC LIMIT 1",
                        params![agent, request_id], |r| r.get(0))
@@ -2875,15 +3484,25 @@ impl AdnStore {
 
     /// (version de la politique, montant) d'un jeton delivre (2026-12-05).
     #[allow(clippy::type_complexity)]
-    pub fn issued_token_policy(&self, audit_hash: &str) -> Result<Option<(Option<String>, Option<String>)>, rusqlite::Error> {
+    pub fn issued_token_policy(
+        &self,
+        audit_hash: &str,
+    ) -> Result<Option<(Option<String>, Option<String>)>, rusqlite::Error> {
         self.conn
-            .query_row("SELECT policy_hash, amount FROM issued_tokens WHERE audit_hash = ?1", [audit_hash],
-                       |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_row(
+                "SELECT policy_hash, amount FROM issued_tokens WHERE audit_hash = ?1",
+                [audit_hash],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .optional()
     }
 
     /// Mandat (2026-12-05, server/mandate.rs). `Ok(false)` : l'identifiant existe deja.
-    pub fn create_mandate(&self, m: &crate::server::mandate::Mandate, at: i64) -> Result<bool, rusqlite::Error> {
+    pub fn create_mandate(
+        &self,
+        m: &crate::server::mandate::Mandate,
+        at: i64,
+    ) -> Result<bool, rusqlite::Error> {
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO mandates (id, issuer, holder, actions, max_amount, expires_at, uses_left, parent, args_sha256, text_sha256, created_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
@@ -2893,7 +3512,10 @@ impl AdnStore {
         Ok(n == 1)
     }
 
-    pub fn get_mandate(&self, id: &str) -> Result<Option<crate::server::mandate::Mandate>, rusqlite::Error> {
+    pub fn get_mandate(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::server::mandate::Mandate>, rusqlite::Error> {
         self.conn
             .query_row(
                 "SELECT id, issuer, holder, actions, max_amount, expires_at, uses_left, parent, args_sha256, text_sha256, revoked_at FROM mandates WHERE id = ?1",
@@ -2909,7 +3531,11 @@ impl AdnStore {
     }
 
     /// La chaine d'un mandat : lui d'abord, puis ses parents (au plus `max`).
-    pub fn mandate_chain(&self, id: &str, max: usize) -> Result<Vec<crate::server::mandate::Mandate>, rusqlite::Error> {
+    pub fn mandate_chain(
+        &self,
+        id: &str,
+        max: usize,
+    ) -> Result<Vec<crate::server::mandate::Mandate>, rusqlite::Error> {
         let mut out = Vec::new();
         let mut next = Some(id.to_string());
         while let Some(id) = next {
@@ -2917,7 +3543,10 @@ impl AdnStore {
                 break;
             }
             match self.get_mandate(&id)? {
-                Some(m) => { next = m.parent.clone(); out.push(m); }
+                Some(m) => {
+                    next = m.parent.clone();
+                    out.push(m);
+                }
                 None => break,
             }
         }
@@ -2926,7 +3555,10 @@ impl AdnStore {
 
     /// Revoque un mandat (et donc ses sous-mandats). `Ok(false)` : inconnu ou deja revoque.
     pub fn revoke_mandate(&self, id: &str, at: i64) -> Result<bool, rusqlite::Error> {
-        Ok(self.conn.execute("UPDATE mandates SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL", params![id, at])? == 1)
+        Ok(self.conn.execute(
+            "UPDATE mandates SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL",
+            params![id, at],
+        )? == 1)
     }
 
     /// Consomme un usage, atomiquement. Vrai si un usage restait (ou illimite).
@@ -2936,14 +3568,25 @@ impl AdnStore {
         if n == 1 {
             return Ok(true);
         }
-        Ok(self.conn
-            .query_row("SELECT uses_left IS NULL FROM mandates WHERE id = ?1", [id], |r| r.get::<_, bool>(0))
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT uses_left IS NULL FROM mandates WHERE id = ?1",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )
             .optional()?
             .unwrap_or(false))
     }
 
     /// Parrain d'un agent (2026-12-05) : qui en repond, et jusqu'a quand.
-    pub fn sponsor_agent(&self, agent: &str, sponsor: &str, at: i64, expires_at: i64) -> Result<(), rusqlite::Error> {
+    pub fn sponsor_agent(
+        &self,
+        agent: &str,
+        sponsor: &str,
+        at: i64,
+        expires_at: i64,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT OR REPLACE INTO agent_lifecycle (agent, sponsor, sponsored_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
             params![agent, sponsor, at, expires_at],
@@ -2952,16 +3595,26 @@ impl AdnStore {
     }
 
     /// (parrain, date, expiration) d'un agent.
-    pub fn agent_lifecycle(&self, agent: &str) -> Result<Option<(String, i64, i64)>, rusqlite::Error> {
+    pub fn agent_lifecycle(
+        &self,
+        agent: &str,
+    ) -> Result<Option<(String, i64, i64)>, rusqlite::Error> {
         self.conn
-            .query_row("SELECT sponsor, sponsored_at, expires_at FROM agent_lifecycle WHERE agent = ?1", [agent],
-                       |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .query_row(
+                "SELECT sponsor, sponsored_at, expires_at FROM agent_lifecycle WHERE agent = ?1",
+                [agent],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
             .optional()
     }
 
     /// Derniere decision de chaque agent (pour la revue des agents).
     pub fn last_decision_at(&self, agent: &str) -> Result<Option<i64>, rusqlite::Error> {
-        self.conn.query_row("SELECT MAX(at) FROM decisions WHERE agent = ?1", [agent], |r| r.get(0))
+        self.conn.query_row(
+            "SELECT MAX(at) FROM decisions WHERE agent = ?1",
+            [agent],
+            |r| r.get(0),
+        )
     }
 
     /// (agent, action, cle de l'agent, expiration) d'un jeton delivre.
@@ -2990,17 +3643,32 @@ impl AdnStore {
     /// Empreinte de la signature d'un jeton delivre (2026-12-18, audit 2) :
     /// sha256 hex de la signature hex. Seul le detenteur du jeton la connait ;
     /// `consume=true` doit la presenter.
-    pub fn set_issued_token_sig(&self, audit_hash: &str, sig_sha256: &str) -> Result<(), rusqlite::Error> {
-        self.conn.execute("UPDATE issued_tokens SET sig_sha256 = ?2 WHERE audit_hash = ?1", params![audit_hash, sig_sha256])?;
+    pub fn set_issued_token_sig(
+        &self,
+        audit_hash: &str,
+        sig_sha256: &str,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "UPDATE issued_tokens SET sig_sha256 = ?2 WHERE audit_hash = ?1",
+            params![audit_hash, sig_sha256],
+        )?;
         Ok(())
     }
 
     /// Vrai si `proof` est l'empreinte de la signature de ce jeton. Faux pour
     /// un jeton inconnu ou delivre avant le 2026-12-18 (aucune empreinte).
-    pub fn token_sig_matches(&self, audit_hash: &str, proof: &str) -> Result<bool, rusqlite::Error> {
-        let stored: Option<String> = self.conn
-            .query_row("SELECT sig_sha256 FROM issued_tokens WHERE audit_hash = ?1", [audit_hash],
-                       |r| r.get::<_, Option<String>>(0))
+    pub fn token_sig_matches(
+        &self,
+        audit_hash: &str,
+        proof: &str,
+    ) -> Result<bool, rusqlite::Error> {
+        let stored: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT sig_sha256 FROM issued_tokens WHERE audit_hash = ?1",
+                [audit_hash],
+                |r| r.get::<_, Option<String>>(0),
+            )
             .optional()?
             .flatten();
         Ok(stored.is_some_and(|s| s.len() == 64 && s.eq_ignore_ascii_case(proof.trim())))
@@ -3008,9 +3676,13 @@ impl AdnStore {
 
     /// Vrai si le jeton a deja ete marque utilise (2026-12-05).
     pub fn token_used(&self, audit_hash: &str) -> Result<bool, rusqlite::Error> {
-        Ok(self.conn
-            .query_row("SELECT used_at FROM issued_tokens WHERE audit_hash = ?1", [audit_hash],
-                       |r| r.get::<_, Option<i64>>(0))
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT used_at FROM issued_tokens WHERE audit_hash = ?1",
+                [audit_hash],
+                |r| r.get::<_, Option<i64>>(0),
+            )
             .optional()?
             .flatten()
             .is_some())
@@ -3018,8 +3690,17 @@ impl AdnStore {
 
     /// Decision de la couche 9, pour le tableau de bord (2026-11-25).
     #[allow(clippy::too_many_arguments)]
-    pub fn record_decision(&self, at: i64, agent: &str, action: &str, amount: Option<&str>, allowed: bool,
-                           reason: &str, rule: Option<&str>, audit_hash: &str) -> Result<(), rusqlite::Error> {
+    pub fn record_decision(
+        &self,
+        at: i64,
+        agent: &str,
+        action: &str,
+        amount: Option<&str>,
+        allowed: bool,
+        reason: &str,
+        rule: Option<&str>,
+        audit_hash: &str,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT INTO decisions (at, agent, action, amount, allowed, reason, rule, audit_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![at, agent, action, amount, allowed as i64, reason, rule, audit_hash],
@@ -3030,20 +3711,51 @@ impl AdnStore {
     /// Les `limit` dernieres decisions, la plus recente d'abord :
     /// (at, agent, action, amount, allowed, reason, rule, audit_hash).
     #[allow(clippy::type_complexity)]
-    pub fn recent_decisions(&self, limit: usize) -> Result<Vec<(i64, String, String, Option<String>, bool, String, Option<String>, Option<String>)>, rusqlite::Error> {
+    pub fn recent_decisions(
+        &self,
+        limit: usize,
+    ) -> Result<
+        Vec<(
+            i64,
+            String,
+            String,
+            Option<String>,
+            bool,
+            String,
+            Option<String>,
+            Option<String>,
+        )>,
+        rusqlite::Error,
+    > {
         let mut st = self.conn.prepare(
             "SELECT at, agent, action, amount, allowed, reason, rule, audit_hash FROM decisions ORDER BY id DESC LIMIT ?1",
         )?;
         let rows = st.query_map([limit as i64], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)? != 0, r.get(5)?, r.get(6)?, r.get(7)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get::<_, i64>(4)? != 0,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+            ))
         })?;
         rows.collect()
     }
 
     /// (raison, nombre) des refus depuis `since`, les plus frequents d'abord,
     /// et le nombre de decisions permises.
-    pub fn decision_counts(&self, since: i64) -> Result<(i64, Vec<(String, i64)>), rusqlite::Error> {
-        let allowed: i64 = self.conn.query_row("SELECT COUNT(*) FROM decisions WHERE at >= ?1 AND allowed = 1", [since], |r| r.get(0))?;
+    pub fn decision_counts(
+        &self,
+        since: i64,
+    ) -> Result<(i64, Vec<(String, i64)>), rusqlite::Error> {
+        let allowed: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM decisions WHERE at >= ?1 AND allowed = 1",
+            [since],
+            |r| r.get(0),
+        )?;
         let mut st = self.conn.prepare(
             "SELECT reason, COUNT(*) FROM decisions WHERE at >= ?1 AND allowed = 0 GROUP BY reason ORDER BY COUNT(*) DESC, reason",
         )?;
@@ -3053,22 +3765,34 @@ impl AdnStore {
 
     /// (cle, agent, revoquee par, raison, date) des cles revoquees, la plus recente d'abord.
     #[allow(clippy::type_complexity)]
-    pub fn revoked_key_list(&self, limit: usize) -> Result<Vec<(String, String, String, Option<String>, i64)>, rusqlite::Error> {
+    pub fn revoked_key_list(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(String, String, String, Option<String>, i64)>, rusqlite::Error> {
         let mut st = self.conn.prepare("SELECT public_key, agent, revoked_by, reason, at FROM revoked_keys ORDER BY at DESC LIMIT ?1")?;
-        let rows = st.query_map([limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        let rows = st.query_map([limit as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
         rows.collect()
     }
 
     /// Comme `emergency_stops`, avec la date.
     pub fn emergency_stops_dated(&self) -> Result<Vec<DatedStop>, rusqlite::Error> {
-        let mut st = self.conn.prepare("SELECT scope, set_by, reason, at FROM emergency_stops ORDER BY at, scope")?;
+        let mut st = self
+            .conn
+            .prepare("SELECT scope, set_by, reason, at FROM emergency_stops ORDER BY at, scope")?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
         rows.collect()
     }
 
     /// Agent d'un serveur pair (2026-11-25, server/federation.rs) et
     /// l'expiration de son attestation.
-    pub fn set_federated(&self, name: &str, issuer: &str, expires_at: i64) -> Result<(), rusqlite::Error> {
+    pub fn set_federated(
+        &self,
+        name: &str,
+        issuer: &str,
+        expires_at: i64,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT INTO federated_agents (name, issuer, expires_at) VALUES (?1, ?2, ?3) \
              ON CONFLICT(name) DO UPDATE SET issuer = excluded.issuer, expires_at = excluded.expires_at",
@@ -3079,12 +3803,25 @@ impl AdnStore {
 
     /// Expiration de l'attestation d'un agent federe, ou None (agent local).
     pub fn federated_expiry(&self, name: &str) -> Result<Option<i64>, rusqlite::Error> {
-        self.conn.query_row("SELECT expires_at FROM federated_agents WHERE name = ?1", [name], |r| r.get(0)).optional()
+        self.conn
+            .query_row(
+                "SELECT expires_at FROM federated_agents WHERE name = ?1",
+                [name],
+                |r| r.get(0),
+            )
+            .optional()
     }
 
     /// Arret d'urgence (2026-11-25). `scope` : `all`, `agent:<nom>` ou
     /// `action:<motif>`. `on=false` le leve.
-    pub fn set_emergency_stop(&self, scope: &str, on: bool, set_by: &str, reason: Option<&str>, at: i64) -> Result<(), rusqlite::Error> {
+    pub fn set_emergency_stop(
+        &self,
+        scope: &str,
+        on: bool,
+        set_by: &str,
+        reason: Option<&str>,
+        at: i64,
+    ) -> Result<(), rusqlite::Error> {
         if on {
             self.conn.execute(
                 "INSERT INTO emergency_stops (scope, set_by, reason, at) VALUES (?1, ?2, ?3, ?4) \
@@ -3092,22 +3829,35 @@ impl AdnStore {
                 params![scope, set_by, reason, at],
             )?;
         } else {
-            self.conn.execute("DELETE FROM emergency_stops WHERE scope = ?1", [scope])?;
+            self.conn
+                .execute("DELETE FROM emergency_stops WHERE scope = ?1", [scope])?;
         }
         Ok(())
     }
 
     /// (scope, auteur, raison) des arrets en vigueur, du plus ancien au plus recent.
-    pub fn emergency_stops(&self) -> Result<Vec<(String, String, Option<String>)>, rusqlite::Error> {
-        let mut st = self.conn.prepare("SELECT scope, set_by, reason FROM emergency_stops ORDER BY at, scope")?;
+    pub fn emergency_stops(
+        &self,
+    ) -> Result<Vec<(String, String, Option<String>)>, rusqlite::Error> {
+        let mut st = self
+            .conn
+            .prepare("SELECT scope, set_by, reason FROM emergency_stops ORDER BY at, scope")?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         rows.collect()
     }
 
-    pub fn advance_policy_seq(&self, sender: &str, seq: u64) -> Result<Option<u64>, rusqlite::Error> {
+    pub fn advance_policy_seq(
+        &self,
+        sender: &str,
+        seq: u64,
+    ) -> Result<Option<u64>, rusqlite::Error> {
         let last: Option<i64> = self
             .conn
-            .query_row("SELECT seq FROM policy_seq WHERE sender = ?1", [sender], |r| r.get(0))
+            .query_row(
+                "SELECT seq FROM policy_seq WHERE sender = ?1",
+                [sender],
+                |r| r.get(0),
+            )
             .optional()?;
         if let Some(last) = last {
             if seq as i64 <= last {
@@ -3122,18 +3872,39 @@ impl AdnStore {
     }
 
     pub fn tree_commits(&self, tree: &str) -> Result<Vec<DeonticRuleRow>, rusqlite::Error> {
-        self.authored_relations("modality IS NULL AND predicate = 'tree_commit' AND subject = ?1", &[tree])
+        self.authored_relations(
+            "modality IS NULL AND predicate = 'tree_commit' AND subject = ?1",
+            &[tree],
+        )
     }
 
-    fn authored_relations(&self, where_sql: &str, args: &[&str]) -> Result<Vec<DeonticRuleRow>, rusqlite::Error> {
-        type Row = (String, String, String, String, Option<String>, Option<String>);
+    fn authored_relations(
+        &self,
+        where_sql: &str,
+        args: &[&str],
+    ) -> Result<Vec<DeonticRuleRow>, rusqlite::Error> {
+        type Row = (
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+        );
         let rows: Vec<Row> = {
             let mut stmt = self.conn.prepare_cached(&format!(
                 "SELECT hash, subject, predicate, object, modality, extra_attrs FROM adn_relations
                  WHERE {where_sql} ORDER BY id"
             ))?;
             let it = stmt.query_map(rusqlite::params_from_iter(args.iter()), |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
             })?;
             it.collect::<Result<_, _>>()?
         };
@@ -3142,14 +3913,29 @@ impl AdnStore {
             let attrs: HashMap<String, String> = extra
                 .and_then(|j| serde_json::from_str::<HashMap<String, String>>(&j).ok())
                 .unwrap_or_default();
-            let cached = self.authors_cache.lock().ok().and_then(|c| c.get(&hash).cloned());
+            let cached = self
+                .authors_cache
+                .lock()
+                .ok()
+                .and_then(|c| c.get(&hash).cloned());
             let (author, signer_key) = match cached {
                 Some(info) => info,
                 None => {
-                    let info = match self.get(&hash)?.map(|e| crate::server::parser::parse_payload(&e.payload)) {
+                    let info = match self
+                        .get(&hash)?
+                        .map(|e| crate::server::parser::parse_payload(&e.payload))
+                    {
                         Some(Ok(p)) => {
-                            let valid = crate::signing::check_signature(&p) == crate::signing::SignatureCheck::Valid;
-                            (p.intent.get("sender").cloned(), if valid { p.meta.get("public_key").cloned() } else { None })
+                            let valid = crate::signing::check_signature(&p)
+                                == crate::signing::SignatureCheck::Valid;
+                            (
+                                p.intent.get("sender").cloned(),
+                                if valid {
+                                    p.meta.get("public_key").cloned()
+                                } else {
+                                    None
+                                },
+                            )
                         }
                         _ => (None, None),
                     };
@@ -3160,9 +3946,12 @@ impl AdnStore {
                 }
             };
             out.push(DeonticRuleRow {
-                subject, predicate, object,
+                subject,
+                predicate,
+                object,
                 modality: modality.unwrap_or_default(),
-                author, signer_key,
+                author,
+                signer_key,
                 reason: attrs.get("reason").cloned(),
                 attrs,
             });
@@ -3177,7 +3966,9 @@ impl AdnStore {
     /// hors ExecutionLab si besoin un jour) -- voir `relations_for_predicates` pour
     /// le chemin utilise reellement par le handler, qui ne charge que ce qui compte.
     pub fn all_relations(&self) -> Result<Vec<HashMap<String, String>>, rusqlite::Error> {
-        let mut stmt = self.conn.prepare("SELECT subject, predicate, object FROM adn_relations")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT subject, predicate, object FROM adn_relations")?;
         let rows = stmt.query_map([], |row| {
             let mut m = HashMap::new();
             m.insert("subject".to_string(), row.get::<_, String>(0)?);
@@ -3210,14 +4001,20 @@ impl AdnStore {
         if predicates.is_empty() {
             return Ok(Vec::new());
         }
-        let placeholders = predicates.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        let placeholders = predicates
+            .iter()
+            .map(|_| "?")
+            .collect::<Vec<_>>()
+            .join(", ");
         let sql = format!(
             "SELECT subject, predicate, object FROM adn_relations WHERE predicate IN ({})",
             placeholders
         );
         let mut stmt = self.conn.prepare(&sql)?;
-        let params: Vec<&dyn rusqlite::ToSql> =
-            predicates.iter().map(|p| p as &dyn rusqlite::ToSql).collect();
+        let params: Vec<&dyn rusqlite::ToSql> = predicates
+            .iter()
+            .map(|p| p as &dyn rusqlite::ToSql)
+            .collect();
         let rows = stmt.query_map(params.as_slice(), |row| {
             let mut m = HashMap::new();
             m.insert("subject".to_string(), row.get::<_, String>(0)?);
@@ -3307,17 +4104,30 @@ impl AdnStore {
     /// Copie coherente de la base dans `dest` (2026-12-05, replique de
     /// secours) : `VACUUM INTO`, un fichier neuf, sans journal WAL a part.
     pub fn snapshot_to(&self, dest: &std::path::Path) -> Result<(), rusqlite::Error> {
-        self.conn.execute("VACUUM INTO ?1", params![dest.to_string_lossy()])?;
+        self.conn
+            .execute("VACUUM INTO ?1", params![dest.to_string_lossy()])?;
         Ok(())
     }
 
-    pub fn set_audit_signer(&mut self, key: std::sync::Arc<crate::server::server_key::ServerKey>, marker: crate::server::server_key::AuditMarker) {
-        self.audit_signer = Some(AuditSigner { key, since: marker.since, expected_head: marker.head, checkpoints: None });
+    pub fn set_audit_signer(
+        &mut self,
+        key: std::sync::Arc<crate::server::server_key::ServerKey>,
+        marker: crate::server::server_key::AuditMarker,
+    ) {
+        self.audit_signer = Some(AuditSigner {
+            key,
+            since: marker.since,
+            expected_head: marker.head,
+            checkpoints: None,
+        });
     }
 
     /// Publie chaque maillon ecrit dans `tx` (pour le temoin externe).
     /// Sans effet si la signature n'est pas activee.
-    pub fn set_checkpoint_sink(&mut self, tx: tokio::sync::watch::Sender<Option<crate::server::witness::Checkpoint>>) {
+    pub fn set_checkpoint_sink(
+        &mut self,
+        tx: tokio::sync::watch::Sender<Option<crate::server::witness::Checkpoint>>,
+    ) {
         if let Some(signer) = &mut self.audit_signer {
             signer.checkpoints = Some(tx);
         }
@@ -3325,19 +4135,34 @@ impl AdnStore {
 
     /// Dernier maillon persiste, avec sa signature du serveur (pour le
     /// temoin). `None` si la chaine est vide, non signee, ou sans cle.
-    pub fn last_signed_checkpoint(&self) -> Result<Option<crate::server::witness::Checkpoint>, rusqlite::Error> {
-        let Some(AuditSigner { key, .. }) = &self.audit_signer else { return Ok(None) };
+    pub fn last_signed_checkpoint(
+        &self,
+    ) -> Result<Option<crate::server::witness::Checkpoint>, rusqlite::Error> {
+        let Some(AuditSigner { key, .. }) = &self.audit_signer else {
+            return Ok(None);
+        };
         let row = self.conn.query_row(
             "SELECT seq, hash, parent_hash, sender, receiver, purpose, server_signature
              FROM audit_trail ORDER BY seq DESC LIMIT 1",
             [],
-            |r| Ok((AuditEntry {
-                seq: r.get(0)?, hash: r.get(1)?, parent_hash: r.get(2)?,
-                sender: r.get(3)?, receiver: r.get(4)?, purpose: r.get(5)?,
-            }, r.get::<_, Option<String>>(6)?)),
+            |r| {
+                Ok((
+                    AuditEntry {
+                        seq: r.get(0)?,
+                        hash: r.get(1)?,
+                        parent_hash: r.get(2)?,
+                        sender: r.get(3)?,
+                        receiver: r.get(4)?,
+                        purpose: r.get(5)?,
+                    },
+                    r.get::<_, Option<String>>(6)?,
+                ))
+            },
         );
         match row {
-            Ok((entry, Some(sig))) => Ok(Some(crate::server::witness::Checkpoint::new(key, &entry, sig))),
+            Ok((entry, Some(sig))) => Ok(Some(crate::server::witness::Checkpoint::new(
+                key, &entry, sig,
+            ))),
             Ok((_, None)) | Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e),
         }
@@ -3345,7 +4170,11 @@ impl AdnStore {
 
     /// La base contient-elle au moins un maillon signe par le serveur ?
     pub fn has_signed_audit_entries(&self) -> Result<bool, rusqlite::Error> {
-        self.conn.query_row("SELECT EXISTS(SELECT 1 FROM audit_trail WHERE server_signature IS NOT NULL)", [], |r| r.get(0))
+        self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM audit_trail WHERE server_signature IS NOT NULL)",
+            [],
+            |r| r.get(0),
+        )
     }
 
     /// Plusieurs ecritures, UNE transaction (2026-12-05, scripts/load_benchmark.py) :
@@ -3367,9 +4196,17 @@ impl AdnStore {
 
     pub fn save_audit_entry(&self, entry: &AuditEntry) -> Result<(), rusqlite::Error> {
         let signature = self.audit_signer.as_ref().map(|AuditSigner { key, .. }| {
-            key.sign_hex(crate::server::server_key::audit_message(
-                entry.seq, &entry.hash, &entry.parent_hash, &entry.sender, &entry.receiver, &entry.purpose,
-            ).as_bytes())
+            key.sign_hex(
+                crate::server::server_key::audit_message(
+                    entry.seq,
+                    &entry.hash,
+                    &entry.parent_hash,
+                    &entry.sender,
+                    &entry.receiver,
+                    &entry.purpose,
+                )
+                .as_bytes(),
+            )
         });
         let rows_affected = self.conn.execute(
             "INSERT OR IGNORE INTO audit_trail (seq, hash, parent_hash, sender, receiver, purpose, server_signature)
@@ -3388,18 +4225,34 @@ impl AdnStore {
             // Dernier maillon ecrit -> marqueur signe, APRES la base : un arret
             // entre les deux laisse une chaine plus LONGUE que le marqueur
             // (accepte), jamais plus courte (qui serait signalee a tort).
-            if let Some(AuditSigner { key, since, checkpoints, .. }) = &self.audit_signer {
-                let marker = crate::server::server_key::AuditMarker { since: *since, head: Some((entry.seq, entry.hash.clone())) };
+            if let Some(AuditSigner {
+                key,
+                since,
+                checkpoints,
+                ..
+            }) = &self.audit_signer
+            {
+                let marker = crate::server::server_key::AuditMarker {
+                    since: *since,
+                    head: Some((entry.seq, entry.hash.clone())),
+                };
                 if let Err(e) = key.write_audit_marker(&marker) {
                     eprintln!("[AdnStore] ⚠️  marqueur de chaine non mis a jour: {}", e);
                 }
                 if let (Some(tx), Some(sig)) = (checkpoints, &signature) {
-                    tx.send_replace(Some(crate::server::witness::Checkpoint::new(key, entry, sig.clone())));
+                    tx.send_replace(Some(crate::server::witness::Checkpoint::new(
+                        key,
+                        entry,
+                        sig.clone(),
+                    )));
                 }
             }
             eprintln!("[AdnStore] Audit persisted seq={}", entry.seq);
         } else {
-            eprintln!("[AdnStore] Audit seq={} ignore (hash {} deja present)", entry.seq, entry.hash);
+            eprintln!(
+                "[AdnStore] Audit seq={} ignore (hash {} deja present)",
+                entry.seq, entry.hash
+            );
         }
         Ok(())
     }
@@ -3456,17 +4309,31 @@ impl AdnStore {
     ///    REECRIT toute la base en recalculant les hash. La signature, si :
     ///    il lui faudrait la cle privee du serveur. Tout maillon a partir de
     ///    `since` doit porter une signature valide.
-    pub fn verify_integrity(&self, chain: &crate::server::audit::HashChain) -> Result<IntegrityReport, rusqlite::Error> {
-        let mut report = IntegrityReport { entries: chain.entries.len(), ..Default::default() };
+    pub fn verify_integrity(
+        &self,
+        chain: &crate::server::audit::HashChain,
+    ) -> Result<IntegrityReport, rusqlite::Error> {
+        let mut report = IntegrityReport {
+            entries: chain.entries.len(),
+            ..Default::default()
+        };
         let mut expected_parent = "root".to_string();
         let signatures: HashMap<u64, Option<String>> = {
-            let mut stmt = self.conn.prepare("SELECT seq, server_signature FROM audit_trail")?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, Option<String>>(1)?)))?;
+            let mut stmt = self
+                .conn
+                .prepare("SELECT seq, server_signature FROM audit_trail")?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, u64>(0)?, r.get::<_, Option<String>>(1)?))
+            })?;
             rows.collect::<Result<_, _>>()?
         };
         // 5. derniers maillons supprimes (2026-11-20) : la chaine doit encore
         //    contenir le dernier maillon enregistre dans le marqueur signe.
-        if let Some(AuditSigner { expected_head: Some((seq, hash)), .. }) = &self.audit_signer {
+        if let Some(AuditSigner {
+            expected_head: Some((seq, hash)),
+            ..
+        }) = &self.audit_signer
+        {
             match chain.entries.iter().find(|e| e.seq == *seq) {
                 Some(e) if &e.hash == hash => {}
                 Some(e) => report.problems.push(format!(
@@ -3486,10 +4353,20 @@ impl AdnStore {
         for entry in &chain.entries {
             if let Some(AuditSigner { key, since, .. }) = &self.audit_signer {
                 let message = crate::server::server_key::audit_message(
-                    entry.seq, &entry.hash, &entry.parent_hash, &entry.sender, &entry.receiver, &entry.purpose,
+                    entry.seq,
+                    &entry.hash,
+                    &entry.parent_hash,
+                    &entry.sender,
+                    &entry.receiver,
+                    &entry.purpose,
                 );
                 let message_v1 = crate::server::server_key::audit_message_v1(
-                    entry.seq, &entry.hash, &entry.parent_hash, &entry.sender, &entry.receiver, &entry.purpose,
+                    entry.seq,
+                    &entry.hash,
+                    &entry.parent_hash,
+                    &entry.sender,
+                    &entry.receiver,
+                    &entry.purpose,
                 );
                 match signatures.get(&entry.seq).cloned().flatten() {
                     Some(sig) if key.verify_audit(entry.seq, message.as_bytes(), &sig) => {
@@ -3526,7 +4403,10 @@ impl AdnStore {
             let parsed = match crate::server::parser::parse_payload(&stored.payload) {
                 Ok(p) => p,
                 Err(e) => {
-                    report.problems.push(format!("seq={} : message stocke illisible ({e})", entry.seq));
+                    report.problems.push(format!(
+                        "seq={} : message stocke illisible ({e})",
+                        entry.seq
+                    ));
                     continue;
                 }
             };
@@ -3544,20 +4424,33 @@ impl AdnStore {
             if recomputed != entry.hash {
                 report.problems.push(format!(
                     "seq={} : contenu modifie (hash recalcule {} != hash enregistre {})",
-                    entry.seq, short(&recomputed), short(&entry.hash)
+                    entry.seq,
+                    short(&recomputed),
+                    short(&entry.hash)
                 ));
                 continue;
             }
             report.content_verified += 1;
 
-            let mut expected: Vec<(String, String, String, Option<String>)> = parsed.relations.iter()
-                .filter_map(|r| Some((r.get("subject")?.clone(), r.get("type")?.clone(), r.get("object")?.clone(), r.get("modality").cloned())))
+            let mut expected: Vec<(String, String, String, Option<String>)> = parsed
+                .relations
+                .iter()
+                .filter_map(|r| {
+                    Some((
+                        r.get("subject")?.clone(),
+                        r.get("type")?.clone(),
+                        r.get("object")?.clone(),
+                        r.get("modality").cloned(),
+                    ))
+                })
                 .collect();
             let mut stmt = self.conn.prepare_cached(
                 "SELECT subject, predicate, object, modality FROM adn_relations WHERE hash = ?1",
             )?;
             let mut actual: Vec<(String, String, String, Option<String>)> = stmt
-                .query_map(params![entry.hash], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
+                .query_map(params![entry.hash], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })?
                 .collect::<Result<_, _>>()?;
             expected.sort();
             actual.sort();
@@ -3572,7 +4465,8 @@ impl AdnStore {
     }
 
     pub fn audit_count(&self) -> Result<u64, rusqlite::Error> {
-        self.conn.query_row("SELECT COUNT(*) FROM audit_trail", [], |row| row.get(0))
+        self.conn
+            .query_row("SELECT COUNT(*) FROM audit_trail", [], |row| row.get(0))
     }
 
     // ── Gouvernance (Couche 2) -- persistance ajoutee le 2026-09-05.
@@ -3605,7 +4499,10 @@ impl AdnStore {
             "INSERT INTO governance_events (sender, ts, inconsistency, semantic_warning) VALUES (?1, ?2, ?3, ?4)",
             params![sender, ts, had_inconsistency as i64, had_semantic_warning as i64],
         )?;
-        self.conn.execute("DELETE FROM governance_events WHERE ts < ?1", params![prune_before])?;
+        self.conn.execute(
+            "DELETE FROM governance_events WHERE ts < ?1",
+            params![prune_before],
+        )?;
         Ok(())
     }
 
@@ -3627,7 +4524,10 @@ impl AdnStore {
     /// fenetre glissante), du plus ancien au plus recent -- utilise au
     /// demarrage pour reconstruire `GovernanceTracker` via
     /// `with_defaults_restored`.
-    pub fn load_governance_events(&self, since: i64) -> Result<Vec<(String, i64, bool, bool)>, rusqlite::Error> {
+    pub fn load_governance_events(
+        &self,
+        since: i64,
+    ) -> Result<Vec<(String, i64, bool, bool)>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
             "SELECT sender, ts, inconsistency, semantic_warning FROM governance_events WHERE ts >= ?1 ORDER BY ts ASC",
         )?;
@@ -3648,8 +4548,12 @@ impl AdnStore {
 
     /// Charge tous les derniers horodatages d'alerte connus, un par sender.
     pub fn load_governance_alerts(&self) -> Result<Vec<(String, i64)>, rusqlite::Error> {
-        let mut stmt = self.conn.prepare("SELECT sender, last_alert_ts FROM governance_alerts")?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT sender, last_alert_ts FROM governance_alerts")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
@@ -3688,7 +4592,14 @@ impl AdnStore {
                 trust_score = excluded.trust_score,
                 public_key = excluded.public_key,
                 updated_at = excluded.updated_at",
-            params![name, version, capabilities_csv, trust_score, public_key, updated_at],
+            params![
+                name,
+                version,
+                capabilities_csv,
+                trust_score,
+                public_key,
+                updated_at
+            ],
         )?;
         Ok(())
     }
@@ -3761,15 +4672,23 @@ impl AdnStore {
                 (case_id, initiator, subject, status, created_at, updated_at, assigned_arbiters)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
-                &case.case_id, &case.initiator, &case.subject, &case.status,
-                &case.created_at, &case.updated_at, &case.assigned_arbiters
+                &case.case_id,
+                &case.initiator,
+                &case.subject,
+                &case.status,
+                &case.created_at,
+                &case.updated_at,
+                &case.assigned_arbiters
             ],
         )?;
         Ok(())
     }
 
     /// Retrieve an arbitrage case by ID
-    pub fn get_arbitrage_case(&self, case_id: &str) -> Result<Option<ArbitrageCase>, rusqlite::Error> {
+    pub fn get_arbitrage_case(
+        &self,
+        case_id: &str,
+    ) -> Result<Option<ArbitrageCase>, rusqlite::Error> {
         self.conn
             .query_row(
                 "SELECT case_id, initiator, subject, status, created_at, updated_at, assigned_arbiters
@@ -3791,21 +4710,31 @@ impl AdnStore {
     }
 
     /// Save an arbitration ruling
-    pub fn save_arbitrage_ruling(&self, ruling: &DbArbitrationRuling) -> Result<(), rusqlite::Error> {
+    pub fn save_arbitrage_ruling(
+        &self,
+        ruling: &DbArbitrationRuling,
+    ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
             "INSERT OR REPLACE INTO arbitration_rulings
                 (ruling_id, case_id, ruling_text, decided_by, status, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
-                &ruling.ruling_id, &ruling.case_id, &ruling.ruling_text,
-                &ruling.decided_by, &ruling.status, &ruling.created_at
+                &ruling.ruling_id,
+                &ruling.case_id,
+                &ruling.ruling_text,
+                &ruling.decided_by,
+                &ruling.status,
+                &ruling.created_at
             ],
         )?;
         Ok(())
     }
 
     /// Retrieve a ruling by ID
-    pub fn get_arbitrage_ruling(&self, ruling_id: &str) -> Result<Option<DbArbitrationRuling>, rusqlite::Error> {
+    pub fn get_arbitrage_ruling(
+        &self,
+        ruling_id: &str,
+    ) -> Result<Option<DbArbitrationRuling>, rusqlite::Error> {
         self.conn
             .query_row(
                 "SELECT ruling_id, case_id, ruling_text, decided_by, status, created_at
@@ -3826,7 +4755,10 @@ impl AdnStore {
     }
 
     /// Retrieve ruling by case ID
-    pub fn get_ruling_by_case(&self, case_id: &str) -> Result<Option<DbArbitrationRuling>, rusqlite::Error> {
+    pub fn get_ruling_by_case(
+        &self,
+        case_id: &str,
+    ) -> Result<Option<DbArbitrationRuling>, rusqlite::Error> {
         self.conn
             .query_row(
                 "SELECT ruling_id, case_id, ruling_text, decided_by, status, created_at
@@ -3853,18 +4785,25 @@ impl AdnStore {
                 (review_id, ruling_id, reviewer_id, signature, approval_status, reviewed_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
-                &review.review_id, &review.ruling_id, &review.reviewer_id,
-                &review.signature, &review.approval_status, &review.reviewed_at
+                &review.review_id,
+                &review.ruling_id,
+                &review.reviewer_id,
+                &review.signature,
+                &review.approval_status,
+                &review.reviewed_at
             ],
         )?;
         Ok(())
     }
 
     /// Get all peer reviews for a specific ruling
-    pub fn get_peer_reviews_for_ruling(&self, ruling_id: &str) -> Result<Vec<DbPeerReviewSignature>, rusqlite::Error> {
+    pub fn get_peer_reviews_for_ruling(
+        &self,
+        ruling_id: &str,
+    ) -> Result<Vec<DbPeerReviewSignature>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
             "SELECT review_id, ruling_id, reviewer_id, signature, approval_status, reviewed_at
-             FROM peer_review_signatures WHERE ruling_id = ?1 ORDER BY reviewed_at"
+             FROM peer_review_signatures WHERE ruling_id = ?1 ORDER BY reviewed_at",
         )?;
         let rows = stmt.query_map(params![ruling_id], |row| {
             Ok(DbPeerReviewSignature {
@@ -3913,7 +4852,10 @@ impl AdnStore {
     /// Cle publique hex d'un arbitre actif -- source de verite pour
     /// `arbitrage::verify_ruling_signatures`, JAMAIS le message lui-meme (qui
     /// pourrait mentir). None si l'arbitre n'existe pas ou est desactive.
-    pub fn get_arbiter_public_key(&self, arbiter_id: &str) -> Result<Option<String>, rusqlite::Error> {
+    pub fn get_arbiter_public_key(
+        &self,
+        arbiter_id: &str,
+    ) -> Result<Option<String>, rusqlite::Error> {
         self.conn
             .query_row(
                 "SELECT public_key FROM arbiters WHERE arbiter_id = ?1 AND is_active = 1",
@@ -3930,7 +4872,9 @@ impl AdnStore {
     /// importe combien d'arbitres avaient ete "enregistres" -- aucun ne
     /// l'etait jamais vraiment, faute de table).
     pub fn get_active_arbiters(&self) -> Result<Vec<String>, rusqlite::Error> {
-        let mut stmt = self.conn.prepare("SELECT arbiter_id FROM arbiters WHERE is_active = 1")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT arbiter_id FROM arbiters WHERE is_active = 1")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
         let mut out = Vec::new();
         for r in rows {
@@ -3952,23 +4896,34 @@ impl AdnStore {
             "INSERT OR IGNORE INTO wai_dictionaries
              (dictionary_hash, timestamp, symbols_json, size_bytes, created_at)
              VALUES (?, ?, ?, ?, ?)",
-            params![dictionary_hash, timestamp as i64, symbols_json, size_bytes as i64, created_at],
+            params![
+                dictionary_hash,
+                timestamp as i64,
+                symbols_json,
+                size_bytes as i64,
+                created_at
+            ],
         )?;
         Ok(())
     }
 
     /// Load a WAI dictionary version by hash
-    pub fn load_wai_dictionary(&self, dictionary_hash: &str) -> Result<Option<(u64, String, usize)>, rusqlite::Error> {
+    pub fn load_wai_dictionary(
+        &self,
+        dictionary_hash: &str,
+    ) -> Result<Option<(u64, String, usize)>, rusqlite::Error> {
         let mut stmt = self.conn.prepare(
             "SELECT timestamp, symbols_json, size_bytes FROM wai_dictionaries WHERE dictionary_hash = ?"
         )?;
 
-        let result = stmt.query_row([dictionary_hash], |row| {
-            let timestamp: i64 = row.get(0)?;
-            let symbols_json: String = row.get(1)?;
-            let size_bytes: i64 = row.get(2)?;
-            Ok((timestamp as u64, symbols_json, size_bytes as usize))
-        }).optional()?;
+        let result = stmt
+            .query_row([dictionary_hash], |row| {
+                let timestamp: i64 = row.get(0)?;
+                let symbols_json: String = row.get(1)?;
+                let size_bytes: i64 = row.get(2)?;
+                Ok((timestamp as u64, symbols_json, size_bytes as usize))
+            })
+            .optional()?;
 
         Ok(result)
     }
@@ -3979,13 +4934,14 @@ impl AdnStore {
             "SELECT dictionary_hash, timestamp, size_bytes FROM wai_dictionaries ORDER BY created_at DESC"
         )?;
 
-        let dicts = stmt.query_map([], |row| {
-            let hash: String = row.get(0)?;
-            let timestamp: i64 = row.get(1)?;
-            let size_bytes: i64 = row.get(2)?;
-            Ok((hash, timestamp as u64, size_bytes as usize))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
+        let dicts = stmt
+            .query_map([], |row| {
+                let hash: String = row.get(0)?;
+                let timestamp: i64 = row.get(1)?;
+                let size_bytes: i64 = row.get(2)?;
+                Ok((hash, timestamp as u64, size_bytes as usize))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
 
         Ok(dicts)
     }
@@ -4046,7 +5002,10 @@ impl AdnStore {
     /// reponse au trou trouve en audit -- le TODO jamais reconnecte qui
     /// laissait `deontic_orchestration.rs` ecrire nulle part).
     pub fn count_deontic_executions(&self) -> Result<i64, rusqlite::Error> {
-        self.conn.query_row("SELECT COUNT(*) FROM deontic_executions", [], |row| row.get(0))
+        self.conn
+            .query_row("SELECT COUNT(*) FROM deontic_executions", [], |row| {
+                row.get(0)
+            })
     }
 
     /// Couche 9: Append audit comment to the trail
@@ -4066,7 +5025,8 @@ impl AdnStore {
     /// Nombre total de commentaires d'audit -- meme raison que
     /// `count_deontic_executions`, cote verification des rejets MUST_NOT.
     pub fn count_audit_comments(&self) -> Result<i64, rusqlite::Error> {
-        self.conn.query_row("SELECT COUNT(*) FROM audit_comments", [], |row| row.get(0))
+        self.conn
+            .query_row("SELECT COUNT(*) FROM audit_comments", [], |row| row.get(0))
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -4129,10 +5089,10 @@ impl AdnStore {
                 String::from_utf8(payload_bytes).unwrap_or_default()
             };
             Ok((
-                row.get::<_, String>(0)?,          // hash
+                row.get::<_, String>(0)?, // hash
                 payload,
-                row.get::<_, Option<String>>(3)?,  // encoder
-                row.get::<_, Option<String>>(4)?,  // produced_by
+                row.get::<_, Option<String>>(3)?, // encoder
+                row.get::<_, Option<String>>(4)?, // produced_by
                 row.get::<_, Option<i64>>(5)?.unwrap_or(-1), // turn
             ))
         })?;
@@ -4165,7 +5125,7 @@ impl AdnStore {
              FROM adn_store
              WHERE conversation_id = ?1 AND turn < ?2 AND committed = 1
              ORDER BY turn DESC
-             LIMIT 5"
+             LIMIT 5",
         )?;
 
         let entries = stmt.query_map(params![conversation_id, target_turn], |row| {
@@ -4186,11 +5146,11 @@ impl AdnStore {
             };
 
             Ok((
-                row.get::<_, String>(0)?,      // hash
-                payload,                        // decompressed payload
-                row.get::<_, Option<String>>(3)?,  // encoder
-                row.get::<_, f64>(4)?,         // sigma
-                row.get::<_, Option<i64>>(5)?, // turn
+                row.get::<_, String>(0)?,         // hash
+                payload,                          // decompressed payload
+                row.get::<_, Option<String>>(3)?, // encoder
+                row.get::<_, f64>(4)?,            // sigma
+                row.get::<_, Option<i64>>(5)?,    // turn
             ))
         })?;
 
@@ -4206,14 +5166,8 @@ impl AdnStore {
         // Construire le primer — format lisible pour agent
         let mut primer_lines = Vec::new();
         primer_lines.push("ADN_PRIMER [".to_string());
-        primer_lines.push(format!(
-            "  conversation_id = {},",
-            conversation_id
-        ));
-        primer_lines.push(format!(
-            "  before_turn = {},",
-            target_turn
-        ));
+        primer_lines.push(format!("  conversation_id = {},", conversation_id));
+        primer_lines.push(format!("  before_turn = {},", target_turn));
         primer_lines.push(format!("  num_entries = {},", results.len()));
         primer_lines.push("  anchors = [".to_string());
 
@@ -4228,7 +5182,9 @@ impl AdnStore {
             let excerpt_escaped = excerpt.replace("\n", "\\n");
 
             let encoder_str = encoder.unwrap_or_default();
-            let turn_str = turn.map(|t| t.to_string()).unwrap_or_else(|| "?".to_string());
+            let turn_str = turn
+                .map(|t| t.to_string())
+                .unwrap_or_else(|| "?".to_string());
 
             primer_lines.push(format!(
                 "    {{hash=\"{}\", encoder=\"{}\", sigma={:.2}, turn={}, excerpt=\"{}\"}},",
@@ -4271,13 +5227,11 @@ impl AdnStore {
         while depth < max_depth {
             // Détecter les cycles
             if seen_hashes.contains(&current_hash) {
-                return Err(
-                    format!(
-                        "Circular parent_hash chain detected at hash: {}",
-                        current_hash
-                    )
-                    .into(),
-                );
+                return Err(format!(
+                    "Circular parent_hash chain detected at hash: {}",
+                    current_hash
+                )
+                .into());
             }
             seen_hashes.insert(current_hash.clone());
 
@@ -4304,10 +5258,7 @@ impl AdnStore {
         // Inverser pour avoir l'ordre chronologique (ancien → récent)
         entries.reverse();
 
-        Ok(ContextWindow {
-            entries,
-            depth,
-        })
+        Ok(ContextWindow { entries, depth })
     }
 
     // ── TF-IDF Retrieval (Couche 5: persistent memory & semantic search) ──
@@ -4318,11 +5269,11 @@ impl AdnStore {
     /// filters stop words, returns term frequencies.
     fn tokenize_payload(text: &str) -> HashMap<String, usize> {
         const STOP_WORDS: &[&str] = &[
-            "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for",
-            "of", "with", "by", "from", "as", "is", "was", "are", "be", "been",
-            "if", "then", "else", "this", "that", "these", "those", "it", "its",
-            "what", "which", "who", "when", "where", "why", "how", "can", "could",
-            "would", "should", "may", "might", "must", "shall", "do", "does", "did",
+            "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for", "of", "with",
+            "by", "from", "as", "is", "was", "are", "be", "been", "if", "then", "else", "this",
+            "that", "these", "those", "it", "its", "what", "which", "who", "when", "where", "why",
+            "how", "can", "could", "would", "should", "may", "might", "must", "shall", "do",
+            "does", "did",
         ];
 
         let mut terms = HashMap::new();
@@ -4354,7 +5305,10 @@ impl AdnStore {
                     match decompress_payload(&payload_bytes) {
                         Ok(decompressed) => decompressed,
                         Err(_) => {
-                            eprintln!("[AdnStore] Decompression error in build_tfidf_index for hash {}", hash);
+                            eprintln!(
+                                "[AdnStore] Decompression error in build_tfidf_index for hash {}",
+                                hash
+                            );
                             String::new()
                         }
                     }
@@ -4397,10 +5351,7 @@ impl AdnStore {
                 // TF-IDF = TF * IDF
                 let score = term_frequency * idf;
 
-                index
-                    .entry(term)
-                    .or_default()
-                    .insert(hash.clone(), score);
+                index.entry(term).or_default().insert(hash.clone(), score);
             }
         }
 
@@ -4467,7 +5418,7 @@ impl AdnStore {
         // Fetch all committed payloads with their hashes
         let mut stmt = self.conn.prepare(
             "SELECT hash, payload, payload_compressed FROM adn_store
-             WHERE committed = 1 ORDER BY created_at DESC"
+             WHERE committed = 1 ORDER BY created_at DESC",
         )?;
 
         let all_entries: Vec<(String, String)> = stmt
@@ -4480,7 +5431,10 @@ impl AdnStore {
                     match decompress_payload(&payload_bytes) {
                         Ok(decompressed) => decompressed,
                         Err(_) => {
-                            eprintln!("[AdnStore] Decompression error in search_payloads for hash {}", hash);
+                            eprintln!(
+                                "[AdnStore] Decompression error in search_payloads for hash {}",
+                                hash
+                            );
                             String::new()
                         }
                     }
@@ -4520,19 +5474,36 @@ mod tests {
         // une ancienne regle de politique) redevient le plus recent.
         let store = AdnStore::open(":memory:").unwrap();
         let rel = |obj: &str| -> HashMap<String, String> {
-            [("type", "tree_commit"), ("subject", "t"), ("object", obj)].iter()
-                .map(|(k, v)| (k.to_string(), v.to_string())).collect()
+            [("type", "tree_commit"), ("subject", "t"), ("object", obj)]
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
         };
         for h in ["h_old", "h_new"] {
-            store.put(h, "payload", None, None, 0.5, None, None, None).unwrap();
+            store
+                .put(h, "payload", None, None, 0.5, None, None, None)
+                .unwrap();
         }
         store.put_relations("h_old", &[rel("sha256:old")]).unwrap();
         store.put_relations("h_new", &[rel("sha256:new")]).unwrap();
         store.put_relations("h_old", &[rel("sha256:old")]).unwrap(); // rejeu
-        let n: i64 = store.conn.query_row("SELECT COUNT(*) FROM adn_relations WHERE hash = 'h_old'", [], |r| r.get(0)).unwrap();
+        let n: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM adn_relations WHERE hash = 'h_old'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(n, 1);
-        let last: String = store.conn.query_row(
-            "SELECT object FROM adn_relations WHERE subject = 't' ORDER BY id DESC LIMIT 1", [], |r| r.get(0)).unwrap();
+        let last: String = store
+            .conn
+            .query_row(
+                "SELECT object FROM adn_relations WHERE subject = 't' ORDER BY id DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(last, "sha256:new");
     }
 
@@ -4540,22 +5511,61 @@ mod tests {
     fn test_save_agent_load_agents_roundtrip_and_upsert() {
         let store = AdnStore::open(":memory:").unwrap();
 
-        store.save_agent("alice", "5.0.0", &["communication".to_string()], 0.95, Some("pubkey_abc"), 1000).unwrap();
-        store.save_agent("bob", "5.0.0", &["fact_checking".to_string(), "arbitration".to_string()], 0.85, None, 1001).unwrap();
+        store
+            .save_agent(
+                "alice",
+                "5.0.0",
+                &["communication".to_string()],
+                0.95,
+                Some("pubkey_abc"),
+                1000,
+            )
+            .unwrap();
+        store
+            .save_agent(
+                "bob",
+                "5.0.0",
+                &["fact_checking".to_string(), "arbitration".to_string()],
+                0.85,
+                None,
+                1001,
+            )
+            .unwrap();
 
         let loaded = store.load_agents().unwrap();
         assert_eq!(loaded.len(), 2);
-        let alice = loaded.iter().find(|(name, ..)| name == "alice").expect("alice doit etre chargee");
+        let alice = loaded
+            .iter()
+            .find(|(name, ..)| name == "alice")
+            .expect("alice doit etre chargee");
         assert_eq!(alice.1, "5.0.0");
         assert_eq!(alice.2, vec!["communication".to_string()]);
         assert_eq!(alice.3, 0.95);
         assert_eq!(alice.4, Some("pubkey_abc".to_string()));
-        let bob = loaded.iter().find(|(name, ..)| name == "bob").expect("bob doit etre charge");
-        assert_eq!(bob.2, vec!["fact_checking".to_string(), "arbitration".to_string()]);
-        assert_eq!(bob.4, None, "agent legacy sans cle doit rester None, pas une chaine vide");
+        let bob = loaded
+            .iter()
+            .find(|(name, ..)| name == "bob")
+            .expect("bob doit etre charge");
+        assert_eq!(
+            bob.2,
+            vec!["fact_checking".to_string(), "arbitration".to_string()]
+        );
+        assert_eq!(
+            bob.4, None,
+            "agent legacy sans cle doit rester None, pas une chaine vide"
+        );
 
         // Rotation de cle: meme nom, nouvelle cle -- doit remplacer, pas dupliquer.
-        store.save_agent("alice", "5.0.0", &["communication".to_string()], 0.97, Some("pubkey_rotated"), 2000).unwrap();
+        store
+            .save_agent(
+                "alice",
+                "5.0.0",
+                &["communication".to_string()],
+                0.97,
+                Some("pubkey_rotated"),
+                2000,
+            )
+            .unwrap();
         let loaded2 = store.load_agents().unwrap();
         assert_eq!(loaded2.len(), 2, "l'upsert ne doit pas creer de doublon");
         let alice2 = loaded2.iter().find(|(name, ..)| name == "alice").unwrap();
@@ -4576,13 +5586,20 @@ mod tests {
     #[test]
     fn test_a_trap_approval_is_never_usable_and_votes_are_kept() {
         let s = AdnStore::open(":memory:").unwrap();
-        s.create_approval("t1", "bot", "wire", Some("4900"), 10, None, None, 1, None).unwrap();
+        s.create_approval("t1", "bot", "wire", Some("4900"), 10, None, None, 1, None)
+            .unwrap();
         s.mark_approval_test("t1", "audit_1", "reject").unwrap();
         s.assign_approval("t1", &["human_a".to_string()]).unwrap();
         let row = s.get_approval("t1").unwrap().unwrap();
         assert!(row.test && row.assigned_to == vec!["human_a".to_string()]);
-        assert_eq!(s.decide_approval("t1", true, "human_a", None, 12).unwrap(), ApprovalVote::Decided);
-        assert!(!s.consume_approval("t1").unwrap(), "un piege approuve ne sert jamais");
+        assert_eq!(
+            s.decide_approval("t1", true, "human_a", None, 12).unwrap(),
+            ApprovalVote::Decided
+        );
+        assert!(
+            !s.consume_approval("t1").unwrap(),
+            "un piege approuve ne sert jamais"
+        );
         let votes = s.approval_votes_since(0, 10).unwrap();
         assert_eq!(votes.len(), 1);
         assert!(votes[0].2 && votes[0].7 && votes[0].8.as_deref() == Some("reject"));
@@ -4592,40 +5609,121 @@ mod tests {
     #[test]
     fn test_approvals_are_decided_once_and_used_once() {
         let s = AdnStore::open(":memory:").unwrap();
-        s.create_approval("a1", "bot", "wipe_db", None, 10, None, None, 1, None).unwrap();
+        s.create_approval("a1", "bot", "wipe_db", None, 10, None, None, 1, None)
+            .unwrap();
         assert_eq!(s.pending_approvals(0, 10).unwrap().len(), 1);
-        assert!(!s.consume_approval("a1").unwrap(), "en attente : pas utilisable");
-        assert_eq!(s.decide_approval("a1", true, "alice", Some("ok"), 11).unwrap(), ApprovalVote::Decided);
-        assert_eq!(s.decide_approval("a1", false, "mallory", None, 12).unwrap(), ApprovalVote::NotPending, "deja decidee");
+        assert!(
+            !s.consume_approval("a1").unwrap(),
+            "en attente : pas utilisable"
+        );
+        assert_eq!(
+            s.decide_approval("a1", true, "alice", Some("ok"), 11)
+                .unwrap(),
+            ApprovalVote::Decided
+        );
+        assert_eq!(
+            s.decide_approval("a1", false, "mallory", None, 12).unwrap(),
+            ApprovalVote::NotPending,
+            "deja decidee"
+        );
         let row = s.get_approval("a1").unwrap().unwrap();
-        assert_eq!((row.status.as_str(), row.decided_by.as_deref()), ("approved", Some("alice")));
+        assert_eq!(
+            (row.status.as_str(), row.decided_by.as_deref()),
+            ("approved", Some("alice"))
+        );
         assert!(s.consume_approval("a1").unwrap());
         assert!(!s.consume_approval("a1").unwrap(), "usage unique");
         assert!(s.pending_approvals(0, 10).unwrap().is_empty());
-        s.record_issued_token("sha256:x", "bot", "wipe_db", Some("ab"), 99, None, None, None, None).unwrap();
-        assert_eq!(s.issued_token("sha256:x").unwrap(), Some(("bot".into(), "wipe_db".into(), Some("ab".into()), 99)));
+        s.record_issued_token(
+            "sha256:x",
+            "bot",
+            "wipe_db",
+            Some("ab"),
+            99,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            s.issued_token("sha256:x").unwrap(),
+            Some(("bot".into(), "wipe_db".into(), Some("ab".into()), 99))
+        );
     }
 
     #[test]
     fn a_failed_receipt_releases_the_amount_from_totals() {
         let s = AdnStore::open(":memory:").unwrap();
-        s.record_authorization("bot", "refund", 400.0, 10, "sha256:a").unwrap();
-        s.record_authorization_value("bot", "refund", "customer", "c1", 400.0, 10, "sha256:a").unwrap();
-        s.record_authorization("bot", "refund", 300.0, 11, "sha256:b").unwrap();
-        s.record_authorization_value("bot", "refund", "customer", "c1", 300.0, 11, "sha256:b").unwrap();
+        s.record_authorization("bot", "refund", 400.0, 10, "sha256:a")
+            .unwrap();
+        s.record_authorization_value("bot", "refund", "customer", "c1", 400.0, 10, "sha256:a")
+            .unwrap();
+        s.record_authorization("bot", "refund", 300.0, 11, "sha256:b")
+            .unwrap();
+        s.record_authorization_value("bot", "refund", "customer", "c1", 300.0, 11, "sha256:b")
+            .unwrap();
         let sum = |v: Vec<(u64, f64)>| v.iter().map(|x| x.1).sum::<f64>();
-        assert_eq!(sum(s.authorized_amounts_for_value("refund", "c1").unwrap()), 700.0);
+        assert_eq!(
+            sum(s.authorized_amounts_for_value("refund", "c1").unwrap()),
+            700.0
+        );
         // `unknown` ne libere rien : l'argent a peut-etre bouge.
-        s.record_receipt("sha256:a", "bot", "refund", None, "gate", "unknown", None, None, 12, "sha256:r1").unwrap();
-        assert_eq!(sum(s.authorized_amounts_for_value("refund", "c1").unwrap()), 700.0);
+        s.record_receipt(
+            "sha256:a",
+            "bot",
+            "refund",
+            None,
+            "gate",
+            "unknown",
+            None,
+            None,
+            12,
+            "sha256:r1",
+        )
+        .unwrap();
+        assert_eq!(
+            sum(s.authorized_amounts_for_value("refund", "c1").unwrap()),
+            700.0
+        );
         assert_eq!(sum(s.authorized_amounts("bot", "refund").unwrap()), 700.0);
         // `failed` : la part revient, par valeur et par agent.
-        s.record_receipt("sha256:a", "bot", "refund", None, "gate", "failed", None, None, 13, "sha256:r2").unwrap();
-        assert_eq!(sum(s.authorized_amounts_for_value("refund", "c1").unwrap()), 300.0);
+        s.record_receipt(
+            "sha256:a",
+            "bot",
+            "refund",
+            None,
+            "gate",
+            "failed",
+            None,
+            None,
+            13,
+            "sha256:r2",
+        )
+        .unwrap();
+        assert_eq!(
+            sum(s.authorized_amounts_for_value("refund", "c1").unwrap()),
+            300.0
+        );
         assert_eq!(sum(s.authorized_amounts("bot", "refund").unwrap()), 300.0);
         // `ok` garde la part.
-        s.record_receipt("sha256:b", "bot", "refund", None, "gate", "ok", None, None, 14, "sha256:r3").unwrap();
-        assert_eq!(sum(s.authorized_amounts_for_value("refund", "c1").unwrap()), 300.0);
+        s.record_receipt(
+            "sha256:b",
+            "bot",
+            "refund",
+            None,
+            "gate",
+            "ok",
+            None,
+            None,
+            14,
+            "sha256:r3",
+        )
+        .unwrap();
+        assert_eq!(
+            sum(s.authorized_amounts_for_value("refund", "c1").unwrap()),
+            300.0
+        );
     }
 
     #[test]
@@ -4634,46 +5732,120 @@ mod tests {
         // l'historique le paiement compte par un quota, ni le `read_secrets`
         // qu'une sequence surveille.
         let s = AdnStore::open(":memory:").unwrap();
-        s.record_authorization("bot", "read_secrets", 0.0, 100, "h0").unwrap();
-        s.record_authorization("bot", "send_payment", 49.0, 101, "h1").unwrap();
+        s.record_authorization("bot", "read_secrets", 0.0, 100, "h0")
+            .unwrap();
+        s.record_authorization("bot", "send_payment", 49.0, 101, "h1")
+            .unwrap();
         s.batch(|st| {
             for i in 0..10_050u64 {
-                st.record_authorization("bot", "read_issues", 0.0, 200 + i, &format!("r{i}")).unwrap();
+                st.record_authorization("bot", "read_issues", 0.0, 200 + i, &format!("r{i}"))
+                    .unwrap();
             }
         });
-        let h = s.authorized_history("bot", &["read_secrets", "send_payment"], 0).unwrap();
+        let h = s
+            .authorized_history("bot", &["read_secrets", "send_payment"], 0)
+            .unwrap();
         assert!(h.iter().any(|(_, a)| a == "read_secrets"));
         assert_eq!(h.iter().filter(|(_, a)| a == "send_payment").count(), 1);
-        assert!(h.iter().all(|(_, a)| a != "read_issues"), "seules les actions comptees");
+        assert!(
+            h.iter().all(|(_, a)| a != "read_issues"),
+            "seules les actions comptees"
+        );
         // Plus de limite de 30 jours : une regle sans fenetre compte depuis toujours.
-        assert_eq!(s.authorized_history("bot", &["send_payment"], 101).unwrap().len(), 1);
-        assert!(s.authorized_history("bot", &["send_payment"], 102).unwrap().is_empty());
-        assert!(s.authorized_history("autre", &["send_payment"], 0).unwrap().is_empty());
+        assert_eq!(
+            s.authorized_history("bot", &["send_payment"], 101)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(s
+            .authorized_history("bot", &["send_payment"], 102)
+            .unwrap()
+            .is_empty());
+        assert!(s
+            .authorized_history("autre", &["send_payment"], 0)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
     fn two_different_approvers_are_needed_and_one_no_is_enough() {
         let s = AdnStore::open(":memory:").unwrap();
-        s.create_approval("a2", "bot", "wire", None, 10, None, None, 2, Some("new_values=iban")).unwrap();
-        assert_eq!(s.decide_approval("a2", true, "alice", None, 11).unwrap(), ApprovalVote::Partial(1, 2));
-        assert_eq!(s.decide_approval("a2", true, "alice", None, 12).unwrap(), ApprovalVote::AlreadyVoted, "le meme deux fois");
-        assert!(!s.consume_approval("a2").unwrap(), "un seul oui : pas utilisable");
-        assert_eq!(s.decide_approval("a2", true, "bob", None, 13).unwrap(), ApprovalVote::Decided);
+        s.create_approval(
+            "a2",
+            "bot",
+            "wire",
+            None,
+            10,
+            None,
+            None,
+            2,
+            Some("new_values=iban"),
+        )
+        .unwrap();
+        assert_eq!(
+            s.decide_approval("a2", true, "alice", None, 11).unwrap(),
+            ApprovalVote::Partial(1, 2)
+        );
+        assert_eq!(
+            s.decide_approval("a2", true, "alice", None, 12).unwrap(),
+            ApprovalVote::AlreadyVoted,
+            "le meme deux fois"
+        );
+        assert!(
+            !s.consume_approval("a2").unwrap(),
+            "un seul oui : pas utilisable"
+        );
+        assert_eq!(
+            s.decide_approval("a2", true, "bob", None, 13).unwrap(),
+            ApprovalVote::Decided
+        );
         let row = s.get_approval("a2").unwrap().unwrap();
-        assert_eq!((row.status.as_str(), row.approved_by.clone(), row.decided_at), ("approved", vec!["alice".to_string(), "bob".to_string()], Some(13)));
+        assert_eq!(
+            (row.status.as_str(), row.approved_by.clone(), row.decided_at),
+            (
+                "approved",
+                vec!["alice".to_string(), "bob".to_string()],
+                Some(13)
+            )
+        );
         assert!(row.is_new_value());
-        s.create_approval("a3", "bot", "wire", None, 10, None, None, 2, None).unwrap();
-        assert_eq!(s.decide_approval("a3", true, "alice", None, 11).unwrap(), ApprovalVote::Partial(1, 2));
-        assert_eq!(s.decide_approval("a3", false, "carol", None, 12).unwrap(), ApprovalVote::Decided);
+        s.create_approval("a3", "bot", "wire", None, 10, None, None, 2, None)
+            .unwrap();
+        assert_eq!(
+            s.decide_approval("a3", true, "alice", None, 11).unwrap(),
+            ApprovalVote::Partial(1, 2)
+        );
+        assert_eq!(
+            s.decide_approval("a3", false, "carol", None, 12).unwrap(),
+            ApprovalVote::Decided
+        );
         assert_eq!(s.get_approval("a3").unwrap().unwrap().status, "rejected");
     }
 
     #[test]
     fn a_supplier_remembers_its_previous_values() {
         let s = AdnStore::open(":memory:").unwrap();
-        s.add_known_value("k1", "iban", "wire", Some("alice"), "a1", 10, Some(100.0), Some(("acme", "0189")), Some("FR")).unwrap();
-        assert_eq!(s.group_hints("acme", "k2").unwrap(), vec!["0189".to_string()]);
-        assert!(s.group_hints("acme", "k1").unwrap().is_empty(), "pas soi-meme");
+        s.add_known_value(
+            "k1",
+            "iban",
+            "wire",
+            Some("alice"),
+            "a1",
+            10,
+            Some(100.0),
+            Some(("acme", "0189")),
+            Some("FR"),
+        )
+        .unwrap();
+        assert_eq!(
+            s.group_hints("acme", "k2").unwrap(),
+            vec!["0189".to_string()]
+        );
+        assert!(
+            s.group_hints("acme", "k1").unwrap().is_empty(),
+            "pas soi-meme"
+        );
         assert!(s.group_hints("other", "k2").unwrap().is_empty());
     }
 
@@ -4681,16 +5853,41 @@ mod tests {
     fn an_approver_device_needs_two_authors_and_its_counter_only_goes_up() {
         use crate::server::device::{Alg, Device};
         let s = AdnStore::open(":memory:").unwrap();
-        let d = Device { approver: "human_a".into(), credential_id: "c1".into(), alg: Alg::Ed25519, public_key: "AB".repeat(32),
-                         rp_id: "x".into(), origin: "https://x".into(), require_uv: false, counter: 0 };
-        assert_eq!(s.propose_device("c1", "data", "owner_a", 10, 0).unwrap(), (true, vec!["owner_a".to_string()]));
+        let d = Device {
+            approver: "human_a".into(),
+            credential_id: "c1".into(),
+            alg: Alg::Ed25519,
+            public_key: "AB".repeat(32),
+            rp_id: "x".into(),
+            origin: "https://x".into(),
+            require_uv: false,
+            counter: 0,
+        };
+        assert_eq!(
+            s.propose_device("c1", "data", "owner_a", 10, 0).unwrap(),
+            (true, vec!["owner_a".to_string()])
+        );
         assert!(!s.propose_device("c1", "data", "owner_a", 11, 0).unwrap().0);
-        assert!(s.device_proposal_conflict("c1", "other", "owner_b").unwrap());
+        assert!(s
+            .device_proposal_conflict("c1", "other", "owner_b")
+            .unwrap());
         assert!(!s.device_proposal_conflict("c1", "data", "owner_b").unwrap());
-        assert_eq!(s.propose_device("c1", "data", "owner_b", 12, 0).unwrap().1.len(), 2);
+        assert_eq!(
+            s.propose_device("c1", "data", "owner_b", 12, 0)
+                .unwrap()
+                .1
+                .len(),
+            2
+        );
         s.set_device(&d, "owner_a+owner_b", 12).unwrap();
-        assert_eq!(s.device("human_a", "c1").unwrap().unwrap().public_key, "ab".repeat(32));
-        assert!(s.device("human_b", "c1").unwrap().is_none(), "la cle d'un autre approbateur");
+        assert_eq!(
+            s.device("human_a", "c1").unwrap().unwrap().public_key,
+            "ab".repeat(32)
+        );
+        assert!(
+            s.device("human_b", "c1").unwrap().is_none(),
+            "la cle d'un autre approbateur"
+        );
         s.bump_device_counter("c1", 9).unwrap();
         s.bump_device_counter("c1", 4).unwrap();
         assert_eq!(s.device("human_a", "c1").unwrap().unwrap().counter, 9);
@@ -4701,10 +5898,38 @@ mod tests {
     #[test]
     fn a_supplier_remembers_its_countries_and_its_usual_amounts() {
         let s = AdnStore::open(":memory:").unwrap();
-        s.add_known_value("k1", "iban", "wire", Some("alice"), "a1", 10, None, Some(("acme", "0189")), Some("FR")).unwrap();
-        s.add_known_value("k2", "iban", "wire", Some("alice"), "a2", 11, None, Some(("acme", "1234")), None).unwrap();
-        assert_eq!(s.group_countries("acme", "k3").unwrap(), vec!["FR".to_string()]);
-        assert!(s.group_countries("acme", "k1").unwrap().is_empty(), "pas soi-meme");
+        s.add_known_value(
+            "k1",
+            "iban",
+            "wire",
+            Some("alice"),
+            "a1",
+            10,
+            None,
+            Some(("acme", "0189")),
+            Some("FR"),
+        )
+        .unwrap();
+        s.add_known_value(
+            "k2",
+            "iban",
+            "wire",
+            Some("alice"),
+            "a2",
+            11,
+            None,
+            Some(("acme", "1234")),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            s.group_countries("acme", "k3").unwrap(),
+            vec!["FR".to_string()]
+        );
+        assert!(
+            s.group_countries("acme", "k1").unwrap().is_empty(),
+            "pas soi-meme"
+        );
         for (i, a) in [100.0, 120.0, 90.0].iter().enumerate() {
             s.record_group_payment("acme", *a, 20 + i as i64).unwrap();
         }
@@ -4716,18 +5941,30 @@ mod tests {
 
     #[test]
     fn test_revocation_enrollment_and_emergency_stop_persist() {
-        let tmp_path = std::env::temp_dir().join(format!("amthe_test_revoke_{}.db", std::process::id()));
+        let tmp_path =
+            std::env::temp_dir().join(format!("amthe_test_revoke_{}.db", std::process::id()));
         let p = tmp_path.to_str().unwrap();
         let _ = std::fs::remove_file(&tmp_path);
         {
             let s = AdnStore::open(p).unwrap();
-            assert!(s.revoke_key("ABCD", "bot", "owner", Some("vol"), 1).unwrap());
-            assert!(!s.revoke_key("abcd", "bot", "owner", None, 2).unwrap(), "deja revoquee");
+            assert!(s
+                .revoke_key("ABCD", "bot", "owner", Some("vol"), 1)
+                .unwrap());
+            assert!(
+                !s.revoke_key("abcd", "bot", "owner", None, 2).unwrap(),
+                "deja revoquee"
+            );
             s.enroll_key("bot", "EF01", "owner", 3).unwrap();
-            assert!(!s.take_enrollment("bot", "9999").unwrap(), "autre cle : refusee");
-            s.set_emergency_stop("all", true, "owner", Some("incident"), 4).unwrap();
-            s.set_emergency_stop("agent:bot", true, "owner", None, 5).unwrap();
-            s.set_emergency_stop("agent:bot", false, "owner", None, 6).unwrap();
+            assert!(
+                !s.take_enrollment("bot", "9999").unwrap(),
+                "autre cle : refusee"
+            );
+            s.set_emergency_stop("all", true, "owner", Some("incident"), 4)
+                .unwrap();
+            s.set_emergency_stop("agent:bot", true, "owner", None, 5)
+                .unwrap();
+            s.set_emergency_stop("agent:bot", false, "owner", None, 6)
+                .unwrap();
         }
         {
             let s = AdnStore::open(p).unwrap(); // redemarrage
@@ -4735,22 +5972,42 @@ mod tests {
             assert!(!s.is_key_revoked("ef01").unwrap());
             assert!(s.take_enrollment("bot", "ef01").unwrap());
             assert!(!s.take_enrollment("bot", "ef01").unwrap(), "usage unique");
-            assert_eq!(s.emergency_stops().unwrap(), vec![("all".to_string(), "owner".to_string(), Some("incident".to_string()))]);
+            assert_eq!(
+                s.emergency_stops().unwrap(),
+                vec![(
+                    "all".to_string(),
+                    "owner".to_string(),
+                    Some("incident".to_string())
+                )]
+            );
         }
         let _ = std::fs::remove_file(&tmp_path);
     }
 
     #[test]
     fn test_policy_seq_is_strictly_increasing_per_author_and_persists() {
-        let tmp_path = std::env::temp_dir().join(format!("amthe_test_policy_seq_{}.db", std::process::id()));
+        let tmp_path =
+            std::env::temp_dir().join(format!("amthe_test_policy_seq_{}.db", std::process::id()));
         let p = tmp_path.to_str().unwrap();
         let _ = std::fs::remove_file(&tmp_path);
         {
             let s = AdnStore::open(p).unwrap();
             assert_eq!(s.advance_policy_seq("owner", 5).unwrap(), None);
-            assert_eq!(s.advance_policy_seq("owner", 5).unwrap(), Some(5), "egal : refuse");
-            assert_eq!(s.advance_policy_seq("owner", 3).unwrap(), Some(5), "plus ancien : refuse");
-            assert_eq!(s.advance_policy_seq("other", 1).unwrap(), None, "sequence propre a chaque auteur");
+            assert_eq!(
+                s.advance_policy_seq("owner", 5).unwrap(),
+                Some(5),
+                "egal : refuse"
+            );
+            assert_eq!(
+                s.advance_policy_seq("owner", 3).unwrap(),
+                Some(5),
+                "plus ancien : refuse"
+            );
+            assert_eq!(
+                s.advance_policy_seq("other", 1).unwrap(),
+                None,
+                "sequence propre a chaque auteur"
+            );
             assert_eq!(s.advance_policy_seq("owner", 6).unwrap(), None);
         }
         {
@@ -4763,19 +6020,35 @@ mod tests {
 
     #[test]
     fn test_agent_persists_across_reopen_same_file() {
-        let tmp_path = std::env::temp_dir().join(format!("amthe_test_agent_persist_{}.db", std::process::id()));
+        let tmp_path = std::env::temp_dir().join(format!(
+            "amthe_test_agent_persist_{}.db",
+            std::process::id()
+        ));
         let tmp_path_str = tmp_path.to_str().unwrap();
         let _ = std::fs::remove_file(&tmp_path);
 
         {
             let store = AdnStore::open(tmp_path_str).unwrap();
-            store.save_agent("alice", "5.0.0", &["communication".to_string()], 0.95, Some("pubkey_abc"), 1000).unwrap();
+            store
+                .save_agent(
+                    "alice",
+                    "5.0.0",
+                    &["communication".to_string()],
+                    0.95,
+                    Some("pubkey_abc"),
+                    1000,
+                )
+                .unwrap();
         } // connexion fermee -- simule l'arret du serveur
 
         {
             let store2 = AdnStore::open(tmp_path_str).unwrap(); // "redemarrage"
             let loaded = store2.load_agents().unwrap();
-            assert_eq!(loaded.len(), 1, "alice doit survivre a la fermeture/reouverture de la connexion");
+            assert_eq!(
+                loaded.len(),
+                1,
+                "alice doit survivre a la fermeture/reouverture de la connexion"
+            );
             assert_eq!(loaded[0].0, "alice");
             assert_eq!(loaded[0].4, Some("pubkey_abc".to_string()), "la cle publique doit survivre -- c'est elle qui empeche le vol d'identite post-restart");
         }
@@ -4808,23 +6081,46 @@ mod tests {
 
         let uncertainty: Vec<HashMap<String, String>> = vec![];
 
-        let fk_result = store.put_master_compressed("sha256:orphan", &defines, &relations, &uncertainty, 42);
-        assert!(fk_result.is_err(), "put_master_compressed sur un hash jamais stocke dans adn_store doit echouer (FK)");
+        let fk_result =
+            store.put_master_compressed("sha256:orphan", &defines, &relations, &uncertainty, 42);
+        assert!(
+            fk_result.is_err(),
+            "put_master_compressed sur un hash jamais stocke dans adn_store doit echouer (FK)"
+        );
 
-        store.put("sha256:real", "payload text placeholder", None, None, 0.5, None, None, None).unwrap();
-        store.put_master_compressed("sha256:real", &defines, &relations, &uncertainty, 226)
+        store
+            .put(
+                "sha256:real",
+                "payload text placeholder",
+                None,
+                None,
+                0.5,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .put_master_compressed("sha256:real", &defines, &relations, &uncertainty, 226)
             .expect("put_master_compressed doit reussir une fois le hash present dans adn_store");
 
-        let row = store.get_master_compressed("sha256:real").unwrap().expect("ligne doit etre relisible");
+        let row = store
+            .get_master_compressed("sha256:real")
+            .unwrap()
+            .expect("ligne doit etre relisible");
         assert_eq!(row.reference_payload_text_len, 226);
         assert_eq!(row.compressed_len, row.compressed.len() as i64);
 
-        let (d, r, u) = master_decompress(&row.compressed).expect("decompression doit reussir sur ce qu'on vient de stocker");
+        let (d, r, u) = master_decompress(&row.compressed)
+            .expect("decompression doit reussir sur ce qu'on vient de stocker");
         assert_eq!(d, defines);
         assert_eq!(r, relations);
         assert_eq!(u, uncertainty);
 
-        assert!(store.get_master_compressed("sha256:does_not_exist").unwrap().is_none());
+        assert!(store
+            .get_master_compressed("sha256:does_not_exist")
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -4839,11 +6135,27 @@ mod tests {
 
         assert_eq!(store.count_response_corpus_entries().unwrap(), 0);
 
-        store.record_response_corpus_entry("#!AMTHE v5.0.0 MODE=A\nAUDIT [hash=sha256:a]\n---END---\n").unwrap();
-        store.record_response_corpus_entry("#!AMTHE v5.0.0 MODE=A\nAUDIT [hash=sha256:a]\n---END---\n").unwrap();
-        store.record_response_corpus_entry("#!AMTHE v5.0.0 MODE=A\nAUDIT [hash=sha256:b]\n---END---\n").unwrap();
+        store
+            .record_response_corpus_entry(
+                "#!AMTHE v5.0.0 MODE=A\nAUDIT [hash=sha256:a]\n---END---\n",
+            )
+            .unwrap();
+        store
+            .record_response_corpus_entry(
+                "#!AMTHE v5.0.0 MODE=A\nAUDIT [hash=sha256:a]\n---END---\n",
+            )
+            .unwrap();
+        store
+            .record_response_corpus_entry(
+                "#!AMTHE v5.0.0 MODE=A\nAUDIT [hash=sha256:b]\n---END---\n",
+            )
+            .unwrap();
 
-        assert_eq!(store.count_response_corpus_entries().unwrap(), 3, "aucune deduplication attendue");
+        assert_eq!(
+            store.count_response_corpus_entries().unwrap(),
+            3,
+            "aucune deduplication attendue"
+        );
 
         let exported = store.export_response_corpus(10).unwrap();
         assert_eq!(exported.len(), 3);
@@ -4862,9 +6174,14 @@ mod tests {
         assert!(store.get_quorum_proposal("prop_001").unwrap().is_none());
 
         let state = QuorumState::new("prop_001".to_string(), 2);
-        store.insert_quorum_proposal(&state, "alice", "test proposal").unwrap();
+        store
+            .insert_quorum_proposal(&state, "alice", "test proposal")
+            .unwrap();
 
-        let loaded = store.get_quorum_proposal("prop_001").unwrap().expect("doit exister");
+        let loaded = store
+            .get_quorum_proposal("prop_001")
+            .unwrap()
+            .expect("doit exister");
         assert_eq!(loaded.proposal_id, "prop_001");
         assert_eq!(loaded.threshold, 2);
         assert_eq!(loaded.yea_count, 0);
@@ -4884,11 +6201,16 @@ mod tests {
 
         let store = AdnStore::open(":memory:").unwrap();
         let state = QuorumState::new("prop_dup".to_string(), 2);
-        store.insert_quorum_proposal(&state, "alice", "first").unwrap();
+        store
+            .insert_quorum_proposal(&state, "alice", "first")
+            .unwrap();
 
         let state2 = QuorumState::new("prop_dup".to_string(), 3);
         let result = store.insert_quorum_proposal(&state2, "bob", "second");
-        assert!(result.is_err(), "un proposal_id deja pris doit etre refuse (PRIMARY KEY)");
+        assert!(
+            result.is_err(),
+            "un proposal_id deja pris doit etre refuse (PRIMARY KEY)"
+        );
     }
 
     #[test]
@@ -4897,25 +6219,46 @@ mod tests {
 
         let store = AdnStore::open(":memory:").unwrap();
         let state = QuorumState::new("prop_vote".to_string(), 2);
-        store.insert_quorum_proposal(&state, "alice", "desc").unwrap();
+        store
+            .insert_quorum_proposal(&state, "alice", "desc")
+            .unwrap();
 
         assert!(!store.has_voted("prop_vote", "bob").unwrap());
 
-        let vote = VoteMessage::new("prop_vote".to_string(), "bob".to_string(), "yea".to_string(), 1);
+        let vote = VoteMessage::new(
+            "prop_vote".to_string(),
+            "bob".to_string(),
+            "yea".to_string(),
+            1,
+        );
         store.record_quorum_vote(&vote).unwrap();
         assert!(store.has_voted("prop_vote", "bob").unwrap());
         assert_eq!(store.count_quorum_votes("prop_vote").unwrap(), 1);
 
         // Meme votant, meme proposition -- la contrainte UNIQUE doit rejeter.
-        let vote2 = VoteMessage::new("prop_vote".to_string(), "bob".to_string(), "nay".to_string(), 2);
+        let vote2 = VoteMessage::new(
+            "prop_vote".to_string(),
+            "bob".to_string(),
+            "nay".to_string(),
+            2,
+        );
         assert!(
             store.record_quorum_vote(&vote2).is_err(),
             "un deuxieme vote du meme votant sur la meme proposition doit etre refuse (UNIQUE)"
         );
-        assert_eq!(store.count_quorum_votes("prop_vote").unwrap(), 1, "le vote rejete ne doit pas avoir ete compte");
+        assert_eq!(
+            store.count_quorum_votes("prop_vote").unwrap(),
+            1,
+            "le vote rejete ne doit pas avoir ete compte"
+        );
 
         // Votant different -- doit passer.
-        let vote3 = VoteMessage::new("prop_vote".to_string(), "carol".to_string(), "nay".to_string(), 2);
+        let vote3 = VoteMessage::new(
+            "prop_vote".to_string(),
+            "carol".to_string(),
+            "nay".to_string(),
+            2,
+        );
         store.record_quorum_vote(&vote3).unwrap();
         assert_eq!(store.count_quorum_votes("prop_vote").unwrap(), 2);
     }
@@ -4941,17 +6284,32 @@ mod tests {
             0.9,
         );
         let fk_result = store.put_evaluation(&ep);
-        assert!(fk_result.is_err(), "put_evaluation sur un hash jamais stocke dans adn_store doit echouer (FK)");
+        assert!(
+            fk_result.is_err(),
+            "put_evaluation sur un hash jamais stocke dans adn_store doit echouer (FK)"
+        );
 
-        store.put("sha256:real", "payload text", None, None, 0.5, None, None, None).unwrap();
+        store
+            .put(
+                "sha256:real",
+                "payload text",
+                None,
+                None,
+                0.5,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         let ep = EvaluatedPayload::new(
             AmthePayload::default(),
             "sha256:real".to_string(),
             0.72,
             0.9,
-        ).with_parent_hash("sha256:parent".to_string())
-         .with_governance_snapshot(GovernanceSnapshot {
+        )
+        .with_parent_hash("sha256:parent".to_string())
+        .with_governance_snapshot(GovernanceSnapshot {
             sender: "agent_a".to_string(),
             breaker_trips: 2,
             circuit_state: "open".to_string(),
@@ -4960,18 +6318,28 @@ mod tests {
             semantic_warnings_count: 3,
         });
 
-        store.put_evaluation(&ep).expect("put_evaluation doit reussir une fois le hash present dans adn_store");
+        store
+            .put_evaluation(&ep)
+            .expect("put_evaluation doit reussir une fois le hash present dans adn_store");
 
-        let row = store.get_evaluation("sha256:real").unwrap().expect("evaluation doit etre relisible");
+        let row = store
+            .get_evaluation("sha256:real")
+            .unwrap()
+            .expect("evaluation doit etre relisible");
         assert_eq!(row.payload_hash, "sha256:real");
         assert!((row.server_sigma_effective - 0.72).abs() < 1e-9);
         assert!((row.agent_trust_snapshot - 0.9).abs() < 1e-9);
         assert_eq!(row.parent_payload_hash.as_deref(), Some("sha256:parent"));
-        let snapshot_json = row.governance_snapshot_json.expect("snapshot doit etre serialise");
+        let snapshot_json = row
+            .governance_snapshot_json
+            .expect("snapshot doit etre serialise");
         assert!(snapshot_json.contains("\"breaker_trips\":2"));
         assert!(snapshot_json.contains("\"drift_flagged\":true"));
 
-        assert!(store.get_evaluation("sha256:does_not_exist").unwrap().is_none());
+        assert!(store
+            .get_evaluation("sha256:does_not_exist")
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -4982,20 +6350,26 @@ mod tests {
         // pourrait accepter un schema invalide (SQLite differe la
         // validation de certaines erreurs a l'ecriture, pas a la creation).
         let store = AdnStore::open(":memory:").unwrap();
-        store.conn.execute(
-            "INSERT INTO adn_sigma_audit_log
+        store
+            .conn
+            .execute(
+                "INSERT INTO adn_sigma_audit_log
                 (payload_hash_sha256, agent_name, agent_trust_score_at_time,
                  sigma_provided_by_agent, sigma_effective_server, accuracy_ewma_score,
                  evaluated_payload_json, timestamp_utc)
              VALUES ('sha256:test', 'agent_a', 0.5, 0.9, 0.6, 0.5, '{}', 1234567890)",
-            [],
-        ).expect("insert dans adn_sigma_audit_log doit reussir avec des valeurs valides");
+                [],
+            )
+            .expect("insert dans adn_sigma_audit_log doit reussir avec des valeurs valides");
 
-        let count: i64 = store.conn.query_row(
-            "SELECT COUNT(*) FROM adn_sigma_audit_log WHERE agent_name = 'agent_a'",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+        let count: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM adn_sigma_audit_log WHERE agent_name = 'agent_a'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(count, 1);
     }
 
@@ -5012,7 +6386,10 @@ mod tests {
              VALUES ('sha256:bad', 'agent_b', 0.5, 1.5, 0.5, 0.5, '{}', 1234567890)",
             [],
         );
-        assert!(result.is_err(), "sigma_provided_by_agent=1.5 doit violer la contrainte CHECK <= 1.0");
+        assert!(
+            result.is_err(),
+            "sigma_provided_by_agent=1.5 doit violer la contrainte CHECK <= 1.0"
+        );
     }
 
     #[test]
@@ -5023,20 +6400,26 @@ mod tests {
         // suppression directe bloquee, doit passer par une strategie
         // d'archivage (adn_sigma_audit_log_archive).
         let store = AdnStore::open(":memory:").unwrap();
-        store.conn.execute(
-            "INSERT INTO adn_sigma_audit_log
+        store
+            .conn
+            .execute(
+                "INSERT INTO adn_sigma_audit_log
                 (payload_hash_sha256, agent_name, agent_trust_score_at_time,
                  sigma_provided_by_agent, sigma_effective_server, accuracy_ewma_score,
                  evaluated_payload_json, timestamp_utc)
              VALUES ('sha256:nodelete', 'agent_c', 0.5, 0.5, 0.5, 0.5, '{}', 1234567890)",
-            [],
-        ).unwrap();
+                [],
+            )
+            .unwrap();
 
         let result = store.conn.execute(
             "DELETE FROM adn_sigma_audit_log WHERE payload_hash_sha256 = 'sha256:nodelete'",
             [],
         );
-        assert!(result.is_err(), "DELETE direct doit etre bloque par le trigger");
+        assert!(
+            result.is_err(),
+            "DELETE direct doit etre bloque par le trigger"
+        );
 
         let count: i64 = store.conn.query_row(
             "SELECT COUNT(*) FROM adn_sigma_audit_log WHERE payload_hash_sha256 = 'sha256:nodelete'",
@@ -5049,7 +6432,18 @@ mod tests {
     #[test]
     fn test_put_get_roundtrip() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash1", "payload text", Some("enc"), Some("agent_a"), 0.3, None, None, None).unwrap();
+        store
+            .put(
+                "hash1",
+                "payload text",
+                Some("enc"),
+                Some("agent_a"),
+                0.3,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         let entry = store.get("hash1").unwrap().unwrap();
         assert_eq!(entry.sigma, 0.3);
         assert!(!entry.committed);
@@ -5058,8 +6452,12 @@ mod tests {
     #[test]
     fn test_commit_flow() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash2", "payload", None, None, 0.75, None, None, None).unwrap();
-        store.commit("hash2", "human_arbiter", Some("quorum reached")).unwrap();
+        store
+            .put("hash2", "payload", None, None, 0.75, None, None, None)
+            .unwrap();
+        store
+            .commit("hash2", "human_arbiter", Some("quorum reached"))
+            .unwrap();
         let entry = store.get("hash2").unwrap().unwrap();
         assert!(entry.committed);
         assert_eq!(entry.committed_by.as_deref(), Some("human_arbiter"));
@@ -5070,8 +6468,12 @@ mod tests {
         // quorum_size=1 (config a un seul membre, celle d'aujourd'hui):
         // un seul vote doit committer immediatement, comme commit().
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash_q1", "payload", None, None, 0.75, None, None, None).unwrap();
-        let outcome = store.cast_commit_vote("hash_q1", "Olivier", None, 1).unwrap();
+        store
+            .put("hash_q1", "payload", None, None, 0.75, None, None, None)
+            .unwrap();
+        let outcome = store
+            .cast_commit_vote("hash_q1", "Olivier", None, 1)
+            .unwrap();
         assert_eq!(outcome.distinct_voters, 1);
         assert_eq!(outcome.quorum_size, 1);
         assert!(outcome.quorum_reached);
@@ -5083,19 +6485,26 @@ mod tests {
     #[test]
     fn test_cast_commit_vote_below_quorum_does_not_commit() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash_q2", "payload", None, None, 0.75, None, None, None).unwrap();
+        store
+            .put("hash_q2", "payload", None, None, 0.75, None, None, None)
+            .unwrap();
         let outcome = store.cast_commit_vote("hash_q2", "alice", None, 2).unwrap();
         assert_eq!(outcome.distinct_voters, 1);
         assert_eq!(outcome.quorum_size, 2);
         assert!(!outcome.quorum_reached);
         let entry = store.get("hash_q2").unwrap().unwrap();
-        assert!(!entry.committed, "un seul votant sur quorum=2 ne doit pas committer");
+        assert!(
+            !entry.committed,
+            "un seul votant sur quorum=2 ne doit pas committer"
+        );
     }
 
     #[test]
     fn test_cast_commit_vote_second_distinct_voter_reaches_quorum() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash_q3", "payload", None, None, 0.75, None, None, None).unwrap();
+        store
+            .put("hash_q3", "payload", None, None, 0.75, None, None, None)
+            .unwrap();
         store.cast_commit_vote("hash_q3", "alice", None, 2).unwrap();
         let outcome = store.cast_commit_vote("hash_q3", "bob", None, 2).unwrap();
         assert_eq!(outcome.distinct_voters, 2);
@@ -5108,10 +6517,15 @@ mod tests {
     #[test]
     fn test_cast_commit_vote_repeat_voter_does_not_fake_quorum() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash_q4", "payload", None, None, 0.75, None, None, None).unwrap();
+        store
+            .put("hash_q4", "payload", None, None, 0.75, None, None, None)
+            .unwrap();
         store.cast_commit_vote("hash_q4", "alice", None, 2).unwrap();
         let outcome = store.cast_commit_vote("hash_q4", "alice", None, 2).unwrap();
-        assert_eq!(outcome.distinct_voters, 1, "COUNT DISTINCT: 2 votes du meme membre = 1 votant");
+        assert_eq!(
+            outcome.distinct_voters, 1,
+            "COUNT DISTINCT: 2 votes du meme membre = 1 votant"
+        );
         assert!(!outcome.quorum_reached);
         let entry = store.get("hash_q4").unwrap().unwrap();
         assert!(!entry.committed);
@@ -5120,8 +6534,21 @@ mod tests {
     #[test]
     fn test_put_is_idempotent_append_only() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash3", "v1", None, None, 0.3, None, None, None).unwrap();
-        store.put("hash3", "v2_should_be_ignored", None, None, 0.9, None, None, None).unwrap();
+        store
+            .put("hash3", "v1", None, None, 0.3, None, None, None)
+            .unwrap();
+        store
+            .put(
+                "hash3",
+                "v2_should_be_ignored",
+                None,
+                None,
+                0.9,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         let entry = store.get("hash3").unwrap().unwrap();
         assert_eq!(entry.payload, "v1");
     }
@@ -5129,7 +6556,18 @@ mod tests {
     #[test]
     fn test_get_by_short_id() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("sha256:abcdef0123456789fedcba", "payload", None, None, 0.5, None, None, None).unwrap();
+        store
+            .put(
+                "sha256:abcdef0123456789fedcba",
+                "payload",
+                None,
+                None,
+                0.5,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         let entry = store.get_by_short_id("abcdef0123456789").unwrap().unwrap();
         assert_eq!(entry.hash, "sha256:abcdef0123456789fedcba");
     }
@@ -5137,8 +6575,12 @@ mod tests {
     #[test]
     fn test_stats() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("a", "p", None, None, 0.3, None, None, None).unwrap();
-        store.put("b", "p", None, None, 0.3, None, None, None).unwrap();
+        store
+            .put("a", "p", None, None, 0.3, None, None, None)
+            .unwrap();
+        store
+            .put("b", "p", None, None, 0.3, None, None, None)
+            .unwrap();
         store.commit("a", "human", None).unwrap();
         let stats = store.stats().unwrap();
         assert_eq!(stats.total, 2);
@@ -5149,14 +6591,18 @@ mod tests {
     #[test]
     fn test_council_log_for_empty_when_never_committed() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash_x", "p", None, None, 0.3, None, None, None).unwrap();
+        store
+            .put("hash_x", "p", None, None, 0.3, None, None, None)
+            .unwrap();
         assert!(store.council_log_for("hash_x").unwrap().is_empty());
     }
 
     #[test]
     fn test_council_log_for_records_commit_then_revoke_in_order() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash_y", "p", None, None, 0.3, None, None, None).unwrap();
+        store
+            .put("hash_y", "p", None, None, 0.3, None, None, None)
+            .unwrap();
         store.commit("hash_y", "alice", Some("quorum ok")).unwrap();
         store.revoke("hash_y", "bob", Some("erreur")).unwrap();
 
@@ -5172,8 +6618,12 @@ mod tests {
     #[test]
     fn test_council_log_for_is_scoped_to_its_hash() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash_z1", "p", None, None, 0.3, None, None, None).unwrap();
-        store.put("hash_z2", "p", None, None, 0.3, None, None, None).unwrap();
+        store
+            .put("hash_z1", "p", None, None, 0.3, None, None, None)
+            .unwrap();
+        store
+            .put("hash_z2", "p", None, None, 0.3, None, None, None)
+            .unwrap();
         store.commit("hash_z1", "alice", None).unwrap();
         store.commit("hash_z2", "bob", None).unwrap();
 
@@ -5198,7 +6648,9 @@ mod tests {
     #[test]
     fn test_relations_for_predicates_filters_at_sql_level() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("h1", "p", None, None, 0.3, None, None, None).unwrap();
+        store
+            .put("h1", "p", None, None, 0.3, None, None, None)
+            .unwrap();
         let mut born = HashMap::new();
         born.insert("subject".to_string(), "Marie Curie".to_string());
         born.insert("type".to_string(), "born_in".to_string());
@@ -5213,7 +6665,9 @@ mod tests {
         assert_eq!(store.all_relations().unwrap().len(), 2);
 
         // relations_for_predicates ne renvoie que ce qui est demande.
-        let filtered = store.relations_for_predicates(&["born_in", "died_in"]).unwrap();
+        let filtered = store
+            .relations_for_predicates(&["born_in", "died_in"])
+            .unwrap();
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].get("type").map(String::as_str), Some("born_in"));
     }
@@ -5221,7 +6675,9 @@ mod tests {
     #[test]
     fn test_relations_for_predicates_empty_list_returns_nothing() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("h1", "p", None, None, 0.3, None, None, None).unwrap();
+        store
+            .put("h1", "p", None, None, 0.3, None, None, None)
+            .unwrap();
         let mut rel = HashMap::new();
         rel.insert("subject".to_string(), "A".to_string());
         rel.insert("type".to_string(), "born_in".to_string());
@@ -5234,7 +6690,9 @@ mod tests {
     #[test]
     fn test_put_relations_and_all_relations_roundtrip() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash_a", "payload", None, None, 0.3, None, None, None).unwrap();
+        store
+            .put("hash_a", "payload", None, None, 0.3, None, None, None)
+            .unwrap();
         let mut rel = HashMap::new();
         rel.insert("subject".to_string(), "Marie Curie".to_string());
         rel.insert("type".to_string(), "born_in".to_string());
@@ -5243,7 +6701,10 @@ mod tests {
 
         let all = store.all_relations().unwrap();
         assert_eq!(all.len(), 1);
-        assert_eq!(all[0].get("subject").map(String::as_str), Some("Marie Curie"));
+        assert_eq!(
+            all[0].get("subject").map(String::as_str),
+            Some("Marie Curie")
+        );
         assert_eq!(all[0].get("object").map(String::as_str), Some("Warsaw"));
     }
 
@@ -5259,7 +6720,9 @@ mod tests {
     #[test]
     fn test_relation_full_attribute_set_survives_adn_roundtrip() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash_full", "payload", None, None, 0.3, None, None, None).unwrap();
+        store
+            .put("hash_full", "payload", None, None, 0.3, None, None, None)
+            .unwrap();
         let mut rel = HashMap::new();
         rel.insert("subject".to_string(), "e001".to_string());
         rel.insert("type".to_string(), "CAUSES".to_string());
@@ -5287,7 +6750,10 @@ mod tests {
         assert_eq!(r.get("weight").map(String::as_str), Some("positive"));
         assert_eq!(r.get("id").map(String::as_str), Some("r42"));
         assert_eq!(r.get("coref_with").map(String::as_str), Some("e001"));
-        assert_eq!(r.get("domain_specific_attr").map(String::as_str), Some("custom_val"));
+        assert_eq!(
+            r.get("domain_specific_attr").map(String::as_str),
+            Some("custom_val")
+        );
     }
 
     /// `all_relations()` (le chemin existant, non modifie) doit continuer a ne
@@ -5296,7 +6762,9 @@ mod tests {
     #[test]
     fn test_all_relations_unchanged_still_returns_triplet_only() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash_triplet", "payload", None, None, 0.3, None, None, None).unwrap();
+        store
+            .put("hash_triplet", "payload", None, None, 0.3, None, None, None)
+            .unwrap();
         let mut rel = HashMap::new();
         rel.insert("subject".to_string(), "e001".to_string());
         rel.insert("type".to_string(), "CAUSES".to_string());
@@ -5313,8 +6781,12 @@ mod tests {
     #[test]
     fn test_all_relations_accumulates_across_multiple_put_relations_calls() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("hash_1", "payload", None, None, 0.3, None, None, None).unwrap();
-        store.put("hash_2", "payload", None, None, 0.3, None, None, None).unwrap();
+        store
+            .put("hash_1", "payload", None, None, 0.3, None, None, None)
+            .unwrap();
+        store
+            .put("hash_2", "payload", None, None, 0.3, None, None, None)
+            .unwrap();
         let mut rel1 = HashMap::new();
         rel1.insert("subject".to_string(), "A".to_string());
         rel1.insert("type".to_string(), "part_of".to_string());
@@ -5357,14 +6829,7 @@ mod tests {
     fn test_emergence_proof_without_position_change() {
         let store = AdnStore::open(":memory:").unwrap();
         store
-            .put_emergence_proof(
-                "2+2?",
-                r#"{"claude":"4","gpt":"4"}"#,
-                "4",
-                None,
-                None,
-                None,
-            )
+            .put_emergence_proof("2+2?", r#"{"claude":"4","gpt":"4"}"#, "4", None, None, None)
             .unwrap();
         let all = store.get_emergence_proofs().unwrap();
         assert_eq!(all.len(), 1);
@@ -5386,19 +6851,34 @@ mod tests {
     #[test]
     fn test_put_relations_persists_and_roundtrips_modality() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("h1", "payload", None, None, 0.75, None, None, None).unwrap();
-        store.put_relations("h1", &[deontic_relation("agent_x", "delete_prod_db", "MUST_NOT")]).unwrap();
+        store
+            .put("h1", "payload", None, None, 0.75, None, None, None)
+            .unwrap();
+        store
+            .put_relations(
+                "h1",
+                &[deontic_relation("agent_x", "delete_prod_db", "MUST_NOT")],
+            )
+            .unwrap();
 
         let history = store.deontic_relations_history().unwrap();
         assert_eq!(history.len(), 1);
-        assert_eq!(history[0].get("subject").map(String::as_str), Some("agent_x"));
-        assert_eq!(history[0].get("modality").map(String::as_str), Some("MUST_NOT"));
+        assert_eq!(
+            history[0].get("subject").map(String::as_str),
+            Some("agent_x")
+        );
+        assert_eq!(
+            history[0].get("modality").map(String::as_str),
+            Some("MUST_NOT")
+        );
     }
 
     #[test]
     fn test_factual_relations_without_modality_excluded_from_deontic_history() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("h2", "payload", None, None, 0.75, None, None, None).unwrap();
+        store
+            .put("h2", "payload", None, None, 0.75, None, None, None)
+            .unwrap();
         let mut factual = HashMap::new();
         factual.insert("subject".to_string(), "alice".to_string());
         factual.insert("type".to_string(), "born_in".to_string());
@@ -5420,7 +6900,10 @@ mod tests {
         let tmp_path = std::env::temp_dir().join(format!(
             "amthe_adn_store_migration_test_{}_{}.db",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
         ));
         let tmp_path_str = tmp_path.to_str().unwrap().to_string();
         let _ = std::fs::remove_file(&tmp_path_str);
@@ -5441,7 +6924,8 @@ mod tests {
                     hash TEXT NOT NULL REFERENCES adn_store(hash),
                     subject TEXT NOT NULL, predicate TEXT NOT NULL, object TEXT NOT NULL
                 );",
-            ).unwrap();
+            )
+            .unwrap();
             raw.execute(
                 "INSERT INTO adn_store (hash, payload, sigma, created_at) VALUES ('h_old', 'p', 0.5, 0)",
                 [],
@@ -5456,12 +6940,22 @@ mod tests {
         // migre la colonne modality (NULL pour la ligne pre-existante).
         let store = AdnStore::open(&tmp_path_str).unwrap();
         let old_entry = store.get("h_old").unwrap();
-        assert!(old_entry.is_some(), "les donnees pre-existantes doivent survivre a la migration");
+        assert!(
+            old_entry.is_some(),
+            "les donnees pre-existantes doivent survivre a la migration"
+        );
 
         // put_relations avec modality doit maintenant fonctionner sur ce
         // meme fichier migre.
-        store.put("h_new", "p2", None, None, 0.5, None, None, None).unwrap();
-        store.put_relations("h_new", &[deontic_relation("agent_x", "delete_prod_db", "MUST")]).unwrap();
+        store
+            .put("h_new", "p2", None, None, 0.5, None, None, None)
+            .unwrap();
+        store
+            .put_relations(
+                "h_new",
+                &[deontic_relation("agent_x", "delete_prod_db", "MUST")],
+            )
+            .unwrap();
         let history = store.deontic_relations_history().unwrap();
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].get("modality").map(String::as_str), Some("MUST"));
@@ -5493,18 +6987,28 @@ mod tests {
     fn test_audit_save_is_idempotent_on_duplicate_hash() {
         let store = AdnStore::open(":memory:").unwrap();
         let entry1 = AuditEntry {
-            hash: "sha256:dup".to_string(), parent_hash: "root".to_string(),
-            sender: "alice".to_string(), receiver: "bob".to_string(),
-            purpose: "test".to_string(), seq: 0,
+            hash: "sha256:dup".to_string(),
+            parent_hash: "root".to_string(),
+            sender: "alice".to_string(),
+            receiver: "bob".to_string(),
+            purpose: "test".to_string(),
+            seq: 0,
         };
         let entry2 = AuditEntry {
-            hash: "sha256:dup".to_string(), parent_hash: "sha256:dup".to_string(),
-            sender: "alice".to_string(), receiver: "bob".to_string(),
-            purpose: "test".to_string(), seq: 1,
+            hash: "sha256:dup".to_string(),
+            parent_hash: "sha256:dup".to_string(),
+            sender: "alice".to_string(),
+            receiver: "bob".to_string(),
+            purpose: "test".to_string(),
+            seq: 1,
         };
         store.save_audit_entry(&entry1).unwrap();
         store.save_audit_entry(&entry2).unwrap(); // ne doit pas retourner Err
-        assert_eq!(store.audit_count().unwrap(), 1, "le second save (hash duplique) doit etre ignore, pas ajoute");
+        assert_eq!(
+            store.audit_count().unwrap(),
+            1,
+            "le second save (hash duplique) doit etre ignore, pas ajoute"
+        );
     }
 
     #[test]
@@ -5517,30 +7021,58 @@ mod tests {
         let tmp_path = std::env::temp_dir().join(format!(
             "amthe_adn_store_audit_merge_test_{}_{}.db",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
         ));
         let tmp_path_str = tmp_path.to_str().unwrap().to_string();
         let _ = std::fs::remove_file(&tmp_path_str);
 
         {
             let store = AdnStore::open(&tmp_path_str).unwrap();
-            store.put("sha256:persisted1", "payload", None, None, 0.5, None, None, None).unwrap();
-            store.save_audit_entry(&AuditEntry {
-                hash: "sha256:persisted1".to_string(), parent_hash: "root".to_string(),
-                sender: "alice".to_string(), receiver: "bob".to_string(),
-                purpose: "test".to_string(), seq: 0,
-            }).unwrap();
-            store.save_audit_entry(&AuditEntry {
-                hash: "sha256:persisted2".to_string(), parent_hash: "sha256:persisted1".to_string(),
-                sender: "bob".to_string(), receiver: "alice".to_string(),
-                purpose: "test".to_string(), seq: 1,
-            }).unwrap();
+            store
+                .put(
+                    "sha256:persisted1",
+                    "payload",
+                    None,
+                    None,
+                    0.5,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+            store
+                .save_audit_entry(&AuditEntry {
+                    hash: "sha256:persisted1".to_string(),
+                    parent_hash: "root".to_string(),
+                    sender: "alice".to_string(),
+                    receiver: "bob".to_string(),
+                    purpose: "test".to_string(),
+                    seq: 0,
+                })
+                .unwrap();
+            store
+                .save_audit_entry(&AuditEntry {
+                    hash: "sha256:persisted2".to_string(),
+                    parent_hash: "sha256:persisted1".to_string(),
+                    sender: "bob".to_string(),
+                    receiver: "alice".to_string(),
+                    purpose: "test".to_string(),
+                    seq: 1,
+                })
+                .unwrap();
             // `store` sort de portee ici -- simule un redemarrage complet.
         }
 
         let reopened = AdnStore::open(&tmp_path_str).unwrap();
         let chain = reopened.load_chain().unwrap();
-        assert_eq!(chain.len(), 2, "les 2 entrees du 'run precedent' doivent survivre a la reouverture");
+        assert_eq!(
+            chain.len(),
+            2,
+            "les 2 entrees du 'run precedent' doivent survivre a la reouverture"
+        );
         assert_eq!(chain.entries[0].hash, "sha256:persisted1");
         assert_eq!(chain.entries[1].parent_hash, "sha256:persisted1");
         assert!(chain.verify_integrity().is_ok());
@@ -5642,14 +7174,73 @@ mod tests {
         // Doit charger seulement les 2 les plus proches
         let store = AdnStore::open(":memory:").unwrap();
 
-        store.put("sha256:E", "p", None, None, 0.9, Some("root"), None, Some(1)).unwrap();
-        store.put("sha256:D", "p", None, None, 0.8, Some("sha256:E"), None, Some(2)).unwrap();
-        store.put("sha256:C", "p", None, None, 0.7, Some("sha256:D"), None, Some(3)).unwrap();
-        store.put("sha256:B", "p", None, None, 0.6, Some("sha256:C"), None, Some(4)).unwrap();
-        store.put("sha256:A", "p", None, None, 0.5, Some("sha256:B"), None, Some(5)).unwrap();
+        store
+            .put(
+                "sha256:E",
+                "p",
+                None,
+                None,
+                0.9,
+                Some("root"),
+                None,
+                Some(1),
+            )
+            .unwrap();
+        store
+            .put(
+                "sha256:D",
+                "p",
+                None,
+                None,
+                0.8,
+                Some("sha256:E"),
+                None,
+                Some(2),
+            )
+            .unwrap();
+        store
+            .put(
+                "sha256:C",
+                "p",
+                None,
+                None,
+                0.7,
+                Some("sha256:D"),
+                None,
+                Some(3),
+            )
+            .unwrap();
+        store
+            .put(
+                "sha256:B",
+                "p",
+                None,
+                None,
+                0.6,
+                Some("sha256:C"),
+                None,
+                Some(4),
+            )
+            .unwrap();
+        store
+            .put(
+                "sha256:A",
+                "p",
+                None,
+                None,
+                0.5,
+                Some("sha256:B"),
+                None,
+                Some(5),
+            )
+            .unwrap();
 
         let ctx = store.load_context("sha256:A", 2).unwrap();
-        assert_eq!(ctx.entries.len(), 2, "max_depth=2: charger seulement A et B");
+        assert_eq!(
+            ctx.entries.len(),
+            2,
+            "max_depth=2: charger seulement A et B"
+        );
         assert_eq!(ctx.depth, 2);
         assert_eq!(ctx.entries[0].hash, "sha256:B");
         assert_eq!(ctx.entries[1].hash, "sha256:A");
@@ -5661,10 +7252,32 @@ mod tests {
         let store = AdnStore::open(":memory:").unwrap();
 
         // A: parent = B (B n'existe pas encore)
-        store.put("sha256:A", "p", None, None, 0.5, Some("sha256:B"), None, None).unwrap();
+        store
+            .put(
+                "sha256:A",
+                "p",
+                None,
+                None,
+                0.5,
+                Some("sha256:B"),
+                None,
+                None,
+            )
+            .unwrap();
 
         // B: parent = A (crée le cycle)
-        store.put("sha256:B", "p", None, None, 0.5, Some("sha256:A"), None, None).unwrap();
+        store
+            .put(
+                "sha256:B",
+                "p",
+                None,
+                None,
+                0.5,
+                Some("sha256:A"),
+                None,
+                None,
+            )
+            .unwrap();
 
         // Essayer de charger depuis A -- doit détecter le cycle et retourner Err
         let result = store.load_context("sha256:A", 10);
@@ -5678,7 +7291,18 @@ mod tests {
         // load_context doit retourner Err (pas continuer avec un hash inexistant)
         let store = AdnStore::open(":memory:").unwrap();
 
-        store.put("sha256:A", "p", None, None, 0.5, Some("sha256:B_missing"), None, None).unwrap();
+        store
+            .put(
+                "sha256:A",
+                "p",
+                None,
+                None,
+                0.5,
+                Some("sha256:B_missing"),
+                None,
+                None,
+            )
+            .unwrap();
 
         let result = store.load_context("sha256:A", 10);
         assert!(result.is_err());
@@ -5725,9 +7349,42 @@ mod tests {
         // Créer 3 entrées: 2 commitées, 1 pas
         let store = AdnStore::open(":memory:").unwrap();
 
-        store.put("sha256:c1", "payload 1", None, None, 0.8, None, Some("conv_y"), Some(1)).unwrap();
-        store.put("sha256:u1", "payload 2", None, None, 0.7, None, Some("conv_y"), Some(2)).unwrap();
-        store.put("sha256:c2", "payload 3", None, None, 0.6, None, Some("conv_y"), Some(3)).unwrap();
+        store
+            .put(
+                "sha256:c1",
+                "payload 1",
+                None,
+                None,
+                0.8,
+                None,
+                Some("conv_y"),
+                Some(1),
+            )
+            .unwrap();
+        store
+            .put(
+                "sha256:u1",
+                "payload 2",
+                None,
+                None,
+                0.7,
+                None,
+                Some("conv_y"),
+                Some(2),
+            )
+            .unwrap();
+        store
+            .put(
+                "sha256:c2",
+                "payload 3",
+                None,
+                None,
+                0.6,
+                None,
+                Some("conv_y"),
+                Some(3),
+            )
+            .unwrap();
 
         store.commit("sha256:c1", "human", None).unwrap();
         store.commit("sha256:c2", "human", None).unwrap();
@@ -5747,7 +7404,16 @@ mod tests {
         let store = AdnStore::open(":memory:").unwrap();
 
         store
-            .put("sha256:h1", "p", None, None, 0.8, None, Some("conv_z"), Some(1))
+            .put(
+                "sha256:h1",
+                "p",
+                None,
+                None,
+                0.8,
+                None,
+                Some("conv_z"),
+                Some(1),
+            )
             .unwrap();
         store.commit("sha256:h1", "human", None).unwrap();
 
@@ -5764,7 +7430,16 @@ mod tests {
         for turn in 1..=10 {
             let hash = format!("sha256:e_{}", turn);
             store
-                .put(&hash, "payload", None, None, 0.8, None, Some("conv_a"), Some(turn))
+                .put(
+                    &hash,
+                    "payload",
+                    None,
+                    None,
+                    0.8,
+                    None,
+                    Some("conv_a"),
+                    Some(turn),
+                )
                 .unwrap();
             store.commit(&hash, "human", None).unwrap();
         }
@@ -5790,7 +7465,16 @@ mod tests {
         for turn in 1..=3 {
             let hash = format!("sha256:conv_x_turn_{}", turn);
             store
-                .put(&hash, "payload", None, None, 0.8, None, Some("conv_X"), Some(turn))
+                .put(
+                    &hash,
+                    "payload",
+                    None,
+                    None,
+                    0.8,
+                    None,
+                    Some("conv_X"),
+                    Some(turn),
+                )
                 .unwrap();
             store.commit(&hash, "human", None).unwrap();
         }
@@ -5799,7 +7483,16 @@ mod tests {
         for turn in 1..=3 {
             let hash = format!("sha256:conv_y_turn_{}", turn);
             store
-                .put(&hash, "payload", None, None, 0.8, None, Some("conv_Y"), Some(turn))
+                .put(
+                    &hash,
+                    "payload",
+                    None,
+                    None,
+                    0.8,
+                    None,
+                    Some("conv_Y"),
+                    Some(turn),
+                )
                 .unwrap();
             store.commit(&hash, "human", None).unwrap();
         }
@@ -5822,7 +7515,16 @@ mod tests {
 
         let long_payload = "x".repeat(1000);
         store
-            .put("sha256:long", &long_payload, None, None, 0.8, None, Some("conv_long"), Some(1))
+            .put(
+                "sha256:long",
+                &long_payload,
+                None,
+                None,
+                0.8,
+                None,
+                Some("conv_long"),
+                Some(1),
+            )
             .unwrap();
         store.commit("sha256:long", "human", None).unwrap();
 
@@ -5839,7 +7541,18 @@ mod tests {
     fn test_tfidf_empty_query_returns_empty_results() {
         let store = AdnStore::open(":memory:").unwrap();
 
-        store.put("h1", "artificial intelligence machine learning", None, None, 0.8, None, None, None).unwrap();
+        store
+            .put(
+                "h1",
+                "artificial intelligence machine learning",
+                None,
+                None,
+                0.8,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         store.commit("h1", "human", None).unwrap();
 
         // Empty query should return empty results
@@ -5848,7 +7561,10 @@ mod tests {
 
         // Whitespace-only query should also return empty results
         let results = store.get_tfidf_results("   ", 5).unwrap();
-        assert!(results.is_empty(), "whitespace query should return no results");
+        assert!(
+            results.is_empty(),
+            "whitespace query should return no results"
+        );
     }
 
     #[test]
@@ -5856,19 +7572,49 @@ mod tests {
         let store = AdnStore::open(":memory:").unwrap();
 
         // Only store uncommitted entry
-        store.put("h1", "artificial intelligence", None, None, 0.8, None, None, None).unwrap();
+        store
+            .put(
+                "h1",
+                "artificial intelligence",
+                None,
+                None,
+                0.8,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         // Don't commit it
 
         // Query for something that exists in uncommitted entry
-        let results = store.get_tfidf_results("artificial intelligence", 5).unwrap();
-        assert!(results.is_empty(), "uncommitted entries should not be indexed");
+        let results = store
+            .get_tfidf_results("artificial intelligence", 5)
+            .unwrap();
+        assert!(
+            results.is_empty(),
+            "uncommitted entries should not be indexed"
+        );
 
         // Query for something not in database at all
-        store.put("h2", "neural networks deep learning", None, None, 0.8, None, None, None).unwrap();
+        store
+            .put(
+                "h2",
+                "neural networks deep learning",
+                None,
+                None,
+                0.8,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         store.commit("h2", "human", None).unwrap();
 
         let results = store.get_tfidf_results("quantum computing", 5).unwrap();
-        assert!(results.is_empty(), "query with no matching terms should return no results");
+        assert!(
+            results.is_empty(),
+            "query with no matching terms should return no results"
+        );
     }
 
     #[test]
@@ -5877,7 +7623,9 @@ mod tests {
 
         // Create and commit a single document
         let payload = "machine learning algorithms neural networks deep learning";
-        store.put("h_ml", payload, None, None, 0.8, None, None, None).unwrap();
+        store
+            .put("h_ml", payload, None, None, 0.8, None, None, None)
+            .unwrap();
         store.commit("h_ml", "human", None).unwrap();
 
         // Query for relevant term
@@ -5895,38 +7643,69 @@ mod tests {
 
         // Create multiple documents with varying relevance
         // Doc 1: Heavy on "neural networks"
-        store.put(
-            "h1",
-            "neural networks neural networks neural networks deep learning",
-            None, None, 0.8, None, None, None,
-        ).unwrap();
+        store
+            .put(
+                "h1",
+                "neural networks neural networks neural networks deep learning",
+                None,
+                None,
+                0.8,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         store.commit("h1", "human", None).unwrap();
 
         // Doc 2: Light on "neural networks"
-        store.put(
-            "h2",
-            "fuzzy logic expert systems genetic algorithms",
-            None, None, 0.8, None, None, None,
-        ).unwrap();
+        store
+            .put(
+                "h2",
+                "fuzzy logic expert systems genetic algorithms",
+                None,
+                None,
+                0.8,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         store.commit("h2", "human", None).unwrap();
 
         // Doc 3: Medium on "neural networks"
-        store.put(
-            "h3",
-            "neural networks machine learning classification",
-            None, None, 0.8, None, None, None,
-        ).unwrap();
+        store
+            .put(
+                "h3",
+                "neural networks machine learning classification",
+                None,
+                None,
+                0.8,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         store.commit("h3", "human", None).unwrap();
 
         // Query for "neural networks"
         let results = store.get_tfidf_results("neural networks", 5).unwrap();
 
         // Should return multiple results
-        assert_eq!(results.len(), 2, "should find documents containing query terms");
+        assert_eq!(
+            results.len(),
+            2,
+            "should find documents containing query terms"
+        );
 
         // Doc 1 should rank higher than Doc 3 (more occurrences of relevant term)
-        assert_eq!(results[0].0, "h1", "doc with most occurrences should rank first");
-        assert!(results[0].1 > results[1].1, "first result should have higher score");
+        assert_eq!(
+            results[0].0, "h1",
+            "doc with most occurrences should rank first"
+        );
+        assert!(
+            results[0].1 > results[1].1,
+            "first result should have higher score"
+        );
     }
 
     #[test]
@@ -5934,20 +7713,36 @@ mod tests {
         let store = AdnStore::open(":memory:").unwrap();
 
         // Create a document
-        store.put(
-            "h1",
-            "the artificial intelligence and machine learning",
-            None, None, 0.8, None, None, None,
-        ).unwrap();
+        store
+            .put(
+                "h1",
+                "the artificial intelligence and machine learning",
+                None,
+                None,
+                0.8,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         store.commit("h1", "human", None).unwrap();
 
         // Query with stop words only
         let results = store.get_tfidf_results("the and or a", 5).unwrap();
-        assert!(results.is_empty(), "query with only stop words should return no results");
+        assert!(
+            results.is_empty(),
+            "query with only stop words should return no results"
+        );
 
         // Query with stop words and meaningful terms
-        let results = store.get_tfidf_results("the artificial intelligence", 5).unwrap();
-        assert_eq!(results.len(), 1, "should find document despite stop words in query");
+        let results = store
+            .get_tfidf_results("the artificial intelligence", 5)
+            .unwrap();
+        assert_eq!(
+            results.len(),
+            1,
+            "should find document despite stop words in query"
+        );
     }
 
     #[test]
@@ -5958,7 +7753,9 @@ mod tests {
         for i in 1..=10 {
             let payload = format!("algorithm algorithm algorithm {}", i);
             let hash = format!("h{}", i);
-            store.put(&hash, &payload, None, None, 0.8, None, None, None).unwrap();
+            store
+                .put(&hash, &payload, None, None, 0.8, None, None, None)
+                .unwrap();
             store.commit(&hash, "human", None).unwrap();
         }
 
@@ -5968,7 +7765,10 @@ mod tests {
 
         // Verify scores are sorted descending
         for i in 0..results.len() - 1 {
-            assert!(results[i].1 >= results[i+1].1, "results should be sorted by score descending");
+            assert!(
+                results[i].1 >= results[i + 1].1,
+                "results should be sorted by score descending"
+            );
         }
     }
 
@@ -5976,11 +7776,18 @@ mod tests {
     fn test_tfidf_case_insensitivity() {
         let store = AdnStore::open(":memory:").unwrap();
 
-        store.put(
-            "h1",
-            "Artificial Intelligence Neural Networks",
-            None, None, 0.8, None, None, None,
-        ).unwrap();
+        store
+            .put(
+                "h1",
+                "Artificial Intelligence Neural Networks",
+                None,
+                None,
+                0.8,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         store.commit("h1", "human", None).unwrap();
 
         // Query with different cases
@@ -6000,18 +7807,55 @@ mod tests {
         let store = AdnStore::open(":memory:").unwrap();
 
         // Create multiple documents
-        store.put("h1", "python programming language", None, None, 0.8, None, None, None).unwrap();
+        store
+            .put(
+                "h1",
+                "python programming language",
+                None,
+                None,
+                0.8,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         store.commit("h1", "human", None).unwrap();
 
-        store.put("h2", "rust programming language systems", None, None, 0.8, None, None, None).unwrap();
+        store
+            .put(
+                "h2",
+                "rust programming language systems",
+                None,
+                None,
+                0.8,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         store.commit("h2", "human", None).unwrap();
 
-        store.put("h3", "javascript web development", None, None, 0.8, None, None, None).unwrap();
+        store
+            .put(
+                "h3",
+                "javascript web development",
+                None,
+                None,
+                0.8,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
         store.commit("h3", "human", None).unwrap();
 
         // Search for "programming"
         let results = store.search_payloads("programming", 10).unwrap();
-        assert_eq!(results.len(), 2, "should find both documents with 'programming'");
+        assert_eq!(
+            results.len(),
+            2,
+            "should find both documents with 'programming'"
+        );
 
         // Verify payloads are returned
         let payloads: Vec<_> = results.iter().map(|r| r.1.clone()).collect();
@@ -6027,7 +7871,9 @@ mod tests {
         for i in 1..=5 {
             let payload = format!("testing document number {}", i);
             let hash = format!("h{}", i);
-            store.put(&hash, &payload, None, None, 0.8, None, None, None).unwrap();
+            store
+                .put(&hash, &payload, None, None, 0.8, None, None, None)
+                .unwrap();
             store.commit(&hash, "human", None).unwrap();
         }
 
@@ -6042,7 +7888,10 @@ mod tests {
         let tmp_path = std::env::temp_dir().join(format!(
             "amthe_adn_index_test_{}_{}.db",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
         ));
         let tmp_path_str = tmp_path.to_str().unwrap().to_string();
         let _ = std::fs::remove_file(&tmp_path_str);
@@ -6062,10 +7911,8 @@ mod tests {
         ];
 
         // List of required indices for adn_relations
-        let required_relation_indices = vec![
-            "idx_adn_relations_hash",
-            "idx_adn_relations_predicate",
-        ];
+        let required_relation_indices =
+            vec!["idx_adn_relations_hash", "idx_adn_relations_predicate"];
 
         // Check adn_store indices
         for idx_name in &required_indices {
@@ -6086,7 +7933,11 @@ mod tests {
                     |row| row.get(0),
                 )
                 .unwrap();
-            assert_eq!(table_name, "adn_store", "Index {} should be on adn_store table", idx_name);
+            assert_eq!(
+                table_name, "adn_store",
+                "Index {} should be on adn_store table",
+                idx_name
+            );
         }
 
         // Check adn_relations indices
@@ -6113,13 +7964,25 @@ mod tests {
         for i in 1..=100 {
             let hash = format!("sha256:hash{:06}", i);
             let producer = if i % 10 == 0 { "alice" } else { "bob" };
-            store.put(&hash, "test payload", None, Some(producer), 0.8, None, None, None).unwrap();
+            store
+                .put(
+                    &hash,
+                    "test payload",
+                    None,
+                    Some(producer),
+                    0.8,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
         }
 
         // Query by produced_by (should use index)
-        let mut stmt = store.conn.prepare(
-            "SELECT COUNT(*) FROM adn_store WHERE produced_by = ?"
-        ).unwrap();
+        let mut stmt = store
+            .conn
+            .prepare("SELECT COUNT(*) FROM adn_store WHERE produced_by = ?")
+            .unwrap();
         let alice_count: u64 = stmt.query_row(params!["alice"], |row| row.get(0)).unwrap();
 
         assert_eq!(alice_count, 10, "Should find 10 entries produced by alice");
@@ -6134,14 +7997,28 @@ mod tests {
             let hash = format!("sha256:hash{:06}", i);
             let conv_id = if i <= 25 { "conv1" } else { "conv2" };
             let turn = ((i - 1) / 5) as i64;
-            store.put(&hash, "test payload", None, None, 0.8, None, Some(conv_id), Some(turn)).unwrap();
+            store
+                .put(
+                    &hash,
+                    "test payload",
+                    None,
+                    None,
+                    0.8,
+                    None,
+                    Some(conv_id),
+                    Some(turn),
+                )
+                .unwrap();
         }
 
         // Query by conversation and turn (should use composite index)
-        let mut stmt = store.conn.prepare(
-            "SELECT COUNT(*) FROM adn_store WHERE conversation_id = ? AND turn = ?"
-        ).unwrap();
-        let count: u64 = stmt.query_row(params!["conv1", 0_i64], |row| row.get(0)).unwrap();
+        let mut stmt = store
+            .conn
+            .prepare("SELECT COUNT(*) FROM adn_store WHERE conversation_id = ? AND turn = ?")
+            .unwrap();
+        let count: u64 = stmt
+            .query_row(params!["conv1", 0_i64], |row| row.get(0))
+            .unwrap();
 
         assert_eq!(count, 5, "Should find 5 entries in conversation 1, turn 0");
     }
@@ -6151,19 +8028,31 @@ mod tests {
         let store = AdnStore::open(":memory:").unwrap();
 
         // Create a chain: h1 -> h2 -> h3 -> h4
-        store.put("h1", "payload1", None, None, 0.8, None, None, None).unwrap();
-        store.put("h2", "payload2", None, None, 0.8, Some("h1"), None, None).unwrap();
-        store.put("h3", "payload3", None, None, 0.8, Some("h2"), None, None).unwrap();
-        store.put("h4", "payload4", None, None, 0.8, Some("h3"), None, None).unwrap();
+        store
+            .put("h1", "payload1", None, None, 0.8, None, None, None)
+            .unwrap();
+        store
+            .put("h2", "payload2", None, None, 0.8, Some("h1"), None, None)
+            .unwrap();
+        store
+            .put("h3", "payload3", None, None, 0.8, Some("h2"), None, None)
+            .unwrap();
+        store
+            .put("h4", "payload4", None, None, 0.8, Some("h3"), None, None)
+            .unwrap();
 
         // Query by parent_hash to follow chain (should use index)
-        let mut stmt = store.conn.prepare(
-            "SELECT COUNT(*) FROM adn_store WHERE parent_hash = ?"
-        ).unwrap();
+        let mut stmt = store
+            .conn
+            .prepare("SELECT COUNT(*) FROM adn_store WHERE parent_hash = ?")
+            .unwrap();
 
         let children_of_h1: u64 = stmt.query_row(params!["h1"], |row| row.get(0)).unwrap();
         let children_of_h2: u64 = {
-            let mut s = store.conn.prepare("SELECT COUNT(*) FROM adn_store WHERE parent_hash = ?").unwrap();
+            let mut s = store
+                .conn
+                .prepare("SELECT COUNT(*) FROM adn_store WHERE parent_hash = ?")
+                .unwrap();
             s.query_row(params!["h2"], |row| row.get(0)).unwrap()
         };
 
@@ -6180,15 +8069,20 @@ mod tests {
         // Insert entries at different times
         for i in 1..=10 {
             let hash = format!("sha256:hash{:06}", i);
-            store.put(&hash, "test payload", None, None, 0.8, None, None, None).unwrap();
+            store
+                .put(&hash, "test payload", None, None, 0.8, None, None, None)
+                .unwrap();
         }
 
         // Query by created_at (should use index)
-        let mut stmt = store.conn.prepare(
-            "SELECT COUNT(*) FROM adn_store WHERE created_at >= ?"
-        ).unwrap();
+        let mut stmt = store
+            .conn
+            .prepare("SELECT COUNT(*) FROM adn_store WHERE created_at >= ?")
+            .unwrap();
 
-        let recent_count: u64 = stmt.query_row(params![now - 100], |row| row.get(0)).unwrap();
+        let recent_count: u64 = stmt
+            .query_row(params![now - 100], |row| row.get(0))
+            .unwrap();
         assert_eq!(recent_count, 10, "All entries should be recent");
     }
 
@@ -6197,17 +8091,22 @@ mod tests {
         // Small payloads (< 10KB) should NOT be compressed
         let store = AdnStore::open(":memory:").unwrap();
         let small_payload = "small data";
-        store.put("h_small", small_payload, None, None, 0.5, None, None, None).unwrap();
+        store
+            .put("h_small", small_payload, None, None, 0.5, None, None, None)
+            .unwrap();
 
         let entry = store.get("h_small").unwrap().unwrap();
         assert_eq!(entry.payload, small_payload);
 
         // Verify compression flag is not set
-        let is_compressed: i32 = store.conn.query_row(
-            "SELECT payload_compressed FROM adn_store WHERE hash = 'h_small'",
-            [],
-            |r| r.get(0),
-        ).unwrap();
+        let is_compressed: i32 = store
+            .conn
+            .query_row(
+                "SELECT payload_compressed FROM adn_store WHERE hash = 'h_small'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(is_compressed, 0, "Small payload should not be compressed");
     }
 
@@ -6216,25 +8115,39 @@ mod tests {
         // Large payloads (> 10KB) should be compressed if beneficial
         let store = AdnStore::open(":memory:").unwrap();
         let large_payload = "X".repeat(50_000); // 50KB of repetitive data
-        store.put("h_large", &large_payload, None, None, 0.5, None, None, None).unwrap();
+        store
+            .put("h_large", &large_payload, None, None, 0.5, None, None, None)
+            .unwrap();
 
         let entry = store.get("h_large").unwrap().unwrap();
-        assert_eq!(entry.payload, large_payload, "Byte-for-byte match required after decompression");
+        assert_eq!(
+            entry.payload, large_payload,
+            "Byte-for-byte match required after decompression"
+        );
 
         // Verify compression flag is set
-        let is_compressed: i32 = store.conn.query_row(
-            "SELECT payload_compressed FROM adn_store WHERE hash = 'h_large'",
-            [],
-            |r| r.get(0),
-        ).unwrap();
-        assert_eq!(is_compressed, 1, "Large repetitive payload should be compressed");
+        let is_compressed: i32 = store
+            .conn
+            .query_row(
+                "SELECT payload_compressed FROM adn_store WHERE hash = 'h_large'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            is_compressed, 1,
+            "Large repetitive payload should be compressed"
+        );
 
         // Verify compressed size is actually smaller
-        let compressed_size: usize = store.conn.query_row(
-            "SELECT LENGTH(payload) FROM adn_store WHERE hash = 'h_large'",
-            [],
-            |r| r.get(0),
-        ).unwrap();
+        let compressed_size: usize = store
+            .conn
+            .query_row(
+                "SELECT LENGTH(payload) FROM adn_store WHERE hash = 'h_large'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert!(
             compressed_size < large_payload.len(),
             "Compressed size {} should be less than original {}",
@@ -6254,11 +8167,25 @@ mod tests {
         assert!(large_payload.len() > 1_000_000, "Payload must exceed 1MB");
 
         let hash = "h_1mb";
-        store.put(hash, &large_payload, Some("test_encoder"), Some("test_agent"), 0.99, None, Some("conv1"), Some(1)).unwrap();
+        store
+            .put(
+                hash,
+                &large_payload,
+                Some("test_encoder"),
+                Some("test_agent"),
+                0.99,
+                None,
+                Some("conv1"),
+                Some(1),
+            )
+            .unwrap();
 
         // Retrieve and verify byte-for-byte match
         let entry = store.get(hash).unwrap().unwrap();
-        assert_eq!(entry.payload, large_payload, "1MB payload: byte-for-byte match required");
+        assert_eq!(
+            entry.payload, large_payload,
+            "1MB payload: byte-for-byte match required"
+        );
         assert_eq!(entry.payload.len(), large_payload.len());
 
         // Verify metadata was preserved
@@ -6268,11 +8195,17 @@ mod tests {
         assert_eq!(entry.turn, Some(1));
 
         // Verify compression was applied
-        let is_compressed: i32 = store.conn.query_row(
-            &format!("SELECT payload_compressed FROM adn_store WHERE hash = '{}'", hash),
-            [],
-            |r| r.get(0),
-        ).unwrap();
+        let is_compressed: i32 = store
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT payload_compressed FROM adn_store WHERE hash = '{}'",
+                    hash
+                ),
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(is_compressed, 1, "1MB payload should be compressed");
     }
 
@@ -6283,11 +8216,16 @@ mod tests {
         let large_payload = "ABCD".repeat(10_000); // > 10KB
         let hash = "sha256:1234567890abcdef";
 
-        store.put(hash, &large_payload, None, None, 0.5, None, None, None).unwrap();
+        store
+            .put(hash, &large_payload, None, None, 0.5, None, None, None)
+            .unwrap();
 
         // Retrieve by short ID
         let entry = store.get_by_short_id("1234567890").unwrap().unwrap();
-        assert_eq!(entry.payload, large_payload, "Decompression via get_by_short_id failed");
+        assert_eq!(
+            entry.payload, large_payload,
+            "Decompression via get_by_short_id failed"
+        );
     }
 
     #[test]
@@ -6296,15 +8234,40 @@ mod tests {
         let store = AdnStore::open(":memory:").unwrap();
         let large_payload = "X".repeat(50_000);
 
-        store.put("h1", &large_payload, None, None, 0.5, Some("root"), Some("conv1"), Some(1)).unwrap();
+        store
+            .put(
+                "h1",
+                &large_payload,
+                None,
+                None,
+                0.5,
+                Some("root"),
+                Some("conv1"),
+                Some(1),
+            )
+            .unwrap();
         store.commit("h1", "human", None).unwrap();
-        store.put("h2", "small payload", None, None, 0.5, Some("h1"), Some("conv1"), Some(2)).unwrap();
+        store
+            .put(
+                "h2",
+                "small payload",
+                None,
+                None,
+                0.5,
+                Some("h1"),
+                Some("conv1"),
+                Some(2),
+            )
+            .unwrap();
         store.commit("h2", "human", None).unwrap();
 
         // Get primer before turn 3 (should include h2)
         let primer = store.get_primer("conv1", 3).unwrap();
         assert!(!primer.is_empty(), "Primer should not be empty");
-        assert!(primer.contains("small payload"), "Primer should contain h2 excerpt");
+        assert!(
+            primer.contains("small payload"),
+            "Primer should contain h2 excerpt"
+        );
         assert!(primer.contains("h1"), "Primer should reference h1");
     }
 
@@ -6315,20 +8278,37 @@ mod tests {
         // Random binary-like data (hard to compress)
         let incompressible = "aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0u".repeat(500);
 
-        store.put("h_incomp", &incompressible, None, None, 0.5, None, None, None).unwrap();
+        store
+            .put(
+                "h_incomp",
+                &incompressible,
+                None,
+                None,
+                0.5,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         let entry = store.get("h_incomp").unwrap().unwrap();
         assert_eq!(entry.payload, incompressible);
 
         // Check if it was compressed (might or might not be, depending on actual compression)
-        let is_compressed: i32 = store.conn.query_row(
-            "SELECT payload_compressed FROM adn_store WHERE hash = 'h_incomp'",
-            [],
-            |r| r.get(0),
-        ).unwrap();
+        let is_compressed: i32 = store
+            .conn
+            .query_row(
+                "SELECT payload_compressed FROM adn_store WHERE hash = 'h_incomp'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         // We don't assert on this value because compression might still be applied
         // even if not beneficial, but the roundtrip should work either way
-        assert!(is_compressed == 0 || is_compressed == 1, "Compression flag should be 0 or 1");
+        assert!(
+            is_compressed == 0 || is_compressed == 1,
+            "Compression flag should be 0 or 1"
+        );
     }
 
     #[test]
@@ -6338,9 +8318,13 @@ mod tests {
         let doc1 = "The quick brown fox jumps over the lazy dog. ".repeat(500); // > 10KB
         let doc2 = "Machine learning is a subset of artificial intelligence. ".repeat(300);
 
-        store.put("h_doc1", &doc1, None, None, 0.8, None, None, None).unwrap();
+        store
+            .put("h_doc1", &doc1, None, None, 0.8, None, None, None)
+            .unwrap();
         store.commit("h_doc1", "human", None).unwrap();
-        store.put("h_doc2", &doc2, None, None, 0.7, None, None, None).unwrap();
+        store
+            .put("h_doc2", &doc2, None, None, 0.7, None, None, None)
+            .unwrap();
         store.commit("h_doc2", "human", None).unwrap();
 
         // Search for "fox" (in doc1)
@@ -6358,15 +8342,21 @@ mod tests {
     fn test_compression_with_search_payloads() {
         // Test that search_payloads() works with compressed data
         let store = AdnStore::open(":memory:").unwrap();
-        let searchable = "This is a searchable payload with keyword UNIQUEKEYWORD inside.".repeat(1000); // > 10KB
+        let searchable =
+            "This is a searchable payload with keyword UNIQUEKEYWORD inside.".repeat(1000); // > 10KB
 
-        store.put("h_search", &searchable, None, None, 0.5, None, None, None).unwrap();
+        store
+            .put("h_search", &searchable, None, None, 0.5, None, None, None)
+            .unwrap();
         store.commit("h_search", "human", None).unwrap();
 
         // Search for the unique keyword
         let results = store.search_payloads("UNIQUEKEYWORD", 10).unwrap();
         assert_eq!(results.len(), 1, "Should find the compressed payload");
         assert_eq!(results[0].0, "h_search");
-        assert_eq!(results[0].1, searchable, "Retrieved payload should match original");
+        assert_eq!(
+            results[0].1, searchable,
+            "Retrieved payload should match original"
+        );
     }
 }

@@ -31,7 +31,8 @@ pub fn violation(relations: &[HashMap<String, String>]) -> Option<String> {
     ids.sort();
     for id in ids {
         let rels = &trees[*id];
-        let is_root = |r: &HashMap<String, String>| r.get("type").map(String::as_str) == Some("tree_root");
+        let is_root =
+            |r: &HashMap<String, String>| r.get("type").map(String::as_str) == Some("tree_root");
         let mut subjects: std::collections::HashSet<&str> = std::collections::HashSet::new();
         let mut kids: HashMap<&str, usize> = HashMap::new();
         for r in rels.iter().filter(|r| !is_root(r)) {
@@ -39,13 +40,17 @@ pub fn violation(relations: &[HashMap<String, String>]) -> Option<String> {
             if !subjects.insert(subject) {
                 return Some(format!("arbre {id} : element {subject} en double"));
             }
-            *kids.entry(r.get("object").map(String::as_str).unwrap_or("")).or_default() += 1;
+            *kids
+                .entry(r.get("object").map(String::as_str).unwrap_or(""))
+                .or_default() += 1;
         }
         for r in rels.iter().filter(|r| !is_root(r)) {
             let object = r.get("object").map(String::as_str).unwrap_or("");
             if object != "-" && !subjects.contains(object) {
                 let subject = r.get("subject").map(String::as_str).unwrap_or("?");
-                return Some(format!("arbre {id} : parent {object} absent pour {subject}"));
+                return Some(format!(
+                    "arbre {id} : parent {object} absent pour {subject}"
+                ));
             }
         }
         for r in rels.iter() {
@@ -53,11 +58,21 @@ pub fn violation(relations: &[HashMap<String, String>]) -> Option<String> {
             let Ok(want) = n.parse::<usize>() else {
                 return Some(format!("arbre {id} : tree_n illisible : {n}"));
             };
-            let node = if is_root(r) { "-" } else { r.get("subject").map(String::as_str).unwrap_or("") };
+            let node = if is_root(r) {
+                "-"
+            } else {
+                r.get("subject").map(String::as_str).unwrap_or("")
+            };
             let got = kids.get(node).copied().unwrap_or(0);
             if got != want {
-                let who = if is_root(r) { "la racine".to_string() } else { node.to_string() };
-                return Some(format!("arbre {id} : {who} annonce {want} enfant(s), {got} recu(s)"));
+                let who = if is_root(r) {
+                    "la racine".to_string()
+                } else {
+                    node.to_string()
+                };
+                return Some(format!(
+                    "arbre {id} : {who} annonce {want} enfant(s), {got} recu(s)"
+                ));
             }
         }
     }
@@ -72,7 +87,10 @@ pub fn canonical_hash(relations: &[HashMap<String, String>], tree: &str) -> Stri
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     let mut first = true;
-    for r in relations.iter().filter(|r| r.get("tree").map(String::as_str) == Some(tree)) {
+    for r in relations
+        .iter()
+        .filter(|r| r.get("tree").map(String::as_str) == Some(tree))
+    {
         if !first {
             h.update([0x1e]);
         }
@@ -106,16 +124,46 @@ mod tests {
     use super::*;
 
     fn rel(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     fn tree() -> Vec<HashMap<String, String>> {
         vec![
-            rel(&[("type", "tree_root"), ("subject", "tree_root"), ("object", "-"), ("tree", "t1"), ("tree_n", "2")]),
-            rel(&[("type", "orders"), ("subject", "o1"), ("object", "-"), ("tree", "t1"), ("tree_n", "2")]),
-            rel(&[("type", "lines"), ("subject", "o1.0"), ("object", "o1"), ("tree", "t1")]),
-            rel(&[("type", "lines"), ("subject", "o1.1"), ("object", "o1"), ("tree", "t1")]),
-            rel(&[("type", "orders"), ("subject", "o2"), ("object", "-"), ("tree", "t1")]),
+            rel(&[
+                ("type", "tree_root"),
+                ("subject", "tree_root"),
+                ("object", "-"),
+                ("tree", "t1"),
+                ("tree_n", "2"),
+            ]),
+            rel(&[
+                ("type", "orders"),
+                ("subject", "o1"),
+                ("object", "-"),
+                ("tree", "t1"),
+                ("tree_n", "2"),
+            ]),
+            rel(&[
+                ("type", "lines"),
+                ("subject", "o1.0"),
+                ("object", "o1"),
+                ("tree", "t1"),
+            ]),
+            rel(&[
+                ("type", "lines"),
+                ("subject", "o1.1"),
+                ("object", "o1"),
+                ("tree", "t1"),
+            ]),
+            rel(&[
+                ("type", "orders"),
+                ("subject", "o2"),
+                ("object", "-"),
+                ("tree", "t1"),
+            ]),
         ]
     }
 
@@ -138,23 +186,33 @@ mod tests {
         assert_ne!(canonical_hash(&t, "t1"), PYTHON_HASH);
     }
 
-    const PYTHON_HASH: &str = "sha256:f3a92ea780204ab228c0c413ad11595615f81a7708a918a248711b000a157db5";
+    const PYTHON_HASH: &str =
+        "sha256:f3a92ea780204ab228c0c413ad11595615f81a7708a918a248711b000a157db5";
 
     #[test]
     fn complete_tree_passes() {
         assert_eq!(violation(&tree()), None);
         // Sans tree=, rien a verifier.
-        assert_eq!(violation(&[rel(&[("type", "STATE"), ("subject", "a"), ("object", "b")])]), None);
+        assert_eq!(
+            violation(&[rel(&[("type", "STATE"), ("subject", "a"), ("object", "b")])]),
+            None
+        );
     }
 
     #[test]
     fn missing_child_or_root_element_is_caught() {
         let mut t = tree();
         t.remove(3);
-        assert_eq!(violation(&t).unwrap(), "arbre t1 : o1 annonce 2 enfant(s), 1 recu(s)");
+        assert_eq!(
+            violation(&t).unwrap(),
+            "arbre t1 : o1 annonce 2 enfant(s), 1 recu(s)"
+        );
         let mut t = tree();
         t.remove(4);
-        assert_eq!(violation(&t).unwrap(), "arbre t1 : la racine annonce 2 enfant(s), 1 recu(s)");
+        assert_eq!(
+            violation(&t).unwrap(),
+            "arbre t1 : la racine annonce 2 enfant(s), 1 recu(s)"
+        );
     }
 
     #[test]
@@ -163,7 +221,12 @@ mod tests {
         t.remove(1); // o1 retire : ses lignes n'ont plus de parent
         assert!(violation(&t).unwrap().contains("parent o1 absent"));
         let mut t = tree();
-        t.push(rel(&[("type", "orders"), ("subject", "o2"), ("object", "-"), ("tree", "t1")]));
+        t.push(rel(&[
+            ("type", "orders"),
+            ("subject", "o2"),
+            ("object", "-"),
+            ("tree", "t1"),
+        ]));
         assert!(violation(&t).unwrap().contains("o2 en double"));
         let mut t = tree();
         t[1].insert("tree_n".into(), "deux".into());

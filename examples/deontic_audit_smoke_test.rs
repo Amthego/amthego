@@ -62,7 +62,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -80,9 +82,12 @@ async fn send(port: u16, payload: &str) -> String {
 }
 
 fn deontic_payload(sender: &str, subject: &str, object: &str, modalities: &[&str]) -> String {
-    let relations: String = modalities.iter().map(|m| {
-        format!("RELATION [type=PERFORM, subject={subject}, object={object}, modality={m}]\n")
-    }).collect();
+    let relations: String = modalities
+        .iter()
+        .map(|m| {
+            format!("RELATION [type=PERFORM, subject={subject}, object={object}, modality={m}]\n")
+        })
+        .collect();
     format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest]\n\
@@ -95,7 +100,11 @@ fn deontic_payload(sender: &str, subject: &str, object: &str, modalities: &[&str
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -140,45 +149,78 @@ async fn main() {
 
     // ---- Scenario 1: MUST_NOT isole -- regression du faux positif ----
     println!("[1/5] RELATION[modality=MUST_NOT] isolee (doit passer normalement)...");
-    let resp1 = send(port, &deontic_payload("agent_1", "agent_x", "delete_prod_db", &["MUST_NOT"])).await;
+    let resp1 = send(
+        port,
+        &deontic_payload("agent_1", "agent_x", "delete_prod_db", &["MUST_NOT"]),
+    )
+    .await;
     let status1 = extract_field(&resp1, "META", "status");
     println!("      status={:?}", status1);
     if status1.as_deref() != Some("processed") {
-        failures.push(format!("scenario 1: MUST_NOT isole doit etre traite normalement, reponse: {}", resp1));
+        failures.push(format!(
+            "scenario 1: MUST_NOT isole doit etre traite normalement, reponse: {}",
+            resp1
+        ));
     }
 
     // ---- Scenario 2: MUST + MUST_NOT meme (subject,object), MEME payload ----
     println!("[2/5] MUST et MUST_NOT sur le meme (subject,object), meme payload (doit etre rejete E107)...");
-    let resp2 = send(port, &deontic_payload("agent_2", "agent_y", "backup_db", &["MUST", "MUST_NOT"])).await;
+    let resp2 = send(
+        port,
+        &deontic_payload("agent_2", "agent_y", "backup_db", &["MUST", "MUST_NOT"]),
+    )
+    .await;
     let purpose2 = extract_field(&resp2, "INTENT_PAYLOAD", "purpose");
     let has_e107 = resp2.contains("E107");
     println!("      purpose={:?} E107_present={}", purpose2, has_e107);
     if purpose2.as_deref() != Some("validation_error") || !has_e107 {
-        failures.push(format!("scenario 2: contradiction intra-payload doit etre rejetee avec E107, reponse: {}", resp2));
+        failures.push(format!(
+            "scenario 2: contradiction intra-payload doit etre rejetee avec E107, reponse: {}",
+            resp2
+        ));
     }
 
     // ---- Scenario 3: MUST_NOT (payload A) puis MUST (payload B distinct) ----
     println!("[3/5] MUST_NOT etabli par un payload, MUST sur le meme (subject,object) dans un AUTRE payload...");
-    let resp3a = send(port, &deontic_payload("agent_3a", "agent_z", "wipe_logs", &["MUST_NOT"])).await;
+    let resp3a = send(
+        port,
+        &deontic_payload("agent_3a", "agent_z", "wipe_logs", &["MUST_NOT"]),
+    )
+    .await;
     let status3a = extract_field(&resp3a, "META", "status");
     if status3a.as_deref() != Some("processed") {
-        failures.push(format!("scenario 3a: le premier payload (MUST_NOT seul) doit passer, reponse: {}", resp3a));
+        failures.push(format!(
+            "scenario 3a: le premier payload (MUST_NOT seul) doit passer, reponse: {}",
+            resp3a
+        ));
     }
-    let resp3b = send(port, &deontic_payload("agent_3b", "agent_z", "wipe_logs", &["MUST"])).await;
+    let resp3b = send(
+        port,
+        &deontic_payload("agent_3b", "agent_z", "wipe_logs", &["MUST"]),
+    )
+    .await;
     let status3b = extract_field(&resp3b, "META", "status");
     let audit_consistent3b = extract_field(&resp3b, "DEONTIC_AUDIT", "consistent");
     let audit_violations3b = extract_field(&resp3b, "DEONTIC_AUDIT", "violations");
-    println!("      status={:?} DEONTIC_AUDIT consistent={:?} violations={:?}", status3b, audit_consistent3b, audit_violations3b);
+    println!(
+        "      status={:?} DEONTIC_AUDIT consistent={:?} violations={:?}",
+        status3b, audit_consistent3b, audit_violations3b
+    );
     if status3b.as_deref() != Some("processed") {
         failures.push(format!("scenario 3b: une contradiction HISTORIQUE ne doit jamais etre rejetee (design assume), reponse: {}", resp3b));
     }
-    if audit_consistent3b.as_deref() != Some("false") || audit_violations3b.as_deref() != Some("1") {
+    if audit_consistent3b.as_deref() != Some("false") || audit_violations3b.as_deref() != Some("1")
+    {
         failures.push(format!("scenario 3b: le bloc DEONTIC_AUDIT doit signaler 1 violation contre l'historique, reponse: {}", resp3b));
     }
 
     // ---- Scenario 4: aucun conflit -- pas de bloc DEONTIC_AUDIT ----
     println!("[4/5] Nouvelle modalite sur un objet DIFFERENT (aucun conflit attendu)...");
-    let resp4 = send(port, &deontic_payload("agent_4", "agent_z", "rotate_keys", &["MUST"])).await;
+    let resp4 = send(
+        port,
+        &deontic_payload("agent_4", "agent_z", "rotate_keys", &["MUST"]),
+    )
+    .await;
     let has_audit_block4 = resp4.contains("DEONTIC_AUDIT");
     println!("      DEONTIC_AUDIT_present={}", has_audit_block4);
     if has_audit_block4 {

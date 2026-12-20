@@ -33,7 +33,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -50,8 +52,18 @@ async fn send(port: u16, payload: &str) -> String {
     String::from_utf8_lossy(&buf).to_string()
 }
 
-fn deontic_payload(sender: &str, subject: &str, object: &str, modality: &str, strict: bool) -> String {
-    let strict_field = if strict { ", strict_deontic_history=true" } else { "" };
+fn deontic_payload(
+    sender: &str,
+    subject: &str,
+    object: &str,
+    modality: &str,
+    strict: bool,
+) -> String {
+    let strict_field = if strict {
+        ", strict_deontic_history=true"
+    } else {
+        ""
+    };
     format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=StrictSmokeTest, produced_by=StrictSmokeTest]\n\
@@ -64,7 +76,11 @@ fn deontic_payload(sender: &str, subject: &str, object: &str, modality: &str, st
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -109,28 +125,52 @@ async fn main() {
 
     // ---- Etape A: etablir MUST_NOT dans un premier payload ----
     println!("[A] Payload 1: MUST_NOT PERFORM sur (agent_z, wipe_prod)...");
-    let resp_a = send(port, &deontic_payload("agent_a", "agent_z", "wipe_prod", "MUST_NOT", false)).await;
+    let resp_a = send(
+        port,
+        &deontic_payload("agent_a", "agent_z", "wipe_prod", "MUST_NOT", false),
+    )
+    .await;
     let status_a = extract_field(&resp_a, "META", "status");
     if status_a.as_deref() != Some("processed") {
-        failures.push(format!("etape A: le premier payload doit passer normalement, reponse: {}", resp_a));
+        failures.push(format!(
+            "etape A: le premier payload doit passer normalement, reponse: {}",
+            resp_a
+        ));
     }
 
     // ---- Scenario 1: contradiction cross-history SANS le flag (defaut inchange) ----
     println!("[1/3] Payload 2 SANS strict_deontic_history: MUST sur le meme (subject,object) -- doit PASSER (comportement par defaut inchange)...");
-    let resp1 = send(port, &deontic_payload("agent_b1", "agent_z", "wipe_prod", "MUST", false)).await;
+    let resp1 = send(
+        port,
+        &deontic_payload("agent_b1", "agent_z", "wipe_prod", "MUST", false),
+    )
+    .await;
     let status1 = extract_field(&resp1, "META", "status");
     let audit1 = extract_field(&resp1, "DEONTIC_AUDIT", "consistent");
-    println!("      status={:?} DEONTIC_AUDIT.consistent={:?}", status1, audit1);
+    println!(
+        "      status={:?} DEONTIC_AUDIT.consistent={:?}",
+        status1, audit1
+    );
     if status1.as_deref() != Some("processed") {
-        failures.push(format!("scenario 1: comportement par defaut (sans flag) ne doit JAMAIS rejeter, reponse: {}", resp1));
+        failures.push(format!(
+            "scenario 1: comportement par defaut (sans flag) ne doit JAMAIS rejeter, reponse: {}",
+            resp1
+        ));
     }
     if audit1.as_deref() != Some("false") {
-        failures.push(format!("scenario 1: DEONTIC_AUDIT doit signaler la contradiction meme sans rejet, reponse: {}", resp1));
+        failures.push(format!(
+            "scenario 1: DEONTIC_AUDIT doit signaler la contradiction meme sans rejet, reponse: {}",
+            resp1
+        ));
     }
 
     // ---- Scenario 2: la MEME contradiction, AVEC le flag -- doit etre rejetee ----
     println!("[2/3] Payload 3 AVEC strict_deontic_history=true: MUST sur le meme (subject,object) -- doit etre REJETE...");
-    let resp2 = send(port, &deontic_payload("agent_b2", "agent_z", "wipe_prod", "MUST", true)).await;
+    let resp2 = send(
+        port,
+        &deontic_payload("agent_b2", "agent_z", "wipe_prod", "MUST", true),
+    )
+    .await;
     let purpose2 = extract_field(&resp2, "INTENT_PAYLOAD", "purpose");
     let has_e107h = resp2.contains("E107H");
     println!("      purpose={:?} E107H_present={}", purpose2, has_e107h);
@@ -140,7 +180,11 @@ async fn main() {
 
     // ---- Scenario 3: AVEC le flag, mais aucune contradiction -- doit passer ----
     println!("[3/3] Payload 4 AVEC strict_deontic_history=true, objet DIFFERENT (aucun conflit) -- doit PASSER...");
-    let resp3 = send(port, &deontic_payload("agent_c", "agent_z", "rotate_keys", "MUST", true)).await;
+    let resp3 = send(
+        port,
+        &deontic_payload("agent_c", "agent_z", "rotate_keys", "MUST", true),
+    )
+    .await;
     let status3 = extract_field(&resp3, "META", "status");
     println!("      status={:?}", status3);
     if status3.as_deref() != Some("processed") {

@@ -29,8 +29,20 @@ fn read_back(text: &str) -> Option<Authorization> {
         return None;
     }
     let mut f = std::collections::BTreeMap::new();
-    let order = ["agent", "action", "request_id", "issued_at", "expires_at", "audit_hash", "amount", "agent_key",
-                 "args_sha256", "policy_hash", "mandate", "on_behalf_of"];
+    let order = [
+        "agent",
+        "action",
+        "request_id",
+        "issued_at",
+        "expires_at",
+        "audit_hash",
+        "amount",
+        "agent_key",
+        "args_sha256",
+        "policy_hash",
+        "mandate",
+        "on_behalf_of",
+    ];
     let mut at = 0;
     for line in lines {
         let (k, v) = line.split_once('=')?;
@@ -42,21 +54,41 @@ fn read_back(text: &str) -> Option<Authorization> {
         f.insert(k, v.to_string());
     }
     Some(Authorization {
-        agent: f.remove("agent")?, action: f.remove("action")?, request_id: f.remove("request_id")?,
-        issued_at: f.remove("issued_at")?.parse().ok()?, expires_at: f.remove("expires_at")?.parse().ok()?,
-        audit_hash: f.remove("audit_hash")?, amount: f.remove("amount"), agent_key: f.remove("agent_key"),
-        args_sha256: f.remove("args_sha256"), policy_hash: f.remove("policy_hash"), mandate: f.remove("mandate"),
+        agent: f.remove("agent")?,
+        action: f.remove("action")?,
+        request_id: f.remove("request_id")?,
+        issued_at: f.remove("issued_at")?.parse().ok()?,
+        expires_at: f.remove("expires_at")?.parse().ok()?,
+        audit_hash: f.remove("audit_hash")?,
+        amount: f.remove("amount"),
+        agent_key: f.remove("agent_key"),
+        args_sha256: f.remove("args_sha256"),
+        policy_hash: f.remove("policy_hash"),
+        mandate: f.remove("mandate"),
         on_behalf_of: f.remove("on_behalf_of"),
     })
 }
 
 fuzz_target!(|x: Fields| {
     let a = Authorization {
-        agent: x.agent, action: x.action, request_id: x.request_id, issued_at: x.issued_at,
-        expires_at: x.expires_at, audit_hash: x.audit_hash, amount: x.amount, agent_key: x.agent_key,
-        args_sha256: x.args_sha256, policy_hash: x.policy_hash, mandate: x.mandate, on_behalf_of: x.on_behalf_of,
+        agent: x.agent,
+        action: x.action,
+        request_id: x.request_id,
+        issued_at: x.issued_at,
+        expires_at: x.expires_at,
+        audit_hash: x.audit_hash,
+        amount: x.amount,
+        agent_key: x.agent_key,
+        args_sha256: x.args_sha256,
+        policy_hash: x.policy_hash,
+        mandate: x.mandate,
+        on_behalf_of: x.on_behalf_of,
     };
     if a.is_single_line() {
-        assert_eq!(read_back(&a.message()).as_ref(), Some(&a), "two tokens could share this signed text");
+        assert_eq!(
+            read_back(&a.message()).as_ref(),
+            Some(&a),
+            "two tokens could share this signed text"
+        );
     }
 });

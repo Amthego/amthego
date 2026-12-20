@@ -53,7 +53,10 @@ pub struct Call<'a> {
 
 impl<'a> Call<'a> {
     pub fn new(action: &'a str) -> Self {
-        Call { action, ..Default::default() }
+        Call {
+            action,
+            ..Default::default()
+        }
     }
     /// L'agent attendu, si le systeme le connait.
     pub fn agent(mut self, a: &'a str) -> Self {
@@ -108,26 +111,48 @@ impl Guard {
     /// `server_public_hex` : la cle publique du serveur, recue hors bande
     /// (`<db>.server_key.pub`), jamais celle qu'une reponse annonce.
     pub fn new(server_public_hex: &str) -> Result<Self, AuthzError> {
-        let bytes: [u8; 32] = hex::decode(server_public_hex.trim()).ok()
-            .and_then(|b| b.try_into().ok()).ok_or(AuthzError::BadKey)?;
+        let bytes: [u8; 32] = hex::decode(server_public_hex.trim())
+            .ok()
+            .and_then(|b| b.try_into().ok())
+            .ok_or(AuthzError::BadKey)?;
         let key = VerifyingKey::from_bytes(&bytes).map_err(|_| AuthzError::BadKey)?;
-        let mut g = Guard { key, require_proof: true, require_args: true, skew: 5, step_memory: 86_400,
-                            max_age: None, used: Mutex::new(UsedTokens::new()), replay: None, online: None,
-                            online_timeout: Duration::from_secs(5) };
+        let mut g = Guard {
+            key,
+            require_proof: true,
+            require_args: true,
+            skew: 5,
+            step_memory: 86_400,
+            max_age: None,
+            used: Mutex::new(UsedTokens::new()),
+            replay: None,
+            online: None,
+            online_timeout: Duration::from_secs(5),
+        };
         if let Ok(v) = std::env::var("AMTHE_TOKEN_MAX_AGE_SECS") {
             if !v.trim().is_empty() {
-                let secs: u64 = v.trim().parse().map_err(|_| AuthzError::Live("bad_max_age"))?;
+                let secs: u64 = v
+                    .trim()
+                    .parse()
+                    .map_err(|_| AuthzError::Live("bad_max_age"))?;
                 g.max_age = (secs > 0).then_some(secs);
             }
         }
         // Comme les gardes Python et Go : durable ou en ligne sans toucher au code.
-        if let Some(p) = std::env::var("AMTHE_REPLAY_DB").ok().filter(|p| !p.is_empty() && p != "none" && p != ":memory:") {
+        if let Some(p) = std::env::var("AMTHE_REPLAY_DB")
+            .ok()
+            .filter(|p| !p.is_empty() && p != "none" && p != ":memory:")
+        {
             g = g.replay_db(&p)?;
         }
         if let Ok(addr) = std::env::var("AMTHE_GUARD_ONLINE") {
             if !addr.trim().is_empty() {
-                let (host, port) = addr.trim().rsplit_once(':').ok_or(AuthzError::Live("bad_online_address"))?;
-                let port = port.parse().map_err(|_| AuthzError::Live("bad_online_address"))?;
+                let (host, port) = addr
+                    .trim()
+                    .rsplit_once(':')
+                    .ok_or(AuthzError::Live("bad_online_address"))?;
+                let port = port
+                    .parse()
+                    .map_err(|_| AuthzError::Live("bad_online_address"))?;
                 g = g.online(if host.is_empty() { "127.0.0.1" } else { host }, port);
             }
         }
@@ -138,10 +163,14 @@ impl Guard {
     /// `used_tokens_v2` du garde Python). Ouverture impossible :
     /// `replay_db_unavailable`.
     pub fn replay_db(mut self, path: &str) -> Result<Self, AuthzError> {
-        let c = rusqlite::Connection::open(path).map_err(|_| AuthzError::Live("replay_db_unavailable"))?;
-        c.busy_timeout(Duration::from_secs(5)).map_err(|_| AuthzError::Live("replay_db_unavailable"))?;
-        c.execute_batch("CREATE TABLE IF NOT EXISTS used_tokens_v2 (key TEXT PRIMARY KEY, expires_at INTEGER)")
+        let c = rusqlite::Connection::open(path)
             .map_err(|_| AuthzError::Live("replay_db_unavailable"))?;
+        c.busy_timeout(Duration::from_secs(5))
+            .map_err(|_| AuthzError::Live("replay_db_unavailable"))?;
+        c.execute_batch(
+            "CREATE TABLE IF NOT EXISTS used_tokens_v2 (key TEXT PRIMARY KEY, expires_at INTEGER)",
+        )
+        .map_err(|_| AuthzError::Live("replay_db_unavailable"))?;
         self.replay = Some(Mutex::new(c));
         Ok(self)
     }
@@ -217,7 +246,10 @@ impl Guard {
             mandate: g("mandate"),
             on_behalf_of: g("on_behalf_of"),
         };
-        Some(Token { auth, signature: g("authorization")? })
+        Some(Token {
+            auth,
+            signature: g("authorization")?,
+        })
     }
 
     /// Verifie le jeton pour cet appel, a l'instant `now` (secondes unix),
@@ -227,9 +259,12 @@ impl Guard {
         if !a.is_single_line() {
             return Err(AuthzError::BadSignature);
         }
-        let sig: [u8; 64] = hex::decode(&t.signature).ok()
-            .and_then(|b| b.try_into().ok()).ok_or(AuthzError::BadSignature)?;
-        self.key.verify(a.message().as_bytes(), &Signature::from_bytes(&sig))
+        let sig: [u8; 64] = hex::decode(&t.signature)
+            .ok()
+            .and_then(|b| b.try_into().ok())
+            .ok_or(AuthzError::BadSignature)?;
+        self.key
+            .verify(a.message().as_bytes(), &Signature::from_bytes(&sig))
             .map_err(|_| AuthzError::BadSignature)?;
         if a.action != call.action {
             return Err(AuthzError::WrongAction);
@@ -238,7 +273,10 @@ impl Guard {
             return Err(AuthzError::WrongAgent);
         }
         if call.amount.is_some() || a.amount.is_some() {
-            match (call.amount.and_then(decimal), a.amount.as_deref().and_then(decimal)) {
+            match (
+                call.amount.and_then(decimal),
+                a.amount.as_deref().and_then(decimal),
+            ) {
                 (Some(x), Some(y)) if x == y => {}
                 _ => return Err(AuthzError::WrongAmount),
             }
@@ -257,7 +295,11 @@ impl Guard {
         if a.issued_at > now + self.skew {
             return Err(AuthzError::NotYetValid);
         }
-        if now > a.expires_at + self.skew || self.max_age.is_some_and(|m| now > a.issued_at.saturating_add(m) + self.skew) {
+        if now > a.expires_at + self.skew
+            || self
+                .max_age
+                .is_some_and(|m| now > a.issued_at.saturating_add(m) + self.skew)
+        {
             return Err(AuthzError::Expired);
         }
         Ok(())
@@ -266,15 +308,26 @@ impl Guard {
     /// Verifie puis consomme le jeton (usage unique), a l'instant `now`.
     pub fn admit_at(&self, t: &Token, call: &Call, now: u64) -> Result<(), AuthzError> {
         self.check_at(t, call, now)?;
-        self.used.lock().unwrap_or_else(|e| e.into_inner()).consume(&t.auth, now, self.skew)?;
+        self.used
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .consume(&t.auth, now, self.skew)?;
         if let Some(db) = &self.replay {
             let db = db.lock().unwrap_or_else(|e| e.into_inner());
             let key = format!("{}\n{}", t.auth.agent, t.auth.request_id);
             let keep = t.auth.expires_at.max(now.saturating_add(self.step_memory)) as i64;
-            let _ = db.execute("DELETE FROM used_tokens_v2 WHERE expires_at < ?1", [now.saturating_sub(self.skew) as i64]);
-            match db.execute("INSERT INTO used_tokens_v2 VALUES (?1, ?2)", rusqlite::params![key, keep]) {
+            let _ = db.execute(
+                "DELETE FROM used_tokens_v2 WHERE expires_at < ?1",
+                [now.saturating_sub(self.skew) as i64],
+            );
+            match db.execute(
+                "INSERT INTO used_tokens_v2 VALUES (?1, ?2)",
+                rusqlite::params![key, keep],
+            ) {
                 Ok(_) => {}
-                Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == rusqlite::ErrorCode::ConstraintViolation => {
+                Err(rusqlite::Error::SqliteFailure(e, _))
+                    if e.code == rusqlite::ErrorCode::ConstraintViolation =>
+                {
                     return Err(AuthzError::AlreadyUsed)
                 }
                 Err(_) => return Err(AuthzError::Live("replay_db_unavailable")),
@@ -293,30 +346,57 @@ impl Guard {
     /// Demande au serveur si le jeton vaut encore (spec 7.6), et le consomme
     /// avec `consume`. Sans `online` : `valid`.
     pub fn live_status(&self, t: &Token, consume: bool) -> &'static str {
-        let Some((host, port)) = &self.online else { return "valid" };
+        let Some((host, port)) = &self.online else {
+            return "valid";
+        };
         let nonce = hex::encode(rand::random::<[u8; 16]>());
         let extra = if consume {
-            format!(", consume=true, token_proof={}", super::server_key::consume_proof(&t.signature))
+            format!(
+                ", consume=true, token_proof={}",
+                super::server_key::consume_proof(&t.signature)
+            )
         } else {
             String::new()
         };
         let text = format!("#!AMTHE v5.0.0 MODE=A\nMETA [encoder=amthe_guard, produced_by=amthe_guard]\n\
                             INTENT_PAYLOAD [purpose=token_status, sender=amthe_guard, receiver=server, audit_hash={}, nonce={nonce}{extra}]\n---END---\n",
                            t.auth.audit_hash);
-        let Some(raw) = send_raw(host, *port, &text, self.online_timeout) else { return "status_unavailable" };
-        let Some(line) = raw.lines().find(|l| l.starts_with("INTENT_PAYLOAD [")) else { return "status_unavailable" };
-        let body = line.trim_start_matches("INTENT_PAYLOAD [").trim_end_matches(']');
-        let f: HashMap<&str, &str> = body.split(", ")
-            .filter_map(|p| p.split_once('=').map(|(k, v)| (k.trim(), v.trim()))).collect();
+        let Some(raw) = send_raw(host, *port, &text, self.online_timeout) else {
+            return "status_unavailable";
+        };
+        let Some(line) = raw.lines().find(|l| l.starts_with("INTENT_PAYLOAD [")) else {
+            return "status_unavailable";
+        };
+        let body = line
+            .trim_start_matches("INTENT_PAYLOAD [")
+            .trim_end_matches(']');
+        let f: HashMap<&str, &str> = body
+            .split(", ")
+            .filter_map(|p| p.split_once('=').map(|(k, v)| (k.trim(), v.trim())))
+            .collect();
         let get = |k: &str| f.get(k).copied().unwrap_or("");
-        if get("purpose") != "token_status" || get("nonce") != nonce || get("audit_hash") != t.auth.audit_hash
-            || (consume && get("consume") != "true") {
+        if get("purpose") != "token_status"
+            || get("nonce") != nonce
+            || get("audit_hash") != t.auth.audit_hash
+            || (consume && get("consume") != "true")
+        {
             return "status_unavailable";
         }
-        let msg = format!("amthe-token-status-v1\naudit_hash={}\nstatus={}\nnonce={nonce}\nchecked_at={}{}",
-                          t.auth.audit_hash, get("status"), get("checked_at"), if consume { "\nconsume=true" } else { "" });
-        let sig: Option<[u8; 64]> = hex::decode(get("signature")).ok().and_then(|b| b.try_into().ok());
-        if !sig.is_some_and(|s| self.key.verify(msg.as_bytes(), &Signature::from_bytes(&s)).is_ok()) {
+        let msg = format!(
+            "amthe-token-status-v1\naudit_hash={}\nstatus={}\nnonce={nonce}\nchecked_at={}{}",
+            t.auth.audit_hash,
+            get("status"),
+            get("checked_at"),
+            if consume { "\nconsume=true" } else { "" }
+        );
+        let sig: Option<[u8; 64]> = hex::decode(get("signature"))
+            .ok()
+            .and_then(|b| b.try_into().ok());
+        if !sig.is_some_and(|s| {
+            self.key
+                .verify(msg.as_bytes(), &Signature::from_bytes(&s))
+                .is_ok()
+        }) {
             return "status_unavailable";
         }
         match get("status") {
@@ -362,7 +442,10 @@ fn send_raw(host: &str, port: u16, text: &str, timeout: Duration) -> Option<Stri
 }
 
 fn unix_now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl AuthzError {
@@ -403,55 +486,61 @@ pub fn check_cli() -> i32 {
     let cases: Vec<serde_json::Value> = match serde_json::from_str(&input) {
         Ok(v) => v,
         Err(e) => {
-            println!("{}", serde_json::json!({"error": format!("entree illisible : {e}")}));
+            println!(
+                "{}",
+                serde_json::json!({"error": format!("entree illisible : {e}")})
+            );
             return 2;
         }
     };
-    let out: Vec<String> = cases.iter().map(|c| {
-        let s = |v: &serde_json::Value, k: &str| v[k].as_str().map(str::to_string);
-        let t = &c["token"];
-        let token = Token {
-            auth: Authorization {
-                agent: s(t, "agent").unwrap_or_default(),
-                action: s(t, "action").unwrap_or_default(),
-                request_id: s(t, "request_id").unwrap_or_default(),
-                issued_at: t["issued_at"].as_u64().unwrap_or(0),
-                expires_at: t["expires_at"].as_u64().unwrap_or(0),
-                audit_hash: s(t, "audit_hash").unwrap_or_default(),
-                amount: s(t, "amount"),
-                agent_key: s(t, "agent_key"),
-                args_sha256: s(t, "args_sha256"),
-                policy_hash: s(t, "policy_hash"),
-                mandate: s(t, "mandate"),
-                on_behalf_of: s(t, "on_behalf_of"),
-            },
-            signature: s(t, "signature").unwrap_or_default(),
-        };
-        let mut g = match Guard::new(c["server_key"].as_str().unwrap_or("")) {
-            Ok(g) => g,
-            Err(e) => return e.as_str().to_string(),
-        };
-        if c["require_proof"] == false {
-            g = g.allow_unbound_tokens();
-        }
-        if c["require_args"] == false {
-            g = g.allow_unbound_args();
-        }
-        let k = &c["call"];
-        let body = k["body"].as_str().unwrap_or("");
-        let call = Call {
-            action: k["action"].as_str().unwrap_or(""),
-            agent: k["agent"].as_str(),
-            amount: k["amount"].as_str(),
-            args: k.get("args"),
-            proof: k["proof"].as_str(),
-            body: body.as_bytes(),
-        };
-        match g.check_at(&token, &call, c["now"].as_u64().unwrap_or_else(unix_now)) {
-            Ok(()) => "ok".to_string(),
-            Err(e) => e.as_str().to_string(),
-        }
-    }).collect();
+    let out: Vec<String> = cases
+        .iter()
+        .map(|c| {
+            let s = |v: &serde_json::Value, k: &str| v[k].as_str().map(str::to_string);
+            let t = &c["token"];
+            let token = Token {
+                auth: Authorization {
+                    agent: s(t, "agent").unwrap_or_default(),
+                    action: s(t, "action").unwrap_or_default(),
+                    request_id: s(t, "request_id").unwrap_or_default(),
+                    issued_at: t["issued_at"].as_u64().unwrap_or(0),
+                    expires_at: t["expires_at"].as_u64().unwrap_or(0),
+                    audit_hash: s(t, "audit_hash").unwrap_or_default(),
+                    amount: s(t, "amount"),
+                    agent_key: s(t, "agent_key"),
+                    args_sha256: s(t, "args_sha256"),
+                    policy_hash: s(t, "policy_hash"),
+                    mandate: s(t, "mandate"),
+                    on_behalf_of: s(t, "on_behalf_of"),
+                },
+                signature: s(t, "signature").unwrap_or_default(),
+            };
+            let mut g = match Guard::new(c["server_key"].as_str().unwrap_or("")) {
+                Ok(g) => g,
+                Err(e) => return e.as_str().to_string(),
+            };
+            if c["require_proof"] == false {
+                g = g.allow_unbound_tokens();
+            }
+            if c["require_args"] == false {
+                g = g.allow_unbound_args();
+            }
+            let k = &c["call"];
+            let body = k["body"].as_str().unwrap_or("");
+            let call = Call {
+                action: k["action"].as_str().unwrap_or(""),
+                agent: k["agent"].as_str(),
+                amount: k["amount"].as_str(),
+                args: k.get("args"),
+                proof: k["proof"].as_str(),
+                body: body.as_bytes(),
+            };
+            match g.check_at(&token, &call, c["now"].as_u64().unwrap_or_else(unix_now)) {
+                Ok(()) => "ok".to_string(),
+                Err(e) => e.as_str().to_string(),
+            }
+        })
+        .collect();
     println!("{}", serde_json::json!(out));
     0
 }
@@ -493,8 +582,16 @@ fn es_number(f: f64) -> Result<String, ArgsError> {
     } else if -6 < n && n <= 0 {
         format!("{sign}0.{}{digits}", "0".repeat((-n) as usize))
     } else {
-        let m = if k > 1 { format!("{}.{}", &digits[..1], &digits[1..]) } else { digits.clone() };
-        format!("{sign}{m}e{}{}", if n - 1 < 0 { "-" } else { "+" }, (n - 1).abs())
+        let m = if k > 1 {
+            format!("{}.{}", &digits[..1], &digits[1..])
+        } else {
+            digits.clone()
+        };
+        format!(
+            "{sign}{m}e{}{}",
+            if n - 1 < 0 { "-" } else { "+" },
+            (n - 1).abs()
+        )
     })
 }
 
@@ -534,7 +631,10 @@ fn canon(v: &serde_json::Value, out: &mut String) -> Result<(), ArgsError> {
                 }
                 out.push_str(&u.to_string());
             } else {
-                out.push_str(&es_number(n.as_f64().ok_or_else(|| ArgsError("nombre illisible".into()))?)?);
+                out.push_str(&es_number(
+                    n.as_f64()
+                        .ok_or_else(|| ArgsError("nombre illisible".into()))?,
+                )?);
             }
         }
         Value::Array(items) => {
@@ -592,12 +692,23 @@ mod tests {
 
     #[test]
     fn canonical_args_match_the_shared_vectors() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/sdk/typescript/test/args_vectors.json");
-        let vectors: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/sdk/typescript/test/args_vectors.json"
+        );
+        let vectors: Vec<serde_json::Value> =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert!(vectors.len() >= 4);
         for v in vectors {
-            assert_eq!(canonical_args(&v["args"]).unwrap(), v["canonical"].as_str().unwrap(), "{v}");
-            assert_eq!(args_sha256(&v["args"]).unwrap(), v["sha256"].as_str().unwrap());
+            assert_eq!(
+                canonical_args(&v["args"]).unwrap(),
+                v["canonical"].as_str().unwrap(),
+                "{v}"
+            );
+            assert_eq!(
+                args_sha256(&v["args"]).unwrap(),
+                v["sha256"].as_str().unwrap()
+            );
         }
         assert!(canonical_args(&json!({"x": 9007199254740993u64})).is_err());
         // Cle reservee de serde_json : refusee quelle que soit sa place.
@@ -607,7 +718,10 @@ mod tests {
         // 8e18 ecrit en exposant : refuse comme 8000000000000000000.
         let big: serde_json::Value = serde_json::from_str(r#"{"x": 8e18}"#).unwrap();
         assert!(canonical_args(&big).is_err());
-        assert_eq!(canonical_args(&json!({"x": 9007199254740992.0})).unwrap(), r#"{"x":9007199254740992}"#);
+        assert_eq!(
+            canonical_args(&json!({"x": 9007199254740992.0})).unwrap(),
+            r#"{"x":9007199254740992}"#
+        );
     }
 
     struct Fixture {
@@ -617,24 +731,37 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
-            Fixture { server: SigningKey::from_bytes(&[7; 32]), agent: SigningKey::from_bytes(&[9; 32]) }
+            Fixture {
+                server: SigningKey::from_bytes(&[7; 32]),
+                agent: SigningKey::from_bytes(&[9; 32]),
+            }
         }
         fn guard(&self) -> Guard {
             Guard::new(&hex::encode(self.server.verifying_key().to_bytes())).unwrap()
         }
         fn token(&self, rid: &str, args: Option<&serde_json::Value>, bind: bool) -> Token {
             let auth = Authorization {
-                agent: "bot".into(), action: "refund_order".into(), request_id: rid.into(),
-                issued_at: 1000, expires_at: 1060, audit_hash: "sha256:ab".into(), amount: Some("80".into()),
+                agent: "bot".into(),
+                action: "refund_order".into(),
+                request_id: rid.into(),
+                issued_at: 1000,
+                expires_at: 1060,
+                audit_hash: "sha256:ab".into(),
+                amount: Some("80".into()),
                 agent_key: bind.then(|| hex::encode(self.agent.verifying_key().to_bytes())),
                 args_sha256: args.map(|a| args_sha256(a).unwrap()),
-                policy_hash: None, mandate: None, on_behalf_of: None,
+                policy_hash: None,
+                mandate: None,
+                on_behalf_of: None,
             };
             let signature = hex::encode(self.server.sign(auth.message().as_bytes()).to_bytes());
             Token { auth, signature }
         }
         fn proof(&self, t: &Token, body: &[u8]) -> String {
-            let msg = super::super::server_key::proof_message(&t.auth, &hex::encode(Sha256::digest(body)));
+            let msg = super::super::server_key::proof_message(
+                &t.auth,
+                &hex::encode(Sha256::digest(body)),
+            );
             hex::encode(self.agent.sign(msg.as_bytes()).to_bytes())
         }
     }
@@ -648,20 +775,64 @@ mod tests {
         let body = br#"{"order_id":42}"#;
         let t = fx.token("r1", Some(&args), true);
         let p = fx.proof(&t, body);
-        let ok = Call::new("refund_order").agent("bot").amount("80.0").args(&args).proof(&p, body);
+        let ok = Call::new("refund_order")
+            .agent("bot")
+            .amount("80.0")
+            .args(&args)
+            .proof(&p, body);
         let v = |t: &Token, c: &Call| g.check_at(t, c, 1010).err().map(|e| e.as_str());
 
         assert_eq!(v(&t, &ok), None);
-        assert_eq!(v(&t, &Call { action: "wipe_db", ..ok.clone() }), Some("wrong_action"));
+        assert_eq!(
+            v(
+                &t,
+                &Call {
+                    action: "wipe_db",
+                    ..ok.clone()
+                }
+            ),
+            Some("wrong_action")
+        );
         assert_eq!(v(&t, &ok.clone().agent("eve")), Some("wrong_agent"));
         assert_eq!(v(&t, &ok.clone().amount("8000")), Some("wrong_amount"));
-        assert_eq!(v(&t, &Call { proof: None, ..ok.clone() }), Some("proof_required"));
-        assert_eq!(v(&t, &ok.clone().proof(&p, b"autre corps")), Some("bad_proof"));
-        assert_eq!(v(&t, &ok.clone().args(&other)), Some("wrong_args"), "commande 43 avec le jeton de la 42");
-        assert_eq!(v(&t, &Call { args: None, ..ok.clone() }), Some("wrong_args"));
+        assert_eq!(
+            v(
+                &t,
+                &Call {
+                    proof: None,
+                    ..ok.clone()
+                }
+            ),
+            Some("proof_required")
+        );
+        assert_eq!(
+            v(&t, &ok.clone().proof(&p, b"autre corps")),
+            Some("bad_proof")
+        );
+        assert_eq!(
+            v(&t, &ok.clone().args(&other)),
+            Some("wrong_args"),
+            "commande 43 avec le jeton de la 42"
+        );
+        assert_eq!(
+            v(
+                &t,
+                &Call {
+                    args: None,
+                    ..ok.clone()
+                }
+            ),
+            Some("wrong_args")
+        );
         assert_eq!(g.check_at(&t, &ok, 2000).unwrap_err().as_str(), "expired");
-        assert_eq!(g.check_at(&t, &ok, 900).unwrap_err().as_str(), "not_yet_valid");
-        let forged = Token { signature: t.signature.replace(&t.signature[..2], "00"), ..t.clone() };
+        assert_eq!(
+            g.check_at(&t, &ok, 900).unwrap_err().as_str(),
+            "not_yet_valid"
+        );
+        let forged = Token {
+            signature: t.signature.replace(&t.signature[..2], "00"),
+            ..t.clone()
+        };
         assert_eq!(v(&forged, &ok), Some("bad_signature"));
 
         // Ferme par defaut : jeton non lie, ou sans arguments fixes.
@@ -669,14 +840,22 @@ mod tests {
         assert_eq!(v(&plain, &ok), Some("unbound_token"));
         let no_args = fx.token("r3", None, true);
         let p3 = fx.proof(&no_args, body);
-        assert_eq!(v(&no_args, &ok.clone().proof(&p3, body)), Some("unbound_args"));
+        assert_eq!(
+            v(&no_args, &ok.clone().proof(&p3, body)),
+            Some("unbound_args")
+        );
         let relaxed = fx.guard().allow_unbound_tokens().allow_unbound_args();
         assert!(relaxed.check_at(&plain, &ok, 1010).is_ok());
-        assert!(relaxed.check_at(&no_args, &ok.clone().proof(&p3, body), 1010).is_ok());
+        assert!(relaxed
+            .check_at(&no_args, &ok.clone().proof(&p3, body), 1010)
+            .is_ok());
 
         // Usage unique.
         assert!(g.admit_at(&t, &ok, 1010).is_ok());
-        assert_eq!(g.admit_at(&t, &ok, 1011).unwrap_err().as_str(), "already_used");
+        assert_eq!(
+            g.admit_at(&t, &ok, 1011).unwrap_err().as_str(),
+            "already_used"
+        );
     }
 
     #[test]
@@ -684,12 +863,32 @@ mod tests {
         let fx = Fixture::new();
         let t = fx.token("r1", None, false);
         let call = Call::new("refund_order").agent("bot").amount("80");
-        let g = fx.guard().allow_unbound_tokens().allow_unbound_args().skew(0);
-        assert!(g.check_at(&t, &call, 1010).is_ok(), "sans max_age, valide jusqu'a expires_at");
-        let short = fx.guard().allow_unbound_tokens().allow_unbound_args().skew(0).max_age(5);
+        let g = fx
+            .guard()
+            .allow_unbound_tokens()
+            .allow_unbound_args()
+            .skew(0);
+        assert!(
+            g.check_at(&t, &call, 1010).is_ok(),
+            "sans max_age, valide jusqu'a expires_at"
+        );
+        let short = fx
+            .guard()
+            .allow_unbound_tokens()
+            .allow_unbound_args()
+            .skew(0)
+            .max_age(5);
         assert!(short.check_at(&t, &call, 1004).is_ok());
-        assert_eq!(short.check_at(&t, &call, 1010).unwrap_err().as_str(), "expired");
-        let off = fx.guard().allow_unbound_tokens().allow_unbound_args().skew(0).max_age(0);
+        assert_eq!(
+            short.check_at(&t, &call, 1010).unwrap_err().as_str(),
+            "expired"
+        );
+        let off = fx
+            .guard()
+            .allow_unbound_tokens()
+            .allow_unbound_args()
+            .skew(0)
+            .max_age(0);
         assert!(off.check_at(&t, &call, 1010).is_ok(), "0 : pas de limite");
     }
 
@@ -704,13 +903,20 @@ mod tests {
         let other = json!({"order_id": 43});
         let t = fx.token("r1", Some(&args), false);
         let mut moved = t.clone();
-        moved.auth.audit_hash = format!("{}\namount=80\nargs_sha256={}", t.auth.audit_hash, t.auth.args_sha256.clone().unwrap());
+        moved.auth.audit_hash = format!(
+            "{}\namount=80\nargs_sha256={}",
+            t.auth.audit_hash,
+            t.auth.args_sha256.clone().unwrap()
+        );
         moved.auth.amount = None;
         moved.auth.args_sha256 = None;
         assert_eq!(moved.auth.message(), t.auth.message(), "same signed text");
         let relaxed = fx.guard().allow_unbound_tokens().allow_unbound_args();
         let call = Call::new("refund_order").agent("bot").args(&other);
-        assert_eq!(relaxed.check_at(&moved, &call, 1010).unwrap_err().as_str(), "bad_signature");
+        assert_eq!(
+            relaxed.check_at(&moved, &call, 1010).unwrap_err().as_str(),
+            "bad_signature"
+        );
     }
 
     #[test]
@@ -727,7 +933,10 @@ mod tests {
         let call = Call::new("refund_order").amount("80").args(&args);
         let mut runs = 0;
         assert!(g.run(&t, &call, || runs += 1).is_ok());
-        assert_eq!(g.run(&t, &call, || runs += 1).unwrap_err(), AuthzError::AlreadyUsed);
+        assert_eq!(
+            g.run(&t, &call, || runs += 1).unwrap_err(),
+            AuthzError::AlreadyUsed
+        );
         assert_eq!(runs, 1);
     }
 
@@ -736,16 +945,29 @@ mod tests {
         let fx = Fixture::new();
         let t = fx.token("r5", None, false);
         let mut f: HashMap<String, String> = [
-            ("decision", "allowed"), ("receiver", "bot"), ("action", "refund_order"), ("request_id", "r5"),
-            ("issued_at", "1000"), ("expires_at", "1060"), ("audit_hash", "sha256:ab"), ("amount", "80"),
-        ].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            ("decision", "allowed"),
+            ("receiver", "bot"),
+            ("action", "refund_order"),
+            ("request_id", "r5"),
+            ("issued_at", "1000"),
+            ("expires_at", "1060"),
+            ("audit_hash", "sha256:ab"),
+            ("amount", "80"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
         f.insert("authorization".into(), t.signature.clone());
         assert_eq!(Guard::token_from_fields(&f), Some(t));
         f.insert("decision".into(), "denied".into());
         assert_eq!(Guard::token_from_fields(&f), None);
         f.insert("decision".into(), "allowed".into());
         f.remove("authorization");
-        assert_eq!(Guard::token_from_fields(&f), None, "allowed sans signature ne permet rien");
+        assert_eq!(
+            Guard::token_from_fields(&f),
+            None,
+            "allowed sans signature ne permet rien"
+        );
     }
 
     /// Faux serveur AMTHE : repond `status` a une demande token_status, signe
@@ -758,9 +980,17 @@ mod tests {
                 let mut buf = vec![0u8; 8192];
                 let n = c.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
-                let field = |k: &str| req.split(&format!("{k}=")).nth(1)
-                    .map(|r| r.split([',', ']']).next().unwrap().to_string()).unwrap_or_default();
-                let (ah, nonce, consume) = (field("audit_hash"), field("nonce"), req.contains("consume=true"));
+                let field = |k: &str| {
+                    req.split(&format!("{k}="))
+                        .nth(1)
+                        .map(|r| r.split([',', ']']).next().unwrap().to_string())
+                        .unwrap_or_default()
+                };
+                let (ah, nonce, consume) = (
+                    field("audit_hash"),
+                    field("nonce"),
+                    req.contains("consume=true"),
+                );
                 let msg = format!("amthe-token-status-v1\naudit_hash={ah}\nstatus={status}\nnonce={nonce}\nchecked_at=1010{}",
                                   if consume { "\nconsume=true" } else { "" });
                 let sig = hex::encode(key.sign(msg.as_bytes()).to_bytes());
@@ -781,7 +1011,10 @@ mod tests {
         let t = fx.token("r9", Some(&args), true);
         let body = b"x";
         let p = fx.proof(&t, body);
-        let ok = Call::new("refund_order").amount("80").args(&args).proof(&p, body);
+        let ok = Call::new("refund_order")
+            .amount("80")
+            .args(&args)
+            .proof(&p, body);
 
         let dir = std::env::temp_dir().join(format!("amthe_replay_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -790,12 +1023,25 @@ mod tests {
         let a = fx.guard().replay_db(db.to_str().unwrap()).unwrap();
         let b = fx.guard().replay_db(db.to_str().unwrap()).unwrap();
         assert!(a.admit_at(&t, &ok, 1010).is_ok());
-        assert_eq!(b.admit_at(&t, &ok, 1010).unwrap_err().as_str(), "already_used", "autre processus");
+        assert_eq!(
+            b.admit_at(&t, &ok, 1010).unwrap_err().as_str(),
+            "already_used",
+            "autre processus"
+        );
         drop((a, b));
         let restarted = fx.guard().replay_db(db.to_str().unwrap()).unwrap();
-        assert_eq!(restarted.admit_at(&t, &ok, 1011).unwrap_err().as_str(), "already_used", "apres redemarrage");
-        assert_eq!(fx.guard().replay_db(dir.join("absent/x.db").to_str().unwrap()).err().map(|e| e.as_str()),
-                   Some("replay_db_unavailable"));
+        assert_eq!(
+            restarted.admit_at(&t, &ok, 1011).unwrap_err().as_str(),
+            "already_used",
+            "apres redemarrage"
+        );
+        assert_eq!(
+            fx.guard()
+                .replay_db(dir.join("absent/x.db").to_str().unwrap())
+                .err()
+                .map(|e| e.as_str()),
+            Some("replay_db_unavailable")
+        );
 
         let at = |status: &'static str, key: SigningKey| {
             let g = fx.guard().online("127.0.0.1", fake_server(key, status));
@@ -803,14 +1049,36 @@ mod tests {
         };
         let server = || SigningKey::from_bytes(&[7; 32]);
         assert_eq!(at("valid", server()), None);
-        assert_eq!(at("used", server()), Some("already_used"), "consomme par un autre garde");
-        assert_eq!(at("stopped", server()), Some("stopped"), "arret d'urgence apres emission");
+        assert_eq!(
+            at("used", server()),
+            Some("already_used"),
+            "consomme par un autre garde"
+        );
+        assert_eq!(
+            at("stopped", server()),
+            Some("stopped"),
+            "arret d'urgence apres emission"
+        );
         assert_eq!(at("revoked", server()), Some("revoked"));
-        assert_eq!(at("valid", SigningKey::from_bytes(&[8; 32])), Some("status_unavailable"), "fausse reponse");
-        let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let g = fx.guard().online("127.0.0.1", dead).online_timeout(Duration::from_millis(300));
-        assert_eq!(g.admit_at(&t, &ok, 1010).unwrap_err().as_str(), "status_unavailable", "serveur muet : ferme");
+        assert_eq!(
+            at("valid", SigningKey::from_bytes(&[8; 32])),
+            Some("status_unavailable"),
+            "fausse reponse"
+        );
+        let dead = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let g = fx
+            .guard()
+            .online("127.0.0.1", dead)
+            .online_timeout(Duration::from_millis(300));
+        assert_eq!(
+            g.admit_at(&t, &ok, 1010).unwrap_err().as_str(),
+            "status_unavailable",
+            "serveur muet : ferme"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 }

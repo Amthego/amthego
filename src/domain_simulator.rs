@@ -126,8 +126,13 @@ fn check_numeric_bounds(relations: &[HashMap<String, String>]) -> Vec<Implausibi
     for rel in relations {
         let (Some(subject), Some(predicate), Some(object)) =
             (rel.get("subject"), rel.get("type"), rel.get("object"))
-        else { continue };
-        let Some(&(_, min, max, unit)) = NUMERIC_BOUNDS.iter().find(|(p, ..)| p == predicate) else { continue };
+        else {
+            continue;
+        };
+        let Some(&(_, min, max, unit)) = NUMERIC_BOUNDS.iter().find(|(p, ..)| p == predicate)
+        else {
+            continue;
+        };
         match object.parse::<f64>() {
             Ok(value) if value < min || value > max => {
                 violations.push(Implausibility {
@@ -145,7 +150,9 @@ fn check_numeric_bounds(relations: &[HashMap<String, String>]) -> Vec<Implausibi
                     subject: subject.clone(),
                     predicate: predicate.clone(),
                     value: object.clone(),
-                    reason: format!("valeur non numerique pour un predicat numerique ({predicate})"),
+                    reason: format!(
+                        "valeur non numerique pour un predicat numerique ({predicate})"
+                    ),
                 });
             }
         }
@@ -174,11 +181,25 @@ fn check_lifespan_plausibility(
         for rel in relations {
             let (Some(subject), Some(predicate), Some(object)) =
                 (rel.get("subject"), rel.get("type"), rel.get("object"))
-            else { continue };
-            let Ok(year) = object.parse::<f64>() else { continue };
+            else {
+                continue;
+            };
+            let Ok(year) = object.parse::<f64>() else {
+                continue;
+            };
             match predicate.as_str() {
-                "birth_year" => { birth.insert(subject.clone(), year); if is_new { new_subjects.insert(subject.clone()); } }
-                "death_year" => { death.insert(subject.clone(), year); if is_new { new_subjects.insert(subject.clone()); } }
+                "birth_year" => {
+                    birth.insert(subject.clone(), year);
+                    if is_new {
+                        new_subjects.insert(subject.clone());
+                    }
+                }
+                "death_year" => {
+                    death.insert(subject.clone(), year);
+                    if is_new {
+                        new_subjects.insert(subject.clone());
+                    }
+                }
                 _ => {}
             }
         }
@@ -188,7 +209,9 @@ fn check_lifespan_plausibility(
 
     let mut violations = Vec::new();
     for (subject, &b) in &birth {
-        let Some(&d) = death.get(subject) else { continue };
+        let Some(&d) = death.get(subject) else {
+            continue;
+        };
         if !new_subjects.contains(subject) {
             continue;
         }
@@ -226,8 +249,14 @@ pub fn check_domain_plausibility(
     history_relations: &[HashMap<String, String>],
 ) -> PlausibilityReport {
     let mut violations = check_numeric_bounds(new_relations);
-    violations.extend(check_lifespan_plausibility(new_relations, history_relations));
-    PlausibilityReport { plausible: violations.is_empty(), violations }
+    violations.extend(check_lifespan_plausibility(
+        new_relations,
+        history_relations,
+    ));
+    PlausibilityReport {
+        plausible: violations.is_empty(),
+        violations,
+    }
 }
 
 #[cfg(test)]
@@ -380,7 +409,10 @@ mod tests {
         ];
         let report = check_domain_plausibility(&relations, &[]);
         assert!(!report.plausible);
-        assert!(report.violations.iter().any(|v| v.reason.contains("negative")));
+        assert!(report
+            .violations
+            .iter()
+            .any(|v| v.reason.contains("negative")));
     }
 
     #[test]
@@ -414,7 +446,11 @@ mod tests {
         ];
         let new_relations = vec![rel("Y", "age", "40")];
         let report = check_domain_plausibility(&new_relations, &history);
-        assert!(report.plausible, "violations inattendues: {:?}", report.violations);
+        assert!(
+            report.plausible,
+            "violations inattendues: {:?}",
+            report.violations
+        );
     }
 
     #[test]

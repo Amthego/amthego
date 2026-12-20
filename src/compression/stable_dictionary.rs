@@ -38,7 +38,9 @@
 //! du flux distingue les deux cas. Jamais de perte de donnees, jamais de
 //! panique.
 
-use super::order1_rans::{PretrainedOrder1Table, encode_with_table, decode_with_table, Order1Error};
+use super::order1_rans::{
+    decode_with_table, encode_with_table, Order1Error, PretrainedOrder1Table,
+};
 use super::structural::encode_structural;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -77,7 +79,10 @@ const MODE_PRETRAINED: u8 = 0;
 const MODE_RAW_FALLBACK: u8 = 1;
 
 fn m(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 /// Petit xorshift32 deterministe (graine fixe) -- pas de dependance
@@ -137,12 +142,25 @@ fn build_reference_messages() -> Vec<Vec<u8>> {
     for &op in OFFICIAL_OPERATORS {
         for &id_present in &[true, false] {
             for &modality in VALID_CONSTRAINT_MODALITIES {
-                let mut attrs = vec![("type", op), ("subject", entities[0]), ("object", entities[1]), ("modality", modality)];
-                if id_present { attrs.push(("id", "r1")); }
+                let mut attrs = vec![
+                    ("type", op),
+                    ("subject", entities[0]),
+                    ("object", entities[1]),
+                    ("modality", modality),
+                ];
+                if id_present {
+                    attrs.push(("id", "r1"));
+                }
                 relations.push(m(&attrs));
             }
-            let mut attrs = vec![("type", op), ("subject", entities[0]), ("object", entities[1])];
-            if id_present { attrs.push(("id", "r1")); }
+            let mut attrs = vec![
+                ("type", op),
+                ("subject", entities[0]),
+                ("object", entities[1]),
+            ];
+            if id_present {
+                attrs.push(("id", "r1"));
+            }
             relations.push(m(&attrs));
         }
     }
@@ -155,7 +173,11 @@ fn build_reference_messages() -> Vec<Vec<u8>> {
 
     let mut uncertainty = Vec::new();
     for &status in VALID_UNCERTAINTY_STATUSES {
-        uncertainty.push(m(&[("identifier", "e1"), ("status", status), ("sigma", "0.5")]));
+        uncertainty.push(m(&[
+            ("identifier", "e1"),
+            ("status", status),
+            ("sigma", "0.5"),
+        ]));
         uncertainty.push(m(&[("identifier", "e1"), ("status", status)]));
     }
     for i in (1..uncertainty.len()).rev() {
@@ -180,11 +202,21 @@ fn build_reference_messages() -> Vec<Vec<u8>> {
     // le deuxieme bug. Distinct des gros messages ci-dessus : chacun de
     // ceux-ci est sa PROPRE sequence (son propre `i==0`), pas concatene.
     for &op in OFFICIAL_OPERATORS {
-        let relations = vec![m(&[("type", op), ("subject", entities[0]), ("object", entities[1])])];
+        let relations = vec![m(&[
+            ("type", op),
+            ("subject", entities[0]),
+            ("object", entities[1]),
+        ])];
         messages.push(encode_structural(&[], &relations, &[]).stable);
         // Variante avec modalite, pour aussi couvrir START -> operateur
         // suivi d'un contexte "has_modality=1" different de l'exemple nu.
-        let relations_mod = vec![m(&[("type", op), ("subject", entities[0]), ("object", entities[1]), ("modality", "MUST"), ("id", "r1")])];
+        let relations_mod = vec![m(&[
+            ("type", op),
+            ("subject", entities[0]),
+            ("object", entities[1]),
+            ("modality", "MUST"),
+            ("id", "r1"),
+        ])];
         messages.push(encode_structural(&[], &relations_mod, &[]).stable);
     }
     // Meme couverture START pour un message qui commence directement par
@@ -246,7 +278,9 @@ impl std::fmt::Display for StableDictError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             StableDictError::Empty => write!(f, "flux stable vide"),
-            StableDictError::UnsupportedVersion(v) => write!(f, "version de dictionnaire stable non supportee: {v}"),
+            StableDictError::UnsupportedVersion(v) => {
+                write!(f, "version de dictionnaire stable non supportee: {v}")
+            }
             StableDictError::Truncated => write!(f, "flux stable tronque"),
             StableDictError::Order1(e) => write!(f, "{e}"),
         }
@@ -268,7 +302,9 @@ pub fn decode_stable(data: &[u8]) -> Result<Vec<u8>, StableDictError> {
     let mode = data[1];
     let body = &data[2..];
     match mode {
-        MODE_PRETRAINED => decode_with_table(body, reference_table()).map_err(StableDictError::Order1),
+        MODE_PRETRAINED => {
+            decode_with_table(body, reference_table()).map_err(StableDictError::Order1)
+        }
         MODE_RAW_FALLBACK => Ok(body.to_vec()),
         _ => Err(StableDictError::Truncated),
     }
@@ -276,12 +312,15 @@ pub fn decode_stable(data: &[u8]) -> Result<Vec<u8>, StableDictError> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::structural::encode_structural;
+    use super::*;
     use std::collections::HashMap;
 
     fn mm(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
@@ -298,8 +337,20 @@ mod tests {
     #[test]
     fn test_real_message_roundtrips_via_reference_dictionary_zero_table_overhead() {
         let relations = vec![
-            mm(&[("type", "PERFORM"), ("subject", "Tenant"), ("object", "Rent"), ("modality", "MUST"), ("id", "r001")]),
-            mm(&[("type", "ARR.ACCESS"), ("subject", "Tenant"), ("object", "SecurityDeposit"), ("modality", "MUST_NOT"), ("id", "r002")]),
+            mm(&[
+                ("type", "PERFORM"),
+                ("subject", "Tenant"),
+                ("object", "Rent"),
+                ("modality", "MUST"),
+                ("id", "r001"),
+            ]),
+            mm(&[
+                ("type", "ARR.ACCESS"),
+                ("subject", "Tenant"),
+                ("object", "SecurityDeposit"),
+                ("modality", "MUST_NOT"),
+                ("id", "r002"),
+            ]),
         ];
         let streams = encode_structural(&[], &relations, &[]);
         assert!(!streams.stable.is_empty());
@@ -326,7 +377,11 @@ mod tests {
     /// d'echec.
     #[test]
     fn test_tiny_message_picks_smaller_of_pretrained_or_raw() {
-        let relations = vec![mm(&[("type", "PERFORM"), ("subject", "A"), ("object", "B")])];
+        let relations = vec![mm(&[
+            ("type", "PERFORM"),
+            ("subject", "A"),
+            ("object", "B"),
+        ])];
         let streams = encode_structural(&[], &relations, &[]);
         assert!(!streams.stable.is_empty());
 
@@ -344,7 +399,10 @@ mod tests {
         // "toujours forcer le mode pre-entraine quand il reussit".
         assert!(encoded.len() <= 2 + pretrained_body.len().min(streams.stable.len()));
         if pretrained_body.len() >= streams.stable.len() {
-            assert_eq!(encoded[1], MODE_RAW_FALLBACK, "le plancher fixe de l'etat rANS depasse le brut ici -- le mode brut doit gagner");
+            assert_eq!(
+                encoded[1], MODE_RAW_FALLBACK,
+                "le plancher fixe de l'etat rANS depasse le brut ici -- le mode brut doit gagner"
+            );
         }
     }
 
@@ -354,7 +412,12 @@ mod tests {
         // fallback 0xFF cote structural.rs), le flux stable ne contient
         // que des flags/valeurs deja couvertes par le corpus -- verifie
         // que ca reste correct.
-        let relations = vec![mm(&[("type", "INVENTE"), ("subject", "A"), ("object", "B"), ("modality", "AUSSI_INVENTE")])];
+        let relations = vec![mm(&[
+            ("type", "INVENTE"),
+            ("subject", "A"),
+            ("object", "B"),
+            ("modality", "AUSSI_INVENTE"),
+        ])];
         let streams = encode_structural(&[], &relations, &[]);
         let encoded = encode_stable(&streams.stable);
         let decoded = decode_stable(&encoded).unwrap();
@@ -365,34 +428,60 @@ mod tests {
     fn test_bad_version_rejected_explicitly() {
         let mut encoded = encode_stable(&[5, 1, 3, 0]);
         encoded[0] = 99; // version bidon
-        assert!(matches!(decode_stable(&encoded), Err(StableDictError::UnsupportedVersion(99))));
+        assert!(matches!(
+            decode_stable(&encoded),
+            Err(StableDictError::UnsupportedVersion(99))
+        ));
     }
 
     #[test]
     fn test_larger_realistic_corpus_all_pretrained_zero_overhead() {
         // Corpus plus large, vocabulaire varie -- confirme que ce n'est
         // pas juste le petit exemple ci-dessus qui marche par chance.
-        let ops = ["PERFORM", "ARR.ACCESS", "MAINTAIN", "TRANSMIT_FAITHFUL", "COMMAND", "ENTAILS", "BEFORE", "OPPOSES", "KNOWS", "CONTRADICTS"];
+        let ops = [
+            "PERFORM",
+            "ARR.ACCESS",
+            "MAINTAIN",
+            "TRANSMIT_FAITHFUL",
+            "COMMAND",
+            "ENTAILS",
+            "BEFORE",
+            "OPPOSES",
+            "KNOWS",
+            "CONTRADICTS",
+        ];
         let modalities = ["MUST", "MUST_NOT", "MAY", "SHOULD", "REQUIRE"];
         let mut relations = Vec::new();
         for i in 0..20usize {
             relations.push(mm(&[
                 ("type", ops[i % ops.len()]),
-                ("subject", "X"), ("object", "Y"),
+                ("subject", "X"),
+                ("object", "Y"),
                 ("modality", modalities[i % modalities.len()]),
                 ("id", "r"),
             ]));
         }
         let uncertainty = vec![
-            mm(&[("identifier", "e1"), ("status", "ESTIMATED"), ("sigma", "0.5")]),
+            mm(&[
+                ("identifier", "e1"),
+                ("status", "ESTIMATED"),
+                ("sigma", "0.5"),
+            ]),
             mm(&[("identifier", "e2"), ("status", "UNKNOWN")]),
-            mm(&[("identifier", "e3"), ("status", "MEASURED"), ("sigma", "0.1")]),
+            mm(&[
+                ("identifier", "e3"),
+                ("status", "MEASURED"),
+                ("sigma", "0.1"),
+            ]),
         ];
         let streams = encode_structural(&[], &relations, &uncertainty);
         let encoded = encode_stable(&streams.stable);
         let decoded = decode_stable(&encoded).unwrap();
         assert_eq!(decoded, streams.stable);
-        assert_eq!(encoded[1], MODE_PRETRAINED, "doit rester en mode pre-entraine, zero table transmise, sur un corpus varie realiste");
+        assert_eq!(
+            encoded[1], MODE_PRETRAINED,
+            "doit rester en mode pre-entraine, zero table transmise, sur un corpus varie realiste"
+        );
         println!(
             "corpus realiste plus large -- flux stable brut: {} octets | via dictionnaire reference: {} octets (2 octets d'entete version+mode)",
             streams.stable.len(), encoded.len()

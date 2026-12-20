@@ -19,16 +19,22 @@ use amthe_parser::compression::master::master_compress;
 use amthe_parser::compression::structural::encode_structural;
 use amthe_parser::compression::wai_core::encode_varint;
 use std::collections::HashMap;
-use zstd::dict::{DecoderDictionary, EncoderDictionary};
 use zstd::bulk::{Compressor, Decompressor};
+use zstd::dict::{DecoderDictionary, EncoderDictionary};
 
 fn m(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 /// Meme flux plat que le candidat GZIP/zstd de master.rs (4 flux
 /// structurels avec prefixes de longueur, sans dictionnaire applique).
-fn flat_streams(defines: &[HashMap<String, String>], relations: &[HashMap<String, String>]) -> Vec<u8> {
+fn flat_streams(
+    defines: &[HashMap<String, String>],
+    relations: &[HashMap<String, String>],
+) -> Vec<u8> {
     let streams = encode_structural(defines, relations, &[]);
     let mut flat = Vec::new();
     flat.extend_from_slice(&encode_varint(streams.stable.len() as u32));
@@ -44,21 +50,36 @@ fn flat_streams(defines: &[HashMap<String, String>], relations: &[HashMap<String
 
 type Rows = Vec<HashMap<String, String>>;
 
-
 fn build(n_relations: usize, entity_pool: usize, seed: usize) -> (Rows, Rows) {
-    let ops = ["PERFORM", "ARR.ACCESS", "MAINTAIN", "TRANSMIT_FAITHFUL", "COMMAND", "ENTAILS", "BEFORE", "OPPOSES"];
+    let ops = [
+        "PERFORM",
+        "ARR.ACCESS",
+        "MAINTAIN",
+        "TRANSMIT_FAITHFUL",
+        "COMMAND",
+        "ENTAILS",
+        "BEFORE",
+        "OPPOSES",
+    ];
     let modalities = ["MUST", "MUST_NOT", "MAY", "SHOULD"];
     let types = ["Party", "Obligation", "Asset", "Document", "Event"];
     let mut defines = Vec::new();
     for i in 0..entity_pool {
-        defines.push(m(&[("name", &format!("Entity_{}_{}", seed, i)), ("entity_type", types[(i + seed) % types.len()]), ("id", &format!("e{seed:02}{i:03}"))]));
+        defines.push(m(&[
+            ("name", &format!("Entity_{}_{}", seed, i)),
+            ("entity_type", types[(i + seed) % types.len()]),
+            ("id", &format!("e{seed:02}{i:03}")),
+        ]));
     }
     let mut relations = Vec::new();
     for i in 0..n_relations {
         relations.push(m(&[
             ("type", ops[(i + seed) % ops.len()]),
             ("subject", &format!("Entity_{}_{}", seed, i % entity_pool)),
-            ("object", &format!("Entity_{}_{}", seed, (i + 3) % entity_pool)),
+            (
+                "object",
+                &format!("Entity_{}_{}", seed, (i + 3) % entity_pool),
+            ),
             ("modality", modalities[(i + seed) % modalities.len()]),
             ("id", &format!("r{seed:02}{i:03}")),
         ]));
@@ -66,7 +87,13 @@ fn build(n_relations: usize, entity_pool: usize, seed: usize) -> (Rows, Rows) {
     (defines, relations)
 }
 
-fn bench(label: &str, n_relations: usize, entity_pool: usize, enc_dict: &EncoderDictionary<'static>, dec_dict: &DecoderDictionary<'static>) {
+fn bench(
+    label: &str,
+    n_relations: usize,
+    entity_pool: usize,
+    enc_dict: &EncoderDictionary<'static>,
+    dec_dict: &DecoderDictionary<'static>,
+) {
     // Message de TEST -- seed=999, jamais vu dans le corpus d'entrainement
     // (seeds 0..40 ci-dessous), pour ne pas tricher avec un dictionnaire
     // qui "connait" deja la reponse.
@@ -83,8 +110,13 @@ fn bench(label: &str, n_relations: usize, entity_pool: usize, enc_dict: &Encoder
     // Roundtrip pour prouver que le dictionnaire n'est pas juste plus
     // petit mais produit aussi un decompresseur fonctionnel.
     let mut decompressor = Decompressor::with_prepared_dictionary(dec_dict).unwrap();
-    let roundtrip = decompressor.decompress(&zstd_dict, flat.len() + 64).unwrap();
-    assert_eq!(roundtrip, flat, "roundtrip zstd+dictionnaire casse pour {label}");
+    let roundtrip = decompressor
+        .decompress(&zstd_dict, flat.len() + 64)
+        .unwrap();
+    assert_eq!(
+        roundtrip, flat,
+        "roundtrip zstd+dictionnaire casse pour {label}"
+    );
 
     println!(
         "{label}\n  flux brut: {}o\n  master_compress (dict AMTHE maison vs gzip, meilleur des 2): {}o\n  zstd(3) sans dictionnaire:                       {}o\n  zstd(3) AVEC dictionnaire entraine (zdict):      {}o\n",
@@ -108,14 +140,43 @@ fn main() {
         samples.push(flat_streams(&defines, &relations));
     }
 
-    let dict_bytes = zstd::dict::from_samples(&samples, 4096).expect("entrainement dictionnaire zstd");
-    println!("Dictionnaire zstd entraine: {} octets (sur {} echantillons, max demande 4096o)\n", dict_bytes.len(), samples.len());
+    let dict_bytes =
+        zstd::dict::from_samples(&samples, 4096).expect("entrainement dictionnaire zstd");
+    println!(
+        "Dictionnaire zstd entraine: {} octets (sur {} echantillons, max demande 4096o)\n",
+        dict_bytes.len(),
+        samples.len()
+    );
 
     let enc_dict = EncoderDictionary::copy(&dict_bytes, 3);
     let dec_dict = DecoderDictionary::copy(&dict_bytes);
 
-    bench("3 relations, pool=3 (petit message typique)", 3, 3, &enc_dict, &dec_dict);
-    bench("20 relations, pool=20 (realiste varie)", 20, 20, &enc_dict, &dec_dict);
-    bench("50 relations, pool=5 (grand, tres repetitif)", 50, 5, &enc_dict, &dec_dict);
-    bench("5 relations, pool=5 (tres petit, hors distribution d'entrainement)", 5, 5, &enc_dict, &dec_dict);
+    bench(
+        "3 relations, pool=3 (petit message typique)",
+        3,
+        3,
+        &enc_dict,
+        &dec_dict,
+    );
+    bench(
+        "20 relations, pool=20 (realiste varie)",
+        20,
+        20,
+        &enc_dict,
+        &dec_dict,
+    );
+    bench(
+        "50 relations, pool=5 (grand, tres repetitif)",
+        50,
+        5,
+        &enc_dict,
+        &dec_dict,
+    );
+    bench(
+        "5 relations, pool=5 (tres petit, hors distribution d'entrainement)",
+        5,
+        5,
+        &enc_dict,
+        &dec_dict,
+    );
 }

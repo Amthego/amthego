@@ -52,7 +52,9 @@ async fn register_router(server: &AmtheNativeServer, name: &str) {
 }
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -72,7 +74,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -122,22 +128,38 @@ async fn main() {
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
     println!("[1/3] Session 1: 2 payloads sur un fichier neuf...");
-    let resp1 = send(port_a, &relation_payload("agent_1", "audit_persist_subject_1", "Lisbonne")).await;
+    let resp1 = send(
+        port_a,
+        &relation_payload("agent_1", "audit_persist_subject_1", "Lisbonne"),
+    )
+    .await;
     let seq1 = extract_field(&resp1, "AUDIT", "seq");
     let hash1 = extract_field(&resp1, "AUDIT", "hash").expect("hash seq0");
     let parent1 = extract_field(&resp1, "AUDIT", "parent_hash");
-    println!("      seq={:?} parent_hash={:?} hash={}", seq1, parent1, hash1);
+    println!(
+        "      seq={:?} parent_hash={:?} hash={}",
+        seq1, parent1, hash1
+    );
     if seq1.as_deref() != Some("0") || parent1.as_deref() != Some("root") {
         failures.push("scenario 1a: premier payload attendu seq=0, parent_hash=root".to_string());
     }
 
-    let resp2 = send(port_a, &relation_payload("agent_1", "audit_persist_subject_2", "Vienne")).await;
+    let resp2 = send(
+        port_a,
+        &relation_payload("agent_1", "audit_persist_subject_2", "Vienne"),
+    )
+    .await;
     let seq2 = extract_field(&resp2, "AUDIT", "seq");
     let hash2 = extract_field(&resp2, "AUDIT", "hash").expect("hash seq1");
     let parent2 = extract_field(&resp2, "AUDIT", "parent_hash");
-    println!("      seq={:?} parent_hash={:?} hash={}", seq2, parent2, hash2);
+    println!(
+        "      seq={:?} parent_hash={:?} hash={}",
+        seq2, parent2, hash2
+    );
     if seq2.as_deref() != Some("1") || parent2.as_deref() != Some(hash1.as_str()) {
-        failures.push("scenario 1b: deuxieme payload attendu seq=1, parent_hash=hash du premier".to_string());
+        failures.push(
+            "scenario 1b: deuxieme payload attendu seq=1, parent_hash=hash du premier".to_string(),
+        );
     }
 
     // ---- "Redemarrage" : server_b, NOUVELLE instance, MEME fichier ----
@@ -150,11 +172,18 @@ async fn main() {
     });
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
-    let resp3 = send(port_b, &relation_payload("agent_2", "audit_persist_subject_3", "Prague")).await;
+    let resp3 = send(
+        port_b,
+        &relation_payload("agent_2", "audit_persist_subject_3", "Prague"),
+    )
+    .await;
     let seq3 = extract_field(&resp3, "AUDIT", "seq");
     let hash3 = extract_field(&resp3, "AUDIT", "hash").expect("hash seq2");
     let parent3 = extract_field(&resp3, "AUDIT", "parent_hash");
-    println!("      seq={:?} parent_hash={:?} hash={}", seq3, parent3, hash3);
+    println!(
+        "      seq={:?} parent_hash={:?} hash={}",
+        seq3, parent3, hash3
+    );
     if seq3.as_deref() != Some("2") {
         failures.push(format!(
             "scenario 2: apres 'redemarrage', seq attendu=2 (continuite), obtenu={:?} -- \
@@ -171,10 +200,17 @@ async fn main() {
 
     // ---- Renvoi d'un payload de contenu identique (dedup a la persistance) ----
     println!("[3/3] Renvoi d'un payload de contenu identique (ne doit pas planter)...");
-    let resp4 = send(port_b, &relation_payload("agent_2", "audit_persist_subject_3", "Prague")).await;
+    let resp4 = send(
+        port_b,
+        &relation_payload("agent_2", "audit_persist_subject_3", "Prague"),
+    )
+    .await;
     let status4 = extract_field(&resp4, "META", "status");
     let hash4 = extract_field(&resp4, "AUDIT", "hash");
-    println!("      status={:?} hash={:?} (identique attendu a hash3={})", status4, hash4, hash3);
+    println!(
+        "      status={:?} hash={:?} (identique attendu a hash3={})",
+        status4, hash4, hash3
+    );
     if status4.as_deref() != Some("processed") {
         failures.push("scenario 3: un payload de contenu identique renvoye doit rester traite normalement (pas d'erreur de contrainte UNIQUE remontee au client)".to_string());
     }

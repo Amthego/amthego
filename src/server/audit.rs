@@ -16,10 +16,10 @@
 //! payload recu -- c'est la cle primaire de `adn_store`). Il n'y a plus
 //! de risque de divergence entre deux implementations du meme nom.
 
+use super::parser::AmthePayload;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use unicode_normalization::UnicodeNormalization;
-use super::parser::AmthePayload;
 
 /// Applique NFC avant de pousser une chaine dans le buffer canonique.
 /// Corrige la meme trouvaille NFC que src/canonical.rs (ratifiee
@@ -236,7 +236,9 @@ pub fn signing_bytes(payload: &AmthePayload) -> Vec<u8> {
 
 impl HashChain {
     pub fn new() -> Self {
-        HashChain { entries: Vec::new() }
+        HashChain {
+            entries: Vec::new(),
+        }
     }
 
     /// Append-only. Retourne le hash reel calcule pour ce payload.
@@ -286,7 +288,9 @@ impl HashChain {
     pub fn is_replay(&self, payload: &AmthePayload) -> bool {
         let hash = canonical_hash(payload);
         let hash_v1 = canonical_hash_v1(payload);
-        self.entries.iter().any(|e| e.hash == hash || e.hash == hash_v1)
+        self.entries
+            .iter()
+            .any(|e| e.hash == hash || e.hash == hash_v1)
     }
 
     pub fn append_with_replay_flag(&mut self, payload: &AmthePayload) -> (AuditEntry, bool) {
@@ -317,7 +321,11 @@ impl HashChain {
         // memoire qu'au disque -- un hash deja present renvoie l'entree
         // EXISTANTE (meme seq/parent_hash), jamais une entree fantome que
         // le disque refusera de toute facon.
-        if let Some(existing) = self.entries.iter().find(|e| e.hash == hash || e.hash == hash_v1) {
+        if let Some(existing) = self
+            .entries
+            .iter()
+            .find(|e| e.hash == hash || e.hash == hash_v1)
+        {
             eprintln!(
                 "[Audit] replay detecte (hash={}) -- entree existante renvoyee (seq={}), aucune nouvelle entree creee",
                 &existing.hash[..23.min(existing.hash.len())],
@@ -337,9 +345,21 @@ impl HashChain {
         let entry = AuditEntry {
             hash,
             parent_hash,
-            sender: payload.intent.get("sender").cloned().unwrap_or_else(|| "unknown".into()),
-            receiver: payload.intent.get("receiver").cloned().unwrap_or_else(|| "unknown".into()),
-            purpose: payload.intent.get("purpose").cloned().unwrap_or_else(|| "unknown".into()),
+            sender: payload
+                .intent
+                .get("sender")
+                .cloned()
+                .unwrap_or_else(|| "unknown".into()),
+            receiver: payload
+                .intent
+                .get("receiver")
+                .cloned()
+                .unwrap_or_else(|| "unknown".into()),
+            purpose: payload
+                .intent
+                .get("purpose")
+                .cloned()
+                .unwrap_or_else(|| "unknown".into()),
             seq: next_seq,
         };
 
@@ -347,7 +367,11 @@ impl HashChain {
             "[Audit] seq={} hash={} parent={}",
             entry.seq,
             &entry.hash[..23.min(entry.hash.len())],
-            if entry.parent_hash == "root" { "root".to_string() } else { entry.parent_hash[..23.min(entry.parent_hash.len())].to_string() }
+            if entry.parent_hash == "root" {
+                "root".to_string()
+            } else {
+                entry.parent_hash[..23.min(entry.parent_hash.len())].to_string()
+            }
         );
 
         self.entries.push(entry.clone());
@@ -363,7 +387,10 @@ impl HashChain {
     }
 
     pub fn last_hash(&self) -> String {
-        self.entries.last().map(|e| e.hash.clone()).unwrap_or_else(|| "root".to_string())
+        self.entries
+            .last()
+            .map(|e| e.hash.clone())
+            .unwrap_or_else(|| "root".to_string())
     }
 
     /// Verifie que chaque maillon pointe bien sur le precedent.
@@ -423,32 +450,75 @@ mod tests {
     /// plus donner les memes octets signes que deux attributs separes.
     #[test]
     fn audit_hash_v2_separates_what_v1_confused() {
-        let rel = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>();
+        let rel = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<HashMap<_, _>>()
+        };
         let mut a = mk("owner", "inform");
-        a.relations = vec![rel(&[("type", "POSSESSES"), ("subject", "bot"), ("object", "role:x"), ("reason", "ok,role=false")])];
+        a.relations = vec![rel(&[
+            ("type", "POSSESSES"),
+            ("subject", "bot"),
+            ("object", "role:x"),
+            ("reason", "ok,role=false"),
+        ])];
         let mut b = mk("owner", "inform");
-        b.relations = vec![rel(&[("type", "POSSESSES"), ("subject", "bot"), ("object", "role:x"), ("reason", "ok"), ("role", "false")])];
-        assert_eq!(canonical_hash_v1(&a), canonical_hash_v1(&b), "la faille de la version 1");
+        b.relations = vec![rel(&[
+            ("type", "POSSESSES"),
+            ("subject", "bot"),
+            ("object", "role:x"),
+            ("reason", "ok"),
+            ("role", "false"),
+        ])];
+        assert_eq!(
+            canonical_hash_v1(&a),
+            canonical_hash_v1(&b),
+            "la faille de la version 1"
+        );
         assert_ne!(canonical_hash(&a), canonical_hash(&b));
         assert_ne!(canonical_hash(&a), canonical_hash_v1(&a));
         // Un ancien message renvoye est reconnu comme un renvoi.
         let mut chain = HashChain::new();
-        chain.entries.push(AuditEntry { hash: canonical_hash_v1(&a), parent_hash: "sha256:0".into(), sender: "owner".into(),
-                                        receiver: "bob".into(), purpose: "inform".into(), seq: 0 });
+        chain.entries.push(AuditEntry {
+            hash: canonical_hash_v1(&a),
+            parent_hash: "sha256:0".into(),
+            sender: "owner".into(),
+            receiver: "bob".into(),
+            purpose: "inform".into(),
+            seq: 0,
+        });
         let (_, replay) = chain.append_with_replay_flag(&a);
         assert!(replay);
     }
 
     #[test]
     fn signing_bytes_are_injective_on_separators() {
-        let rel = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>();
+        let rel = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<HashMap<_, _>>()
+        };
         let mut a = mk("owner", "inform");
-        a.relations = vec![rel(&[("type", "POSSESSES"), ("subject", "bot"), ("object", "role:x"), ("reason", "ok,role=false")])];
+        a.relations = vec![rel(&[
+            ("type", "POSSESSES"),
+            ("subject", "bot"),
+            ("object", "role:x"),
+            ("reason", "ok,role=false"),
+        ])];
         let mut b = mk("owner", "inform");
-        b.relations = vec![rel(&[("type", "POSSESSES"), ("subject", "bot"), ("object", "role:x"), ("reason", "ok"), ("role", "false")])];
+        b.relations = vec![rel(&[
+            ("type", "POSSESSES"),
+            ("subject", "bot"),
+            ("object", "role:x"),
+            ("reason", "ok"),
+            ("role", "false"),
+        ])];
         assert_ne!(signing_bytes(&a), signing_bytes(&b));
         let mut c = mk("owner", "inform");
-        c.intent.insert("reason".to_string(), "x|scope=all".to_string());
+        c.intent
+            .insert("reason".to_string(), "x|scope=all".to_string());
         let mut d = mk("owner", "inform");
         d.intent.insert("reason".to_string(), "x".to_string());
         d.intent.insert("scope".to_string(), "all".to_string());
@@ -468,9 +538,15 @@ mod tests {
     fn test_nfc_equivalent_field_values_produce_same_audit_hash() {
         let mut a = mk("alice", "query");
         let mut b = mk("alice", "query");
-        a.intent.insert("note".to_string(), "caf\u{00E9}".to_string());
-        b.intent.insert("note".to_string(), "cafe\u{0301}".to_string());
-        assert_ne!(a.intent.get("note"), b.intent.get("note"), "bytes bruts differents avant normalisation");
+        a.intent
+            .insert("note".to_string(), "caf\u{00E9}".to_string());
+        b.intent
+            .insert("note".to_string(), "cafe\u{0301}".to_string());
+        assert_ne!(
+            a.intent.get("note"),
+            b.intent.get("note"),
+            "bytes bruts differents avant normalisation"
+        );
         assert_eq!(canonical_hash(&a), canonical_hash(&b));
     }
 
@@ -492,7 +568,8 @@ mod tests {
     fn test_parent_hash_excluded_from_hash() {
         let a = mk("alice", "query");
         let mut b = mk("alice", "query");
-        b.meta.insert("PARENT_HASH".to_string(), "sha256:deadbeef".to_string());
+        b.meta
+            .insert("PARENT_HASH".to_string(), "sha256:deadbeef".to_string());
         assert_eq!(canonical_hash(&a), canonical_hash(&b));
     }
 
@@ -526,11 +603,23 @@ mod tests {
         let (first, first_replay) = chain.append_with_replay_flag(&mk("alice", "query"));
         let (replay, is_replay) = chain.append_with_replay_flag(&mk("alice", "query")); // contenu identique
         assert!(!first_replay, "premier envoi: pas un replay");
-        assert!(is_replay, "renvoi identique: doit etre signale comme replay");
+        assert!(
+            is_replay,
+            "renvoi identique: doit etre signale comme replay"
+        );
 
-        assert_eq!(replay.seq, first.seq, "un replay ne doit jamais consommer un nouveau seq");
-        assert_eq!(replay.parent_hash, first.parent_hash, "un replay doit renvoyer l'entree existante telle quelle");
-        assert_ne!(replay.parent_hash, replay.hash, "une entree ne peut pas etre son propre parent");
+        assert_eq!(
+            replay.seq, first.seq,
+            "un replay ne doit jamais consommer un nouveau seq"
+        );
+        assert_eq!(
+            replay.parent_hash, first.parent_hash,
+            "un replay doit renvoyer l'entree existante telle quelle"
+        );
+        assert_ne!(
+            replay.parent_hash, replay.hash,
+            "une entree ne peut pas etre son propre parent"
+        );
         assert_eq!(chain.len(), 1, "aucune entree fantome ajoutee en memoire");
     }
 
@@ -557,15 +646,21 @@ mod tests {
     fn test_signing_bytes_excludes_own_signature_field() {
         let a = mk("alice", "query");
         let mut b = mk("alice", "query");
-        b.intent.insert("signature".to_string(), "deadbeef".repeat(16));
-        assert_eq!(signing_bytes(&a), signing_bytes(&b), "un message ne peut pas se signer lui-meme");
+        b.intent
+            .insert("signature".to_string(), "deadbeef".repeat(16));
+        assert_eq!(
+            signing_bytes(&a),
+            signing_bytes(&b),
+            "un message ne peut pas se signer lui-meme"
+        );
     }
 
     #[test]
     fn test_signing_bytes_excludes_parent_hash_like_canonical_hash() {
         let a = mk("alice", "query");
         let mut b = mk("alice", "query");
-        b.meta.insert("PARENT_HASH".to_string(), "sha256:deadbeef".to_string());
+        b.meta
+            .insert("PARENT_HASH".to_string(), "sha256:deadbeef".to_string());
         assert_eq!(signing_bytes(&a), signing_bytes(&b));
     }
 
@@ -574,7 +669,11 @@ mod tests {
         let a = mk("alice", "query");
         let mut b = mk("alice", "query");
         b.meta.insert("public_key".to_string(), "aa".repeat(32));
-        assert_ne!(signing_bytes(&a), signing_bytes(&b), "la cle publique doit etre liee a la signature");
+        assert_ne!(
+            signing_bytes(&a),
+            signing_bytes(&b),
+            "la cle publique doit etre liee a la signature"
+        );
     }
 
     #[test]
@@ -619,7 +718,11 @@ mod tests {
         };
         chain.entries.push(e0);
         chain.entries.push(e2);
-        assert_eq!(chain.len(), 2, "seule la realite persistee (2 lignes) est rechargee, pas 3");
+        assert_eq!(
+            chain.len(),
+            2,
+            "seule la realite persistee (2 lignes) est rechargee, pas 3"
+        );
 
         let next = chain.append(&mk("alice", "restart_test_new"));
         assert_eq!(

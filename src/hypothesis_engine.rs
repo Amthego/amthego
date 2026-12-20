@@ -105,8 +105,14 @@ impl EntanglementHypothesis {
     /// label resolu si disponible, sinon le QID brut -- jamais d'echec silencieux,
     /// le sujet/objet doivent toujours designer quelque chose d'identifiable.
     pub fn to_amthe_relation(&self) -> String {
-        let subject = self.subject_label.clone().unwrap_or_else(|| self.subject_qid.clone());
-        let object = self.object_label.clone().unwrap_or_else(|| self.object_qid.clone());
+        let subject = self
+            .subject_label
+            .clone()
+            .unwrap_or_else(|| self.subject_qid.clone());
+        let object = self
+            .object_label
+            .clone()
+            .unwrap_or_else(|| self.object_qid.clone());
         format!(
             "RELATION [type=ASSUMES, subject={subject}, object={object}, sigma={:.2}, \
              source=hypothesis_engine, derived_from=common_neighbour_pattern, \
@@ -178,9 +184,12 @@ mod tests {
     #[test]
     fn test_to_amthe_relation_uses_labels_when_available() {
         let h = EntanglementHypothesis::new(
-            "Q7186", "Q37463",
-            Some("Marie Curie".to_string()), Some("Irène Joliot-Curie".to_string()),
-            5, 0.8,
+            "Q7186",
+            "Q37463",
+            Some("Marie Curie".to_string()),
+            Some("Irène Joliot-Curie".to_string()),
+            5,
+            0.8,
         );
         let rel = h.to_amthe_relation();
         assert!(rel.contains("type=ASSUMES"));

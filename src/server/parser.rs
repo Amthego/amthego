@@ -1,7 +1,7 @@
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
 /// AMTHE Payload Parser
 use std::collections::HashMap;
-use serde::{Serialize, Deserialize};
-use base64::Engine as _;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AmthePayload {
@@ -119,7 +119,8 @@ impl std::error::Error for ParseError {}
 fn record_scope_lock(payload: &mut AmthePayload, map: HashMap<String, String>) {
     if payload.scope_lock.is_some() {
         payload.parse_warnings.push(
-            "SCOPE_LOCK: bloc SCOPE_LOCK supplementaire ignore (un seul actif par payload)".to_string()
+            "SCOPE_LOCK: bloc SCOPE_LOCK supplementaire ignore (un seul actif par payload)"
+                .to_string(),
         );
     } else {
         payload.scope_lock = Some(map);
@@ -131,7 +132,8 @@ fn record_scope_lock(payload: &mut AmthePayload, map: HashMap<String, String>) {
 fn record_error_signal_request(payload: &mut AmthePayload, map: HashMap<String, String>) {
     if payload.error_signal_request.is_some() {
         payload.parse_warnings.push(
-            "ERROR_SIGNAL: bloc ERROR_SIGNAL supplementaire ignore (un seul actif par payload)".to_string()
+            "ERROR_SIGNAL: bloc ERROR_SIGNAL supplementaire ignore (un seul actif par payload)"
+                .to_string(),
         );
     } else {
         payload.error_signal_request = Some(map);
@@ -155,16 +157,17 @@ fn record_error_signal_request(payload: &mut AmthePayload, map: HashMap<String, 
 /// entier (meme politique R7 que RELATION/DEFINE malformes).
 fn record_compressed_payload(payload: &mut AmthePayload, map: HashMap<String, String>) {
     let Some(data_b64) = map.get("data") else {
-        payload.parse_warnings.push(
-            "COMPRESSED_PAYLOAD: champ 'data' absent, bloc ignore".to_string()
-        );
+        payload
+            .parse_warnings
+            .push("COMPRESSED_PAYLOAD: champ 'data' absent, bloc ignore".to_string());
         return;
     };
     let bytes = match base64::engine::general_purpose::STANDARD.decode(data_b64) {
         Ok(b) => b,
         Err(e) => {
             payload.parse_warnings.push(format!(
-                "COMPRESSED_PAYLOAD: base64 invalide, bloc ignore -- {}", e
+                "COMPRESSED_PAYLOAD: base64 invalide, bloc ignore -- {}",
+                e
             ));
             return;
         }
@@ -176,7 +179,9 @@ fn record_compressed_payload(payload: &mut AmthePayload, map: HashMap<String, St
             payload.uncertainty.extend(uncertainty);
         }
         Err(e) => {
-            payload.parse_warnings.push(format!(
+            payload
+                .parse_warnings
+                .push(format!(
                 "COMPRESSED_PAYLOAD: decompression Master Compresseur echouee, bloc ignore -- {}", e
             ));
         }
@@ -196,11 +201,17 @@ fn check_sigma_range(payload: &AmthePayload) -> Result<(), ParseError> {
     for (block, map) in maps {
         for key in ["sigma", "σ"] {
             if let Some(v) = map.get(key) {
-                let ok = v.trim().parse::<f64>().map(|x| x.is_finite() && (0.0..=1.0).contains(&x)).unwrap_or(false);
+                let ok = v
+                    .trim()
+                    .parse::<f64>()
+                    .map(|x| x.is_finite() && (0.0..=1.0).contains(&x))
+                    .unwrap_or(false);
                 if !ok {
                     return Err(ParseError::InvalidFormat(format!(
                         "invalid_sigma: {} {}={}, attendu un nombre entre 0 et 1",
-                        block, key, v.chars().take(40).collect::<String>()
+                        block,
+                        key,
+                        v.chars().take(40).collect::<String>()
                     )));
                 }
             }
@@ -221,7 +232,9 @@ fn generic_block_name(line: &str) -> Option<&str> {
     let name = name.trim_end();
     let ok = !name.is_empty()
         && name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-        && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
     let _ = rest;
     ok.then_some(name)
 }
@@ -270,7 +283,11 @@ pub fn parse_payload(raw: &str) -> Result<AmthePayload, ParseError> {
         }
         let version = parts[0];
         let nums: Vec<&str> = version.strip_prefix('v')?.split('.').collect();
-        if !(2..=3).contains(&nums.len()) || nums.iter().any(|n| n.is_empty() || !n.chars().all(|c| c.is_ascii_digit())) {
+        if !(2..=3).contains(&nums.len())
+            || nums
+                .iter()
+                .any(|n| n.is_empty() || !n.chars().all(|c| c.is_ascii_digit()))
+        {
             return None;
         }
         let mode = parts[1].strip_prefix("MODE=")?;
@@ -321,7 +338,9 @@ pub fn parse_payload(raw: &str) -> Result<AmthePayload, ParseError> {
 
         if unknown_depth > 0 {
             if trimmed_line == "---END---" {
-                payload.parse_warnings.push("bloc non interprete jamais ferme avant ---END---".to_string());
+                payload
+                    .parse_warnings
+                    .push("bloc non interprete jamais ferme avant ---END---".to_string());
                 break;
             }
             unknown_depth += bracket_balance(trimmed_line);
@@ -333,18 +352,21 @@ pub fn parse_payload(raw: &str) -> Result<AmthePayload, ParseError> {
                 in_container = None;
             } else if !trimmed_line.is_empty() {
                 let parsed = match container {
-                    "RELATIONS" => parse_relations_line(trimmed_line)
-                        .map(|m| { payload.relations.push(m); }),
-                    "CONSTRAINTS" => parse_constraints_line(trimmed_line)
-                        .map(|m| { payload.relations.push(m); }),
-                    "UNCERTAINTY" => parse_uncertainty_line(trimmed_line)
-                        .map(|m| { payload.uncertainty.push(m); }),
+                    "RELATIONS" => parse_relations_line(trimmed_line).map(|m| {
+                        payload.relations.push(m);
+                    }),
+                    "CONSTRAINTS" => parse_constraints_line(trimmed_line).map(|m| {
+                        payload.relations.push(m);
+                    }),
+                    "UNCERTAINTY" => parse_uncertainty_line(trimmed_line).map(|m| {
+                        payload.uncertainty.push(m);
+                    }),
                     _ => unreachable!("in_container n'est jamais qu'une de ces 3 valeurs"),
                 };
                 if let Err(e) = parsed {
-                    payload.parse_warnings.push(format!(
-                        "{}: ligne ignoree -- {}", container, e
-                    ));
+                    payload
+                        .parse_warnings
+                        .push(format!("{}: ligne ignoree -- {}", container, e));
                 }
             }
             continue;
@@ -361,7 +383,10 @@ pub fn parse_payload(raw: &str) -> Result<AmthePayload, ParseError> {
         // message ("conteneur suivant demarre avant fermeture" au lieu de
         // "jamais fermee avant ---END---"). Le flush doit etre CONDITIONNE a
         // l'entree reelle en conteneur -- deplace a l'interieur du `if`.
-        if trimmed_line == "RELATIONS [" || trimmed_line == "CONSTRAINTS [" || trimmed_line == "UNCERTAINTY [" {
+        if trimmed_line == "RELATIONS ["
+            || trimmed_line == "CONSTRAINTS ["
+            || trimmed_line == "UNCERTAINTY ["
+        {
             // L'entree en mode conteneur ignorait un bloc simple-ligne encore
             // en attente dans `current_block` (le plus souvent DEFINE), sans
             // jamais appeler son parseur -- perte silencieuse, zero
@@ -450,7 +475,15 @@ pub fn parse_payload(raw: &str) -> Result<AmthePayload, ParseError> {
         // tokens (identifiant + type) entre le mot-cle et le crochet.
         let is_define = trimmed_line.starts_with("DEFINE ");
 
-        if is_meta || is_intent || is_relation || is_define || is_guardrail || is_scope_lock || is_error_signal || is_compressed_payload {
+        if is_meta
+            || is_intent
+            || is_relation
+            || is_define
+            || is_guardrail
+            || is_scope_lock
+            || is_error_signal
+            || is_compressed_payload
+        {
             // Save previous block if exists
             if !current_block.is_empty() && !block_name.is_empty() {
                 match block_name.as_str() {
@@ -504,7 +537,24 @@ pub fn parse_payload(raw: &str) -> Result<AmthePayload, ParseError> {
 
             // Start new block
             in_block = true;
-            block_name = if is_meta { "META" } else if is_intent { "INTENT_PAYLOAD" } else if is_relation { "RELATION" } else if is_guardrail { "GUARDRAIL_REPORT" } else if is_scope_lock { "SCOPE_LOCK" } else if is_error_signal { "ERROR_SIGNAL" } else if is_compressed_payload { "COMPRESSED_PAYLOAD" } else { "DEFINE" }.to_string();
+            block_name = if is_meta {
+                "META"
+            } else if is_intent {
+                "INTENT_PAYLOAD"
+            } else if is_relation {
+                "RELATION"
+            } else if is_guardrail {
+                "GUARDRAIL_REPORT"
+            } else if is_scope_lock {
+                "SCOPE_LOCK"
+            } else if is_error_signal {
+                "ERROR_SIGNAL"
+            } else if is_compressed_payload {
+                "COMPRESSED_PAYLOAD"
+            } else {
+                "DEFINE"
+            }
+            .to_string();
             current_block = trimmed_line.to_string();
 
             // Check if block ends on same line. Cas particulier DEFINE : le
@@ -527,39 +577,39 @@ pub fn parse_payload(raw: &str) -> Result<AmthePayload, ParseError> {
                     // payloads reels/exemples de ce depot.
                     "RELATION" => match parse_block(&current_block) {
                         Ok(relation) => payload.relations.push(relation),
-                        Err(e) => payload.parse_warnings.push(format!(
-                            "RELATION mal formee ignoree -- {}", e
-                        )),
+                        Err(e) => payload
+                            .parse_warnings
+                            .push(format!("RELATION mal formee ignoree -- {}", e)),
                     },
                     "DEFINE" => match parse_define_block(&current_block) {
                         Ok(def) => payload.defines.push(def),
-                        Err(e) => payload.parse_warnings.push(format!(
-                            "R7: bloc DEFINE mal forme ignore -- {}", e
-                        )),
+                        Err(e) => payload
+                            .parse_warnings
+                            .push(format!("R7: bloc DEFINE mal forme ignore -- {}", e)),
                     },
                     "GUARDRAIL_REPORT" => match parse_block(&current_block) {
                         Ok(report) => payload.guardrail_reports.push(report),
-                        Err(e) => payload.parse_warnings.push(format!(
-                            "GUARDRAIL_REPORT mal forme ignore -- {}", e
-                        )),
+                        Err(e) => payload
+                            .parse_warnings
+                            .push(format!("GUARDRAIL_REPORT mal forme ignore -- {}", e)),
                     },
                     "SCOPE_LOCK" => match parse_block(&current_block) {
                         Ok(lock) => record_scope_lock(&mut payload, lock),
-                        Err(e) => payload.parse_warnings.push(format!(
-                            "SCOPE_LOCK mal forme ignore -- {}", e
-                        )),
+                        Err(e) => payload
+                            .parse_warnings
+                            .push(format!("SCOPE_LOCK mal forme ignore -- {}", e)),
                     },
                     "ERROR_SIGNAL" => match parse_block(&current_block) {
                         Ok(req) => record_error_signal_request(&mut payload, req),
-                        Err(e) => payload.parse_warnings.push(format!(
-                            "ERROR_SIGNAL mal forme ignore -- {}", e
-                        )),
+                        Err(e) => payload
+                            .parse_warnings
+                            .push(format!("ERROR_SIGNAL mal forme ignore -- {}", e)),
                     },
                     "COMPRESSED_PAYLOAD" => match parse_block(&current_block) {
                         Ok(map) => record_compressed_payload(&mut payload, map),
-                        Err(e) => payload.parse_warnings.push(format!(
-                            "COMPRESSED_PAYLOAD mal forme ignore -- {}", e
-                        )),
+                        Err(e) => payload
+                            .parse_warnings
+                            .push(format!("COMPRESSED_PAYLOAD mal forme ignore -- {}", e)),
                     },
                     _ => {}
                 }
@@ -591,39 +641,39 @@ pub fn parse_payload(raw: &str) -> Result<AmthePayload, ParseError> {
                 // d'ignorer, pour les 4 blocs qui partageaient le trou.
                 "RELATION" => match parse_block(&current_block) {
                     Ok(relation) => payload.relations.push(relation),
-                    Err(e) => payload.parse_warnings.push(format!(
-                        "RELATION mal formee ignoree -- {}", e
-                    )),
+                    Err(e) => payload
+                        .parse_warnings
+                        .push(format!("RELATION mal formee ignoree -- {}", e)),
                 },
                 "DEFINE" => match parse_define_block(&current_block) {
                     Ok(def) => payload.defines.push(def),
-                    Err(e) => payload.parse_warnings.push(format!(
-                        "R7: bloc DEFINE mal forme ignore -- {}", e
-                    )),
+                    Err(e) => payload
+                        .parse_warnings
+                        .push(format!("R7: bloc DEFINE mal forme ignore -- {}", e)),
                 },
                 "GUARDRAIL_REPORT" => match parse_block(&current_block) {
                     Ok(report) => payload.guardrail_reports.push(report),
-                    Err(e) => payload.parse_warnings.push(format!(
-                        "GUARDRAIL_REPORT mal forme ignore -- {}", e
-                    )),
+                    Err(e) => payload
+                        .parse_warnings
+                        .push(format!("GUARDRAIL_REPORT mal forme ignore -- {}", e)),
                 },
                 "SCOPE_LOCK" => match parse_block(&current_block) {
                     Ok(lock) => record_scope_lock(&mut payload, lock),
-                    Err(e) => payload.parse_warnings.push(format!(
-                        "SCOPE_LOCK mal forme ignore -- {}", e
-                    )),
+                    Err(e) => payload
+                        .parse_warnings
+                        .push(format!("SCOPE_LOCK mal forme ignore -- {}", e)),
                 },
                 "ERROR_SIGNAL" => match parse_block(&current_block) {
                     Ok(req) => record_error_signal_request(&mut payload, req),
-                    Err(e) => payload.parse_warnings.push(format!(
-                        "ERROR_SIGNAL mal forme ignore -- {}", e
-                    )),
+                    Err(e) => payload
+                        .parse_warnings
+                        .push(format!("ERROR_SIGNAL mal forme ignore -- {}", e)),
                 },
                 "COMPRESSED_PAYLOAD" => match parse_block(&current_block) {
                     Ok(map) => record_compressed_payload(&mut payload, map),
-                    Err(e) => payload.parse_warnings.push(format!(
-                        "COMPRESSED_PAYLOAD mal forme ignore -- {}", e
-                    )),
+                    Err(e) => payload
+                        .parse_warnings
+                        .push(format!("COMPRESSED_PAYLOAD mal forme ignore -- {}", e)),
                 },
                 _ => {}
             }
@@ -636,7 +686,8 @@ pub fn parse_payload(raw: &str) -> Result<AmthePayload, ParseError> {
             break;
         } else if let Some(name) = generic_block_name(trimmed_line) {
             payload.parse_warnings.push(format!(
-                "bloc {} non interprete par ce serveur, ignore", name
+                "bloc {} non interprete par ce serveur, ignore",
+                name
             ));
             unknown_depth = bracket_balance(trimmed_line).max(0);
         } else if !trimmed_line.is_empty() && !is_spec_top_level_line(trimmed_line) {
@@ -667,54 +718,48 @@ pub fn parse_payload(raw: &str) -> Result<AmthePayload, ParseError> {
     // `?` y propage deja une erreur dure (payload entier rejete), donc pas
     // de perte silencieuse possible pour ces deux blocs.
     match block_name.as_str() {
-        "DEFINE" if !current_block.is_empty() => {
-            match parse_define_block(&current_block) {
-                Ok(def) => payload.defines.push(def),
-                Err(e) => payload.parse_warnings.push(format!(
-                    "R7: bloc DEFINE mal forme ignore (jamais ferme avant ---END---) -- {}", e
-                )),
-            }
-        }
-        "RELATION" if !current_block.is_empty() => {
-            match parse_block(&current_block) {
-                Ok(relation) => payload.relations.push(relation),
-                Err(e) => payload.parse_warnings.push(format!(
-                    "RELATION mal formee ignoree (jamais fermee avant ---END---) -- {}", e
-                )),
-            }
-        }
-        "GUARDRAIL_REPORT" if !current_block.is_empty() => {
-            match parse_block(&current_block) {
-                Ok(report) => payload.guardrail_reports.push(report),
-                Err(e) => payload.parse_warnings.push(format!(
-                    "GUARDRAIL_REPORT mal forme ignore (jamais ferme avant ---END---) -- {}", e
-                )),
-            }
-        }
-        "SCOPE_LOCK" if !current_block.is_empty() => {
-            match parse_block(&current_block) {
-                Ok(lock) => record_scope_lock(&mut payload, lock),
-                Err(e) => payload.parse_warnings.push(format!(
-                    "SCOPE_LOCK mal forme ignore (jamais ferme avant ---END---) -- {}", e
-                )),
-            }
-        }
-        "ERROR_SIGNAL" if !current_block.is_empty() => {
-            match parse_block(&current_block) {
-                Ok(req) => record_error_signal_request(&mut payload, req),
-                Err(e) => payload.parse_warnings.push(format!(
-                    "ERROR_SIGNAL mal forme ignore (jamais ferme avant ---END---) -- {}", e
-                )),
-            }
-        }
-        "COMPRESSED_PAYLOAD" if !current_block.is_empty() => {
-            match parse_block(&current_block) {
-                Ok(map) => record_compressed_payload(&mut payload, map),
-                Err(e) => payload.parse_warnings.push(format!(
-                    "COMPRESSED_PAYLOAD mal forme ignore (jamais ferme avant ---END---) -- {}", e
-                )),
-            }
-        }
+        "DEFINE" if !current_block.is_empty() => match parse_define_block(&current_block) {
+            Ok(def) => payload.defines.push(def),
+            Err(e) => payload.parse_warnings.push(format!(
+                "R7: bloc DEFINE mal forme ignore (jamais ferme avant ---END---) -- {}",
+                e
+            )),
+        },
+        "RELATION" if !current_block.is_empty() => match parse_block(&current_block) {
+            Ok(relation) => payload.relations.push(relation),
+            Err(e) => payload.parse_warnings.push(format!(
+                "RELATION mal formee ignoree (jamais fermee avant ---END---) -- {}",
+                e
+            )),
+        },
+        "GUARDRAIL_REPORT" if !current_block.is_empty() => match parse_block(&current_block) {
+            Ok(report) => payload.guardrail_reports.push(report),
+            Err(e) => payload.parse_warnings.push(format!(
+                "GUARDRAIL_REPORT mal forme ignore (jamais ferme avant ---END---) -- {}",
+                e
+            )),
+        },
+        "SCOPE_LOCK" if !current_block.is_empty() => match parse_block(&current_block) {
+            Ok(lock) => record_scope_lock(&mut payload, lock),
+            Err(e) => payload.parse_warnings.push(format!(
+                "SCOPE_LOCK mal forme ignore (jamais ferme avant ---END---) -- {}",
+                e
+            )),
+        },
+        "ERROR_SIGNAL" if !current_block.is_empty() => match parse_block(&current_block) {
+            Ok(req) => record_error_signal_request(&mut payload, req),
+            Err(e) => payload.parse_warnings.push(format!(
+                "ERROR_SIGNAL mal forme ignore (jamais ferme avant ---END---) -- {}",
+                e
+            )),
+        },
+        "COMPRESSED_PAYLOAD" if !current_block.is_empty() => match parse_block(&current_block) {
+            Ok(map) => record_compressed_payload(&mut payload, map),
+            Err(e) => payload.parse_warnings.push(format!(
+                "COMPRESSED_PAYLOAD mal forme ignore (jamais ferme avant ---END---) -- {}",
+                e
+            )),
+        },
         _ => {}
     }
 
@@ -722,13 +767,28 @@ pub fn parse_payload(raw: &str) -> Result<AmthePayload, ParseError> {
 
     detect_disjunctive_obligation_ambiguity(&mut payload);
 
-    eprintln!("[Parser] Parsed AMTHE v{} MODE={}", payload.version, payload.mode);
+    eprintln!(
+        "[Parser] Parsed AMTHE v{} MODE={}",
+        payload.version, payload.mode
+    );
     eprintln!("[Parser] META: {} fields", payload.meta.len());
     eprintln!("[Parser] INTENT: {} fields", payload.intent.len());
     eprintln!("[Parser] RELATIONS: {} blocks", payload.relations.len());
-    eprintln!("[Parser] DEFINE: {} blocks ({} avertissement(s) R7)", payload.defines.len(), payload.parse_warnings.len());
-    eprintln!("[Parser] GUARDRAIL_REPORT: {} blocks, SCOPE_LOCK: {}, ERROR_SIGNAL_REQUEST: {}", payload.guardrail_reports.len(), payload.scope_lock.is_some(), payload.error_signal_request.is_some());
-    eprintln!("[Parser] UNCERTAINTY: {} entries", payload.uncertainty.len());
+    eprintln!(
+        "[Parser] DEFINE: {} blocks ({} avertissement(s) R7)",
+        payload.defines.len(),
+        payload.parse_warnings.len()
+    );
+    eprintln!(
+        "[Parser] GUARDRAIL_REPORT: {} blocks, SCOPE_LOCK: {}, ERROR_SIGNAL_REQUEST: {}",
+        payload.guardrail_reports.len(),
+        payload.scope_lock.is_some(),
+        payload.error_signal_request.is_some()
+    );
+    eprintln!(
+        "[Parser] UNCERTAINTY: {} entries",
+        payload.uncertainty.len()
+    );
 
     Ok(payload)
 }
@@ -800,7 +860,8 @@ fn detect_disjunctive_obligation_ambiguity(payload: &mut AmthePayload) {
         })
         .collect();
 
-    let mut already_warned: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    let mut already_warned: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
 
     for (pair_a, pair_b) in &either_or_pairs {
         for i in 0..obligations.len() {
@@ -846,9 +907,9 @@ fn detect_disjunctive_obligation_ambiguity(payload: &mut AmthePayload) {
 /// enregistre dans `payload.defines`), avec avertissement, exactement la
 /// regle R7 (§19).
 fn parse_define_block(block: &str) -> Result<HashMap<String, String>, ParseError> {
-    let rest = block
-        .strip_prefix("DEFINE ")
-        .ok_or_else(|| ParseError::MalformedBlock("bloc DEFINE sans prefixe attendu".to_string()))?;
+    let rest = block.strip_prefix("DEFINE ").ok_or_else(|| {
+        ParseError::MalformedBlock("bloc DEFINE sans prefixe attendu".to_string())
+    })?;
 
     let header = match rest.find('[') {
         Some(idx) => &rest[..idx],
@@ -942,7 +1003,8 @@ fn take_trailing_attrs(rest: &str) -> Result<(String, HashMap<String, String>), 
                     }
                     None => {
                         return Err(ParseError::MalformedBlock(format!(
-                            "attribut sans '=': {:?}", pair
+                            "attribut sans '=': {:?}",
+                            pair
                         )));
                     }
                 }
@@ -1036,7 +1098,8 @@ fn parse_constraints_line(line: &str) -> Result<HashMap<String, String>, ParseEr
 
 /// `pub(crate)` depuis 2026-09-29, meme raison que `VALID_CONSTRAINT_MODALITIES`
 /// ci-dessus.
-pub(crate) const VALID_UNCERTAINTY_STATUSES: &[&str] = &["ESTIMATED", "INFERRED", "UNKNOWN", "MEASURED"];
+pub(crate) const VALID_UNCERTAINTY_STATUSES: &[&str] =
+    &["ESTIMATED", "INFERRED", "UNKNOWN", "MEASURED"];
 
 /// Ligne interieure d'un bloc `UNCERTAINTY [...]` (spec §8) :
 /// `identifiant STATUT [sigma=...]`. Pas de forme plate existante vers
@@ -1070,8 +1133,12 @@ fn parse_uncertainty_line(line: &str) -> Result<HashMap<String, String>, ParseEr
 fn parse_block(block: &str) -> Result<HashMap<String, String>, ParseError> {
     let mut map = HashMap::new();
 
-    let start = block.find('[').ok_or_else(|| ParseError::MalformedBlock("Missing [".to_string()))?;
-    let end = block.rfind(']').ok_or_else(|| ParseError::MalformedBlock("Missing ]".to_string()))?;
+    let start = block
+        .find('[')
+        .ok_or_else(|| ParseError::MalformedBlock("Missing [".to_string()))?;
+    let end = block
+        .rfind(']')
+        .ok_or_else(|| ParseError::MalformedBlock("Missing ]".to_string()))?;
 
     let content = &block[start + 1..end];
 
@@ -1082,7 +1149,10 @@ fn parse_block(block: &str) -> Result<HashMap<String, String>, ParseError> {
         }
         match pair.split_once('=') {
             Some((key, value)) => {
-                map.insert(key.trim().to_string(), value.trim().trim_matches('"').to_string());
+                map.insert(
+                    key.trim().to_string(),
+                    value.trim().trim_matches('"').to_string(),
+                );
             }
             None => {
                 // Avant: ignore silencieusement un fragment sans '=' -- une
@@ -1118,7 +1188,10 @@ RELATION [type=equals, subject=x, object=y]
         let payload = result.unwrap();
         assert_eq!(payload.version, "v5.0.0");
         assert_eq!(payload.mode, "A");
-        assert_eq!(payload.meta.get("encoder"), Some(&"Agent_CLAUDE".to_string()));
+        assert_eq!(
+            payload.meta.get("encoder"),
+            Some(&"Agent_CLAUDE".to_string())
+        );
         assert_eq!(payload.intent.get("purpose"), Some(&"test".to_string()));
         assert_eq!(payload.relations.len(), 1);
     }
@@ -1133,7 +1206,10 @@ INTENT_PAYLOAD [purpose=test, sender=alice, receiver=bob]
 ---END---"#;
 
         let payload = parse_payload(payload_str).unwrap();
-        assert_eq!(payload.meta.get("produced_by"), Some(&"Report, final version".to_string()));
+        assert_eq!(
+            payload.meta.get("produced_by"),
+            Some(&"Report, final version".to_string())
+        );
     }
 
     #[test]
@@ -1186,8 +1262,9 @@ INTENT_PAYLOAD [purpose=test, sender=alice, receiver=bob]
         let relations = vec![r1];
         let uncertainty = vec![u1];
 
-        let compressed = crate::compression::master::master_compress(&defines, &relations, &uncertainty)
-            .expect("master_compress should succeed");
+        let compressed =
+            crate::compression::master::master_compress(&defines, &relations, &uncertainty)
+                .expect("master_compress should succeed");
         let data_b64 = base64::engine::general_purpose::STANDARD.encode(&compressed);
 
         let payload_str = format!(
@@ -1196,7 +1273,11 @@ INTENT_PAYLOAD [purpose=test, sender=alice, receiver=bob]
         );
 
         let payload = parse_payload(&payload_str).unwrap();
-        assert!(payload.parse_warnings.is_empty(), "warnings inattendus: {:?}", payload.parse_warnings);
+        assert!(
+            payload.parse_warnings.is_empty(),
+            "warnings inattendus: {:?}",
+            payload.parse_warnings
+        );
         assert_eq!(payload.defines, defines);
         assert_eq!(payload.relations, relations);
         assert_eq!(payload.uncertainty, uncertainty);
@@ -1212,7 +1293,10 @@ COMPRESSED_PAYLOAD [data=not_valid_base64!!!]
 
         let payload = parse_payload(payload_str).unwrap();
         assert!(payload.defines.is_empty());
-        assert!(payload.parse_warnings.iter().any(|w| w.contains("COMPRESSED_PAYLOAD")));
+        assert!(payload
+            .parse_warnings
+            .iter()
+            .any(|w| w.contains("COMPRESSED_PAYLOAD")));
     }
 
     #[test]
@@ -1224,7 +1308,10 @@ COMPRESSED_PAYLOAD [foo=bar]
 ---END---"#;
 
         let payload = parse_payload(payload_str).unwrap();
-        assert!(payload.parse_warnings.iter().any(|w| w.contains("COMPRESSED_PAYLOAD") && w.contains("data")));
+        assert!(payload
+            .parse_warnings
+            .iter()
+            .any(|w| w.contains("COMPRESSED_PAYLOAD") && w.contains("data")));
     }
 
     #[test]
@@ -1303,9 +1390,15 @@ DEFINE patient human [id=e001]
 ---END---"#;
 
         let payload = parse_payload(payload_str).unwrap();
-        assert!(payload.defines.is_empty(), "un DEFINE mal forme ne doit pas etre enregistre");
-        assert!(payload.parse_warnings.iter().any(|w| w.starts_with("R7:")),
-                "un avertissement R7 est attendu: {:?}", payload.parse_warnings);
+        assert!(
+            payload.defines.is_empty(),
+            "un DEFINE mal forme ne doit pas etre enregistre"
+        );
+        assert!(
+            payload.parse_warnings.iter().any(|w| w.starts_with("R7:")),
+            "un avertissement R7 est attendu: {:?}",
+            payload.parse_warnings
+        );
     }
 
     #[test]
@@ -1321,8 +1414,11 @@ DEFINE patient human [id=e001]
 
         let payload = parse_payload(payload_str).unwrap();
         assert!(payload.defines.is_empty());
-        assert!(payload.parse_warnings.iter().any(|w| w.starts_with("R7:")),
-                "un avertissement R7 est attendu: {:?}", payload.parse_warnings);
+        assert!(
+            payload.parse_warnings.iter().any(|w| w.starts_with("R7:")),
+            "un avertissement R7 est attendu: {:?}",
+            payload.parse_warnings
+        );
     }
 
     #[test]
@@ -1356,9 +1452,18 @@ DEFINE patient AS human [id=e001]
             ---END---";
 
         let payload = parse_payload(payload_str).unwrap();
-        assert!(payload.relations.is_empty(), "une RELATION mal formee ne doit pas etre enregistree");
-        assert!(payload.parse_warnings.iter().any(|w| w.contains("RELATION")),
-                "un avertissement est attendu pour la RELATION mal formee: {:?}", payload.parse_warnings);
+        assert!(
+            payload.relations.is_empty(),
+            "une RELATION mal formee ne doit pas etre enregistree"
+        );
+        assert!(
+            payload
+                .parse_warnings
+                .iter()
+                .any(|w| w.contains("RELATION")),
+            "un avertissement est attendu pour la RELATION mal formee: {:?}",
+            payload.parse_warnings
+        );
     }
 
     #[test]
@@ -1373,8 +1478,14 @@ DEFINE patient AS human [id=e001]
 
         let payload = parse_payload(payload_str).unwrap();
         assert!(payload.relations.is_empty());
-        assert!(payload.parse_warnings.iter().any(|w| w.contains("RELATION") && w.contains("jamais fermee")),
-                "un avertissement 'jamais fermee' est attendu: {:?}", payload.parse_warnings);
+        assert!(
+            payload
+                .parse_warnings
+                .iter()
+                .any(|w| w.contains("RELATION") && w.contains("jamais fermee")),
+            "un avertissement 'jamais fermee' est attendu: {:?}",
+            payload.parse_warnings
+        );
     }
 
     #[test]
@@ -1393,9 +1504,18 @@ DEFINE patient AS human [id=e001]
         let payload = parse_payload(payload_str).unwrap();
         // Seule la seconde RELATION (bien formee) doit survivre.
         assert_eq!(payload.relations.len(), 1);
-        assert_eq!(payload.relations[0].get("subject"), Some(&"e002".to_string()));
-        assert!(payload.parse_warnings.iter().any(|w| w.contains("RELATION")),
-                "un avertissement est attendu pour la premiere RELATION jamais fermee: {:?}", payload.parse_warnings);
+        assert_eq!(
+            payload.relations[0].get("subject"),
+            Some(&"e002".to_string())
+        );
+        assert!(
+            payload
+                .parse_warnings
+                .iter()
+                .any(|w| w.contains("RELATION")),
+            "un avertissement est attendu pour la premiere RELATION jamais fermee: {:?}",
+            payload.parse_warnings
+        );
     }
 
     #[test]
@@ -1554,9 +1674,14 @@ SCOPE_LOCK [mode=OPEN]
 ---END---"#;
 
         let payload = parse_payload(payload_str).unwrap();
-        let lock = payload.scope_lock.expect("le premier SCOPE_LOCK doit rester actif");
+        let lock = payload
+            .scope_lock
+            .expect("le premier SCOPE_LOCK doit rester actif");
         assert_eq!(lock.get("mode"), Some(&"STRICT".to_string()));
-        assert!(payload.parse_warnings.iter().any(|w| w.contains("SCOPE_LOCK")));
+        assert!(payload
+            .parse_warnings
+            .iter()
+            .any(|w| w.contains("SCOPE_LOCK")));
     }
 
     #[test]
@@ -1608,9 +1733,14 @@ ERROR_SIGNAL [role=REQUEST, extra=x]
 ---END---"#;
 
         let payload = parse_payload(payload_str).unwrap();
-        let req = payload.error_signal_request.expect("le premier ERROR_SIGNAL doit rester actif");
+        let req = payload
+            .error_signal_request
+            .expect("le premier ERROR_SIGNAL doit rester actif");
         assert!(!req.contains_key("extra"));
-        assert!(payload.parse_warnings.iter().any(|w| w.contains("ERROR_SIGNAL")));
+        assert!(payload
+            .parse_warnings
+            .iter()
+            .any(|w| w.contains("ERROR_SIGNAL")));
     }
 
     #[test]
@@ -1633,8 +1763,14 @@ RELATION [type=EQUALS, subject=x, object=x]
     #[test]
     fn test_header_is_strict() {
         let body = "\nMETA [encoder=t, produced_by=t]\nINTENT_PAYLOAD [purpose=inform, sender=a, receiver=b]\n---END---\n";
-        for ok in ["#!AMTHE v5.0.0 MODE=A", "#!AMTHE v5.0 MODE=A", "#!AMTHE v5.0.0 MODE=B", "#!AMTHE v5.0.0 MODE=A  "] {
-            let p = parse_payload(&format!("{ok}{body}")).unwrap_or_else(|e| panic!("{ok:?} doit passer: {e}"));
+        for ok in [
+            "#!AMTHE v5.0.0 MODE=A",
+            "#!AMTHE v5.0 MODE=A",
+            "#!AMTHE v5.0.0 MODE=B",
+            "#!AMTHE v5.0.0 MODE=A  ",
+        ] {
+            let p = parse_payload(&format!("{ok}{body}"))
+                .unwrap_or_else(|e| panic!("{ok:?} doit passer: {e}"));
             assert_eq!(p.version.chars().next(), Some('v'));
         }
         for bad in [
@@ -1655,17 +1791,27 @@ RELATION [type=EQUALS, subject=x, object=x]
     }
 
     fn doc(body: &str) -> String {
-        format!("#!AMTHE v5.0.0 MODE=A\nMETA [encoder=t, produced_by=t]\n{}\n---END---", body)
+        format!(
+            "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=t, produced_by=t]\n{}\n---END---",
+            body
+        )
     }
 
     #[test]
     fn prose_outside_any_block_rejects_the_message() {
-        for bad in ["Je pense que oui, mais il faut nuancer.",
-                    "---",
-                    "Voici ma reponse :"] {
-            let raw = doc(&format!("RELATION [type=STATE, subject=a, object=b]\n{}", bad));
+        for bad in [
+            "Je pense que oui, mais il faut nuancer.",
+            "---",
+            "Voici ma reponse :",
+        ] {
+            let raw = doc(&format!(
+                "RELATION [type=STATE, subject=a, object=b]\n{}",
+                bad
+            ));
             match parse_payload(&raw) {
-                Err(ParseError::InvalidFormat(m)) => assert!(m.starts_with("unrecognized_line"), "{m}"),
+                Err(ParseError::InvalidFormat(m)) => {
+                    assert!(m.starts_with("unrecognized_line"), "{m}")
+                }
                 other => panic!("{bad:?} doit etre refuse, obtenu {other:?}"),
             }
         }
@@ -1676,9 +1822,18 @@ RELATION [type=EQUALS, subject=x, object=x]
         let raw = doc("AGREEMENT_BLOCK [\nSTRENGTH faster_results [sigma=0.8]\n]\nRELATION [type=STATE, subject=a, object=b]");
         let p = parse_payload(&raw).expect("bloc de la spec accepte");
         assert_eq!(p.relations.len(), 1, "la relation apres le bloc est lue");
-        assert!(p.parse_warnings.iter().any(|w| w.contains("AGREEMENT_BLOCK")), "{:?}", p.parse_warnings);
+        assert!(
+            p.parse_warnings
+                .iter()
+                .any(|w| w.contains("AGREEMENT_BLOCK")),
+            "{:?}",
+            p.parse_warnings
+        );
         let p = parse_payload(&doc("AGREES [subject=p1]")).unwrap();
-        assert!(p.parse_warnings.iter().any(|w| w.contains("AGREES")), "plus jamais ignore sans signal");
+        assert!(
+            p.parse_warnings.iter().any(|w| w.contains("AGREES")),
+            "plus jamais ignore sans signal"
+        );
     }
 
     #[test]
@@ -1686,24 +1841,38 @@ RELATION [type=EQUALS, subject=x, object=x]
         let raw = doc("(RULE) assistant MUST respond_exclusively_in_amthe\n\nRELATION [type=STATE, subject=a, object=b]\nDECISION: ratify [sigma=0.9]");
         let p = parse_payload(&raw).expect("formes de la spec acceptees");
         assert_eq!(p.relations.len(), 1);
-        let after_end = format!("{}\nquelque chose apres la fin", doc("RELATION [type=STATE, subject=a, object=b]"));
-        assert!(parse_payload(&after_end).is_ok(), "ce qui suit ---END--- ne fait pas partie du message");
+        let after_end = format!(
+            "{}\nquelque chose apres la fin",
+            doc("RELATION [type=STATE, subject=a, object=b]")
+        );
+        assert!(
+            parse_payload(&after_end).is_ok(),
+            "ce qui suit ---END--- ne fait pas partie du message"
+        );
     }
 
     #[test]
     fn sigma_outside_zero_one_rejects_the_message() {
         for bad in ["1.5", "-0.1", "NaN", "inf", "haute", ""] {
-            let raw = doc(&format!("RELATION [type=STATE, subject=a, object=b, sigma={}]", bad));
+            let raw = doc(&format!(
+                "RELATION [type=STATE, subject=a, object=b, sigma={}]",
+                bad
+            ));
             match parse_payload(&raw) {
                 Err(ParseError::InvalidFormat(m)) => assert!(m.starts_with("invalid_sigma"), "{m}"),
                 other => panic!("sigma={bad:?} doit etre refuse, obtenu {other:?}"),
             }
         }
         for ok in ["0", "1", "0.75", "1.0"] {
-            let raw = doc(&format!("RELATION [type=STATE, subject=a, object=b, sigma={}]", ok));
+            let raw = doc(&format!(
+                "RELATION [type=STATE, subject=a, object=b, sigma={}]",
+                ok
+            ));
             assert!(parse_payload(&raw).is_ok(), "sigma={ok} accepte");
         }
         let meta = "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=t, produced_by=t, sigma=2]\n---END---";
-        assert!(matches!(parse_payload(meta), Err(ParseError::InvalidFormat(m)) if m.contains("META")));
+        assert!(
+            matches!(parse_payload(meta), Err(ParseError::InvalidFormat(m)) if m.contains("META"))
+        );
     }
 }
