@@ -548,6 +548,12 @@ fn canon(v: &serde_json::Value, out: &mut String) -> Result<(), ArgsError> {
             out.push(']');
         }
         Value::Object(m) => {
+            // serde_json reserve ces cles a ses jetons internes (RawValue) :
+            // un objet qui en commence une ne se relit pas. Refusees partout,
+            // pour que l'ordre des cles ne change pas la reponse.
+            if m.keys().any(|k| k.starts_with("$serde_json::private::")) {
+                return Err(ArgsError("cle reservee".into()));
+            }
             let mut keys: Vec<&String> = m.keys().collect();
             keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
             out.push('{');
@@ -594,6 +600,10 @@ mod tests {
             assert_eq!(args_sha256(&v["args"]).unwrap(), v["sha256"].as_str().unwrap());
         }
         assert!(canonical_args(&json!({"x": 9007199254740993u64})).is_err());
+        // Cle reservee de serde_json : refusee quelle que soit sa place.
+        let late: serde_json::Value =
+            serde_json::from_str(r#"{"a":1,"$serde_json::private::RawValue":2}"#).unwrap();
+        assert!(canonical_args(&late).is_err());
         // 8e18 ecrit en exposant : refuse comme 8000000000000000000.
         let big: serde_json::Value = serde_json::from_str(r#"{"x": 8e18}"#).unwrap();
         assert!(canonical_args(&big).is_err());
