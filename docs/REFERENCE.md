@@ -789,7 +789,7 @@ Updated 2026-12-19, for 0.2.17.
   (`AGENTS.md`).
 - The JSON gateway listens on 127.0.0.1 only. All its requests share one rate
   limit, and it speaks for one identity under SPIFFE enforcement.
-- The TypeScript SDK has the indented trees but not the document forms. The
+- The TypeScript SDK has the indented trees and the document forms. The
   Go and Java SDKs have the local engine (`LocalPolicy`, `when=` conditions
   included), compact Amthe, trees, approvals, mandates, revocation and the
   emergency stop and the indented tree text.

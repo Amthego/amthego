@@ -8,3 +8,4 @@ export { encodeTreeIndented, decodeTreeIndented, treeHeaders, unknown, isUnknown
 export { LocalPolicy, BundleError, BUNDLE_VERSION, parseTime, parseAmount, type LocalDecision, type Bundle } from "./local.js";
 export { parse as parseWhen, evaluate as evaluateWhen, isEntityId, ExprError, type Entity, type Env, type Expr } from "./expr.js";
 export { start, limits, Gate, RulesChanged, BinaryError, serverBinary, downloadServer, findLocal, platformTag, SERVER_VERSION, relations as rulesToRelations, splitRisks, type StartOptions, type LimitsOptions, type GuardOpts } from "./quick.js";
+export { encodeSerie, decodeSerie, encodeGraphe, decodeGraphe, encodeConversation, decodeConversation, encodeAppels, decodeAppels, encodeMatrice, decodeMatrice, encodeMixte, decodeMixte, encodeChangements, decodeChangements, encodeRelationnel, decodeRelationnel, diff, apply, ENCODERS, DECODERS, FORMES, type Forme } from "./formes.js";

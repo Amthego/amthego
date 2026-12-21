@@ -101,7 +101,16 @@ refusé. Pour désactiver une vérification, il faut le dire :
     `scripts/make_tree_indented_vectors.py`). Deux différences de texte
     seulement, jamais de valeur : un nombre comme 1e-7 s'écrit à la façon
     de JavaScript, et une clé qui ressemble à un entier passe en premier.
-    Les formes de documents ne sont qu'en Python.
+  - les formes de documents (2026-12-21) : `encodeSerie`, `encodeGraphe`,
+    `encodeConversation`, `encodeAppels`, `encodeMatrice`, `encodeMixte`,
+    `encodeChangements`, `encodeRelationnel`, chacune avec son
+    `decode...`, `ENCODERS` et `DECODERS`, et `diff` / `apply` (JSON
+    Patch). Mêmes textes, mêmes valeurs et mêmes refus que le SDK Python
+    sur 540 documents, 3 040 textes abîmés ou écrits à la main et 600 cas
+    de diff et d'apply (`test/formes_vectors.json`, produit par
+    `scripts/make_formes_vectors.py`). Mêmes deux différences de texte que
+    l'arbre indenté ; de plus, JavaScript ne distingue pas 1 de 1.0, et le
+    format de date d'une série relue ne connaît que `%Y %m %d %H %M %S`.
 - **Politique (2026-12-05) :** `verifyPolicy`, `simulatePolicy`,
   `policyBundle`, et le moteur local `LocalPolicy`, qui décide en environ
   1 µs à partir d'un paquet signé par le serveur (mêmes décisions que le
