@@ -2,6 +2,7 @@
 // (sdk/python/amthe_compact.py : encode, encode_symbols, decode, decode_report,
 // policy_to_compact, policy_to_symbols), 2026-11-25. Rien n'est devine : une
 // ligne illisible, un nombre [N] faux ou une valeur mal typee leve CompactError.
+import { put, own } from "./own.js";
 
 export class CompactError extends Error {}
 
@@ -60,7 +61,7 @@ type Types = Record<string, Record<string, string>>;
 function checkTyped(rels: Rel[], types: Types): void {
   rels.forEach((r, i) => {
     if (r.type === "PERFORM") checkRule(r, i + 1);
-    for (const [col, ty] of Object.entries(types[r.type] ?? {})) {
+    for (const [col, ty] of Object.entries(own(types, r.type) ?? {})) {
       if (col in r && r[col] !== "" && !checkValue(ty, r[col])) {
         throw new CompactError(`relation ${i + 1}: ${r.type}.${col}=${JSON.stringify(r[col])} is not of type ${ty}`);
       }
@@ -72,13 +73,16 @@ function schemaTypes(rels: Rel[]): Types {
   const out: Types = {};
   for (const r of rels) {
     if (r.type === "SCHEMA" && r.subject) {
-      out[r.subject] = Object.fromEntries(Object.entries(r).filter(([k, v]) => !["type", "subject", "object"].includes(k) && TYPES.includes(v)));
+      put(out, r.subject, Object.fromEntries(Object.entries(r).filter(([k, v]) => !["type", "subject", "object"].includes(k) && TYPES.includes(v))));
     }
   }
   return out;
 }
 
-const col = (c: string, types?: Record<string, string>) => (types?.[c] && types[c] !== "str" ? `${c}:${types[c]}` : c);
+const col = (c: string, types?: Record<string, string>) => {
+  const ty = types ? own(types, c) : undefined;
+  return ty && ty !== "str" ? `${c}:${ty}` : c;
+};
 
 function parseCols(names: string[], n: number): [string[], Record<string, string>] {
   const cols: string[] = [], types: Record<string, string> = {};
@@ -88,7 +92,7 @@ function parseCols(names: string[], n: number): [string[], Record<string, string
     if (i >= 0) {
       const ty = raw.slice(i + 1);
       if (!TYPES.includes(ty)) throw new CompactError(`line ${n}: unknown type ${JSON.stringify(ty)} for column ${name} (types: ${TYPES.join(", ")})`);
-      types[name] = ty;
+      put(types, name, ty);
     }
     cols.push(name);
   }
@@ -137,10 +141,10 @@ function genericSections(groups: Map<string, Rel[]>, types: Types, header: (t: s
   for (const [t, rs] of groups) {
     const cols: string[] = [];
     for (const r of rs) for (const k of Object.keys(r)) if (!["type", "subject", "object"].includes(k) && !cols.includes(k)) cols.push(k);
-    lines.push(header(t, rs.length, cols.map((c) => " " + col(c, types[t])).join("")));
+    lines.push(header(t, rs.length, cols.map((c) => " " + col(c, own(types, t))).join("")));
     for (const r of rs) {
       lines.push("  " + [r.subject !== "" ? cell(r.subject) : '""', r.object !== "" ? cell(r.object) : '""',
-        ...cols.map((c) => (r[c] !== "" ? cell(r[c]) : '""'))].join(" "));
+        ...cols.map((c) => (own(r, c) !== "" ? cell(own(r, c)) : '""'))].join(" "));
     }
   }
   return lines;
@@ -259,7 +263,7 @@ function ruleFrom(toks: string[], words: Word[], n: number, base: Rel): Rel {
     if (p) { r[p[1]] = t.slice(p[0].length); continue; }
     const i = t.indexOf("=");
     if (i <= 0) throw new CompactError(`line ${n}: unknown condition: ${JSON.stringify(t)}`);
-    r[t.slice(0, i)] = t.slice(i + 1);
+    put(r, t.slice(0, i), t.slice(i + 1));
   }
   return r;
 }
@@ -321,9 +325,9 @@ export function decodeReport(text: string): [Rel[], string[]] {
         cols.forEach((c, j) => {
           const v = empty(words[j + 2]);
           if (v !== null) {
-            const ty = section!.types![c];
+            const ty = own(section!.types!, c);
             if (ty && !checkValue(ty, v)) throw new CompactError(`line ${n}: ${section!.name}.${c}=${JSON.stringify(v)} is not of type ${ty}`);
-            r[c] = v;
+            put(r, c, v);
           }
         });
         out.push(r);
@@ -374,7 +378,7 @@ export function decodeReport(text: string): [Rel[], string[]] {
       for (const t of toks.slice(4)) {
         const i = t.indexOf("=");
         if (i < 0) throw new CompactError(`line ${n}: attribute without '=': ${JSON.stringify(t)}`);
-        r[t.slice(0, i)] = t.slice(i + 1);
+        put(r, t.slice(0, i), t.slice(i + 1));
       }
       out.push(r);
     } else {

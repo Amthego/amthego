@@ -42,3 +42,13 @@ test("treeHeaders donne les en-tetes sans [N]", () => {
   const sample = { orders: [{ id: "o1", status: "partial", lines: [{ item: "gpu", qty: 2 }] }] };
   assert.deepEqual(treeHeaders(sample), ["@orders: id status", "@lines^orders: item qty"]);
 });
+
+test("une cle « __proto__ » est relue comme une autre, sans toucher au prototype", () => {
+  for (const d of ['{"a":{"__proto__":1,"b":2}}', '{"__proto__":"x","n":1}', '{"__proto__":[{"id":1},{"id":2}]}',
+    '{"t":[{"__proto__":"v","k":1}]}', '{"t":[{"k":1,"__proto__":"a\\nb"}]}', '{"t":[{"k":1},{"k":2,"__proto__":{"x":1}}]}']) {
+    const back = decodeTreeIndented(encodeTreeIndented(JSON.parse(d)));
+    assert.equal(JSON.stringify(back), d);
+    assert.equal(Object.getPrototypeOf(back), Object.prototype);
+  }
+  assert.equal(({} as { id?: number }).id, undefined);
+});
