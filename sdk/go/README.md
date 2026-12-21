@@ -14,7 +14,8 @@ module is under Apache-2.0 (`LICENSE` in this folder); the server is not.
 
 A Go client for the Amthe control layer (`docs/AMTHE_CONTROLE_SPEC_v1.md`):
 - agent identity (Ed25519, key file `~/.amthe/agent_<name>.key`, shared with
-  the Python and TypeScript SDKs; unencrypted keys only);
+  the Python and TypeScript SDKs; encrypted with `AMTHE_KEY_PASSPHRASE` or
+  `AMTHE_KEY_PASSPHRASE_FILE`, as in those SDKs);
 - signed `action_request` before acting, with amount, exact arguments,
   key-bound tokens, mandates and policy binding;
 - the guard (`Guard`) for the system that executes: signature, action, agent,
@@ -59,4 +60,5 @@ Approvals, mandates, revocation and the emergency stop: `PendingApprovals`,
 The indented tree text: `EncodeTreeIndented`, `DecodeTreeIndented` (with
 `Lenient` and expected `Headers`) and `TreeHeaders`, the same text as Python.
 
-Not in this SDK (use Python or TypeScript): encrypted key files.
+Encrypted key files (2026-12-21): `ReadPrivateKeyFile`, `EncryptPrivateKey`,
+`DecryptPrivateKey`, the same PEM PKCS#8 as Python, TypeScript and OpenSSL.

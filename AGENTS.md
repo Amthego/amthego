@@ -345,6 +345,17 @@ Since 2026-12-21, TypeScript also has the document forms of
 and refusals as Python on 540 documents, 3,040 damaged or hand-written texts
 and 600 diff/apply cases (`test/formes_vectors.json`, produced by
 `scripts/make_formes_vectors.py`; also checked once on 6,000 documents).
+TypeScript also has the polymorphic AMTHE: `encodeAuto`/`decodeAuto`,
+`chooseFormat` (`null`, `"lire"` or `"ecrire"`), `candidates`, `dataKind`,
+`estimateTokens`, `RELIABILITY`, and the forms it was missing: `complet`
+(`encodeFull`/`decodeFull`), `arbre_ids` (`encodeTree`/`decodeTree`),
+`objets` (`encodeObjects`/`decodeObjects`) and `strict`
+(`encodeStrict`/`decodeStrict`). Same lossless forms, same chosen form and
+text, same token estimates and same `decodeAuto` readings and refusals as
+Python on 545 documents and 1,655 damaged or hand-written texts
+(`test/auto_vectors.json`, produced by `scripts/make_auto_vectors.py`; also
+checked once on 5,000 documents and 15,000 texts, where the only difference
+was a `serie` date format that JavaScript does not read, `%#m`).
 Go and Java do not have them; from those languages, use the `amthe tree`
 command (below).
 
@@ -369,10 +380,13 @@ also loads with `require("amthego")` on Node 20.19+ and 22.12+.
 - the guard for the executing system: signature, action, agent, exact
   amount, arguments, proof, time window, single use, and the live check
   consumed on the server;
-- the effective policy, and TLS (`AMTHE_TLS_CA_PATH`; mutual TLS in Go only).
+- the effective policy, and TLS (`AMTHE_TLS_CA_PATH`), mutual TLS included
+  (`AMTHE_TLS_CLIENT_CERT_PATH` / `AMTHE_TLS_CLIENT_KEY_PATH`; in Java since
+  2026-12-21).
 
-They use the same key file `~/.amthe/agent_<name>.key` (unencrypted keys
-only), and reproduce `conformance/vectors.json` and the argument vectors
+They use the same key file `~/.amthe/agent_<name>.key`, encrypted or not
+(encrypted keys since 2026-12-21: `AMTHE_KEY_PASSPHRASE` or
+`AMTHE_KEY_PASSPHRASE_FILE`), and reproduce `conformance/vectors.json` and the argument vectors
 exactly.
 
 ```go
@@ -388,8 +402,12 @@ guard.run(token, "refund_order", () -> doIt(),
 ```
 
 Tests: `cd sdk/go && go test ./...`, `cd sdk/java && mvn test` (vectors,
-then live tests against `target/debug/amthe_parser`, TLS included). Not in
-these SDKs: encrypted key files. Since 2026-12-21 both also write and read
+then live tests against `target/debug/amthe_parser`, TLS included). Since
+2026-12-21 both read and write encrypted key files like Python and
+TypeScript (tested on keys written by Python, Node and OpenSSL:
+`sdk/typescript/test/encrypted_key_vectors.json`, from
+`scripts/make_key_vectors.py`), and Java has mutual TLS (live test with
+PKCS#8, SEC1 and PKCS#1 client keys and the SPIFFE identity). Both also write and read
 the indented tree like Python (Go `EncodeTreeIndented`, `DecodeTreeIndented`,
 `TreeHeaders`; Java `TreeIndented.encode`, `decode`, `headers`), tested
 against `sdk/typescript/test/tree_indented_vectors.json`. Since 2026-12-19 both have the local engine
@@ -1678,8 +1696,9 @@ private key.
   written encrypted (PKCS#8 PEM), so a copied file is not enough to speak
   for the agent. `amthe agent protect <name>` encrypts an existing key and
   keeps its identity.
-- Python and TypeScript read each other's encrypted keys. A wrong
-  passphrase, or none, stops the agent instead of creating a new key.
+- Python, TypeScript, Go and Java read each other's encrypted keys (Go and
+  Java since 2026-12-21). A wrong passphrase, or none, stops the agent
+  instead of creating a new key.
 - **Limit:** a passphrase in the environment of the same machine only
   protects against a copied file, not against someone who controls that
   machine. Keep it in a file only the agent's user can read, or in a secret

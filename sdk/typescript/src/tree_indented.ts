@@ -43,7 +43,7 @@ function num(n: number): string {
   return JSON.stringify(n);
 }
 
-function scalarOut(v: Json): string | null {
+export function scalarOut(v: Json): string | null {
   if (v === null) return "null";
   if (typeof v === "boolean") return v ? "true" : "false";
   if (typeof v === "number") return num(v);
@@ -54,7 +54,7 @@ function quote(text: string): string {
   return '"' + text.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
 }
 
-function inline(v: Json): string {
+export function inline(v: Json): string {
   const out = scalarOut(v);
   if (out !== null) return out;
   if (isUnknown(v)) {
@@ -83,7 +83,7 @@ function scalarIn(text: string, quoted: boolean): Json {
   return text;
 }
 
-function parseInline(s: string, i = 0): [Json, number] {
+export function parseInline(s: string, i = 0): [Json, number] {
   if (i >= s.length) throw new TreeIndentedError(`valeur en ligne incomplete : ${JSON.stringify(s)}`);
   const ch = s[i];
   if (ch === "?" && (i + 1 === s.length || ",]}{".includes(s[i + 1]))) {
@@ -167,7 +167,7 @@ export function iname(k: string): string {
 }
 
 /** Mots d'une ligne : [texte, entierement entre guillemets] ; « # » hors guillemets commence un commentaire. */
-function split(line: string): [string, boolean][] {
+export function split(line: string): [string, boolean][] {
   const toks: [string, boolean][] = [];
   let cur: string[] = [];
   let quotedWhole = false;

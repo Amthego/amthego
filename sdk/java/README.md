@@ -16,14 +16,16 @@ Under Apache-2.0 (`LICENSE` in this folder); the server is not.
 A Java 17+ client for the Amthe control layer (`docs/AMTHE_CONTROLE_SPEC_v1.md`),
 with no runtime dependency (Ed25519, NFC and TLS come from the JDK):
 - agent identity (Ed25519, key file `~/.amthe/agent_<name>.key`, shared with
-  the Python, TypeScript and Go SDKs; unencrypted keys only);
+  the Python, TypeScript and Go SDKs; encrypted with `AMTHE_KEY_PASSPHRASE`
+  or `AMTHE_KEY_PASSPHRASE_FILE`, as in those SDKs);
 - signed `action_request` before acting, with amount, exact arguments,
   key-bound tokens, mandates and policy binding;
 - the guard (`Guard`) for the system that executes: signature, action, agent,
   exact amount, arguments, proof, time window, single use, and the live
   check (`online(host, port)`, consumed on the server);
 - the effective policy (`policy()`), TLS (`AMTHE_TLS_CA_PATH`,
-  `AMTHE_TLS_SERVER_NAME`, as an environment variable or a system property).
+  `AMTHE_TLS_SERVER_NAME`, and for mutual TLS `AMTHE_TLS_CLIENT_CERT_PATH` /
+  `AMTHE_TLS_CLIENT_KEY_PATH`, as an environment variable or a system property).
 
 ```java
 Agent bot = new Agent("agent_support", null);
@@ -55,4 +57,8 @@ Approvals, mandates, revocation and the emergency stop: `pendingApprovals`,
 The indented tree text: `TreeIndented.encode`, `decode` (lenient, with
 expected headers) and `headers`, the same text as Python.
 
-Not in this SDK (use Python or TypeScript): mutual TLS, encrypted key files.
+Encrypted key files and mutual TLS (2026-12-21): `KeyFile.read`, `encrypt`,
+`decrypt` (the same PEM PKCS#8 as Python, TypeScript and OpenSSL; prefer
+`AMTHE_KEY_PASSPHRASE_FILE` for a non-ASCII passphrase if the JVM does not
+run in a UTF-8 locale), and `AMTHE_TLS_CLIENT_CERT_PATH` /
+`AMTHE_TLS_CLIENT_KEY_PATH` (PEM key in PKCS#8, SEC1 or PKCS#1).
