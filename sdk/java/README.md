@@ -57,6 +57,12 @@ Approvals, mandates, revocation and the emergency stop: `pendingApprovals`,
 The indented tree text: `TreeIndented.encode`, `decode` (lenient, with
 expected headers) and `headers`, the same text as Python.
 
+The document forms (2026-12-21): `Formes.encode(form, data)` and
+`Formes.decode(form, text)` for `serie`, `graphe`, `conversation`, `appels`,
+`matrice`, `mixte`, `changements` and `relationnel`, and `Formes.diff` /
+`Formes.apply` (JSON Patch). Same texts, values and refusals as Python
+(`FormesTest`, on the shared vectors).
+
 Encrypted key files and mutual TLS (2026-12-21): `KeyFile.read`, `encrypt`,
 `decrypt` (the same PEM PKCS#8 as Python, TypeScript and OpenSSL; prefer
 `AMTHE_KEY_PASSPHRASE_FILE` for a non-ASCII passphrase if the JVM does not

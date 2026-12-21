@@ -193,7 +193,7 @@ public final class TreeIndented {
         return new Parsed(scalarIn(word, false), j);
     }
 
-    private static String cell(Object v, List<List<String>> blocks) {
+    static String cell(Object v, List<List<String>> blocks) {
         String out = scalarOut(v);
         if (out != null) return out;
         if (v instanceof List || v instanceof Map) return inline(v);
@@ -208,13 +208,13 @@ public final class TreeIndented {
         return s;
     }
 
-    private static String iname(String k) {
+    static String iname(String k) {
         return IKEY_OK.matcher(k).matches() ? k : js(k);
     }
 
-    private record Cell(Object value, int block) {}
+    record Cell(Object value, int block) {}
 
-    private static Cell cellIn(String raw) {
+    static Cell cellIn(String raw) {
         Matcher m = IBLOCK.matcher(raw);
         if (m.matches()) return new Cell(null, Integer.parseInt(m.group(1)));
         if (raw.startsWith("[") || raw.startsWith("{") || raw.equals("?") || raw.startsWith("?{")) {
@@ -273,7 +273,7 @@ public final class TreeIndented {
         return toks;
     }
 
-    private static String[] named(String tok) {
+    static String[] named(String tok) {
         if (tok.startsWith("\"")) {
             int[] cps = tok.codePoints().toArray();
             Parsed p;
@@ -304,7 +304,7 @@ public final class TreeIndented {
         return at > 0 && IKEY_OK.matcher(tok.substring(0, at)).matches();
     }
 
-    private static List<String> rawTokens(String line) {
+    static List<String> rawTokens(String line) {
         List<String> out = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
         boolean quoted = false;
