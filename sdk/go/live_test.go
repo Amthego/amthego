@@ -498,3 +498,40 @@ func TestLiveApprovalsRevocationMandatesStop(t *testing.T) {
 		t.Fatalf("another agent hit by the revocation: %v", err)
 	}
 }
+
+func TestLiveReplayDecision(t *testing.T) {
+	dir, port := startServer(t)
+	owner, bot, other := newTestAgent(t, dir, "owner_ops", port), newTestAgent(t, dir, "bot_replay", port), newTestAgent(t, dir, "bot_other", port)
+	for _, a := range []*Agent{owner, bot, other} {
+		mustRegister(t, a)
+	}
+	if _, err := owner.SendRelations([]Fields{{"type": "PERFORM", "subject": "bot_replay", "object": "refund_case", "modality": "MAY", "amount_at_most": "500"}}); err != nil {
+		t.Fatal(err)
+	}
+	ok, r, err := bot.RequestAction("refund_case", AuthorizeOptions{Amount: "100"})
+	if err != nil || !ok {
+		t.Fatalf("demande : %v %v", ok, err)
+	}
+	seq, _ := strconv.ParseInt(r.Audit["seq"], 10, 64)
+	rp, err := owner.ReplayDecision(seq, "")
+	if err != nil || rp.Verdict != "consistent" || rp.Then["reason"] != "permitted" || rp.Then["policy_hash"] != rp.Today["policy_hash"] {
+		t.Fatalf("avant : %+v %v", rp, err)
+	}
+	if _, err := owner.SendRelations([]Fields{{"type": "PERFORM", "subject": "bot_replay", "object": "refund_case", "modality": "MUST_NOT", "amount_above": "50", "priority": "5"}}); err != nil {
+		t.Fatal(err)
+	}
+	rp, err = owner.ReplayDecision(-1, rp.AuditHash)
+	if err != nil || rp.Verdict != "policy_changed" || rp.Why != "now_denied" || rp.Recorded["allowed"] != "true" || rp.Today["allowed"] != "false" {
+		t.Fatalf("apres : %+v %v", rp, err)
+	}
+	if mine, err := bot.ReplayDecision(seq, ""); err != nil || mine.Seq != r.Audit["seq"] {
+		t.Fatalf("l'agent rejoue la sienne : %+v %v", mine, err)
+	}
+	var cd *ControlDenied
+	if _, err := other.ReplayDecision(seq, ""); !errors.As(err, &cd) || cd.Reason != "not_authorized" {
+		t.Fatalf("autre agent : %v", err)
+	}
+	if _, err := owner.ReplayDecision(-1, ""); err == nil {
+		t.Fatal("ni seq ni hash accepte")
+	}
+}

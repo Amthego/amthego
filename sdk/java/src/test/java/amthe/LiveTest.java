@@ -208,6 +208,38 @@ class LiveTest {
     }
 
     @Test
+    void replayDecision() throws Exception {
+        assumeTrue(Files.exists(BINARY), "cargo build --bin amthe_parser requis");
+        Path dir = Files.createTempDirectory("amthe_java_replay_");
+        int port = freePort();
+        Process server = start(dir, port);
+        try {
+            Agent owner = agent(dir, "owner_ops", port), bot = agent(dir, "bot_replay", port), other = agent(dir, "bot_other", port);
+            for (Agent a : List.of(owner, bot, other)) assertTrue(a.register());
+            owner.sendRelations(List.of(Map.of("type", "PERFORM", "subject", "bot_replay", "object", "refund_case",
+                    "modality", "MAY", "amount_at_most", "500")));
+            Response r = bot.requestAction("refund_case", new Agent.Options().amount("100"));
+            assertEquals("allowed", r.intent.get("decision"), r.raw);
+            long seq = Long.parseLong(r.audit.get("seq"));
+            Agent.DecisionReplay rp = owner.replayDecision(seq, null);
+            assertEquals("consistent", rp.verdict(), rp.toString());
+            assertEquals("permitted", rp.then().get("reason"));
+            assertEquals(rp.then().get("policy_hash"), rp.today().get("policy_hash"));
+            owner.sendRelations(List.of(Map.of("type", "PERFORM", "subject", "bot_replay", "object", "refund_case",
+                    "modality", "MUST_NOT", "amount_above", "50", "priority", "5")));
+            rp = owner.replayDecision(null, rp.auditHash());
+            assertEquals(List.of("policy_changed", "now_denied", "true", "false"),
+                    List.of(rp.verdict(), rp.why(), rp.recorded().get("allowed"), rp.today().get("allowed")));
+            assertEquals(Long.toString(seq), bot.replayDecision(seq, null).seq());
+            ControlDenied e = assertThrows(ControlDenied.class, () -> other.replayDecision(seq, null));
+            assertEquals("not_authorized", e.reason);
+            assertThrows(IllegalArgumentException.class, () -> owner.replayDecision(null, null));
+        } finally {
+            server.destroy();
+        }
+    }
+
+    @Test
     void treeAndCompactAgainstTheServer() throws Exception {
         assumeTrue(Files.exists(BINARY), "cargo build --bin amthe_parser requis");
         Path dir = Files.createTempDirectory("amthe_java_tree_");

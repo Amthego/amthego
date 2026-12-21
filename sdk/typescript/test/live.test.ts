@@ -274,3 +274,22 @@ sys.stdout.write(json.dumps({"body": c.body.decode(), "headers": c.headers}))
     srv.close();
   }
 });
+
+test("rejeu d'une decision : politique d'alors et d'aujourd'hui (8.2.1)", { skip }, async () => {
+  const owner = agent(`owner_${uid()}`), bot = agent(`bot_${uid()}`), other = agent(`bot_${uid()}`);
+  for (const a of [owner, bot, other]) assert.ok(await a.register());
+  await owner.sendRelations([{ type: "PERFORM", subject: bot.name, object: "refund_case", modality: "MAY", amount_at_most: "500" }]);
+  const r = await bot.requestAction("refund_case", 100);
+  assert.equal(r.allowed, true);
+  const seq = Number(r.response.audit.seq);
+  let rp = await owner.replayDecision({ seq });
+  assert.equal(rp.verdict, "consistent", JSON.stringify(rp));
+  assert.equal(rp.then.reason, "permitted");
+  assert.equal(rp.then.policy_hash, rp.today.policy_hash);
+  await owner.sendRelations([{ type: "PERFORM", subject: bot.name, object: "refund_case", modality: "MUST_NOT", amount_above: "50", priority: "5" }]);
+  rp = await owner.replayDecision({ auditHash: rp.auditHash });
+  assert.deepEqual([rp.verdict, rp.why, rp.recorded.allowed, rp.today.allowed], ["policy_changed", "now_denied", "true", "false"]);
+  assert.equal((await bot.replayDecision({ seq })).seq, String(seq));
+  await assert.rejects(other.replayDecision({ seq }), (e: ControlDenied) => e.reason === "not_authorized");
+  await assert.rejects(owner.replayDecision({}), /seq OU auditHash/);
+});

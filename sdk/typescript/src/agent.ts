@@ -86,6 +86,21 @@ export class ApprovalRequired extends ActionDenied {
 }
 
 /** Revocation, inscription de cle ou arret d'urgence refuse par le serveur. */
+/** Resultat de `replayDecision` (section 8.2.1). */
+export interface DecisionReplay {
+  verdict: string;
+  why: string;
+  seq: string;
+  auditHash: string;
+  agent: string;
+  action: string;
+  amount: string;
+  at: string;
+  recorded: Fields;
+  then: Fields;
+  today: Fields;
+}
+
 export class ControlDenied extends Error {
   constructor(public readonly request: string, public readonly reason: string, public readonly response?: Response) {
     super(`${request} refuse : ${reason}`);
@@ -481,6 +496,36 @@ export class AmtheAgent {
     const r = await this.send("policy_simulate", rules, intent);
     if (r.intent.purpose !== "policy_simulated") throw new ControlDenied("policy_simulate", r.intent.reason ?? r.intent.purpose ?? "?", r);
     return r.blocks.filter((b) => b.name === "SIMULATION").map((b) => b.fields);
+  }
+
+  /**
+   * Rejeu d'une decision (section 8.2.1) : le maillon `seq` (ou `auditHash`)
+   * d'une demande d'action, decide de nouveau avec la politique d'ALORS et
+   * celle d'AUJOURD'HUI, meme demande, meme moment, memes totaux. Rien n'est
+   * enregistre. Un auteur rejoue toute decision ; un agent, les siennes.
+   * `verdict` : agent_misbehaved | policy_changed | ambiguous | consistent |
+   * outside_policy | not_reproduced.
+   */
+  async replayDecision(target: { seq?: number; auditHash?: string }): Promise<DecisionReplay> {
+    if ((target.seq === undefined) === (target.auditHash === undefined)) throw new Error("donner seq OU auditHash");
+    const intent: Fields = { request_id: randomUUID().replace(/-/g, "") };
+    if (target.seq !== undefined) {
+      if (!Number.isSafeInteger(target.seq) || target.seq < 0) throw new Error("seq : entier positif");
+      intent.seq = String(target.seq);
+    } else intent.audit_hash = target.auditHash!;
+    const r = await this.send("decision_replay", [], intent);
+    if (r.intent.purpose !== "decision_replayed") throw new ControlDenied("decision_replay", r.intent.reason ?? r.intent.purpose ?? "?", r);
+    const when = (w: string): Fields => {
+      const f = r.blocks.find((b) => b.name === "REPLAY" && b.fields.when === w)?.fields ?? {};
+      const { when: _w, ...rest } = f;
+      return rest;
+    };
+    const i = r.intent;
+    return {
+      verdict: i.verdict ?? "", why: i.why ?? "", seq: i.seq ?? "", auditHash: i.audit_hash ?? "",
+      agent: i.agent ?? "", action: i.action ?? "", amount: i.amount ?? "none", at: i.at ?? "",
+      recorded: when("recorded"), then: when("then"), today: when("today"),
+    };
   }
 
   /** Mode integre : le paquet de politique SIGNE de `agent` (soi-meme par defaut), pour `LocalPolicy`. */
