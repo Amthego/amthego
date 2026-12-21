@@ -409,7 +409,7 @@ public final class Formes {
     private static final List<String> ISO_FORMATS = List.of("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S",
             "%Y-%m-%dT%H:%M:%S+00:00", "%Y-%m-%dT%H:%MZ", "%Y-%m-%dT%H:%M", "%Y-%m-%d");
     private static final Map<Character, String> DIRECTIVES = Map.of('Y', "(\\d\\d\\d\\d)", 'm', "(1[0-2]|0[1-9]|[1-9])", 'd',
-            "(3[01]|[12]\\d|0[1-9]|[1-9]| [1-9])", 'H', "(2[0-3]|[0-1]\\d|\\d)", 'M', "([0-5]\\d|\\d)", 'S', "(6[0-1]|[0-5]\\d|\\d)");
+            "(3[01]|[12]\\d|0[1-9]|[1-9]| [1-9])", 'H', "(2[0-3]|[0-1]\\d|\\d| \\d)", 'M', "([0-5]\\d|\\d)", 'S', "(6[0-1]|[0-5]\\d|\\d)");
     private static final long YEAR_ONE = LocalDateTime.of(1, 1, 1, 0, 0, 0).toEpochSecond(ZoneOffset.UTC);
     private static final long YEAR_END = LocalDateTime.of(9999, 12, 31, 23, 59, 59).toEpochSecond(ZoneOffset.UTC);
 
@@ -422,21 +422,35 @@ public final class Formes {
         }
     }
 
-    /** datetime.strptime(s, fmt), in seconds UTC. */
+    /** Python 3.13: %OH, %OM, %OS, %Od, %Oe, %Om have an empty pattern in the C locale. */
+    private static final java.util.Set<String> EMPTY_O = java.util.Set.of("OH", "OM", "OS", "Od", "Oe", "Om");
+
+    /**
+     * datetime.strptime(s, fmt), in seconds UTC (Python 3.13). A directive is {@code
+     * %[-_0#]*[0-9]*[OE]?.}: flags and width change nothing when reading; {@code ^} is refused.
+     */
     private static long strptime(String s, String fmt) {
         StringBuilder re = new StringBuilder();
         List<Character> order = new ArrayList<>();
         for (int i = 0; i < fmt.length(); i++) {
             char ch = fmt.charAt(i);
             if (ch == '%') {
-                if (i + 1 >= fmt.length()) throw err("format de date non pris en charge : %");
-                char d = fmt.charAt(++i);
-                if (d == '%') re.append("%");
-                else if (DIRECTIVES.containsKey(d)) {
+                int k = i + 1;
+                while (k < fmt.length() && "-_0#".indexOf(fmt.charAt(k)) >= 0) k++;
+                while (k < fmt.length() && fmt.charAt(k) >= '0' && fmt.charAt(k) <= '9') k++;
+                String key = "";
+                if (k < fmt.length() && (fmt.charAt(k) == 'O' || fmt.charAt(k) == 'E')) key = String.valueOf(fmt.charAt(k++));
+                if (k < fmt.length()) key += fmt.charAt(k++);
+                i = k - 1;
+                if (key.equals("e")) key = "d"; // %e: the same group as %d
+                if (key.equals("%")) re.append("%");
+                else if (EMPTY_O.contains(key)) continue;
+                else if (key.length() == 1 && DIRECTIVES.containsKey(key.charAt(0))) {
+                    char d = key.charAt(0);
                     if (order.contains(d)) throw err("format de date : %" + d + " en double");
                     re.append(DIRECTIVES.get(d));
                     order.add(d);
-                } else throw err("format de date non pris en charge : %" + d);
+                } else throw err("format de date non pris en charge : %" + key);
             } else if (Compact.isSpace(ch)) {
                 while (i + 1 < fmt.length() && Compact.isSpace(fmt.charAt(i + 1))) i++;
                 re.append("[").append(SP).append("]+");
@@ -449,30 +463,64 @@ public final class Formes {
         return utc(f.get('Y'), f.get('m'), f.get('d'), f.get('H'), f.get('M'), f.get('S'));
     }
 
-    /** datetime.strftime(fmt) (glibc: %Y without leading zeros). */
+    /**
+     * datetime.strftime(fmt), as glibc: {@code %[_-0^#]*[0-9]*[EO]?c}. The last of {@code _},
+     * {@code -}, {@code 0} picks the padding; the width fills with zeros ({@code 0}, or no flag) or
+     * spaces. %Y has no leading zeros, %e pads with spaces.
+     */
     private static String strftime(long secs, String fmt) {
         if (secs < YEAR_ONE || secs > YEAR_END) throw err("date hors de l'intervalle des annees 1 a 9999");
         LocalDateTime t = LocalDateTime.ofEpochSecond(secs, 0, ZoneOffset.UTC);
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < fmt.length(); i++) {
-            char ch = fmt.charAt(i);
-            if (ch != '%' || i + 1 >= fmt.length() || fmt.charAt(i + 1) == '\n') {
-                b.append(ch);
+            if (fmt.charAt(i) != '%') {
+                b.append(fmt.charAt(i));
                 continue;
             }
-            char d = fmt.charAt(++i);
-            switch (d) {
-                case 'Y' -> b.append(t.getYear());
-                case 'm' -> b.append(String.format("%02d", t.getMonthValue()));
-                case 'd' -> b.append(String.format("%02d", t.getDayOfMonth()));
-                case 'H' -> b.append(String.format("%02d", t.getHour()));
-                case 'M' -> b.append(String.format("%02d", t.getMinute()));
-                case 'S' -> b.append(String.format("%02d", t.getSecond()));
-                case '%' -> b.append('%');
-                default -> throw err("format de date non pris en charge : %" + d);
+            int k = i + 1;
+            char pad = 0;
+            while (k < fmt.length() && "_-0^#".indexOf(fmt.charAt(k)) >= 0) {
+                if ("_-0".indexOf(fmt.charAt(k)) >= 0) pad = fmt.charAt(k);
+                k++;
             }
+            int width = 0;
+            while (k < fmt.length() && fmt.charAt(k) >= '0' && fmt.charAt(k) <= '9') {
+                width = width * 10 + (fmt.charAt(k++) - '0');
+                if (width > 1024) throw err("format de date : largeur trop grande");
+            }
+            char mod = 0;
+            if (k < fmt.length() && (fmt.charAt(k) == 'E' || fmt.charAt(k) == 'O')) mod = fmt.charAt(k++);
+            char c = k < fmt.length() ? fmt.charAt(k) : 0;
+            String directive = fmt.substring(i, Math.min(k + 1, fmt.length()));
+            i = k;
+            int value;
+            int digits = 2;
+            if (c == 'Y' && mod != 'O') {
+                value = t.getYear();
+                digits = 1;
+            } else if (c == 'm' && mod != 'E') value = t.getMonthValue();
+            else if ((c == 'd' || c == 'e') && mod != 'E') {
+                value = t.getDayOfMonth();
+                if (c == 'e' && pad == 0) pad = '_';
+            } else if (c == 'H' && mod != 'E') value = t.getHour();
+            else if (c == 'M' && mod != 'E') value = t.getMinute();
+            else if (c == 'S' && mod != 'E') value = t.getSecond();
+            else if (c == '%' && mod == 0) {
+                b.append(fill("%", width, pad));
+                continue;
+            } else throw err("format de date non pris en charge : " + directive);
+            String text = Integer.toString(value);
+            int padding = Math.max(digits, width) - text.length();
+            if (pad != '-' && padding > 0) text = String.valueOf(pad == '_' ? ' ' : '0').repeat(padding) + text;
+            b.append(fill(text, width, pad));
         }
         return b.toString();
+    }
+
+    /** glibc's add(): pads to the width with zeros (flag 0) or spaces. */
+    private static String fill(String text, int width, char pad) {
+        int delta = width - text.length();
+        return delta > 0 ? String.valueOf(pad == '0' ? '0' : ' ').repeat(delta) + text : text;
     }
 
     private static String isoFormat(String s) {

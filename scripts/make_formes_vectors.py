@@ -262,6 +262,37 @@ HAND = [
 ]
 
 
+def date_formats(r):
+    """Formats de date ecrits a la main (2026-12-21) : drapeaux glibc
+    (`-`, `_`, `0`, `#`, `^`), largeur, modificateurs `O` / `E`. Python 3.13
+    lit `%#m`, `%-d`, `%Om`... ; les portages doivent faire pareil, a
+    l'ecriture (strftime glibc) comme a la lecture (strptime)."""
+    import datetime as dt
+    flags = ["", "-", "_", "0", "#", "^", "-_", "_0", "0_", "#-", "0-"]
+    widths = ["", "0", "1", "2", "3", "5", "10"]
+    mods = ["", "", "", "O", "E"]
+    base = ["%Y", "-", "%m", "-", "%d", "T", "%H", ":", "%M", ":", "%S"]
+    out = []
+    for _ in range(1500):
+        parts = list(base)
+        for k in r.sample([0, 2, 4, 6, 8, 10], r.randint(1, 3)):
+            c = parts[k][1] if r.random() < 0.9 else r.choice("%e")
+            parts[k] = "%" + r.choice(flags) + r.choice(widths) + r.choice(mods) + c
+        if r.random() < 0.2:
+            parts.insert(r.randrange(len(parts) + 1), r.choice([" ", "  ", "%%", "%5%", "%-%"]))
+        fmt = "".join(parts)
+        when = dt.datetime(r.choice([5, 999, 1000, 2026, 9999]), r.randint(1, 12), r.randint(1, 28),
+                           r.randint(0, 23), r.randint(0, 59), r.randint(0, 59))
+        try:
+            de = when.strftime(fmt)
+        except ValueError:
+            continue
+        for d in (de, re.sub(r"\b0(\d)", r"\1", de)):
+            step = r.choice([1, 60, 3600, 86400])
+            out.append(("serie", f"@serie s[3] t de={F._icell(d, [])} pas={step} format={F._icell(fmt, [])} : v\n1\n2\n3"))
+    return out
+
+
 def main():
     global OUT
     if len(sys.argv) > 2:
@@ -296,7 +327,7 @@ def main():
                     o.pop("value", None)
                     decode.append({"form": other, "text": text, **o})
         encode.append(entry)
-    for form, text in HAND:
+    for form, text in HAND + date_formats(random.Random(1221)):
         o = outcome(F.DECODERS[form], text)
         if o is not None:
             o.pop("value", None)

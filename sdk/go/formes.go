@@ -567,7 +567,7 @@ var (
 		"%Y-%m-%dT%H:%MZ", "%Y-%m-%dT%H:%M", "%Y-%m-%d"}
 	directives = map[byte]string{
 		'Y': `(\d\d\d\d)`, 'm': `(1[0-2]|0[1-9]|[1-9])`, 'd': `(3[01]|[12]\d|0[1-9]|[1-9]| [1-9])`,
-		'H': `(2[0-3]|[0-1]\d|\d)`, 'M': `([0-5]\d|\d)`, 'S': `(6[0-1]|[0-5]\d|\d)`,
+		'H': `(2[0-3]|[0-1]\d|\d| \d)`, 'M': `([0-5]\d|\d)`, 'S': `(6[0-1]|[0-5]\d|\d)`,
 	}
 	yearOne = time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
 	yearEnd = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC).Unix()
@@ -581,7 +581,13 @@ func utcSecs(y, mo, d, h, mi, s int) (int64, error) {
 	return t.Unix(), nil
 }
 
-// strptime is datetime.strptime(s, fmt), in seconds UTC.
+// emptyO: Python 3.13 gives %OH, %OM, %OS, %Od, %Oe, %Om an empty pattern
+// in the C locale (nothing is read).
+var emptyO = map[string]bool{"OH": true, "OM": true, "OS": true, "Od": true, "Oe": true, "Om": true}
+
+// strptime is datetime.strptime(s, fmt), in seconds UTC (Python 3.13). A
+// directive is `%[-_0#]*[0-9]*[OE]?.`: flags and width change nothing when
+// reading; `^` is refused, as Python does.
 func strptime(s, f string) (int64, error) {
 	var re strings.Builder
 	var order []byte
@@ -590,24 +596,47 @@ func strptime(s, f string) (int64, error) {
 		ch := rs[i]
 		switch {
 		case ch == '%':
-			if i+1 >= len(rs) {
-				return 0, fErr("format de date non pris en charge : %")
+			k := i + 1
+			for k < len(rs) && strings.ContainsRune("-_0#", rs[k]) {
+				k++
 			}
-			d := rs[i+1]
-			i++
-			if d == '%' {
+			for k < len(rs) && rs[k] >= '0' && rs[k] <= '9' {
+				k++
+			}
+			key := ""
+			if k < len(rs) && (rs[k] == 'O' || rs[k] == 'E') {
+				key = string(rs[k])
+				k++
+			}
+			if k < len(rs) {
+				key += string(rs[k])
+				k++
+			}
+			i = k - 1
+			if key == "e" {
+				key = "d" // %e: the same group as %d
+			}
+			if key == "%" {
 				re.WriteString("%")
-			} else if pat, ok := directives[byte(d)]; ok && d < 128 {
-				for _, o := range order {
-					if o == byte(d) {
-						return 0, fErr("format de date : %" + string(d) + " en double")
-					}
-				}
-				re.WriteString(pat)
-				order = append(order, byte(d))
-			} else {
-				return 0, fErr("format de date non pris en charge : %" + string(d))
+				continue
 			}
+			if emptyO[key] {
+				continue
+			}
+			pat, ok := "", false
+			if len(key) == 1 {
+				pat, ok = directives[key[0]]
+			}
+			if !ok {
+				return 0, fErr("format de date non pris en charge : %" + key)
+			}
+			for _, o := range order {
+				if o == key[0] {
+					return 0, fErr("format de date : %" + key + " en double")
+				}
+			}
+			re.WriteString(pat)
+			order = append(order, key[0])
 		case isSpace(ch):
 			for i+1 < len(rs) && isSpace(rs[i+1]) {
 				i++
@@ -633,43 +662,92 @@ func strptime(s, f string) (int64, error) {
 	return utcSecs(v['Y'], v['m'], v['d'], v['H'], v['M'], v['S'])
 }
 
-// strftime is datetime.strftime(fmt) (glibc: %Y without leading zeros).
+// strftime is datetime.strftime(fmt), as glibc: `%[_-0^#]*[0-9]*[EO]?c`.
+// The last of `_`, `-`, `0` picks the padding; the width fills with zeros
+// (`0`, or no flag) or spaces. %Y has no leading zeros, %e pads with spaces.
 func strftime(secs int64, f string) (string, error) {
 	if secs < yearOne || secs > yearEnd {
 		return "", fErr("date hors de l'intervalle des annees 1 a 9999")
 	}
 	t := time.Unix(secs, 0).UTC()
-	p2 := func(n int) string {
-		if n < 10 {
-			return "0" + strconv.Itoa(n)
-		}
-		return strconv.Itoa(n)
-	}
 	var b strings.Builder
 	rs := []rune(f)
 	for i := 0; i < len(rs); i++ {
-		if rs[i] != '%' || i+1 >= len(rs) || rs[i+1] == '\n' {
+		if rs[i] != '%' {
 			b.WriteRune(rs[i])
 			continue
 		}
-		i++
-		switch rs[i] {
-		case 'Y':
-			b.WriteString(strconv.Itoa(t.Year()))
-		case 'm':
-			b.WriteString(p2(int(t.Month())))
-		case 'd':
-			b.WriteString(p2(t.Day()))
-		case 'H':
-			b.WriteString(p2(t.Hour()))
-		case 'M':
-			b.WriteString(p2(t.Minute()))
-		case 'S':
-			b.WriteString(p2(t.Second()))
-		case '%':
-			b.WriteString("%")
+		k := i + 1
+		pad := rune(0)
+		for k < len(rs) && strings.ContainsRune("_-0^#", rs[k]) {
+			if strings.ContainsRune("_-0", rs[k]) {
+				pad = rs[k]
+			}
+			k++
+		}
+		width := 0
+		for k < len(rs) && rs[k] >= '0' && rs[k] <= '9' {
+			width = width*10 + int(rs[k]-'0')
+			k++
+			if width > 1024 {
+				return "", fErr("format de date : largeur trop grande")
+			}
+		}
+		mod := rune(0)
+		if k < len(rs) && (rs[k] == 'E' || rs[k] == 'O') {
+			mod = rs[k]
+			k++
+		}
+		c := rune(0)
+		if k < len(rs) {
+			c = rs[k]
+		}
+		directive := string(rs[i:min(k+1, len(rs))])
+		i = k
+		fill := func(text string) string {
+			delta := width - len(text)
+			if delta <= 0 {
+				return text
+			}
+			ch := " "
+			if pad == '0' {
+				ch = "0"
+			}
+			return strings.Repeat(ch, delta) + text
+		}
+		num := func(digits, v int) string {
+			text := strconv.Itoa(v)
+			if padding := max(digits, width) - len(text); pad != '-' && padding > 0 {
+				ch := "0"
+				if pad == '_' {
+					ch = " "
+				}
+				text = strings.Repeat(ch, padding) + text
+			}
+			return fill(text)
+		}
+		switch {
+		case c == 'Y' && mod != 'O':
+			b.WriteString(num(1, t.Year()))
+		case c == 'm' && mod != 'E':
+			b.WriteString(num(2, int(t.Month())))
+		case c == 'd' && mod != 'E':
+			b.WriteString(num(2, t.Day()))
+		case c == 'e' && mod != 'E':
+			if pad == 0 {
+				pad = '_'
+			}
+			b.WriteString(num(2, t.Day()))
+		case c == 'H' && mod != 'E':
+			b.WriteString(num(2, t.Hour()))
+		case c == 'M' && mod != 'E':
+			b.WriteString(num(2, t.Minute()))
+		case c == 'S' && mod != 'E':
+			b.WriteString(num(2, t.Second()))
+		case c == '%' && mod == 0:
+			b.WriteString(fill("%"))
 		default:
-			return "", fErr("format de date non pris en charge : %" + string(rs[i]))
+			return "", fErr("format de date non pris en charge : " + directive)
 		}
 	}
 	return b.String(), nil

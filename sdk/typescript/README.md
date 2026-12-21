@@ -109,8 +109,9 @@ refusé. Pour désactiver une vérification, il faut le dire :
     sur 540 documents, 3 040 textes abîmés ou écrits à la main et 600 cas
     de diff et d'apply (`test/formes_vectors.json`, produit par
     `scripts/make_formes_vectors.py`). Mêmes deux différences de texte que
-    l'arbre indenté ; de plus, JavaScript ne distingue pas 1 de 1.0, et le
-    format de date d'une série relue ne connaît que `%Y %m %d %H %M %S`.
+    l'arbre indenté ; de plus, JavaScript ne distingue pas 1 de 1.0. Le
+    format de date d'une série lit et écrit comme Python 3.13 et glibc :
+    `%Y %m %d %e %H %M %S %%`, drapeaux `-` `_` `0` `#`, largeur, `%Om`.
   - le AMTHE polymorphe (2026-12-21) : `encodeAuto(data, tache?)` choisit
     la forme (la moins chère en tokens, ou la plus fiable mesurée si un
     modèle doit `"lire"` ou `"ecrire"`) et écrit `#amthe <forme>` en tête ;

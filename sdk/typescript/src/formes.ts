@@ -247,8 +247,10 @@ const ISO_FORMATS = ["%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:
   "%Y-%m-%dT%H:%MZ", "%Y-%m-%dT%H:%M", "%Y-%m-%d"];
 const DIRECTIVES: Record<string, string> = {
   Y: "(\\d\\d\\d\\d)", m: "(1[0-2]|0[1-9]|[1-9])", d: "(3[01]|[12]\\d|0[1-9]|[1-9]| [1-9])",
-  H: "(2[0-3]|[0-1]\\d|\\d)", M: "([0-5]\\d|\\d)", S: "(6[0-1]|[0-5]\\d|\\d)",
+  H: "(2[0-3]|[0-1]\\d|\\d| \\d)", M: "([0-5]\\d|\\d)", S: "(6[0-1]|[0-5]\\d|\\d)",
 };
+// Python 3.13 : %OH, %OM, %OS, %Od, %Om ont un motif vide en locale C (rien n'est lu).
+const EMPTY_O = new Set(["OH", "OM", "OS", "Od", "Oe", "Om"]);
 
 function utc(y: number, mo: number, d: number, h: number, mi: number, s: number): number {
   const t = new Date(0);
@@ -261,21 +263,32 @@ function utc(y: number, mo: number, d: number, h: number, mi: number, s: number)
 const YEAR_ONE = utc(1, 1, 1, 0, 0, 0);
 const YEAR_END = utc(9999, 12, 31, 23, 59, 59);
 
-/** datetime.strptime(s, fmt), en millisecondes UTC. */
+/**
+ * datetime.strptime(s, fmt) en millisecondes UTC (Python 3.13). Une directive
+ * suit `%[-_0#]*[0-9]*[OE]?.` : drapeaux et largeur ne changent rien a la
+ * lecture ; `^` est refuse, comme par Python.
+ */
 function strptime(s: string, fmt: string): number {
   let re = "";
   const order: string[] = [];
   for (let i = 0; i < fmt.length; i += 1) {
     const ch = fmt[i];
     if (ch === "%") {
-      const d = fmt[i + 1];
-      i += 1;
-      if (d === "%") re += "%";
-      else if (d !== undefined && has(DIRECTIVES, d)) {
-        if (order.includes(d)) throw err(`format de date : %${d} en double`);
-        re += DIRECTIVES[d];
-        order.push(d);
-      } else throw err(`format de date non pris en charge : %${d ?? ""}`);
+      let k = i + 1;
+      while (k < fmt.length && "-_0#".includes(fmt[k])) k += 1;
+      while (k < fmt.length && fmt[k] >= "0" && fmt[k] <= "9") k += 1;
+      let key = "";
+      if (k < fmt.length && (fmt[k] === "O" || fmt[k] === "E")) key = fmt[k++];
+      if (k < fmt.length) key += fmt[k++];
+      i = k - 1;
+      if (key === "e") key = "d"; // %e : meme groupe que %d
+      if (key === "%") re += "%";
+      else if (EMPTY_O.has(key)) continue;
+      else if (has(DIRECTIVES, key)) {
+        if (order.includes(key)) throw err(`format de date : %${key} en double`);
+        re += DIRECTIVES[key];
+        order.push(key);
+      } else throw err(`format de date non pris en charge : %${key}`);
     } else if (new RegExp(SP).test(ch)) {
       while (i + 1 < fmt.length && new RegExp(SP).test(fmt[i + 1])) i += 1;
       re += `${SP}+`;
@@ -288,23 +301,59 @@ function strptime(s: string, fmt: string): number {
   return utc(f.Y, f.m, f.d, f.H, f.M, f.S);
 }
 
-/** datetime.strftime(fmt) (glibc : %Y sans zeros devant). */
+/**
+ * datetime.strftime(fmt), comme glibc : `%[_-0^#]*[0-9]*[EO]?c`. Le dernier de
+ * `_`, `-`, `0` choisit le remplissage ; la largeur complete avec des zeros
+ * (`0`, ou sans drapeau) ou des espaces. %Y n'a pas de zeros devant.
+ */
 function strftime(ms: number, fmt: string): string {
   if (!(ms >= YEAR_ONE && ms <= YEAR_END)) throw err("date hors de l'intervalle des annees 1 a 9999");
   const t = new Date(ms);
-  const p2 = (n: number) => String(n).padStart(2, "0");
-  return fmt.replace(/%(.)/g, (all, d: string) => {
-    switch (d) {
-      case "Y": return String(t.getUTCFullYear());
-      case "m": return p2(t.getUTCMonth() + 1);
-      case "d": return p2(t.getUTCDate());
-      case "H": return p2(t.getUTCHours());
-      case "M": return p2(t.getUTCMinutes());
-      case "S": return p2(t.getUTCSeconds());
-      case "%": return "%";
-      default: throw err(`format de date non pris en charge : ${all}`);
+  let out = "";
+  for (let i = 0; i < fmt.length; i += 1) {
+    if (fmt[i] !== "%") {
+      out += fmt[i];
+      continue;
     }
-  });
+    let k = i + 1;
+    let pad = "";
+    while (k < fmt.length && "_-0^#".includes(fmt[k])) {
+      if ("_-0".includes(fmt[k])) pad = fmt[k];
+      k += 1;
+    }
+    let width = 0;
+    while (k < fmt.length && fmt[k] >= "0" && fmt[k] <= "9") {
+      width = width * 10 + Number(fmt[k++]);
+      if (width > 1024) throw err("format de date : largeur trop grande");
+    }
+    let mod = "";
+    if (k < fmt.length && (fmt[k] === "E" || fmt[k] === "O")) mod = fmt[k++];
+    const c = fmt[k];
+    const directive = fmt.slice(i, k + 1);
+    i = k;
+    const fill = (text: string): string => {
+      const delta = width - text.length;
+      return delta > 0 ? (pad === "0" ? "0" : " ").repeat(delta) + text : text;
+    };
+    const num = (digits: number, v: number): string => {
+      let text = String(v);
+      const padding = Math.max(digits, width) - text.length;
+      if (pad !== "-" && padding > 0) text = (pad === "_" ? " " : "0").repeat(padding) + text;
+      return fill(text);
+    };
+    const values: Record<string, number> = {
+      m: t.getUTCMonth() + 1, d: t.getUTCDate(), H: t.getUTCHours(), M: t.getUTCMinutes(), S: t.getUTCSeconds(),
+    };
+    if (c === "Y" && mod !== "O") out += num(1, t.getUTCFullYear());
+    else if (c !== undefined && has(values, c) && mod !== "E") out += num(2, values[c]);
+    else if (c === "e" && mod !== "E") {
+      if (pad === "") pad = "_"; // jour sur 2, complete d'espaces par defaut
+      out += num(2, t.getUTCDate());
+    }
+    else if (c === "%" && mod === "") out += fill("%");
+    else throw err(`format de date non pris en charge : ${directive}`);
+  }
+  return out;
 }
 
 function isoFormat(s: string): string | null {
