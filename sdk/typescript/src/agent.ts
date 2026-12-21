@@ -99,7 +99,104 @@ export interface DecisionReplay {
   recorded: Fields;
   then: Fields;
   today: Fields;
+  /** Ce qui a change depuis : rules | settings | both | none. */
+  changed: string;
+  /** "false" : decision d'avant l'inscription des reglages (ceux d'aujourd'hui tiennent lieu). */
+  settingsRecorded: string;
 }
+
+/** Une decision d'un rejeu en lot (`replayDecisions`). */
+export interface ReplayedDecision {
+  seq: string;
+  auditHash: string;
+  agent: string;
+  action: string;
+  amount: string;
+  at: string;
+  verdict: string;
+  why: string;
+  changed: string;
+  /** allowed | denied */
+  recorded: string;
+  then: string;
+  today: string;
+  todayReason: string;
+  todayRuleText?: string;
+}
+
+/** Rejeu en lot : decisions montrees et suite (`nextSeq` null si fini). */
+export interface DecisionsReplayed {
+  scanned: number;
+  shown: number;
+  nextSeq: number | null;
+  decisions: ReplayedDecision[];
+}
+
+/** Empreinte d'un resultat d'execution : octets tels quels, texte en UTF-8, autre valeur en JSON canonique. */
+export function resultSha256(result: unknown): string {
+  const data = Buffer.isBuffer(result) || result instanceof Uint8Array ? Buffer.from(result as Uint8Array)
+    : typeof result === "string" ? Buffer.from(result, "utf8") : canonicalArgs(result);
+  return createHash("sha256").update(data).digest("hex");
+}
+
+/** Octets d'un recu d'execution signes par le serveur (spec 7.11). */
+export function executionReceiptMessage(f: Fields): string {
+  let m = `amthe-execution-receipt-v1\naudit_hash=${f.audit_hash}\nagent=${f.agent}\naction=${f.action}`;
+  if (f.request_id) m += `\nrequest_id=${f.request_id}`;
+  m += `\nexecutor=${f.executor}\nstatus=${f.status}`;
+  if (f.result_sha256) m += `\nresult_sha256=${f.result_sha256.toLowerCase()}`;
+  if (f.detail) m += `\ndetail=${f.detail}`;
+  return m + `\nrecorded_at=${f.recorded_at}`;
+}
+
+/** Octets d'une entree du grand livre signes par le serveur (docs/GRAND_LIVRE_SPEC.md). */
+export function ledgerMessage(f: Fields): string {
+  let m = `amthe-ledger-entry-v1\nledger_ref=${f.ledger_ref}\nsource=${f.source}`;
+  for (const k of ["audit_hash", "agent"]) if (f[k]) m += `\n${k}=${f[k]}`;
+  m += `\naction=${f.action}\nstatus=${f.status}`;
+  for (const k of ["amount", "currency"]) if (f[k]) m += `\n${k}=${f[k]}`;
+  if (f.payee_arg && f.payee_sha256) m += `\npayee_arg=${f.payee_arg}\npayee_sha256=${f.payee_sha256}\npayee_checked=${f.payee_checked}`;
+  return m + `\nverdict=${f.verdict}\nrecorded_at=${f.recorded_at}`;
+}
+
+function checkServerSigned(what: string, msg: string, hashField: string | undefined, hashName: string, sig: string | undefined, serverKey: string): void {
+  if (hashField !== undefined && "sha256:" + createHash("sha256").update(msg).digest("hex") !== hashField) {
+    throw new ControlDenied(what, hashName);
+  }
+  if (!verifyHex(Buffer.from(msg), sig ?? "", serverKey.trim())) throw new ControlDenied(what, "bad_server_signature");
+}
+
+/** Verifie un recu d'execution : empreinte et signature du serveur. Leve ControlDenied sinon. */
+export function verifyExecutionReceipt(f: Fields, serverKey: string): void {
+  checkServerSigned("execution_receipt", executionReceiptMessage(f), f.receipt_hash ?? "", "bad_receipt_hash", f.server_signature, serverKey);
+}
+
+/** Verifie un verdict du grand livre : empreinte et signature du serveur. Leve ControlDenied sinon. */
+export function verifyLedgerEntry(f: Fields, serverKey: string): void {
+  checkServerSigned("ledger_entry", ledgerMessage(f), f.entry_hash ?? "", "bad_entry_hash", f.server_signature, serverKey);
+}
+
+/** Montant envoye au grand livre, sans arrondi : la forme decimale exacte, sans zeros inutiles. */
+export function ledgerAmount(x: string | number): string {
+  if (typeof x === "number" && !Number.isFinite(x)) throw new Error(`montant invalide : ${x}`);
+  const s = String(x).trim();
+  const m = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(s);
+  if (!m || (!m[2] && !m[3]) || Math.abs(Number(m[4] || 0)) > 1000) throw new Error(`montant invalide : ${JSON.stringify(x)}`);
+  let digits = (m[2] || "") + (m[3] || "");
+  let point = (m[2] || "").length + Number(m[4] || 0);
+  if (point < 0) {
+    digits = "0".repeat(-point) + digits;
+    point = 0;
+  }
+  if (point > digits.length) digits += "0".repeat(point - digits.length);
+  const int = digits.slice(0, point).replace(/^0+/, "") || "0";
+  const frac = digits.slice(point).replace(/0+$/, "");
+  const out = frac ? `${int}.${frac}` : int;
+  return out === "0" || m[1] !== "-" ? out : "-" + out;
+}
+
+type TokenRef = AuthorizationToken | string;
+const auditHashOf = (t: TokenRef): string => (typeof t === "string" ? t : t.audit_hash);
 
 export class ControlDenied extends Error {
   constructor(public readonly request: string, public readonly reason: string, public readonly response?: Response) {
@@ -239,10 +336,18 @@ export class AmtheAgent {
     return this.send("inform", relations, {}, receiver);
   }
 
-  /** Demande au serveur, AVANT d'agir, si `action` est permise. */
+  /** Demande au serveur, AVANT d'agir, si `action` est permise. `extra.jwt` :
+   *  le meme jeton aussi en JWT d'acces OAuth, pour `extra.audience`. */
   async requestAction(action: string, amount?: string | number, approvalId?: string,
-                      bindKey = false, args?: unknown, mandate?: string, bindPolicy = false): Promise<{ allowed: boolean; response: Response }> {
-    const intent: Fields = { action, request_id: randomUUID().replace(/-/g, "") };
+                      bindKey = false, args?: unknown, mandate?: string, bindPolicy = false,
+                      extra: { jwt?: boolean; audience?: string; requestId?: string; resource?: string } = {}): Promise<{ allowed: boolean; response: Response }> {
+    const intent: Fields = { action, request_id: extra.requestId ?? randomUUID().replace(/-/g, "") };
+    if (extra.requestId) intent.msg_id = randomUUID().replace(/-/g, "");
+    if (extra.jwt) {
+      intent.jwt = "true";
+      if (extra.audience) intent.audience = extra.audience;
+    }
+    if (extra.resource !== undefined) intent.resource = extra.resource;
     if (amount !== undefined) intent.amount = String(amount);
     if (approvalId) intent.approval_id = approvalId;
     if (bindKey) intent.bind_key = "true";
@@ -383,6 +488,7 @@ export class AmtheAgent {
     const done: Record<string, string> = {
       key_revoke: "key_revoked", key_enroll: "key_enrolled", emergency_stop: "emergency_stop_set", approval_decision: "approval_recorded",
       mandate_grant: "mandate_recorded", mandate_revoke: "mandate_revoked", agent_sponsor: "agent_sponsored",
+      execution_receipt: "execution_recorded", ledger_entry: "ledger_recorded", evidence: "evidence_recorded",
     };
     if (r.intent.purpose !== done[purpose]) {
       throw new ControlDenied(purpose, r.intent.reason ?? r.intent.purpose ?? "refuse", r);
@@ -525,7 +631,134 @@ export class AmtheAgent {
       verdict: i.verdict ?? "", why: i.why ?? "", seq: i.seq ?? "", auditHash: i.audit_hash ?? "",
       agent: i.agent ?? "", action: i.action ?? "", amount: i.amount ?? "none", at: i.at ?? "",
       recorded: when("recorded"), then: when("then"), today: when("today"),
+      changed: i.changed ?? "none", settingsRecorded: i.settings_recorded ?? "false",
     };
+  }
+
+  /**
+   * Rejeu EN LOT (section 8.2.1) : chaque decision de `fromSeq` a `toSeq` (au
+   * plus `limit`, 500 max), rejouee comme `replayDecision`. Apres un changement
+   * de politique, `verdict: "policy_changed"` montre ce qu'il a touche. Un agent
+   * ne rejoue que les siennes. Continuer avec `fromSeq: result.nextSeq`.
+   */
+  async replayDecisions(opts: { fromSeq: number; toSeq?: number; agent?: string; verdict?: string; limit?: number }): Promise<DecisionsReplayed> {
+    const int = (n: number, what: string) => {
+      if (!Number.isSafeInteger(n) || n < 0) throw new Error(`${what} : entier positif`);
+      return String(n);
+    };
+    const intent: Fields = { request_id: randomUUID().replace(/-/g, ""), from_seq: int(opts.fromSeq, "fromSeq"), limit: int(opts.limit ?? 100, "limit") };
+    if (opts.toSeq !== undefined) intent.to_seq = int(opts.toSeq, "toSeq");
+    if (opts.agent) intent.agent = opts.agent;
+    if (opts.verdict) intent.verdict = opts.verdict;
+    const r = await this.send("decision_replay", [], intent);
+    if (r.intent.purpose !== "decisions_replayed") throw new ControlDenied("decision_replay", r.intent.reason ?? r.intent.purpose ?? "?", r);
+    const next = r.intent.next_seq;
+    return {
+      scanned: Number(r.intent.scanned ?? 0), shown: Number(r.intent.shown ?? 0),
+      nextSeq: next === undefined || next === "none" ? null : Number(next),
+      decisions: r.blocks.filter((b) => b.name === "DECISION").map(({ fields: f }) => ({
+        seq: f.seq ?? "", auditHash: f.audit_hash ?? "", agent: f.agent ?? "", action: f.action ?? "", amount: f.amount ?? "none",
+        at: f.at ?? "", verdict: f.verdict ?? "", why: f.why ?? "", changed: f.changed ?? "", recorded: f.recorded ?? "",
+        then: f.then ?? "", today: f.today ?? "", todayReason: f.today_reason ?? "",
+        ...(f.today_rule_text ? { todayRuleText: f.today_rule_text } : {}),
+      })),
+    };
+  }
+
+  /**
+   * Recu d'execution (spec 7.11), par le systeme qui a EXECUTE l'action (une
+   * gate, un proxy), signe de sa cle. `status` : ok, failed ou unknown ;
+   * `result` : seule son empreinte sha256 part. Avec `serverKey`, la signature
+   * du serveur sur le recu est verifiee. Leve ControlDenied si refuse.
+   */
+  async reportExecution(token: TokenRef, status: "ok" | "failed" | "unknown" = "ok",
+                        opts: { result?: unknown; detail?: string; serverKey?: string } = {}): Promise<Fields> {
+    const out = await this.control("execution_receipt", {
+      audit_hash: auditHashOf(token), status, detail: opts.detail,
+      result_sha256: opts.result === undefined ? undefined : resultSha256(opts.result),
+    });
+    if (opts.serverKey !== undefined) verifyExecutionReceipt(out, opts.serverKey);
+    return out;
+  }
+
+  /**
+   * Entree du grand livre (docs/GRAND_LIVRE_SPEC.md), par une source nommee
+   * dans AMTHE_LEDGER_SOURCES (le relais des webhooks de la banque), jamais
+   * l'agent ni l'executant. `token` : celui que le paiement portait (absent :
+   * verdict `ghost`). `status` : settled, failed ou reversed. Rend le verdict
+   * signe (`verdict`).
+   */
+  async reportLedger(ledgerRef: string, action: string, status: "settled" | "failed" | "reversed",
+                     opts: { token?: TokenRef; amount?: string | number; currency?: string; payeeArg?: string; payee?: string; serverKey?: string } = {}): Promise<Fields> {
+    const fields: Record<string, string | undefined> = {
+      ledger_ref: ledgerRef, action, status,
+      audit_hash: opts.token === undefined ? undefined : auditHashOf(opts.token),
+      amount: opts.amount === undefined ? undefined : ledgerAmount(opts.amount), currency: opts.currency,
+    };
+    if (opts.payee !== undefined) {
+      fields.payee_arg = opts.payeeArg ?? "payee";
+      fields.payee_b64 = Buffer.from(String(opts.payee), "utf8").toString("base64url");
+    }
+    const out = await this.control("ledger_entry", fields);
+    if (opts.serverKey !== undefined) verifyLedgerEntry(out, opts.serverKey);
+    return out;
+  }
+
+  /**
+   * Preuve exigee : une source nommee dans AMTHE_EVIDENCE_SOURCES declare une
+   * preuve `kind` / `evidenceId` et ses champs. Le serveur l'exige ensuite avant
+   * toute action listee dans AMTHE_EVIDENCE_REQUIRED.
+   */
+  async submitEvidence(kind: string, evidenceId: string, fields: Record<string, unknown>,
+                       status: "valid" | "void" = "valid", reason?: string): Promise<Fields> {
+    return this.control("evidence", {
+      kind, evidence_id: evidenceId, status, reason, fields_b64: canonicalArgs(fields).toString("base64url"),
+    });
+  }
+
+  /** Annule une preuve : plus aucun paiement ne passe avec elle. */
+  async voidEvidence(kind: string, evidenceId: string, reason = "void"): Promise<Fields> {
+    return this.submitEvidence(kind, evidenceId, {}, "void", reason);
+  }
+
+  /**
+   * Statut d'execution signe par le serveur : pending (jeton delivre, aucun
+   * recu), ok, failed ou unknown. Par jeton (ou audit_hash), ou par requestId
+   * pour ses propres demandes. Avec `serverKey`, signature et nonce verifies.
+   */
+  async executionStatus(target: { token?: TokenRef; requestId?: string }, serverKey?: string): Promise<Fields> {
+    const nonce = randomBytes(16).toString("hex");
+    const intent: Fields = { nonce };
+    if (target.token !== undefined) intent.audit_hash = auditHashOf(target.token);
+    else if (target.requestId !== undefined) intent.request_id = target.requestId;
+    else throw new Error("token ou requestId");
+    const r = await this.send("execution_status", [], intent);
+    if (r.intent.purpose !== "execution_status") throw new ControlDenied("execution_status", r.intent.reason ?? r.intent.purpose ?? "?", r);
+    const f = r.intent;
+    if (serverKey !== undefined) {
+      if (f.nonce !== nonce) throw new ControlDenied("execution_status", "bad_nonce", r);
+      let msg = `amthe-execution-status-v1\naudit_hash=${f.audit_hash}\nagent=${f.agent}\naction=${f.action}\nstatus=${f.status}`;
+      if (f.executor !== undefined) msg += `\nexecutor=${f.executor}\nrecorded_at=${f.recorded_at}\nreceipt_hash=${f.receipt_hash}`;
+      if (f.ledger !== undefined) msg += `\nledger=${f.ledger}`;
+      msg += `\nnonce=${nonce}\nchecked_at=${f.checked_at}`;
+      if (!verifyHex(Buffer.from(msg), f.signature ?? "", serverKey.trim())) throw new ControlDenied("execution_status", "bad_server_signature", r);
+    }
+    return f;
+  }
+
+  /**
+   * Jeton AMTHE ET JWT d'acces OAuth (spec 7.12) pour une API qui ne sait
+   * verifier qu'un JWT. Le JWT est signe par la cle du serveur (EdDSA), pour
+   * `audience`, avec `authorization_details` (RFC 9396). Leve ActionDenied si refuse.
+   */
+  async authorizeOauth(action: string, audience: string, amount?: string | number,
+                       opts: { approvalId?: string; bindKey?: boolean; args?: unknown; mandate?: string; bindPolicy?: boolean; resource?: string; requestId?: string } = {}): Promise<{ token: AuthorizationToken; accessToken: string }> {
+    const { allowed, response } = await this.requestAction(action, amount, opts.approvalId, opts.bindKey ?? false, opts.args, opts.mandate,
+      opts.bindPolicy ?? false, { jwt: true, audience, resource: opts.resource, requestId: opts.requestId });
+    const token = allowed ? tokenFromFields(response.intent) : null;
+    const jwt = response.intent.access_token;
+    if (!token || !jwt) throw new ActionDenied(action, response.intent.reason ?? response.intent.purpose ?? "refuse", response.intent.rule, response.intent.rule_text);
+    return { token, accessToken: jwt };
   }
 
   /** Mode integre : le paquet de politique SIGNE de `agent` (soi-meme par defaut), pour `LocalPolicy`. */

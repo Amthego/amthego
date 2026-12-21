@@ -397,6 +397,11 @@ export interface GuardOpts {
   onDeny?: "raise" | "message";
 }
 
+/** Le refus tel que le lit un modele, identique dans tous les SDK. */
+export function refusalMessage(e: ActionDenied): string {
+  return `Refused by Amthego: action ${JSON.stringify(e.action)}, reason ${e.reason}` + shownRule(e.rule, e.ruleText);
+}
+
 /** Un serveur AMTHE local et l'agent qui lui demande ses autorisations. */
 export class Gate {
   readonly serverKey: string;
@@ -522,34 +527,51 @@ export class Gate {
     if (onDeny !== "raise" && onDeny !== "message") throw new Error('onDeny is "raise" or "message"');
     const refuse = (e: ActionDenied) => {
       if (onDeny === "raise") throw e;
-      return `Refused by Amthego: action ${JSON.stringify(e.action)}, reason ${e.reason}` + shownRule(e.rule, e.ruleText);
+      return refusalMessage(e);
     };
     const wrapped = async (args: A): Promise<R | string> => {
-      let amount: string | undefined;
       let bound: Record<string, unknown>;
       try {
-        if (args === null || typeof args !== "object" || Array.isArray(args)) throw new ActionDenied(action, "bad_args");
-        bound = JSON.parse(JSON.stringify(args)) as Record<string, unknown>;
-        if (opts.amountArg !== undefined) {
-          const v = bound[opts.amountArg];
-          if (v === undefined || v === null || typeof v === "boolean" || typeof v === "object") throw new ActionDenied(action, "missing_amount");
-          amount = String(v);
-        }
-        const token = await this.authorize(action, amount, bound);
-        try {
-          await this.guardian.run(token, action, () => undefined, { agent: this.agent, amount, args: bound });
-        } catch (e) {
-          if (e instanceof Unauthorized) throw new ActionDenied(action, `jeton_invalide:${e.reason}`);
-          throw e;
-        }
+        bound = await this.check(action, args, opts.amountArg);
       } catch (e) {
-        if (e instanceof ActionDenied) return refuse(e);
-        return refuse(new ActionDenied(action, `amthe_indisponible:${(e as Error).name}`));
+        return refuse(e as ActionDenied);
       }
       // Les arguments que le jeton fixe : la copie JSON verifiee, pas l'objet d'origine.
       return await fn(bound as A);
     };
     return wrapped;
+  }
+
+  /**
+   * Verifie un appel SANS executer de fonction : jeton pour `action` et ces
+   * arguments exacts, verifie et consomme (usage unique). Rend la copie JSON
+   * des arguments que le jeton fixe (a passer a la fonction). Leve
+   * ActionDenied (serveur injoignable : `amthe_indisponible:...`, jeton
+   * invalide : `jeton_invalide:...`). Utilise par les gardes d'outils
+   * (frameworks.ts).
+   */
+  async check(action: string, args: unknown, amountArg?: string): Promise<Record<string, unknown>> {
+    try {
+      if (args === null || typeof args !== "object" || Array.isArray(args)) throw new ActionDenied(action, "bad_args");
+      const bound = JSON.parse(JSON.stringify(args)) as Record<string, unknown>;
+      let amount: string | undefined;
+      if (amountArg !== undefined) {
+        const v = bound[amountArg];
+        if (v === undefined || v === null || typeof v === "boolean" || typeof v === "object") throw new ActionDenied(action, "missing_amount");
+        amount = String(v);
+      }
+      const token = await this.authorize(action, amount, bound);
+      try {
+        await this.guardian.run(token, action, () => undefined, { agent: this.agent, amount, args: bound });
+      } catch (e) {
+        if (e instanceof Unauthorized) throw new ActionDenied(action, `jeton_invalide:${e.reason}`);
+        throw e;
+      }
+      return bound;
+    } catch (e) {
+      if (e instanceof ActionDenied) throw e;
+      throw new ActionDenied(action, `amthe_indisponible:${(e as Error).name}`);
+    }
   }
 
   /** Arrete le serveur (aussi fait a la sortie du programme). */
