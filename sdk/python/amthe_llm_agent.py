@@ -1011,6 +1011,35 @@ class AmtheAgent:
             raise ControlDenied("policy_simulate", resp.fields.get("reason", resp.purpose), resp)
         return [{k: v for k, v in b.items() if k != "block"} for b in resp.relations if b.get("block") == "SIMULATION"]
 
+    def replay_decision(self, seq=None, audit_hash: Optional[str] = None) -> dict:
+        """Rejoue une decision ancienne (2026-12-21) : le maillon `seq` (ou
+        `audit_hash`) d'une demande d'action, decide de nouveau avec la
+        politique d'ALORS et celle d'AUJOURD'HUI, meme demande, meme moment,
+        memes totaux deja autorises. Rien n'est enregistre. Un auteur de
+        politique rejoue toute decision ; un agent, les siennes.
+
+        Renvoie un dict : `verdict` (agent_misbehaved | policy_changed |
+        ambiguous | consistent | outside_policy | not_reproduced), `why`,
+        `seq`, `audit_hash`, `agent`, `action`, `amount`, `at`, et
+        `recorded`, `then`, `today` (allowed, reason, rule, rule_text,
+        conflict, superseded, policy_hash). Leve ControlDenied si refuse."""
+        if (seq is None) == (audit_hash is None):
+            raise ValueError("donner seq OU audit_hash")
+        intent = {"request_id": uuid.uuid4().hex}
+        if seq is not None:
+            intent["seq"] = str(int(seq))
+        else:
+            intent["audit_hash"] = audit_hash
+        resp = self._send_signed("decision_replay", "server", [], intent)
+        if resp.purpose != "decision_replayed":
+            raise ControlDenied("decision_replay", resp.fields.get("reason", resp.purpose), resp)
+        out = {k: resp.fields.get(k) for k in ("verdict", "why", "seq", "audit_hash", "agent", "action",
+                                                 "amount", "at")}
+        for b in resp.relations:
+            if b.get("block") == "REPLAY" and b.get("when") in ("recorded", "then", "today"):
+                out[b["when"]] = {k: v for k, v in b.items() if k not in ("block", "when")}
+        return out
+
     def review_agents(self) -> list:
         """Parrain ou auteur : chaque agent, son parrain, l'expiration et sa derniere decision."""
         resp = self._send_signed("agent_review", "server", [], {"request_id": uuid.uuid4().hex})

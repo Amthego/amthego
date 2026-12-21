@@ -1222,6 +1222,62 @@ Refus (`control_denied`) : `signature_required`, `not_authorized` (seul un
 auteur de politique simule), `one_to_64_candidate_rules`, `too_many_pairs`,
 `give_agent_for_role_or_group_rules`, `invalid_candidate_rule`.
 
+### 8.2.1 Rejeu d'une décision (ajouté le 2026-12-21)
+
+```
+INTENT_PAYLOAD [purpose=decision_replay, sender=<auteur ou agent>, receiver=server, seq=<N> | audit_hash=sha256:..., request_id=..., signature=...]
+```
+
+Une décision ancienne (maillon `seq` de l'audit, ou son `audit_hash`, d'un
+`action_request`) est décidée de nouveau deux fois, avec la même demande au
+même moment : même montant, même ressource, mêmes arguments, `now` = l'heure
+de la décision inscrite, et les totaux et l'historique autorisés AVANT le
+maillon `seq`.
+
+- `then` : la politique telle qu'elle était avant le maillon `seq` : règles,
+  faits, rôles, groupes et entités dont le message est entré dans la chaîne
+  d'audit avant `seq` (les relations ne sont jamais effacées : une
+  politique passée se relit en entier), et les clés révoquées au plus tard à
+  l'heure de la décision ;
+- `today` : la politique d'aujourd'hui.
+
+Rien n'est enregistré. Un auteur de politique rejoue toute décision ; un
+agent, les siennes.
+
+Réponse : `purpose=decision_replayed, seq, audit_hash, agent, action,
+amount, at, verdict, why, stored=false`, puis trois blocs :
+
+```
+REPLAY [when=recorded, allowed, reason, rule]
+REPLAY [when=then, allowed, reason, rule, conflict, superseded, not_applicable, policy_hash, rule_text]
+REPLAY [when=today, allowed, reason, rule, conflict, superseded, not_applicable, policy_hash, rule_text]
+```
+
+`verdict`, dans cet ordre :
+
+| verdict | quand | `why` |
+|---|---|---|
+| `outside_policy` | la raison inscrite n'est pas une raison de la politique (arrêt d'urgence, accord, mandat, grand livre, décideur externe, signature...) | `decided_by_<couche>_<raison>` |
+| `not_reproduced` | `then` ne redonne pas la décision inscrite | `replay_gives_<raison>` |
+| `policy_changed` | `then` et `today` diffèrent (issue, raison, règle ou texte de règle) | `now_allowed`, `now_denied`, `other_rule_decides_now` |
+| `ambiguous` | interdiction et obligation ensemble, règle contraire remplacée, ou aucune règle n'a tranché (le défaut a décidé) | `prohibition_and_obligation`, `contrary_rule_replaced`, `no_rule_decided_default_did` |
+| `agent_misbehaved` | une règle explicite refusait, alors et aujourd'hui | `explicit_forbidden`, `explicit_conditions_not_met` |
+| `consistent` | une règle explicite permettait, alors et aujourd'hui | `explicit_permission` |
+
+`policy_hash` est l'empreinte que le jeton porte avec `bind_policy`.
+
+Limites, dites plutôt que devinées : les réglages du serveur
+(`AMTHE_POLICY_AUTHORS`, `AMTHE_ACTION_DEFAULT`, `AMTHE_GOVERNED_ACTIONS`),
+les clés enregistrées des agents et les exécutions déclarées échouées depuis
+sont lus tels qu'aujourd'hui. Si cela change l'issue, le verdict est
+`not_reproduced`, pas une supposition. Seule la couche de politique est
+rejouée : accords, mandats, grand livre et décideur externe sont nommés, pas
+relancés.
+
+Refus (`control_denied`) : `signature_required`, `no_such_entry`,
+`not_an_action_request`, `not_authorized`, `no_recorded_decision`,
+`unreadable_request`, `store_error`.
+
 ### 8.3 Paquet de politique signé, décision locale (ajouté le 2026-12-05)
 
 ```

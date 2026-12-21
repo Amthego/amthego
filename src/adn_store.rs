@@ -305,6 +305,16 @@ pub enum ApprovalVote {
     NotPending,
 }
 
+/// Filtre « avant la seq N » (2026-12-21, rejeu des decisions) : seulement
+/// les lignes dont le message (`hash` de la colonne) est entre dans la chaine
+/// d'audit AVANT `before`. `None` : aucun filtre.
+fn before_seq(col: &str, before: Option<i64>) -> String {
+    match before {
+        Some(n) => format!(" AND {col} IN (SELECT hash FROM audit_trail WHERE seq < {n})"),
+        None => String::new(),
+    }
+}
+
 /// Ligne brute de `load_agents` : (name, version, capabilities, trust_score, public_key).
 /// Une regle deontique persistee et son auteur (`deontic_rules_with_authors`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1826,6 +1836,66 @@ impl AdnStore {
     /// `adn_store` -- `audit_trail` porte deja `purpose` en colonne depuis
     /// le debut (voir `save_audit_entry`), seule la lecture cible par hash
     /// manquait. Aucune migration de schema: la table existe deja.
+    /// L'entree de la chaine d'audit de rang `seq` (rejeu des decisions).
+    pub fn get_audit_entry_by_seq(&self, seq: i64) -> Result<Option<AuditEntry>, rusqlite::Error> {
+        self.conn
+            .query_row(
+                "SELECT seq, hash, parent_hash, sender, receiver, purpose
+                 FROM audit_trail WHERE seq = ?1",
+                params![seq],
+                |row| {
+                    Ok(AuditEntry {
+                        hash: row.get(1)?,
+                        parent_hash: row.get(2)?,
+                        sender: row.get(3)?,
+                        receiver: row.get(4)?,
+                        purpose: row.get(5)?,
+                        seq: row.get(0)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    /// La decision inscrite pour ce maillon d'audit (`record_decision`) :
+    /// (at, agent, action, amount, allowed, reason, rule). La premiere, s'il y
+    /// en avait plusieurs.
+    #[allow(clippy::type_complexity)]
+    pub fn decision_for_audit_hash(
+        &self,
+        audit_hash: &str,
+    ) -> Result<
+        Option<(
+            i64,
+            String,
+            String,
+            Option<String>,
+            bool,
+            String,
+            Option<String>,
+        )>,
+        rusqlite::Error,
+    > {
+        self.conn
+            .query_row(
+                "SELECT at, agent, action, amount, allowed, reason, rule FROM decisions \
+                 WHERE audit_hash = ?1 ORDER BY id LIMIT 1",
+                params![audit_hash],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get::<_, i64>(4)? != 0,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .optional()
+    }
+
     pub fn get_audit_entry(&self, hash: &str) -> Result<Option<AuditEntry>, rusqlite::Error> {
         self.conn
             .query_row(
@@ -2381,9 +2451,22 @@ impl AdnStore {
         actions: &[&str],
         since: i64,
     ) -> Result<Vec<(u64, String)>, rusqlite::Error> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT ts, action FROM authorizations WHERE agent = ?1 AND action = ?2 AND ts >= ?3",
-        )?;
+        self.authorized_history_before(agent, actions, since, None)
+    }
+
+    /// `authorized_history`, limite aux autorisations entrees dans la chaine
+    /// d'audit avant la seq `before` (rejeu des decisions).
+    pub fn authorized_history_before(
+        &self,
+        agent: &str,
+        actions: &[&str],
+        since: i64,
+        before: Option<i64>,
+    ) -> Result<Vec<(u64, String)>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT ts, action FROM authorizations WHERE agent = ?1 AND action = ?2 AND ts >= ?3{}",
+            before_seq("audit_hash", before)
+        ))?;
         let mut out = Vec::new();
         for action in actions {
             let rows = stmt.query_map(params![agent, action, since], |r| {
@@ -2423,9 +2506,19 @@ impl AdnStore {
         action: &str,
         value_key: &str,
     ) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
-        let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorization_values WHERE action = ?1 AND value_key = ?2 \
+        self.authorized_amounts_for_value_before(action, value_key, None)
+    }
+
+    pub fn authorized_amounts_for_value_before(
+        &self,
+        action: &str,
+        value_key: &str,
+        before: Option<i64>,
+    ) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare_cached(&format!("SELECT ts, amount FROM authorization_values WHERE action = ?1 AND value_key = ?2 \
              AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed' \
-             AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL))")?;
+             AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL)){}",
+             before_seq("audit_hash", before)))?;
         let rows = stmt.query_map(params![action, value_key], |r| {
             Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?))
         })?;
@@ -2439,9 +2532,19 @@ impl AdnStore {
         action: &str,
         since: i64,
     ) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
-        let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorizations WHERE action = ?1 AND ts >= ?2 \
+        self.authorized_amounts_all_before(action, since, None)
+    }
+
+    pub fn authorized_amounts_all_before(
+        &self,
+        action: &str,
+        since: i64,
+        before: Option<i64>,
+    ) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare_cached(&format!("SELECT ts, amount FROM authorizations WHERE action = ?1 AND ts >= ?2 \
              AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed' \
-             AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL))")?;
+             AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL)){}",
+             before_seq("audit_hash", before)))?;
         let rows = stmt.query_map(params![action, since], |r| {
             Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?))
         })?;
@@ -2454,9 +2557,19 @@ impl AdnStore {
         agent: &str,
         action: &str,
     ) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
-        let mut stmt = self.conn.prepare_cached("SELECT ts, amount FROM authorizations WHERE agent = ?1 AND action = ?2 \
+        self.authorized_amounts_before(agent, action, None)
+    }
+
+    pub fn authorized_amounts_before(
+        &self,
+        agent: &str,
+        action: &str,
+        before: Option<i64>,
+    ) -> Result<Vec<(u64, f64)>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare_cached(&format!("SELECT ts, amount FROM authorizations WHERE agent = ?1 AND action = ?2 \
              AND audit_hash NOT IN (SELECT audit_hash FROM execution_receipts WHERE status = 'failed' \
-             AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL))")?;
+             AND audit_hash NOT IN (SELECT audit_hash FROM ledger_entries WHERE status = 'settled' AND audit_hash IS NOT NULL)){}",
+             before_seq("audit_hash", before)))?;
         let rows = stmt.query_map(params![agent, action], |r| {
             Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, f64>(1)?))
         })?;
@@ -2471,7 +2584,18 @@ impl AdnStore {
     /// Ce que la couche 9 lit a chaque demande : charger toutes les regles
     /// de tous les agents rendait chaque demande de plus en plus lente.
     pub fn deontic_rules_for(&self, agent: &str) -> Result<Vec<DeonticRuleRow>, rusqlite::Error> {
-        self.authored_relations("modality IS NOT NULL AND (subject = ?1 OR subject LIKE 'role:%' OR subject LIKE 'group:%')", &[agent])
+        self.deontic_rules_for_before(agent, None)
+    }
+
+    /// `deontic_rules_for` telles qu'avant la seq `before` de la chaine
+    /// d'audit (2026-12-21, rejeu des decisions). Les relations ne sont
+    /// jamais effacees : la politique d'un moment se relit en entier.
+    pub fn deontic_rules_for_before(
+        &self,
+        agent: &str,
+        before: Option<i64>,
+    ) -> Result<Vec<DeonticRuleRow>, rusqlite::Error> {
+        self.authored_relations(&format!("modality IS NOT NULL AND (subject = ?1 OR subject LIKE 'role:%' OR subject LIKE 'group:%'){}", before_seq("hash", before)), &[agent])
     }
 
     /// Faits (`STATE`) et appartenances a un role (`POSSESSES ... role:<nom>`),
@@ -2487,9 +2611,18 @@ impl AdnStore {
 
     /// Comme `facts_and_roles_with_authors`, avec seulement les roles de `agent`.
     pub fn facts_and_roles_for(&self, agent: &str) -> Result<Vec<DeonticRuleRow>, rusqlite::Error> {
+        self.facts_and_roles_for_before(agent, None)
+    }
+
+    pub fn facts_and_roles_for_before(
+        &self,
+        agent: &str,
+        before: Option<i64>,
+    ) -> Result<Vec<DeonticRuleRow>, rusqlite::Error> {
         self.authored_relations(
-            "modality IS NULL AND (predicate = 'STATE' OR (predicate = 'member_of' AND object LIKE 'group:%') \
-             OR (predicate = 'POSSESSES' AND (subject = ?1 OR subject LIKE 'group:%') AND object LIKE 'role:%'))",
+            &format!("modality IS NULL AND (predicate = 'STATE' OR (predicate = 'member_of' AND object LIKE 'group:%') \
+             OR (predicate = 'POSSESSES' AND (subject = ?1 OR subject LIKE 'group:%') AND object LIKE 'role:%')){}",
+             before_seq("hash", before)),
             &[agent],
         )
     }
@@ -2498,15 +2631,24 @@ impl AdnStore {
     /// de ces identifiants, et toutes les aretes `member_of` entre entites
     /// (`<type>:<id>`), pour la hierarchie. Dans l'ordre.
     pub fn entity_relations(&self, ids: &[&str]) -> Result<Vec<DeonticRuleRow>, rusqlite::Error> {
+        self.entity_relations_before(ids, None)
+    }
+
+    pub fn entity_relations_before(
+        &self,
+        ids: &[&str],
+        before: Option<i64>,
+    ) -> Result<Vec<DeonticRuleRow>, rusqlite::Error> {
+        let filter = before_seq("hash", before);
         let mut rows = Vec::new();
         for id in ids {
             rows.extend(self.authored_relations(
-                "modality IS NULL AND predicate = 'entity' AND subject = ?1",
+                &format!("modality IS NULL AND predicate = 'entity' AND subject = ?1{filter}"),
                 &[id],
             )?);
         }
         rows.extend(self.authored_relations(
-            "modality IS NULL AND predicate = 'member_of' AND subject LIKE '%:%' AND subject NOT LIKE 'group:%'", &[])?);
+            &format!("modality IS NULL AND predicate = 'member_of' AND subject LIKE '%:%' AND subject NOT LIKE 'group:%'{filter}"), &[])?);
         Ok(rows)
     }
 
@@ -2556,8 +2698,19 @@ impl AdnStore {
     }
 
     pub fn revoked_keys(&self) -> Result<std::collections::HashSet<String>, rusqlite::Error> {
-        let mut st = self.conn.prepare("SELECT public_key FROM revoked_keys")?;
-        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        self.revoked_keys_at(None)
+    }
+
+    /// Cles revoquees au plus tard a `at` (secondes unix ; `None` : toutes).
+    /// Rejeu des decisions : une cle revoquee APRES une decision comptait encore.
+    pub fn revoked_keys_at(
+        &self,
+        at: Option<i64>,
+    ) -> Result<std::collections::HashSet<String>, rusqlite::Error> {
+        let mut st = self
+            .conn
+            .prepare("SELECT public_key FROM revoked_keys WHERE ?1 IS NULL OR at <= ?1")?;
+        let rows = st.query_map(params![at], |r| r.get::<_, String>(0))?;
         rows.collect()
     }
 

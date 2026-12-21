@@ -2803,6 +2803,31 @@ section 8.1 without, then with them, and answers `before`, `after`,
 `changed`, the maximum allowed amount before and after, and examples. Only
 a policy author may simulate; nothing is stored.
 
+**Decision replay (spec 8.2.1, 2026-12-21).** After an incident, tell
+"the agent misbehaved" from "the policy changed" from "the policy was
+ambiguous":
+
+```bash
+amthe check agent_support wipe_db            # ... audit seq=42 (amthe audit replay 42)
+amthe audit replay 42                        # or: amthe audit replay sha256:...
+# seq 42  agent_support wipe_db  (sha256:...)
+#   inscrite     REFUSE  forbidden
+#   alors        REFUSE  forbidden  regle : MUST_NOT wipe_db
+#   aujourd'hui  REFUSE  forbidden  regle : MUST_NOT wipe_db
+# VERDICT : agent_misbehaved (explicit_forbidden) -- ...
+```
+
+Python: `owner.replay_decision(seq)` or `replay_decision(audit_hash=...)`.
+The server decides the recorded request again, at its recorded time and
+with the totals authorized before it, once with the policy as it was before
+that audit link (relations are never deleted) and once with today's. Verdict:
+`agent_misbehaved`, `policy_changed`, `ambiguous`, `consistent`,
+`outside_policy` (an emergency stop, approval, mandate... decided) or
+`not_reproduced` (state that does not read back at a date changed: server
+settings, agent keys; said, not guessed). Nothing is stored; an author
+replays any decision, an agent its own. `--json` for scripts. Live tests:
+`sdk/python/test_decision_replay_live.py`.
+
 **Verified warm standby (high availability).** One Amthe server is one
 process. A standby machine keeps a verified copy, ready to take over:
 

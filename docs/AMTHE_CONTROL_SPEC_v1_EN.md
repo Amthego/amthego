@@ -1207,6 +1207,58 @@ Refusals (`control_denied`): `signature_required`, `not_authorized` (only a
 policy author simulates), `one_to_64_candidate_rules`, `too_many_pairs`,
 `give_agent_for_role_or_group_rules`, `invalid_candidate_rule`.
 
+### 8.2.1 Decision replay (added 2026-12-21)
+
+```
+INTENT_PAYLOAD [purpose=decision_replay, sender=<author or agent>, receiver=server, seq=<N> | audit_hash=sha256:..., request_id=..., signature=...]
+```
+
+An old decision (audit link `seq`, or its `audit_hash`, of an
+`action_request`) is decided again twice, with the same request at the same
+moment: same amount, resource and arguments, `now` = the recorded decision
+time, and the cumulative totals and history authorized BEFORE link `seq`.
+
+- `then`: the policy as it was before link `seq`: rules, facts, roles,
+  groups and entities whose message entered the audit chain before `seq`
+  (relations are never deleted, so a past policy reads back whole), and the
+  keys revoked at most at the decision time;
+- `today`: the policy as it is now.
+
+Nothing is stored. A policy author replays any decision; an agent, its own.
+
+Answer: `purpose=decision_replayed, seq, audit_hash, agent, action, amount,
+at, verdict, why, stored=false`, then three blocks:
+
+```
+REPLAY [when=recorded, allowed, reason, rule]
+REPLAY [when=then, allowed, reason, rule, conflict, superseded, not_applicable, policy_hash, rule_text]
+REPLAY [when=today, allowed, reason, rule, conflict, superseded, not_applicable, policy_hash, rule_text]
+```
+
+`verdict`, in this order:
+
+| verdict | when | `why` |
+|---|---|---|
+| `outside_policy` | the recorded reason is not one of the policy's own (emergency stop, approval, mandate, ledger, external decider, signature...) | `decided_by_<layer>_<reason>` |
+| `not_reproduced` | `then` does not give the recorded decision back | `replay_gives_<reason>` |
+| `policy_changed` | `then` and `today` differ (outcome, reason, rule or rule text) | `now_allowed`, `now_denied`, `other_rule_decides_now` |
+| `ambiguous` | prohibition and obligation both applied, a contrary rule was replaced, or no rule decided (the default did) | `prohibition_and_obligation`, `contrary_rule_replaced`, `no_rule_decided_default_did` |
+| `agent_misbehaved` | an explicit rule refused, then and today | `explicit_forbidden`, `explicit_conditions_not_met` |
+| `consistent` | an explicit rule allowed, then and today | `explicit_permission` |
+
+`policy_hash` is the fingerprint the token carries with `bind_policy`.
+
+Limits, said rather than guessed: the server settings
+(`AMTHE_POLICY_AUTHORS`, `AMTHE_ACTION_DEFAULT`, `AMTHE_GOVERNED_ACTIONS`),
+the agents' registered keys and executions reported failed since are read
+as they are today. If that changes the outcome, the verdict is
+`not_reproduced`, not a guess. Only the policy layer is replayed: approvals,
+mandates, the ledger and an external decider are named, not re-run.
+
+Refusals (`control_denied`): `signature_required`, `no_such_entry`,
+`not_an_action_request`, `not_authorized`, `no_recorded_decision`,
+`unreadable_request`, `store_error`.
+
 ### 8.3 Signed policy bundle, local decision (added 2026-12-05)
 
 ```
