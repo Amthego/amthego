@@ -798,14 +798,15 @@ Updated 2026-12-19, for 0.2.17.
   PyPI. From 0.2.16, the Go SDK is the module
   `github.com/oliviergoyette30-commits/amthego/sdk/go` (tagged `sdk/go/vX.Y.Z`
   at each release) and the Java SDK is
-  `io.github.oliviergoyette30-commits:amthego` on Maven Central. The image `ghcr.io/amthego/amthego` is
+  `io.github.amthego:amthego` on Maven Central (not published yet). The image `ghcr.io/amthego/amthego` is
   published on demand and can lag behind; `docker compose up` builds from
   the current code.
 - The repository moved to the `Amthego` organization (2026-12-19). Old links
-  redirect. The Go module path, the Maven `groupId` and the MCP registry name
+  redirect. The Go module path and the MCP registry name
   keep `oliviergoyette30-commits`: changing them would break existing
   installs, so they change only with a release that says so. Images
-  published from now on are `ghcr.io/amthego/amthego`.
+  published from now on are `ghcr.io/amthego/amthego`. The Java SDK, never
+  published before, takes the organization's `groupId` `io.github.amthego`.
 - With models, Amthe is not yet proven better than a signed, versioned policy
   (see above).
 - Paid access has not been tried against a real Stripe account yet.

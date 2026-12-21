@@ -17,9 +17,10 @@
 # - publish_image : l'image Docker sur ghcr.io/<proprietaire>/amthego, avec le
 #   jeton GITHUB_TOKEN du workflow.
 # - publish_maven (2026-12-19) : le SDK Java sur Maven Central
-#   (io.github.oliviergoyette30-commits:amthego), signe GPG. A configurer une
-#   fois : compte central.sonatype.com (connexion GitHub : l'espace de noms
-#   io.github.<proprietaire> est verifie seul), jeton d'utilisateur, cle GPG
+#   (io.github.amthego:amthego), signe GPG. A configurer une
+#   fois : compte central.sonatype.com ; l'espace de noms io.github.amthego
+#   se verifie en creant dans l'organisation Amthego un depot public vide
+#   au nom du code de verification donne par Sonatype (supprimable apres), jeton d'utilisateur, cle GPG
 #   publiee ; secrets de l'environnement `maven` : CENTRAL_USERNAME,
 #   CENTRAL_TOKEN, MAVEN_GPG_PRIVATE_KEY, MAVEN_GPG_PASSPHRASE. La version
 #   attend sur central.sonatype.com (autoPublish=false) ; le proprietaire la
