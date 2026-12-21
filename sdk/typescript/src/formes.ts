@@ -27,7 +27,7 @@ import { cell, cellIn, iname, named, rawTokens, TreeIndentedError } from "./tree
 type Obj = { [k: string]: Json };
 
 // Espaces de Python (str.isspace), pour strip, split et les \s des expressions.
-const WS = "\\t\\n\\x0b\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+export const WS = "\\t\\n\\x0b\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
 const S = `[^${WS}]`;
 const SP = `[${WS}]`;
 // « $ » de Python accepte aussi un « \n » final.
@@ -37,7 +37,7 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !
 const has = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 const err = (m: string) => new CompactError(m);
 
-function pyStrip(s: string): string {
+export function pyStrip(s: string): string {
   return s.replace(new RegExp(`^${SP}+|${SP}+$`, "g"), "");
 }
 
@@ -70,7 +70,7 @@ function pyInt(s: Json): number {
 // ------------------------------------------------------------ JSON de Python
 
 /** json.dumps(v, ensure_ascii=False, separators=(",", ":")). */
-function J(v: Json | undefined): string {
+export function J(v: Json | undefined): string {
   if (v === undefined) throw err("valeur absente");
   if (typeof v === "number") {
     if (!Number.isFinite(v)) throw err(`nombre non representable en JSON : ${v}`);
@@ -172,7 +172,7 @@ function rawDecode(s: string, i: number): [Json, number] {
 }
 
 /** json.loads(s). */
-function loads(s: string): Json {
+export function loads(s: string): Json {
   const [v, end] = scanOnce(s, skipWs(s, 0));
   if (skipWs(s, end) !== s.length) throw jsonError(s, end, "texte en trop apres la valeur JSON");
   return v;
@@ -981,7 +981,7 @@ function clone(v: Json): Json {
 }
 
 /** == de Python entre valeurs JSON (True == 1, l'ordre des champs ne compte pas). */
-function pyEq(a: Json, b: Json): boolean {
+export function pyEq(a: Json, b: Json): boolean {
   const scalarNum = (x: Json) => typeof x === "number" || typeof x === "boolean";
   if (scalarNum(a) && scalarNum(b)) return Number(a) === Number(b);
   if (a === null || b === null) return a === b;

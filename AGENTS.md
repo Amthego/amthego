@@ -345,6 +345,17 @@ Since 2026-12-21, TypeScript also has the document forms of
 and refusals as Python on 540 documents, 3,040 damaged or hand-written texts
 and 600 diff/apply cases (`test/formes_vectors.json`, produced by
 `scripts/make_formes_vectors.py`; also checked once on 6,000 documents).
+TypeScript also has the polymorphic AMTHE: `encodeAuto`/`decodeAuto`,
+`chooseFormat` (`null`, `"lire"` or `"ecrire"`), `candidates`, `dataKind`,
+`estimateTokens`, `RELIABILITY`, and the forms it was missing: `complet`
+(`encodeFull`/`decodeFull`), `arbre_ids` (`encodeTree`/`decodeTree`),
+`objets` (`encodeObjects`/`decodeObjects`) and `strict`
+(`encodeStrict`/`decodeStrict`). Same lossless forms, same chosen form and
+text, same token estimates and same `decodeAuto` readings and refusals as
+Python on 545 documents and 1,655 damaged or hand-written texts
+(`test/auto_vectors.json`, produced by `scripts/make_auto_vectors.py`; also
+checked once on 5,000 documents and 15,000 texts, where the only difference
+was a `serie` date format that JavaScript does not read, `%#m`).
 Go and Java do not have them; from those languages, use the `amthe tree`
 command (below).
 

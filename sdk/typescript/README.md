@@ -111,6 +111,16 @@ refusé. Pour désactiver une vérification, il faut le dire :
     `scripts/make_formes_vectors.py`). Mêmes deux différences de texte que
     l'arbre indenté ; de plus, JavaScript ne distingue pas 1 de 1.0, et le
     format de date d'une série relue ne connaît que `%Y %m %d %H %M %S`.
+  - le AMTHE polymorphe (2026-12-21) : `encodeAuto(data, tache?)` choisit
+    la forme (la moins chère en tokens, ou la plus fiable mesurée si un
+    modèle doit `"lire"` ou `"ecrire"`) et écrit `#amthe <forme>` en tête ;
+    `decodeAuto` relit. Aussi `chooseFormat`, `candidates`, `dataKind`,
+    `estimateTokens`, et les formes `complet` (`encodeFull`), `arbre_ids`
+    (`encodeTree`), `objets` (`encodeObjects`) et `strict`
+    (`encodeStrict`), chacune avec son `decode...`. Même choix, même texte
+    et même lecture que le SDK Python sur 545 documents et 1 655 textes
+    abîmés ou écrits à la main (`test/auto_vectors.json`, produit par
+    `scripts/make_auto_vectors.py`).
 - **Politique (2026-12-05) :** `verifyPolicy`, `simulatePolicy`,
   `policyBundle`, et le moteur local `LocalPolicy`, qui décide en environ
   1 µs à partir d'un paquet signé par le serveur (mêmes décisions que le
