@@ -3,6 +3,8 @@ package amthe;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -236,6 +238,45 @@ class LiveTest {
             assertThrows(IllegalArgumentException.class, () -> owner.replayDecision(null, null));
         } finally {
             server.destroy();
+        }
+    }
+
+    @Test
+    void replayDecisionsBatch() throws Exception {
+        assumeTrue(Files.exists(BINARY), "cargo build --bin amthe_parser requis");
+        Path dir = Files.createTempDirectory("amthe_java_batch_");
+        int port = freePort();
+        Process server = start(dir, port);
+        try {
+            Agent owner = agent(dir, "owner_ops", port), bot = agent(dir, "bot_batch", port), other = agent(dir, "bot_other", port);
+            for (Agent a : List.of(owner, bot, other)) assertTrue(a.register());
+            owner.sendRelations(List.of(Map.of("type", "PERFORM", "subject", "bot_batch", "object", "close_ticket", "modality", "MAY")));
+            long first = Long.parseLong(bot.requestAction("close_ticket", new Agent.Options()).audit.get("seq"));
+            bot.requestAction("reopen_all", new Agent.Options());
+            bot.requestAction("close_ticket", new Agent.Options());
+            Agent.DecisionsReplayed page = owner.replayDecisions(first, null, "bot_batch", null, null);
+            assertEquals(List.of(3, 3), List.of(page.scanned(), page.shown()));
+            assertNull(page.nextSeq());
+            assertEquals(List.of("consistent", "ambiguous", "consistent"),
+                    page.decisions().stream().map(Agent.ReplayedDecision::verdict).toList());
+            assertEquals(Long.toString(first), page.decisions().get(0).seq());
+            owner.sendRelations(List.of(Map.of("type", "PERFORM", "subject", "bot_batch", "object", "close_ticket",
+                    "modality", "MUST_NOT", "priority", "5")));
+            page = owner.replayDecisions(first, null, "bot_batch", "policy_changed", null);
+            assertEquals(List.of(3, 2), List.of(page.scanned(), page.shown()));
+            for (Agent.ReplayedDecision d : page.decisions()) {
+                assertEquals(List.of("rules", "allowed", "denied", "forbidden"), List.of(d.changed(), d.then(), d.today(), d.todayReason()));
+            }
+            page = owner.replayDecisions(first, null, "bot_batch", null, 2);
+            assertEquals(2, page.scanned());
+            assertNotNull(page.nextSeq());
+            assertEquals(1, owner.replayDecisions(page.nextSeq(), null, "bot_batch", null, null).scanned());
+            assertEquals(0, other.replayDecisions(first, null, "bot_batch", null, null).scanned());
+            Agent.DecisionReplay one = owner.replayDecision(first, null);
+            assertEquals(List.of("policy_changed", "rules", "true"), List.of(one.verdict(), one.changed(), one.settingsRecorded()));
+            assertThrows(IllegalArgumentException.class, () -> owner.replayDecisions(-1, null, null, null, null));
+        } finally {
+            server.destroyForcibly().waitFor();
         }
     }
 

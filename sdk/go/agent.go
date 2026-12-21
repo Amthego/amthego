@@ -344,6 +344,9 @@ func (a *Agent) Policy() (Fields, []Fields, error) {
 // DecisionReplay is the answer of ReplayDecision (spec 8.2.1).
 type DecisionReplay struct {
 	Verdict, Why, Seq, AuditHash, Agent, Action, Amount, At string
+	// Changed: rules, settings, both or none. SettingsRecorded: "true" when
+	// the settings of that moment were recorded.
+	Changed, SettingsRecorded string
 	// Recorded, Then and Today: allowed, reason, rule, rule_text, conflict,
 	// superseded, policy_hash (Recorded: allowed, reason, rule).
 	Recorded, Then, Today Fields
@@ -394,8 +397,91 @@ func (a *Agent) ReplayDecision(seq int64, auditHash string) (*DecisionReplay, er
 	return &DecisionReplay{
 		Verdict: i["verdict"], Why: i["why"], Seq: i["seq"], AuditHash: i["audit_hash"],
 		Agent: i["agent"], Action: i["action"], Amount: i["amount"], At: i["at"],
+		Changed: orDefault(i["changed"], "none"), SettingsRecorded: orDefault(i["settings_recorded"], "false"),
 		Recorded: when("recorded"), Then: when("then"), Today: when("today"),
 	}, nil
+}
+
+func orDefault(v, d string) string {
+	if v == "" {
+		return d
+	}
+	return v
+}
+
+// ReplayedDecision is one decision of a batch replay (ReplayDecisions).
+type ReplayedDecision struct {
+	Seq, AuditHash, Agent, Action, Amount, At, Verdict, Why, Changed string
+	// Recorded, Then, Today: allowed or denied.
+	Recorded, Then, Today, TodayReason, TodayRuleText string
+}
+
+// DecisionsReplayed is the answer of ReplayDecisions. NextSeq is -1 when
+// the range is done.
+type DecisionsReplayed struct {
+	Scanned, Shown int
+	NextSeq        int64
+	Decisions      []ReplayedDecision
+}
+
+// ReplayOptions narrows a batch replay. ToSeq 0: up to the end. Limit 0:
+// 100 (the server caps it).
+type ReplayOptions struct {
+	ToSeq          int64
+	Agent, Verdict string
+	Limit          int
+}
+
+// ReplayDecisions replays every action request from audit link fromSeq
+// (spec 8.2.1, batch form): each is decided again with the policy before it
+// and with today's. Continue with NextSeq while it is >= 0.
+func (a *Agent) ReplayDecisions(fromSeq int64, opts ReplayOptions) (*DecisionsReplayed, error) {
+	if fromSeq < 0 || opts.Limit < 0 || opts.ToSeq < 0 {
+		return nil, fmt.Errorf("fromSeq, ToSeq and Limit must be >= 0")
+	}
+	limit := opts.Limit
+	if limit == 0 {
+		limit = 100
+	}
+	intent := Fields{"request_id": newID(), "from_seq": strconv.FormatInt(fromSeq, 10), "limit": strconv.Itoa(limit)}
+	if opts.ToSeq > 0 {
+		intent["to_seq"] = strconv.FormatInt(opts.ToSeq, 10)
+	}
+	if opts.Agent != "" {
+		intent["agent"] = opts.Agent
+	}
+	if opts.Verdict != "" {
+		intent["verdict"] = opts.Verdict
+	}
+	r, err := a.Send("decision_replay", nil, intent)
+	if err != nil {
+		return nil, err
+	}
+	if r.Intent["purpose"] != "decisions_replayed" {
+		reason := orDefault(r.Intent["reason"], r.Intent["purpose"])
+		return nil, &ControlDenied{"decision_replay", reason, r}
+	}
+	out := &DecisionsReplayed{NextSeq: -1}
+	out.Scanned, _ = strconv.Atoi(r.Intent["scanned"])
+	out.Shown, _ = strconv.Atoi(r.Intent["shown"])
+	if n := r.Intent["next_seq"]; n != "" && n != "none" {
+		if out.NextSeq, err = strconv.ParseInt(n, 10, 64); err != nil {
+			return nil, fmt.Errorf("next_seq: %w", err)
+		}
+	}
+	for _, b := range r.Blocks {
+		if b.Name != "DECISION" {
+			continue
+		}
+		f := b.Fields
+		out.Decisions = append(out.Decisions, ReplayedDecision{
+			Seq: f["seq"], AuditHash: f["audit_hash"], Agent: f["agent"], Action: f["action"],
+			Amount: orDefault(f["amount"], "none"), At: f["at"], Verdict: f["verdict"], Why: f["why"],
+			Changed: f["changed"], Recorded: f["recorded"], Then: f["then"], Today: f["today"],
+			TodayReason: f["today_reason"], TodayRuleText: f["today_rule_text"],
+		})
+	}
+	return out, nil
 }
 
 // PolicyBundle asks the server for the signed policy bundle of this agent

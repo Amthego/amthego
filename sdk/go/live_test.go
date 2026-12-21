@@ -535,3 +535,65 @@ func TestLiveReplayDecision(t *testing.T) {
 		t.Fatal("ni seq ni hash accepte")
 	}
 }
+
+func TestLiveReplayDecisions(t *testing.T) {
+	dir, port := startServer(t)
+	owner, bot, other := newTestAgent(t, dir, "owner_ops", port), newTestAgent(t, dir, "bot_batch", port), newTestAgent(t, dir, "bot_other", port)
+	for _, a := range []*Agent{owner, bot, other} {
+		mustRegister(t, a)
+	}
+	if _, err := owner.SendRelations([]Fields{{"type": "PERFORM", "subject": "bot_batch", "object": "close_ticket", "modality": "MAY"}}); err != nil {
+		t.Fatal(err)
+	}
+	seqOf := func(action string) int64 {
+		_, r, err := bot.RequestAction(action, AuthorizeOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, _ := strconv.ParseInt(r.Audit["seq"], 10, 64)
+		return n
+	}
+	first := seqOf("close_ticket")
+	seqOf("reopen_all")
+	seqOf("close_ticket")
+	page, err := owner.ReplayDecisions(first, ReplayOptions{Agent: "bot_batch"})
+	if err != nil || page.Scanned != 3 || page.Shown != 3 || page.NextSeq != -1 {
+		t.Fatalf("lot : %+v %v", page, err)
+	}
+	var verdicts []string
+	for _, d := range page.Decisions {
+		verdicts = append(verdicts, d.Verdict)
+	}
+	if strings.Join(verdicts, ",") != "consistent,ambiguous,consistent" || page.Decisions[0].Seq != strconv.FormatInt(first, 10) {
+		t.Fatalf("verdicts : %v", verdicts)
+	}
+	if _, err := owner.SendRelations([]Fields{{"type": "PERFORM", "subject": "bot_batch", "object": "close_ticket", "modality": "MUST_NOT", "priority": "5"}}); err != nil {
+		t.Fatal(err)
+	}
+	page, err = owner.ReplayDecisions(first, ReplayOptions{Agent: "bot_batch", Verdict: "policy_changed"})
+	if err != nil || page.Scanned != 3 || page.Shown != 2 {
+		t.Fatalf("filtre : %+v %v", page, err)
+	}
+	for _, d := range page.Decisions {
+		if d.Changed != "rules" || d.Then != "allowed" || d.Today != "denied" || d.TodayReason != "forbidden" {
+			t.Fatalf("decision : %+v", d)
+		}
+	}
+	page, err = owner.ReplayDecisions(first, ReplayOptions{Agent: "bot_batch", Limit: 2})
+	if err != nil || page.Scanned != 2 || page.NextSeq < 0 {
+		t.Fatalf("limite : %+v %v", page, err)
+	}
+	if rest, err := owner.ReplayDecisions(page.NextSeq, ReplayOptions{Agent: "bot_batch"}); err != nil || rest.Scanned != 1 {
+		t.Fatalf("suite : %+v %v", rest, err)
+	}
+	if mine, err := other.ReplayDecisions(first, ReplayOptions{Agent: "bot_batch"}); err != nil || mine.Scanned != 0 {
+		t.Fatalf("un agent ne voit que les siennes : %+v %v", mine, err)
+	}
+	one, err := owner.ReplayDecision(first, "")
+	if err != nil || one.Verdict != "policy_changed" || one.Changed != "rules" || one.SettingsRecorded != "true" {
+		t.Fatalf("une : %+v %v", one, err)
+	}
+	if _, err := owner.ReplayDecisions(-1, ReplayOptions{}); err == nil {
+		t.Fatal("fromSeq negatif accepte")
+	}
+}

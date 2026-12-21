@@ -244,6 +244,8 @@ public final class Agent {
     /**
      * Answer of {@link #replayDecision} (spec 8.2.1). {@code recorded}, {@code then} and
      * {@code today}: allowed, reason, rule, rule_text, conflict, superseded, policy_hash.
+     * {@code changed}: rules, settings, both or none; {@code settingsRecorded}: "true" when the
+     * settings of that moment were recorded.
      */
     public record DecisionReplay(
             String verdict,
@@ -254,9 +256,61 @@ public final class Agent {
             String action,
             String amount,
             String at,
+            String changed,
+            String settingsRecorded,
             Map<String, String> recorded,
             Map<String, String> then,
             Map<String, String> today) {}
+
+    /** One decision of a batch replay ({@link #replayDecisions}); recorded, then, today: allowed or denied. */
+    public record ReplayedDecision(
+            String seq, String auditHash, String agent, String action, String amount, String at,
+            String verdict, String why, String changed, String recorded, String then, String today,
+            String todayReason, String todayRuleText) {}
+
+    /** Answer of {@link #replayDecisions}; {@code nextSeq} is null when the range is done. */
+    public record DecisionsReplayed(int scanned, int shown, Long nextSeq, List<ReplayedDecision> decisions) {}
+
+    /**
+     * Replays every action request from audit link {@code fromSeq} (spec 8.2.1, batch form): each is
+     * decided again with the policy before it and with today's. {@code toSeq}, {@code agent},
+     * {@code verdict} may be null; {@code limit} null means 100 (the server caps it). Continue with
+     * {@code nextSeq} while it is not null. An agent sees only its own decisions.
+     */
+    public DecisionsReplayed replayDecisions(long fromSeq, Long toSeq, String agent, String verdict, Integer limit) throws Exception {
+        int lim = limit == null ? 100 : limit;
+        if (fromSeq < 0 || lim < 0 || (toSeq != null && toSeq < 0)) {
+            throw new IllegalArgumentException("fromSeq, toSeq and limit must be >= 0");
+        }
+        Map<String, String> intent = new java.util.LinkedHashMap<>();
+        intent.put("request_id", newId());
+        intent.put("from_seq", Long.toString(fromSeq));
+        intent.put("limit", Integer.toString(lim));
+        if (toSeq != null) intent.put("to_seq", Long.toString(toSeq));
+        if (agent != null && !agent.isEmpty()) intent.put("agent", agent);
+        if (verdict != null && !verdict.isEmpty()) intent.put("verdict", verdict);
+        Response r = send("decision_replay", null, intent);
+        if (!"decisions_replayed".equals(r.intent.get("purpose"))) {
+            throw new ControlDenied("decision_replay", r.intent.getOrDefault("reason", r.intent.getOrDefault("purpose", "refuse")), r);
+        }
+        List<ReplayedDecision> out = new ArrayList<>();
+        for (Wire.Block b : r.blocks) {
+            if (!b.name().equals("DECISION")) continue;
+            Map<String, String> f = b.fields();
+            out.add(new ReplayedDecision(
+                    f.getOrDefault("seq", ""), f.getOrDefault("audit_hash", ""), f.getOrDefault("agent", ""),
+                    f.getOrDefault("action", ""), f.getOrDefault("amount", "none"), f.getOrDefault("at", ""),
+                    f.getOrDefault("verdict", ""), f.getOrDefault("why", ""), f.getOrDefault("changed", ""),
+                    f.getOrDefault("recorded", ""), f.getOrDefault("then", ""), f.getOrDefault("today", ""),
+                    f.getOrDefault("today_reason", ""), f.get("today_rule_text")));
+        }
+        String next = r.intent.get("next_seq");
+        return new DecisionsReplayed(
+                Integer.parseInt(r.intent.getOrDefault("scanned", "0")),
+                Integer.parseInt(r.intent.getOrDefault("shown", "0")),
+                next == null || next.equals("none") ? null : Long.parseLong(next),
+                List.copyOf(out));
+    }
 
     /**
      * Decides an old action request again (audit link {@code seq}, or {@code auditHash} when seq
@@ -291,6 +345,7 @@ public final class Agent {
                 i.getOrDefault("verdict", ""), i.getOrDefault("why", ""), i.getOrDefault("seq", ""),
                 i.getOrDefault("audit_hash", ""), i.getOrDefault("agent", ""), i.getOrDefault("action", ""),
                 i.getOrDefault("amount", "none"), i.getOrDefault("at", ""),
+                i.getOrDefault("changed", "none"), i.getOrDefault("settings_recorded", "false"),
                 when.apply("recorded"), when.apply("then"), when.apply("today"));
     }
 
