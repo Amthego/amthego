@@ -52,5 +52,7 @@ Approvals, mandates, revocation and the emergency stop: `pendingApprovals`,
 `approve`, `reject`, `grantMandate`, `revokeMandate`, `sponsor`, `revokeKey`,
 `enrollKey`, `emergencyStop` (refusals as `ControlDenied`).
 
-Not in this SDK (use Python or TypeScript): mutual TLS, the indented tree
-text, encrypted key files.
+The indented tree text: `TreeIndented.encode`, `decode` (lenient, with
+expected headers) and `headers`, the same text as Python.
+
+Not in this SDK (use Python or TypeScript): mutual TLS, encrypted key files.

@@ -451,7 +451,8 @@ right only if every line is exact.
   The sample is small (8 retries).
   Raw results: `benchmark/results_writing_budget_anthropic__claude-haiku-5.5_reasoning-medium_retry.json`.
 - **Usable outside Python** (2026-11-29). The TypeScript SDK now encodes
-  and decodes the indented tree exactly like Python. Any other language can
+  and decodes the indented tree exactly like Python; Go and Java too since
+  2026-12-21. Any other language can
   use the `amthe tree encode | decode | validate | guide` command, and
   `validate` checks a tree against an existing JSON Schema.
 - **So, across two models:**

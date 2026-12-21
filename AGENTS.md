@@ -381,7 +381,10 @@ guard.run(token, "refund_order", () -> doIt(),
 
 Tests: `cd sdk/go && go test ./...`, `cd sdk/java && mvn test` (vectors,
 then live tests against `target/debug/amthe_parser`, TLS included). Not in
-these SDKs: the indented tree text, encrypted key files. Since 2026-12-19 both have the local engine
+these SDKs: encrypted key files. Since 2026-12-21 both also write and read
+the indented tree like Python (Go `EncodeTreeIndented`, `DecodeTreeIndented`,
+`TreeHeaders`; Java `TreeIndented.encode`, `decode`, `headers`), tested
+against `sdk/typescript/test/tree_indented_vectors.json`. Since 2026-12-19 both have the local engine
 (`LocalPolicy`, `when=` conditions included) and `PolicyBundle` /
 `policyBundle`. Since 2026-12-21 both have compact Amthe and trees, tested
 against the shared vectors (`sdk/typescript/test/compact_vectors.json`,
@@ -3112,9 +3115,6 @@ itself. What blocks a tool call before the MCP server runs it is
   by this environment's permissions;
 - a Lean proof of prudence and monotony in author mode for any number of
   rules (Z3 covers up to 8), and of the condition evaluator itself;
-- in Go and Java: the indented tree text (the local engine, `when` and
-  resources are there since 2026-12-19; compact Amthe, trees, approvals,
-  mandates, revocation and the emergency stop since 2026-12-21);
 - a test against the real OPA binary here (download refused in this
   environment; it runs in CI);
 - receipts, OAuth and the framework guards in TypeScript, Go and Java;
