@@ -57,6 +57,17 @@ Approvals, mandates, revocation and the emergency stop: `pendingApprovals`,
 The indented tree text: `TreeIndented.encode`, `decode` (lenient, with
 expected headers) and `headers`, the same text as Python.
 
+The polymorphic Amthe (2026-12-21): `Auto.encodeAuto(data[, task, forms])`
+picks the form (the cheapest in tokens, or the most reliable measured when a
+model must `"lire"` or `"ecrire"`) and writes `#amthe <form>` first;
+`Auto.decodeAuto` reads it back. Also `chooseFormat`, `candidates`,
+`dataKind`, `estimateTokens`, and the forms `complet`, `arbre_ids`,
+`objets`, `strict`. Same choice, text and reading as Python (`AutoTest`).
+
+Decision replay (spec 8.2.1): `agent.replayDecision(seq, null)` and, in
+batch, `agent.replayDecisions(fromSeq, toSeq, agent, verdict, limit)`,
+paging with `nextSeq()`.
+
 The document forms (2026-12-21): `Formes.encode(form, data)` and
 `Formes.decode(form, text)` for `serie`, `graphe`, `conversation`, `appels`,
 `matrice`, `mixte`, `changements` and `relationnel`, and `Formes.diff` /

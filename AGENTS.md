@@ -2827,8 +2827,12 @@ amthe audit replay --from 1 --verdict policy_changed   # en lot, apres un change
 Python: `owner.replay_decision(seq)` or `replay_decision(audit_hash=...)`;
 TypeScript: `replayDecision({ seq })` / `({ auditHash })`; Go:
 `ReplayDecision(seq, "")` / `(-1, auditHash)`; Java: `replayDecision(seq, null)` /
-`(null, auditHash)`. Batch (Python): `owner.replay_decisions(from_seq,
-to_seq=None, agent=None, verdict=None, limit=100)` pages with `next_seq`.
+`(null, auditHash)`. Batch: Python `owner.replay_decisions(from_seq,
+to_seq=None, agent=None, verdict=None, limit=100)`, TypeScript
+`replayDecisions({ fromSeq, toSeq?, agent?, verdict?, limit? })`, Go
+`ReplayDecisions(fromSeq, ReplayOptions{...})`, Java
+`replayDecisions(fromSeq, toSeq, agent, verdict, limit)`; each pages with
+`next_seq`.
 The server decides the recorded request again, at its recorded time and
 with the totals authorized before it, once with the policy as it was before
 that audit link (relations are never deleted) and once with today's. Verdict:

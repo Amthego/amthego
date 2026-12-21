@@ -129,9 +129,25 @@ refusé. Pour désactiver une vérification, il faut le dire :
 - **Rejeu d'une décision (2026-12-21) :** `replayDecision({ seq })` redécide
   une décision inscrite avec la politique d'alors et celle d'aujourd'hui, et
   dit si l'agent, un changement de politique ou une ambiguïté est en cause
-  (spec 8.2.1).
-- Pas encore en TypeScript : les reçus d'exécution, le pont OAuth et les
-  gardes pour LangChain ou l'OpenAI Agents SDK (en Python seulement).
+  (spec 8.2.1). En lot : `replayDecisions({ fromSeq, toSeq?, agent?,
+  verdict?, limit? })`, page par page avec `nextSeq`.
+- **Reçus et grand livre (2026-12-21) :** `reportExecution`,
+  `executionStatus`, `reportLedger`, `submitEvidence`, `voidEvidence` ;
+  avec `serverKey`, la signature du serveur est vérifiée
+  (`verifyExecutionReceipt`, `verifyLedgerEntry`). Même montant exact que
+  Python (`ledgerAmount`).
+- **Pont OAuth (2026-12-21) :** `agent.authorizeOauth(action, audience,
+  montant?)` donne le jeton Amthe et un JWT signé par le serveur ;
+  `verifyAmtheAccessToken` le vérifie chez l'API. `verifyJwt` (RS256,
+  ES256, EdDSA), `JwksCache` et `verifyJwtWithJwks` vérifient un jeton
+  d'un fournisseur d'identité, mêmes raisons de refus que Python.
+- **Gardes de frameworks (2026-12-21) :** `guardLangchainTool`
+  (LangChain.js, LangGraph `ToolNode`), `guardOpenAITool` (OpenAI Agents
+  SDK), `guardAiSdkTool` / `guardAiSdkTools` (Vercel AI SDK), à partir
+  d'un `Gate` de `start()`. Refusé : l'outil ne tourne pas, le modèle reçoit
+  la raison (ou `onDeny: "raise"`). Aucune dépendance ajoutée ; testé avec
+  `@langchain/core` 1.5, `@langchain/langgraph` 1.8, `@openai/agents` 0.24
+  et `ai` 7.1.
 - Même fichier de clé que le SDK Python (`~/.amthe/agent_<nom>.key`, en
   clair ou chiffré avec `AMTHE_KEY_PASSPHRASE`) : un agent garde la même
   identité dans les deux langages.
