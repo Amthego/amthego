@@ -80,7 +80,7 @@ public final class TreeIndented {
         return out;
     }
 
-    private static String scalarOut(Object v) {
+    static String scalarOut(Object v) {
         if (v == null) return "null";
         if (v instanceof Boolean b) return b ? "true" : "false";
         if (v instanceof Number n) return Tree.numText(n);
@@ -88,7 +88,7 @@ public final class TreeIndented {
     }
 
     @SuppressWarnings("unchecked")
-    private static String inline(Object v) {
+    static String inline(Object v) {
         String out = scalarOut(v);
         if (out != null) return out;
         if (isUnknown(v)) {
@@ -122,9 +122,9 @@ public final class TreeIndented {
         return text;
     }
 
-    private record Parsed(Object value, int end) {}
+    record Parsed(Object value, int end) {}
 
-    private static Parsed parseInline(int[] s, int i) {
+    static Parsed parseInline(int[] s, int i) {
         String str = new String(s, 0, s.length);
         if (i >= s.length) throw err("valeur en ligne incomplete : " + js(str));
         int ch = s[i];
@@ -228,7 +228,7 @@ public final class TreeIndented {
     }
 
     /** Words of a line: {text, non-null if wholly quoted}; "#" outside quotes starts a comment. */
-    private static List<String[]> words(String line) {
+    static List<String[]> words(String line) {
         List<String[]> toks = new ArrayList<>();
         int[] ch = line.codePoints().toArray();
         StringBuilder cur = new StringBuilder();
