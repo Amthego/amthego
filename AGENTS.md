@@ -381,8 +381,7 @@ guard.run(token, "refund_order", () -> doIt(),
 
 Tests: `cd sdk/go && go test ./...`, `cd sdk/java && mvn test` (vectors,
 then live tests against `target/debug/amthe_parser`, TLS included). Not in
-these SDKs: the indented tree text, approvals, revocation, mandate
-management, encrypted key files. Since 2026-12-19 both have the local engine
+these SDKs: the indented tree text, encrypted key files. Since 2026-12-19 both have the local engine
 (`LocalPolicy`, `when=` conditions included) and `PolicyBundle` /
 `policyBundle`. Since 2026-12-21 both have compact Amthe and trees, tested
 against the shared vectors (`sdk/typescript/test/compact_vectors.json`,
@@ -397,6 +396,14 @@ Python) and live against the server:
   `commitTree`, `fetchTree`, `policyView`, `policyText`, `sendCompact`.
   `Tree.parseJson` keeps whole numbers (Long, BigInteger) apart from
   decimals (Double), as Python does.
+
+Also since 2026-12-21, approvals, mandates, revocation and the emergency
+stop: Go `PendingApprovals`, `Approve`, `Reject`, `GrantMandate`,
+`RevokeMandate`, `Sponsor`, `RevokeKey`, `EnrollKey`, `EmergencyStop`;
+Java the same in camelCase, refusals as `ControlDenied`. Both use the
+`policy_seq` file of the Python and TypeScript SDKs (`agent_<name>.seq`
+next to the key). A live test in each runs the whole cycle against the
+server.
 
 ## Public benchmark — attacked policy channel
 
@@ -3105,9 +3112,9 @@ itself. What blocks a tool call before the MCP server runs it is
   by this environment's permissions;
 - a Lean proof of prudence and monotony in author mode for any number of
   rules (Z3 covers up to 8), and of the condition evaluator itself;
-- in Go and Java: the indented tree text, approvals, revocation, mandate
-  management (the local engine, `when` and resources are there since
-  2026-12-19; compact Amthe and trees since 2026-12-21);
+- in Go and Java: the indented tree text (the local engine, `when` and
+  resources are there since 2026-12-19; compact Amthe, trees, approvals,
+  mandates, revocation and the emergency stop since 2026-12-21);
 - a test against the real OPA binary here (download refused in this
   environment; it runs in CI);
 - receipts, OAuth and the framework guards in TypeScript, Go and Java;

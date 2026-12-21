@@ -52,5 +52,9 @@ compact Amthe (`Encode`, `EncodeSymbols`, `Decode`, `PolicyToSymbols`;
 `RelationsToTree`, `TreeHash`; `agent.SendTree`, `agent.CommitTree`,
 `agent.FetchTree`), with the same texts and hashes as Python.
 
+Approvals, mandates, revocation and the emergency stop: `PendingApprovals`,
+`Approve`, `Reject`, `GrantMandate`, `RevokeMandate`, `Sponsor`, `RevokeKey`,
+`EnrollKey`, `EmergencyStop`.
+
 Not in this SDK (use Python or TypeScript): the indented tree text,
-approvals, revocation, mandates management, encrypted key files.
+encrypted key files.

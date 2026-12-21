@@ -12,6 +12,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -236,6 +237,78 @@ class LiveTest {
             assertThrows(ActionDenied.class, () -> relay.authorize("wipe_db"));
             relay.authorize("refund_order", new Agent.Options().amount("50"));
             assertThrows(ActionDenied.class, () -> relay.authorize("refund_order", new Agent.Options().amount("500")));
+        } finally {
+            server.destroyForcibly().waitFor();
+        }
+    }
+
+    static String denied(ThrowingRunnable r) {
+        try {
+            r.run();
+            return "ok";
+        } catch (ActionDenied e) {
+            return e.reason;
+        } catch (ControlDenied e) {
+            return e.reason;
+        } catch (Exception e) {
+            return e.toString();
+        }
+    }
+
+    interface ThrowingRunnable {
+        void run() throws Exception;
+    }
+
+    @Test
+    void approvalsMandatesStopAndRevocation() throws Exception {
+        assumeTrue(Files.exists(BINARY), "cargo build --bin amthe_parser requis");
+        Path dir = Files.createTempDirectory("amthe_java_ctl_");
+        int port = freePort();
+        Process server = start(dir, port, "AMTHE_APPROVERS=human_*", "AMTHE_APPROVAL_ACTIONS=wipe_*");
+        try {
+            Agent owner = agent(dir, "owner_ops", port), bot = agent(dir, "bot_ctl", port), other = agent(dir, "bot_other", port);
+            Agent human = agent(dir, "human_ann", port), helper = agent(dir, "bot_helper", port);
+            for (Agent a : List.of(owner, bot, other, human, helper)) assertTrue(a.register());
+            List<Map<String, String>> rules = new ArrayList<>();
+            for (String who : List.of("bot_ctl", "bot_other")) {
+                for (String act : List.of("refund_order", "read_logs", "wipe_cache", "export_report")) {
+                    rules.add(Map.of("type", "PERFORM", "subject", who, "object", act, "modality", "MAY"));
+                }
+            }
+            rules.add(Map.of("type", "PERFORM", "subject", "bot_helper", "object", "export_report", "modality", "MAY"));
+            assertFalse("error".equals(owner.sendRelations(rules).meta.get("status")));
+
+            // Human approval: required, listed, approved by an approver only, then the token is given.
+            ActionDenied d = assertThrows(ActionDenied.class, () -> bot.authorize("wipe_cache"));
+            assertEquals("approval_required", d.reason);
+            String id = d.approvalId;
+            assertTrue(human.pendingApprovals().stream().anyMatch(a -> id.equals(a.get("approval_id"))));
+            assertEquals("not_authorized", denied(() -> bot.approve(id, "self")));
+            human.approve(id, "ok");
+            bot.authorize("wipe_cache", new Agent.Options().approvalId(id));
+
+            // Mandate: a narrower delegation, its amount, then revoked.
+            String mid = bot.grantMandate("bot_helper", List.of("export_report"), new Agent.MandateOptions().maxAmount("10").uses(2));
+            Token tok = helper.authorize("export_report", new Agent.Options().amount("5").mandate(mid));
+            assertEquals(mid, tok.mandate);
+            assertEquals("bot_ctl", tok.onBehalfOf);
+            assertEquals("mandate_amount", denied(() -> helper.authorize("export_report", new Agent.Options().amount("50").mandate(mid))));
+            bot.revokeMandate(mid);
+            assertEquals("mandate_revoked", denied(() -> helper.authorize("export_report", new Agent.Options().amount("5").mandate(mid))));
+
+            // Emergency stop on one action pattern, lifted only by a policy author.
+            owner.emergencyStop("action:refund_*", true, "fraude");
+            assertEquals("emergency_stop", denied(() -> bot.authorize("refund_order", new Agent.Options().amount("5"))));
+            bot.authorize("read_logs");
+            assertEquals("not_authorized", denied(() -> bot.emergencyStop("action:refund_*", false, null)));
+            owner.emergencyStop("action:refund_*", false, null);
+            bot.authorize("refund_order", new Agent.Options().amount("5"));
+
+            // A stolen key revoked by a policy author, without touching another agent.
+            assertEquals("not_authorized", denied(() -> bot.revokeKey("bot_other", null, null)));
+            assertEquals(bot.publicKey, owner.revokeKey("bot_ctl", null, "volee").get("public_key"));
+            assertEquals("key_revoked", denied(() -> bot.authorize("read_logs")));
+            other.authorize("read_logs");
         } finally {
             server.destroyForcibly().waitFor();
         }
