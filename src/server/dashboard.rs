@@ -266,6 +266,7 @@ mod tests {
             "forbidden",
             Some("MUST_NOT"),
             "sha256:a",
+            None,
         )
         .unwrap();
         s.record_decision(
@@ -277,6 +278,7 @@ mod tests {
             "no_rule_default_allow",
             None,
             "sha256:b",
+            None,
         )
         .unwrap();
         s.set_emergency_stop("agent:<script>", true, "owner", Some("x<y"), 5)

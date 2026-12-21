@@ -2819,19 +2819,27 @@ amthe audit replay 42                        # or: amthe audit replay sha256:...
 #   alors        REFUSE  forbidden  regle : MUST_NOT wipe_db
 #   aujourd'hui  REFUSE  forbidden  regle : MUST_NOT wipe_db
 # VERDICT : agent_misbehaved (explicit_forbidden) -- ...
+amthe audit replay --from 1 --verdict policy_changed   # en lot, apres un changement
+# seq     57  policy_changed   agent_support refund_order 80  allowed -> denied (now_denied)
+# 412 decision(s) rejouee(s), 1 montree(s) : policy_changed 1
 ```
 
 Python: `owner.replay_decision(seq)` or `replay_decision(audit_hash=...)`;
 TypeScript: `replayDecision({ seq })` / `({ auditHash })`; Go:
 `ReplayDecision(seq, "")` / `(-1, auditHash)`; Java: `replayDecision(seq, null)` /
-`(null, auditHash)`.
+`(null, auditHash)`. Batch (Python): `owner.replay_decisions(from_seq,
+to_seq=None, agent=None, verdict=None, limit=100)` pages with `next_seq`.
 The server decides the recorded request again, at its recorded time and
 with the totals authorized before it, once with the policy as it was before
 that audit link (relations are never deleted) and once with today's. Verdict:
 `agent_misbehaved`, `policy_changed`, `ambiguous`, `consistent`,
 `outside_policy` (an emergency stop, approval, mandate... decided) or
-`not_reproduced` (state that does not read back at a date changed: server
-settings, agent keys; said, not guessed). Nothing is stored; an author
+`not_reproduced` (state that does not read back changed; said, not guessed).
+"Then" also uses each agent's key at the time (`agent_keys` history, placed
+by audit link) and the server settings recorded with the decision
+(`AMTHE_POLICY_AUTHORS`, `AMTHE_ACTION_DEFAULT`, `AMTHE_GOVERNED_ACTIONS`,
+protected payment patterns); `changed` says what moved since: `rules`,
+`settings`, `both` or `none`. Nothing is stored; an author
 replays any decision, an agent its own. `--json` for scripts. Live tests:
 `sdk/python/test_decision_replay_live.py`.
 

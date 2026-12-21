@@ -315,6 +315,20 @@ fn before_seq(col: &str, before: Option<i64>) -> String {
     }
 }
 
+/// Une decision inscrite (table `decisions`), pour le rejeu.
+#[derive(Debug, Clone)]
+pub struct RecordedDecision {
+    pub at: i64,
+    pub agent: String,
+    pub action: String,
+    pub amount: Option<String>,
+    pub allowed: bool,
+    pub reason: String,
+    pub rule: Option<String>,
+    /// Reglages de decision en vigueur (JSON), inscrits depuis le 2026-12-21.
+    pub settings: Option<String>,
+}
+
 /// Ligne brute de `load_agents` : (name, version, capabilities, trust_score, public_key).
 /// Une regle deontique persistee et son auteur (`deontic_rules_with_authors`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -832,6 +846,22 @@ impl AdnStore {
                 public_key TEXT,
                 updated_at INTEGER NOT NULL
             );
+            -- Historique des cles (2026-12-21, rejeu des decisions) : chaque
+            -- cle d'un agent, la date ou elle est devenue la sienne et le
+            -- dernier maillon d'audit d'alors (after_seq) : elle vaut pour les
+            -- maillons suivants (la seconde ne departage pas).
+            CREATE TABLE IF NOT EXISTS agent_keys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                public_key TEXT,
+                since INTEGER NOT NULL,
+                after_seq INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_agent_keys_name ON agent_keys(name, since);
+            -- Cles d'avant cet historique : en vigueur depuis toujours (inconnu).
+            INSERT INTO agent_keys (name, public_key, since)
+                SELECT name, public_key, 0 FROM agents
+                WHERE NOT EXISTS (SELECT 1 FROM agent_keys k WHERE k.name = agents.name);
             CREATE INDEX IF NOT EXISTS idx_quorum_votes_proposal ON quorum_votes(proposal_id);
             CREATE INDEX IF NOT EXISTS idx_arbitrage_cases_status ON arbitrage_cases(status);
             CREATE INDEX IF NOT EXISTS idx_arbitration_rulings_case ON arbitration_rulings(case_id);
@@ -1106,6 +1136,11 @@ impl AdnStore {
             ("supplier_enroll_proposals", "dossier", "TEXT"),
             ("known_values", "country", "TEXT"),
             ("approvals", "agent_reason", "TEXT"),
+            // Rejeu complet (2026-12-21) : reglages en vigueur a la decision.
+            ("decisions", "settings", "TEXT"),
+            // Dernier maillon d'audit a la revocation : la cle ne vaut plus
+            // pour les maillons suivants (NULL : revoquee avant, `at` decide).
+            ("revoked_keys", "after_seq", "INTEGER"),
         ] {
             if let Err(e) = conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {ty}"), [])
             {
@@ -1315,7 +1350,19 @@ impl AdnStore {
                 trust_score REAL NOT NULL,
                 public_key TEXT,
                 updated_at INTEGER NOT NULL
-            );",
+            );
+            -- Historique des cles (2026-12-21, rejeu des decisions) : chaque
+            -- cle d'un agent, la date ou elle est devenue la sienne et le
+            -- dernier maillon d'audit d'alors (after_seq) : elle vaut pour les
+            -- maillons suivants (la seconde ne departage pas).
+            CREATE TABLE IF NOT EXISTS agent_keys (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                public_key TEXT,
+                since INTEGER NOT NULL,
+                after_seq INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS idx_agent_keys_name ON agent_keys(name, since);",
         )?;
         Ok(Self {
             conn,
@@ -1864,36 +1911,45 @@ impl AdnStore {
     pub fn decision_for_audit_hash(
         &self,
         audit_hash: &str,
-    ) -> Result<
-        Option<(
-            i64,
-            String,
-            String,
-            Option<String>,
-            bool,
-            String,
-            Option<String>,
-        )>,
-        rusqlite::Error,
-    > {
+    ) -> Result<Option<RecordedDecision>, rusqlite::Error> {
         self.conn
             .query_row(
-                "SELECT at, agent, action, amount, allowed, reason, rule FROM decisions \
+                "SELECT at, agent, action, amount, allowed, reason, rule, settings FROM decisions \
                  WHERE audit_hash = ?1 ORDER BY id LIMIT 1",
                 params![audit_hash],
                 |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get::<_, i64>(4)? != 0,
-                        r.get(5)?,
-                        r.get(6)?,
-                    ))
+                    Ok(RecordedDecision {
+                        at: r.get(0)?,
+                        agent: r.get(1)?,
+                        action: r.get(2)?,
+                        amount: r.get(3)?,
+                        allowed: r.get::<_, i64>(4)? != 0,
+                        reason: r.get(5)?,
+                        rule: r.get(6)?,
+                        settings: r.get(7)?,
+                    })
                 },
             )
             .optional()
+    }
+
+    /// Maillons d'audit des demandes d'action dont la decision est inscrite,
+    /// de `from_seq` a `to_seq` inclus, dans l'ordre, au plus `limit`.
+    /// Rejeu en lot.
+    pub fn decision_seqs(
+        &self,
+        from_seq: i64,
+        to_seq: i64,
+        agent: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<i64>, rusqlite::Error> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT a.seq FROM audit_trail a JOIN decisions d ON d.audit_hash = a.hash \
+             WHERE a.purpose = 'action_request' AND a.seq >= ?1 AND a.seq <= ?2 \
+             AND (?3 IS NULL OR d.agent = ?3) ORDER BY a.seq LIMIT ?4",
+        )?;
+        let rows = stmt.query_map(params![from_seq, to_seq, agent, limit as i64], |r| r.get(0))?;
+        rows.collect()
     }
 
     pub fn get_audit_entry(&self, hash: &str) -> Result<Option<AuditEntry>, rusqlite::Error> {
@@ -2679,8 +2735,8 @@ impl AdnStore {
         at: i64,
     ) -> Result<bool, rusqlite::Error> {
         let n = self.conn.execute(
-            "INSERT OR IGNORE INTO revoked_keys (public_key, agent, revoked_by, reason, at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![public_key.to_ascii_lowercase(), agent, revoked_by, reason, at],
+            "INSERT OR IGNORE INTO revoked_keys (public_key, agent, revoked_by, reason, at, after_seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![public_key.to_ascii_lowercase(), agent, revoked_by, reason, at, self.last_audit_seq()],
         )?;
         Ok(n > 0)
     }
@@ -2701,16 +2757,31 @@ impl AdnStore {
         self.revoked_keys_at(None)
     }
 
+    /// Dernier maillon de la chaine d'audit (0 si vide ou sans table).
+    fn last_audit_seq(&self) -> i64 {
+        self.conn
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM audit_trail", [], |r| {
+                r.get(0)
+            })
+            .unwrap_or(0)
+    }
+
     /// Cles revoquees au plus tard a `at` (secondes unix ; `None` : toutes).
     /// Rejeu des decisions : une cle revoquee APRES une decision comptait encore.
+    /// Cles revoquees ; `as_of = Some((at, seq))` : seulement celles qui
+    /// l'etaient deja pour le maillon `seq` (dernier maillon a la revocation
+    /// < seq ; revocations d'avant cette colonne : `at` au plus tard).
     pub fn revoked_keys_at(
         &self,
-        at: Option<i64>,
+        as_of: Option<(i64, i64)>,
     ) -> Result<std::collections::HashSet<String>, rusqlite::Error> {
-        let mut st = self
-            .conn
-            .prepare("SELECT public_key FROM revoked_keys WHERE ?1 IS NULL OR at <= ?1")?;
-        let rows = st.query_map(params![at], |r| r.get::<_, String>(0))?;
+        let (at, seq) = (as_of.map(|a| a.0), as_of.map(|a| a.1));
+        let mut st = self.conn.prepare(
+            "SELECT public_key FROM revoked_keys WHERE ?1 IS NULL
+                OR (after_seq IS NOT NULL AND after_seq < ?2)
+                OR (after_seq IS NULL AND at <= ?1)",
+        )?;
+        let rows = st.query_map(params![at, seq], |r| r.get::<_, String>(0))?;
         rows.collect()
     }
 
@@ -3853,10 +3924,11 @@ impl AdnStore {
         reason: &str,
         rule: Option<&str>,
         audit_hash: &str,
+        settings: Option<&str>,
     ) -> Result<(), rusqlite::Error> {
         self.conn.execute(
-            "INSERT INTO decisions (at, agent, action, amount, allowed, reason, rule, audit_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![at, agent, action, amount, allowed as i64, reason, rule, audit_hash],
+            "INSERT INTO decisions (at, agent, action, amount, allowed, reason, rule, audit_hash, settings) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![at, agent, action, amount, allowed as i64, reason, rule, audit_hash, settings],
         )?;
         Ok(())
     }
@@ -4736,6 +4808,21 @@ impl AdnStore {
         updated_at: i64,
     ) -> Result<(), rusqlite::Error> {
         let capabilities_csv = capabilities.join(",");
+        // Historique des cles : une ligne quand la cle change (ou la premiere).
+        let current: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT public_key FROM agent_keys WHERE name = ?1 ORDER BY id DESC LIMIT 1",
+                params![name],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if current.as_ref().map(|k| k.as_deref()) != Some(public_key) {
+            self.conn.execute(
+                "INSERT INTO agent_keys (name, public_key, since, after_seq) VALUES (?1, ?2, ?3, ?4)",
+                params![name, public_key, updated_at, self.last_audit_seq()],
+            )?;
+        }
         self.conn.execute(
             "INSERT INTO agents (name, version, capabilities, trust_score, public_key, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -4755,6 +4842,26 @@ impl AdnStore {
             ],
         )?;
         Ok(())
+    }
+
+    /// La cle de chaque agent a l'instant `at` (secondes unix) : la derniere
+    /// devenue la sienne au plus tard a `at`. Rejeu des decisions.
+    pub fn agent_keys_at(
+        &self,
+        before_seq: i64,
+    ) -> Result<std::collections::HashMap<String, Option<String>>, rusqlite::Error> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name, public_key FROM agent_keys WHERE after_seq < ?1 ORDER BY id")?;
+        let rows = stmt.query_map(params![before_seq], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })?;
+        let mut out = std::collections::HashMap::new();
+        for row in rows {
+            let (name, key) = row?;
+            out.insert(name, key);
+        }
+        Ok(out)
     }
 
     /// Charge tous les agents persistes -- utilise au demarrage
@@ -5658,6 +5765,64 @@ mod tests {
             )
             .unwrap();
         assert_eq!(last, "sha256:new");
+    }
+
+    #[test]
+    fn test_agent_keys_and_revocations_follow_the_audit_seq() {
+        let store = AdnStore::open(":memory:").unwrap();
+        let link = |seq: i64| {
+            store
+                .conn
+                .execute(
+                    "INSERT INTO audit_trail (seq, hash, parent_hash, sender, receiver, purpose)
+                     VALUES (?1, ?2, '', 'a', 'server', 'x')",
+                    params![seq, format!("h{seq}")],
+                )
+                .unwrap();
+        };
+        link(1);
+        store
+            .save_agent("alice", "5", &[], 1.0, Some("k1"), 100)
+            .unwrap();
+        // Meme cle : pas de nouvelle ligne.
+        store
+            .save_agent("alice", "5", &[], 1.0, Some("k1"), 100)
+            .unwrap();
+        link(2);
+        link(3);
+        // Rotation dans la MEME seconde : seul le maillon departage.
+        store
+            .save_agent("alice", "5", &[], 1.0, Some("k2"), 100)
+            .unwrap();
+        store.revoke_key("k1", "alice", "owner", None, 100).unwrap();
+        let n: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM agent_keys WHERE name = 'alice'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(store.agent_keys_at(1).unwrap().get("alice"), None);
+        assert_eq!(
+            store.agent_keys_at(2).unwrap()["alice"].as_deref(),
+            Some("k1")
+        );
+        assert_eq!(
+            store.agent_keys_at(3).unwrap()["alice"].as_deref(),
+            Some("k1")
+        );
+        assert_eq!(
+            store.agent_keys_at(4).unwrap()["alice"].as_deref(),
+            Some("k2")
+        );
+        assert!(store.revoked_keys_at(Some((100, 3))).unwrap().is_empty());
+        assert!(store
+            .revoked_keys_at(Some((100, 4)))
+            .unwrap()
+            .contains("k1"));
+        assert!(store.revoked_keys().unwrap().contains("k1"));
     }
 
     #[test]

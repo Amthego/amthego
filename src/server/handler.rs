@@ -141,6 +141,16 @@ fn awaiting_second_author(
         super::action_authorization::PolicyAuthors::from_env(),
         super::action_authorization::PolicyAuthors::Only(_)
     );
+    awaiting_second_author_with(rows, authorized, only, &protected)
+}
+
+/// `awaiting_second_author`, avec les reglages donnes (rejeu des decisions).
+fn awaiting_second_author_with(
+    rows: &[crate::adn_store::DeonticRuleRow],
+    authorized: &[bool],
+    only: bool,
+    protected: &[String],
+) -> Vec<bool> {
     let key = |r: &crate::adn_store::DeonticRuleRow| {
         let mut attrs: Vec<(&String, &String)> = r.attrs.iter().collect();
         attrs.sort();
@@ -156,7 +166,7 @@ fn awaiting_second_author(
         .map(|(i, r)| {
             only && authorized[i]
                 && !crate::semantic::FORBIDDEN_MODALITIES.contains(&r.modality.as_str())
-                && super::approval::matches_any(&protected, &r.object)
+                && super::approval::matches_any(protected, &r.object)
                 && !rows[..i].iter().enumerate().any(|(j, o)| {
                     authorized[j] && o.author.is_some() && o.author != r.author && key(o) == key(r)
                 })
@@ -182,7 +192,21 @@ fn declarations_awaiting_second_author(
         super::action_authorization::PolicyAuthors::from_env(),
         super::action_authorization::PolicyAuthors::Only(_)
     );
-    if !only || super::approval::protected_payment_patterns().is_empty() {
+    declarations_awaiting_second_author_with(
+        rows,
+        authorized,
+        only,
+        !super::approval::protected_payment_patterns().is_empty(),
+    )
+}
+
+fn declarations_awaiting_second_author_with(
+    rows: &[crate::adn_store::DeonticRuleRow],
+    authorized: &[bool],
+    only: bool,
+    any_protected: bool,
+) -> Vec<bool> {
+    if !only || !any_protected {
         return vec![false; rows.len()];
     }
     let key = |r: &crate::adn_store::DeonticRuleRow| {
@@ -235,20 +259,73 @@ async fn revoked_keys(ctx: &ServerContext) -> std::collections::HashSet<String> 
 /// Politique d'un moment passe (2026-12-21, rejeu des decisions) : les
 /// relations entrees dans la chaine d'audit avant `seq`, et les cles
 /// revoquees au plus tard a `at` (secondes unix).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct AsOf {
     seq: i64,
     at: i64,
+    /// Reglages en vigueur a la decision (inscrits avec elle).
+    settings: super::replay::Settings,
+}
+
+/// Le registre tel qu'au maillon `before_seq` : la cle de chaque agent alors
+/// (`agent_keys`). Sans historique lisible : aucune cle (prudence).
+async fn registry_at(
+    ctx: &ServerContext,
+    before_seq: i64,
+) -> crate::agent_discovery::AgentRegistry {
+    let keys = ctx
+        .adn_store
+        .lock()
+        .await
+        .agent_keys_at(before_seq)
+        .unwrap_or_else(|e| {
+            error!("[Handler] agent_keys_at failed: {}", e);
+            Default::default()
+        });
+    let mut reg = crate::agent_discovery::AgentRegistry::new();
+    for (name, key) in keys {
+        reg.agents.push(crate::agent_discovery::AgentCard {
+            name,
+            version: String::new(),
+            capabilities: Vec::new(),
+            trust_score: 0.0,
+            public_key: key,
+        });
+    }
+    reg
+}
+
+/// Le registre a utiliser : celui du moment `as_of`, ou l'actuel.
+enum Reg<'a> {
+    Live(tokio::sync::RwLockReadGuard<'a, crate::agent_discovery::AgentRegistry>),
+    At(crate::agent_discovery::AgentRegistry),
+}
+
+impl std::ops::Deref for Reg<'_> {
+    type Target = crate::agent_discovery::AgentRegistry;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Reg::Live(g) => g,
+            Reg::At(r) => r,
+        }
+    }
+}
+
+async fn registry_for<'a>(ctx: &'a ServerContext, as_of: Option<&AsOf>) -> Reg<'a> {
+    match as_of {
+        Some(a) => Reg::At(registry_at(ctx, a.seq).await),
+        None => Reg::Live(ctx.agent_registry.read().await),
+    }
 }
 
 async fn revoked_keys_at(
     ctx: &ServerContext,
-    at: Option<i64>,
+    as_of: Option<(i64, i64)>,
 ) -> std::collections::HashSet<String> {
     ctx.adn_store
         .lock()
         .await
-        .revoked_keys_at(at)
+        .revoked_keys_at(as_of)
         .unwrap_or_else(|e| {
             // Illisible : on ne peut pas savoir quelles cles sont revoquees. Aucune
             // cle n'est alors tenue pour valide (prudence).
@@ -271,7 +348,7 @@ async fn load_policy_rules_as_of(
     ctx: &ServerContext,
     authors: &super::action_authorization::PolicyAuthors,
     sender: &str,
-    as_of: Option<AsOf>,
+    as_of: Option<&AsOf>,
 ) -> Vec<super::action_authorization::Rule> {
     let rows = {
         let store = ctx.adn_store.lock().await;
@@ -282,13 +359,18 @@ async fn load_policy_rules_as_of(
                 Vec::new()
             })
     };
-    let revoked = revoked_keys_at(ctx, as_of.map(|a| a.at)).await;
-    let reg = ctx.agent_registry.read().await;
+    let revoked = revoked_keys_at(ctx, as_of.map(|a| (a.at, a.seq))).await;
+    let reg = registry_for(ctx, as_of).await;
     let proven: Vec<bool> = rows
         .iter()
         .map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none())
         .collect();
-    let waiting = awaiting_second_author(&rows, &proven);
+    let waiting = match as_of {
+        Some(a) => {
+            awaiting_second_author_with(&rows, &proven, a.settings.only(), &a.settings.protected)
+        }
+        None => awaiting_second_author(&rows, &proven),
+    };
     rows.into_iter()
         .zip(waiting)
         .map(|(r, wait)| {
@@ -504,7 +586,8 @@ async fn replay_policy_decision(
     args_b64: Option<&str>,
     seq: i64,
     at: i64,
-    as_of: Option<AsOf>,
+    as_of: Option<&AsOf>,
+    settings: &super::replay::Settings,
 ) -> (super::action_authorization::Decision, String) {
     use super::action_authorization as aa;
     let rules = load_policy_rules_as_of(ctx, authors, sender, as_of).await;
@@ -537,12 +620,12 @@ async fn replay_policy_decision(
             true,
             true,
             &rules,
-            aa::DefaultPolicy::from_env(),
+            settings.default_policy(),
             authors,
             &req_ctx,
         ),
         Some(action),
-        &aa::GovernedActions::from_env(),
+        &settings.governed(),
     );
     let d = if unreadable {
         aa::Decision {
@@ -556,6 +639,156 @@ async fn replay_policy_decision(
     };
     let fp = aa::policy_fingerprint(sender, action, &rules, authors, &req_ctx);
     (d, fp)
+}
+
+/// Une valeur sure pour `k=v` dans une reponse : sans `,`, `[`, `]`, `"`
+/// ni fin de ligne, au plus 128 caracteres.
+fn replay_safe(v: &str) -> String {
+    v.chars()
+        .filter(|c| !matches!(c, '[' | ']' | '"' | '\n' | '\r'))
+        .take(128)
+        .collect::<String>()
+}
+
+/// Une decision rejouee, prete a montrer.
+struct ReplayOut {
+    seq: i64,
+    audit_hash: String,
+    agent: String,
+    action: String,
+    amount: String,
+    at: i64,
+    recorded_allowed: bool,
+    recorded_reason: String,
+    recorded_rule: String,
+    then: super::action_authorization::Decision,
+    today: super::action_authorization::Decision,
+    fp_then: String,
+    fp_today: String,
+    settings_then: super::replay::Settings,
+    settings_today: super::replay::Settings,
+    settings_recorded: bool,
+    verdict: super::replay::Verdict,
+    why: String,
+    changed: &'static str,
+}
+
+/// Rejoue le maillon `seq` (ou `audit_hash`) : retrouve la demande et la
+/// decision inscrites, puis decide alors et aujourd'hui (replay.rs).
+async fn replay_entry(
+    ctx: &ServerContext,
+    seq: Option<i64>,
+    audit_hash: Option<&str>,
+) -> Result<ReplayOut, &'static str> {
+    let (entry, rec, req) = {
+        let store = ctx.adn_store.lock().await;
+        let found = match (seq, audit_hash) {
+            (Some(n), _) => store.get_audit_entry_by_seq(n),
+            (None, Some(h)) => store.get_audit_entry(h),
+            (None, None) => Ok(None),
+        };
+        let entry = match found {
+            Err(e) => {
+                error!("[Handler] decision_replay: audit lookup failed: {}", e);
+                return Err("store_error");
+            }
+            Ok(None) => return Err("no_such_entry"),
+            Ok(Some(e)) if e.purpose != "action_request" => return Err("not_an_action_request"),
+            Ok(Some(e)) => e,
+        };
+        let rec = match store.decision_for_audit_hash(&entry.hash) {
+            Ok(Some(r)) => r,
+            Ok(None) => return Err("no_recorded_decision"),
+            Err(_) => return Err("store_error"),
+        };
+        let req = match store.get(&entry.hash) {
+            Ok(Some(m)) => {
+                super::parser::parse_payload(&m.payload).map_err(|_| "unreadable_request")?
+            }
+            Ok(None) => return Err("unreadable_request"),
+            Err(_) => return Err("store_error"),
+        };
+        (entry, rec, req)
+    };
+    let get = |k: &str| req.intent.get(k).map(String::as_str);
+    let amount = get("amount").and_then(super::action_authorization::parse_amount);
+    let resource = get("resource").filter(|r| super::policy_expr::is_entity_id(r));
+    let args_b64 = get("args_b64");
+    let seq = entry.seq as i64;
+    let settings_today = super::replay::Settings::from_env();
+    let recorded = super::replay::Settings::from_json(rec.settings.as_deref());
+    let settings_recorded = recorded.is_some();
+    let settings_then = recorded.unwrap_or_else(|| settings_today.clone());
+    let as_of = AsOf {
+        seq,
+        at: rec.at,
+        settings: settings_then.clone(),
+    };
+    let (then, fp_then) = replay_policy_decision(
+        ctx,
+        &settings_then.authors(),
+        &rec.agent,
+        &rec.action,
+        amount,
+        resource,
+        args_b64,
+        seq,
+        rec.at,
+        Some(&as_of),
+        &settings_then,
+    )
+    .await;
+    let (today, fp_today) = replay_policy_decision(
+        ctx,
+        &settings_today.authors(),
+        &rec.agent,
+        &rec.action,
+        amount,
+        resource,
+        args_b64,
+        seq,
+        rec.at,
+        None,
+        &settings_today,
+    )
+    .await;
+    let recorded_dec = super::replay::Recorded {
+        allowed: rec.allowed,
+        reason: rec.reason.clone(),
+        rule: rec.rule.clone(),
+    };
+    let (verdict, why) = super::replay::verdict(&recorded_dec, &then, &today);
+    let changed = super::replay::what_changed(&fp_then, &fp_today, &settings_then, &settings_today);
+    let safe = |v: &str| replay_safe(v).replace(',', "");
+    Ok(ReplayOut {
+        seq,
+        audit_hash: entry.hash.clone(),
+        agent: safe(&rec.agent),
+        action: safe(&rec.action),
+        amount: rec
+            .amount
+            .as_deref()
+            .map(safe)
+            .unwrap_or_else(|| "none".into()),
+        at: rec.at,
+        recorded_allowed: rec.allowed,
+        recorded_reason: safe(&rec.reason),
+        recorded_rule: rec
+            .rule
+            .as_deref()
+            .map(safe)
+            .unwrap_or_else(|| "none".into()),
+        then,
+        today,
+        fp_then,
+        fp_today,
+        settings_then,
+        settings_today,
+        settings_recorded,
+        verdict,
+        why,
+        changed,
+    })
 }
 
 /// Paquet de politique d'un agent pour le mode integre (embedded.rs) : ce
@@ -738,7 +971,7 @@ async fn load_request_context_as_of(
     authors: &super::action_authorization::PolicyAuthors,
     sender: &str,
     amount: Option<f64>,
-    as_of: Option<AsOf>,
+    as_of: Option<&AsOf>,
 ) -> super::action_authorization::RequestContext {
     let rows = {
         let store = ctx.adn_store.lock().await;
@@ -749,8 +982,8 @@ async fn load_request_context_as_of(
                 Vec::new()
             })
     };
-    let revoked = revoked_keys_at(ctx, as_of.map(|a| a.at)).await;
-    let reg = ctx.agent_registry.read().await;
+    let revoked = revoked_keys_at(ctx, as_of.map(|a| (a.at, a.seq))).await;
+    let reg = registry_for(ctx, as_of).await;
     let mut out = super::action_authorization::RequestContext::now();
     out.amount = amount;
     let enforced = matches!(authors, super::action_authorization::PolicyAuthors::Only(_));
@@ -758,7 +991,15 @@ async fn load_request_context_as_of(
         .iter()
         .map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none())
         .collect();
-    let waiting = declarations_awaiting_second_author(&rows, &proven);
+    let waiting = match as_of {
+        Some(a) => declarations_awaiting_second_author_with(
+            &rows,
+            &proven,
+            a.settings.only(),
+            !a.settings.protected.is_empty(),
+        ),
+        None => declarations_awaiting_second_author(&rows, &proven),
+    };
     let ignored: Vec<bool> = proven
         .iter()
         .zip(&waiting)
@@ -874,7 +1115,7 @@ async fn load_entities_as_of(
     sender: &str,
     resource: Option<&str>,
     out: &mut super::action_authorization::RequestContext,
-    as_of: Option<AsOf>,
+    as_of: Option<&AsOf>,
 ) {
     use super::policy_expr::Entity;
     let principal_id = format!("agent:{sender}");
@@ -891,8 +1132,8 @@ async fn load_entities_as_of(
                 Vec::new()
             })
     };
-    let revoked = revoked_keys_at(ctx, as_of.map(|a| a.at)).await;
-    let reg = ctx.agent_registry.read().await;
+    let revoked = revoked_keys_at(ctx, as_of.map(|a| (a.at, a.seq))).await;
+    let reg = registry_for(ctx, as_of).await;
     let enforced = matches!(authors, super::action_authorization::PolicyAuthors::Only(_));
     let mut attrs: std::collections::HashMap<String, std::collections::HashMap<String, String>> =
         std::collections::HashMap::new();
@@ -902,7 +1143,15 @@ async fn load_entities_as_of(
         .iter()
         .map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none())
         .collect();
-    let waiting = declarations_awaiting_second_author(&rows, &proven);
+    let waiting = match as_of {
+        Some(a) => declarations_awaiting_second_author_with(
+            &rows,
+            &proven,
+            a.settings.only(),
+            !a.settings.protected.is_empty(),
+        ),
+        None => declarations_awaiting_second_author(&rows, &proven),
+    };
     for ((r, p), w) in rows.into_iter().zip(proven).zip(waiting) {
         if enforced && (!p || w) {
             continue;
@@ -2643,6 +2892,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // `audit_hash`) d'une demande d'action, decide de nouveau avec la
                     // politique d'alors et celle d'aujourd'hui. Rien n'est enregistre.
                     // Un auteur de politique rejoue toute decision ; un agent, les siennes.
+                    // En lot (`from_seq`, `to_seq`, `agent`, `verdict`, `limit`) : un bloc
+                    // DECISION par decision, pour voir ce qu'un changement a touche.
                     if payload.intent.get("purpose").map(String::as_str) == Some("decision_replay")
                     {
                         let sender = payload.intent.get("sender").cloned().unwrap_or_default();
@@ -2660,129 +2911,160 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 wire_name(Some(&sender))
                             )
                         };
-                        let entry = if !identity_proven {
-                            Err("signature_required")
-                        } else {
-                            let store = ctx.adn_store.lock().await;
-                            let found = match (
-                                payload.intent.get("seq").map(|v| v.trim().parse::<i64>()),
-                                payload.intent.get("audit_hash"),
-                            ) {
-                                (Some(Ok(n)), _) => store.get_audit_entry_by_seq(n),
-                                (Some(Err(_)), _) => Ok(None),
-                                (None, Some(h)) => store.get_audit_entry(h.trim()),
-                                (None, None) => Ok(None),
+                        let get = |k: &str| payload.intent.get(k).map(|v| v.trim().to_string());
+                        let response = if !identity_proven {
+                            denied("signature_required")
+                        } else if get("from_seq").is_some() {
+                            // ---- en lot
+                            let num = |k: &str| get(k).map(|v| v.parse::<i64>());
+                            let limit = match num("limit") {
+                                None => Ok(100),
+                                Some(Ok(n)) if (1..=500).contains(&n) => Ok(n as usize),
+                                _ => Err(()),
                             };
-                            match found {
-                                Err(e) => {
-                                    error!("[Handler] decision_replay: audit lookup failed: {}", e);
-                                    Err("store_error")
-                                }
-                                Ok(None) => Err("no_such_entry"),
-                                Ok(Some(e)) if e.purpose != "action_request" => {
-                                    Err("not_an_action_request")
-                                }
-                                Ok(Some(e)) if !is_author && e.sender != sender => {
-                                    Err("not_authorized")
-                                }
-                                Ok(Some(e)) => {
-                                    let rec = store.decision_for_audit_hash(&e.hash);
-                                    let msg = store.get(&e.hash);
-                                    match (rec, msg) {
-                                        (Ok(Some(r)), Ok(Some(m))) => {
-                                            match super::parser::parse_payload(&m.payload) {
-                                                Ok(p) => Ok((e, r, p)),
-                                                Err(_) => Err("unreadable_request"),
-                                            }
+                            let agent_filter = get("agent");
+                            let verdict_filter = get("verdict");
+                            let valid_verdict = verdict_filter
+                                .as_deref()
+                                .is_none_or(|v| super::replay::VERDICTS.contains(&v));
+                            match (
+                                num("from_seq"),
+                                num("to_seq").unwrap_or(Ok(i64::MAX)),
+                                limit,
+                            ) {
+                                (Some(Ok(from)), Ok(to), Ok(limit))
+                                    if from >= 0
+                                        && to >= from
+                                        && valid_verdict
+                                        && agent_filter.as_deref().is_none_or(
+                                            super::action_authorization::is_valid_action,
+                                        ) =>
+                                {
+                                    // Un agent ne rejoue que les siennes.
+                                    let agent = if is_author {
+                                        agent_filter.clone()
+                                    } else {
+                                        Some(sender.clone())
+                                    };
+                                    let seqs = ctx.adn_store.lock().await.decision_seqs(
+                                        from,
+                                        to,
+                                        agent.as_deref(),
+                                        limit,
+                                    );
+                                    match seqs {
+                                        Err(e) => {
+                                            error!("[Handler] decision_replay: decision_seqs failed: {}", e);
+                                            denied("store_error")
                                         }
-                                        (Ok(None), _) => Err("no_recorded_decision"),
-                                        (_, Ok(None)) => Err("unreadable_request"),
-                                        _ => Err("store_error"),
+                                        Ok(seqs) => {
+                                            let mut blocks = String::new();
+                                            let mut shown = 0usize;
+                                            for seq in &seqs {
+                                                let Ok(r) =
+                                                    replay_entry(&ctx, Some(*seq), None).await
+                                                else {
+                                                    continue;
+                                                };
+                                                if verdict_filter
+                                                    .as_deref()
+                                                    .is_some_and(|v| v != r.verdict.as_str())
+                                                {
+                                                    continue;
+                                                }
+                                                shown += 1;
+                                                blocks.push_str(&format!(
+                                                    "DECISION [seq={}, audit_hash={}, agent={}, action={}, amount={}, at={}, verdict={}, why={}, changed={}, recorded={}, then={}, today={}, today_reason={}{}]\n",
+                                                    r.seq, r.audit_hash, r.agent, r.action, r.amount, r.at,
+                                                    r.verdict.as_str(), r.why, r.changed,
+                                                    if r.recorded_allowed { "allowed" } else { "denied" },
+                                                    if r.then.allowed { "allowed" } else { "denied" },
+                                                    if r.today.allowed { "allowed" } else { "denied" },
+                                                    r.today.reason,
+                                                    r.today.rule_text.as_deref().map(|t| format!(", today_rule_text={t}")).unwrap_or_default(),
+                                                ));
+                                            }
+                                            let next = if seqs.len() == limit {
+                                                seqs.last()
+                                                    .map(|s| (s + 1).to_string())
+                                                    .unwrap_or_else(|| "none".into())
+                                            } else {
+                                                "none".into()
+                                            };
+                                            format!(
+                                                "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
+                                                 INTENT_PAYLOAD [purpose=decisions_replayed, sender=server, receiver={sender}, scanned={}, shown={shown}, next_seq={next}, stored=false]\n{blocks}---END---\n",
+                                                seqs.len()
+                                            )
+                                        }
                                     }
                                 }
+                                _ => denied("invalid_range"),
                             }
-                        };
-                        let response = match entry {
-                            Err(why) => denied(why),
-                            Ok((entry, rec, req)) => {
-                                let (at, agent, action, amount_text, allowed, reason, rule) = rec;
-                                let get = |k: &str| req.intent.get(k).map(String::as_str);
-                                let amount = get("amount")
-                                    .and_then(super::action_authorization::parse_amount);
-                                let resource =
-                                    get("resource").filter(|r| super::policy_expr::is_entity_id(r));
-                                let args_b64 = get("args_b64");
-                                let seq = entry.seq as i64;
-                                let as_of = AsOf { seq, at };
-                                let (then, fp_then) = replay_policy_decision(
-                                    &ctx,
-                                    &authors,
-                                    &agent,
-                                    &action,
-                                    amount,
-                                    resource,
-                                    args_b64,
-                                    seq,
-                                    at,
-                                    Some(as_of),
-                                )
-                                .await;
-                                let (today, fp_today) = replay_policy_decision(
-                                    &ctx, &authors, &agent, &action, amount, resource, args_b64,
-                                    seq, at, None,
-                                )
-                                .await;
-                                let recorded = super::replay::Recorded {
-                                    allowed,
-                                    reason: reason.clone(),
-                                    rule: rule.clone(),
-                                };
-                                let (verdict, why) =
-                                    super::replay::verdict(&recorded, &then, &today);
-                                let line = |when: &str,
-                                            d: &super::action_authorization::Decision,
-                                            fp: &str| {
-                                    format!(
-                                        "REPLAY [when={when}, allowed={}, reason={}, rule={}, conflict={}, superseded={}, not_applicable={}, policy_hash={fp}{}]\n",
-                                        d.allowed,
-                                        d.reason,
-                                        d.rule.as_deref().unwrap_or("none"),
-                                        d.conflict,
-                                        d.superseded,
-                                        d.not_applicable,
-                                        d.rule_text
-                                            .as_deref()
-                                            .map(|t| format!(", rule_text={t}"))
-                                            .unwrap_or_default(),
-                                    )
-                                };
-                                let safe = |v: &str| -> String {
-                                    v.chars()
-                                        .filter(|c| {
-                                            !matches!(c, ',' | '[' | ']' | '"' | '\n' | '\r')
-                                        })
-                                        .take(128)
-                                        .collect()
-                                };
-                                let mut out = format!(
-                                    "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
-                                     INTENT_PAYLOAD [purpose=decision_replayed, sender=server, receiver={sender}, seq={}, audit_hash={}, agent={}, action={}, amount={}, at={at}, verdict={}, why={why}, stored=false]\n",
-                                    entry.seq,
-                                    entry.hash,
-                                    safe(&agent),
-                                    safe(&action),
-                                    amount_text.as_deref().map(safe).unwrap_or_else(|| "none".into()),
-                                    verdict.as_str(),
-                                );
-                                out.push_str(&format!(
-                                    "REPLAY [when=recorded, allowed={allowed}, reason={}, rule={}]\n",
-                                    safe(&reason),
-                                    rule.as_deref().map(safe).unwrap_or_else(|| "none".into()),
-                                ));
-                                out.push_str(&line("then", &then, &fp_then));
-                                out.push_str(&line("today", &today, &fp_today));
-                                out.push_str("---END---\n");
-                                out
+                        } else {
+                            // ---- une decision
+                            let seq = match get("seq").map(|v| v.parse::<i64>()) {
+                                Some(Ok(n)) => Ok(Some(n)),
+                                Some(Err(_)) => Err("no_such_entry"),
+                                None => Ok(None),
+                            };
+                            let found = match seq {
+                                Err(e) => Err(e),
+                                Ok(seq) => {
+                                    replay_entry(&ctx, seq, get("audit_hash").as_deref()).await
+                                }
+                            };
+                            match found {
+                                Err(why) => denied(why),
+                                Ok(r) if !is_author && r.agent != sender => {
+                                    denied("not_authorized")
+                                }
+                                Ok(r) => {
+                                    let line = |when: &str,
+                                                d: &super::action_authorization::Decision,
+                                                fp: &str,
+                                                set: &super::replay::Settings| {
+                                        format!(
+                                            "REPLAY [when={when}, allowed={}, reason={}, rule={}, conflict={}, superseded={}, not_applicable={}, policy_hash={fp}, action_default={}, governed={}{}]\n",
+                                            d.allowed,
+                                            d.reason,
+                                            d.rule.as_deref().unwrap_or("none"),
+                                            d.conflict,
+                                            d.superseded,
+                                            d.not_applicable,
+                                            if matches!(set.default_policy(), super::action_authorization::DefaultPolicy::Deny) { "deny" } else { "allow" },
+                                            set.governed_actions.as_deref().map(replay_safe).filter(|g| !g.is_empty()).unwrap_or_else(|| "none".into()).replace(',', " "),
+                                            d.rule_text
+                                                .as_deref()
+                                                .map(|t| format!(", rule_text={t}"))
+                                                .unwrap_or_default(),
+                                        )
+                                    };
+                                    let mut out = format!(
+                                        "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
+                                         INTENT_PAYLOAD [purpose=decision_replayed, sender=server, receiver={sender}, seq={}, audit_hash={}, agent={}, action={}, amount={}, at={}, verdict={}, why={}, changed={}, settings_recorded={}, stored=false]\n",
+                                        r.seq, r.audit_hash, r.agent, r.action, r.amount, r.at,
+                                        r.verdict.as_str(), r.why, r.changed, r.settings_recorded,
+                                    );
+                                    out.push_str(&format!(
+                                        "REPLAY [when=recorded, allowed={}, reason={}, rule={}]\n",
+                                        r.recorded_allowed, r.recorded_reason, r.recorded_rule,
+                                    ));
+                                    out.push_str(&line(
+                                        "then",
+                                        &r.then,
+                                        &r.fp_then,
+                                        &r.settings_then,
+                                    ));
+                                    out.push_str(&line(
+                                        "today",
+                                        &r.today,
+                                        &r.fp_today,
+                                        &r.settings_today,
+                                    ));
+                                    out.push_str("---END---\n");
+                                    out
+                                }
                             }
                         };
                         send_response(
@@ -5895,6 +6177,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     decision.reason,
                                     decision.rule.as_deref(),
                                     &entry.hash,
+                                    Some(&super::replay::Settings::from_env().to_json()),
                                 ) {
                                     error!("[Handler] record_decision failed: {}", e);
                                 }

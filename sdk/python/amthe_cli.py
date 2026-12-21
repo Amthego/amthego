@@ -626,6 +626,10 @@ def cmd_audit_replay(args):
     need_server(cfg)
     who = registered(agent(cfg, args.agent or cfg["owner"], create=not args.agent))
     import amthe_llm_agent as m
+    if args.from_seq is not None:
+        return audit_replay_batch(who, args, m)
+    if not args.entry:
+        raise CliError("donner un numero de seq, un audit_hash, ou --from N pour un lot")
     target = args.entry.strip()
     try:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -659,6 +663,42 @@ def cmd_audit_replay(args):
     show("alors", r.get("then"))
     show("aujourd'hui", r.get("today"))
     print(f"VERDICT : {r['verdict']} ({r['why']}) -- {VERDICTS.get(r['verdict'], '')}")
+    if r.get("changed") not in (None, "none"):
+        print(f"  change depuis : {CHANGED.get(r['changed'], r['changed'])}")
+    if r.get("settings_recorded") == "false":
+        print("  (decision d'avant l'inscription des reglages : reglages d'aujourd'hui pris pour alors)")
+    return 0
+
+
+CHANGED = {"rules": "les regles (ou faits, roles, cles)", "settings": "les reglages du serveur",
+           "both": "les regles et les reglages du serveur"}
+
+
+def audit_replay_batch(who, args, m):
+    """Rejeu en lot : chaque decision de --from a --to, page par page."""
+    rows, start, scanned = [], args.from_seq, 0
+    try:
+        while start is not None and scanned < args.max:
+            with contextlib.redirect_stdout(io.StringIO()):
+                page = who.replay_decisions(start, to_seq=args.to_seq, agent=args.of, verdict=args.verdict,
+                                            limit=min(500, args.max - scanned))
+            rows += page["decisions"]
+            scanned += page["scanned"]
+            start = page["next_seq"]
+    except m.ControlDenied as e:
+        raise CliError(f"rejeu refuse : {e.reason}") from None
+    if args.json:
+        print(json.dumps({"scanned": scanned, "decisions": rows}, ensure_ascii=False, indent=2))
+        return 0
+    counts = {}
+    for d in rows:
+        counts[d["verdict"]] = counts.get(d["verdict"], 0) + 1
+        amount = "" if d.get("amount") in (None, "none") else f" {d['amount']}"
+        print(f"seq {d['seq']:>6}  {d['verdict']:16} {d['agent']} {d['action']}{amount}  "
+              f"{d['then']} -> {d['today']} ({d['why']})")
+    print(f"{scanned} decision(s) rejouee(s), {len(rows)} montree(s) : "
+          + (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "aucune")
+          + (f" ; suite : --from {start}" if start is not None else ""))
     return 0
 
 
@@ -861,7 +901,12 @@ def parser():
     au = sub.add_parser("audit", help="journal d'audit").add_subparsers(dest="aucmd", required=True)
     p = au.add_parser("replay", parents=[common],
                       help="rejoue une decision : politique d'alors et d'aujourd'hui, et qui est en cause")
-    p.add_argument("entry", help="numero de seq du maillon d'audit, ou son audit_hash (sha256:...)")
+    p.add_argument("entry", nargs="?", help="numero de seq du maillon d'audit, ou son audit_hash (sha256:...)")
+    p.add_argument("--from", dest="from_seq", type=int, help="en lot : toutes les decisions a partir de cette seq")
+    p.add_argument("--to", dest="to_seq", type=int, help="en lot : jusqu'a cette seq (incluse)")
+    p.add_argument("--verdict", choices=sorted(VERDICTS), help="en lot : seulement ce verdict")
+    p.add_argument("--of", help="en lot : seulement les decisions de cet agent")
+    p.add_argument("--max", type=int, default=5000, help="en lot : au plus N decisions (defaut 5000)")
     p.add_argument("--agent", help="rejouer sous l'identite de cet agent (ses propres decisions)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_audit_replay)

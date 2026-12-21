@@ -1220,20 +1220,31 @@ time, and the cumulative totals and history authorized BEFORE link `seq`.
 
 - `then`: the policy as it was before link `seq`: rules, facts, roles,
   groups and entities whose message entered the audit chain before `seq`
-  (relations are never deleted, so a past policy reads back whole), and the
-  keys revoked at most at the decision time;
-- `today`: the policy as it is now.
+  (relations are never deleted, so a past policy reads back whole), each
+  agent's key as it was then (key history, `agent_keys`), the keys already
+  revoked then, and the server settings recorded with the decision;
+- `today`: the policy, keys and settings as they are now.
+
+Keys and revocations are placed by audit link, not by the second: a key
+registered or revoked when the last link was L counts from link L+1 on.
 
 Nothing is stored. A policy author replays any decision; an agent, its own.
 
 Answer: `purpose=decision_replayed, seq, audit_hash, agent, action, amount,
-at, verdict, why, stored=false`, then three blocks:
+at, verdict, why, changed, settings_recorded, stored=false`, then three blocks:
 
 ```
 REPLAY [when=recorded, allowed, reason, rule]
-REPLAY [when=then, allowed, reason, rule, conflict, superseded, not_applicable, policy_hash, rule_text]
-REPLAY [when=today, allowed, reason, rule, conflict, superseded, not_applicable, policy_hash, rule_text]
+REPLAY [when=then, allowed, reason, rule, conflict, superseded, not_applicable, policy_hash, action_default, governed, rule_text]
+REPLAY [when=today, allowed, reason, rule, conflict, superseded, not_applicable, policy_hash, action_default, governed, rule_text]
 ```
+
+`changed` names what moved between then and today: `rules` (the policy
+fingerprint: rules, facts, roles, keys), `settings` (`AMTHE_POLICY_AUTHORS`,
+`AMTHE_ACTION_DEFAULT`, `AMTHE_GOVERNED_ACTIONS`, the protected payment
+patterns), `both` or `none`. `settings_recorded=false`: a decision from
+before settings were recorded (2026-12-21); today's settings stand in for
+then's.
 
 `verdict`, in this order:
 
@@ -1248,16 +1259,30 @@ REPLAY [when=today, allowed, reason, rule, conflict, superseded, not_applicable,
 
 `policy_hash` is the fingerprint the token carries with `bind_policy`.
 
-Limits, said rather than guessed: the server settings
-(`AMTHE_POLICY_AUTHORS`, `AMTHE_ACTION_DEFAULT`, `AMTHE_GOVERNED_ACTIONS`),
-the agents' registered keys and executions reported failed since are read
-as they are today. If that changes the outcome, the verdict is
-`not_reproduced`, not a guess. Only the policy layer is replayed: approvals,
+Limits, said rather than guessed: executions reported failed since, and the
+settings of decisions recorded before 2026-12-21, are read as they are
+today. If that changes the outcome, the verdict is `not_reproduced`, not a
+guess. Only the policy layer is replayed: approvals,
 mandates, the ledger and an external decider are named, not re-run.
 
 Refusals (`control_denied`): `signature_required`, `no_such_entry`,
 `not_an_action_request`, `not_authorized`, `no_recorded_decision`,
-`unreadable_request`, `store_error`.
+`unreadable_request`, `store_error`, `invalid_range`.
+
+**Batch.** With `from_seq=<N>` (and optionally `to_seq`, `agent`,
+`verdict`, `limit` from 1 to 500, default 100), every decision from link N
+to `to_seq` is replayed the same way. An agent that is not a policy author
+only replays its own (`agent` is forced to the sender). Answer:
+`purpose=decisions_replayed, scanned, shown, next_seq (none when done),
+stored=false`, then one block per decision kept by `verdict`:
+
+```
+DECISION [seq, audit_hash, agent, action, amount, at, verdict, why, changed, recorded, then, today, today_reason, today_rule_text]
+```
+
+`recorded`, `then` and `today` are `allowed` or `denied`. Continue with
+`from_seq=next_seq`. After a policy change, `verdict=policy_changed` lists
+what it touched.
 
 ### 8.3 Signed policy bundle, local decision (added 2026-12-05)
 

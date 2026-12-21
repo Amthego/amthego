@@ -106,6 +106,14 @@ def test_turnkey_flow(project):
     assert "regle : MUST_NOT wipe_db" in rp.stdout, rp.stdout
     r = amthe("audit", "replay", "abc", ok=None)
     assert r.returncode == 1 and "seq" in r.stderr
+    # En lot : toutes les decisions depuis la premiere.
+    rp = amthe("audit", "replay", "--from", "1", "--of", "agent_support")
+    assert f"seq {seq:>6}  agent_misbehaved" in rp.stdout, rp.stdout
+    assert "decision(s) rejouee(s)" in rp.stdout and "agent_misbehaved 2, consistent 1" in rp.stdout, rp.stdout
+    rp = amthe("audit", "replay", "--from", "1", "--verdict", "policy_changed")
+    assert "0 montree(s)" in rp.stdout, rp.stdout
+    r = amthe("audit", "replay", ok=None)
+    assert r.returncode == 1 and "--from" in r.stderr
 
     show = amthe("policy", "show", "agent_support", "--format", "compact")
     assert "wipe_db" in show.stdout and "refund_order" in show.stdout, show.stdout

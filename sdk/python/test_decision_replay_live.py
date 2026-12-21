@@ -38,15 +38,12 @@ def free_port():
     return port
 
 
-@pytest.fixture(scope="module")
-def server():
-    if not BINARY.exists():
-        pytest.skip("cargo build --bin amthe_parser requis")
-    work = Path(tempfile.mkdtemp(prefix="amthe_replay_"))
+def start(work, **extra):
     port, rest = free_port(), free_port()
     env = {k: v for k, v in os.environ.items() if not k.startswith("AMTHE_")}
     env.update({"AMTHE_PORT": str(port), "AMTHE_REST_PORT": str(rest), "AMTHE_KB_VERIFY": "off",
                 "AMTHE_POLICY_AUTHORS": "owner_*", "AMTHE_ACTION_DEFAULT": "deny"})
+    env.update(extra)
     proc = subprocess.Popen([str(BINARY)], cwd=work, env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
     for _ in range(240):
@@ -58,9 +55,22 @@ def server():
     else:
         proc.terminate()
         pytest.fail("serveur injoignable")
-    yield work, port
+    return proc, port
+
+
+def stop(proc):
     proc.terminate()
     proc.wait(timeout=15)
+
+
+@pytest.fixture(scope="module")
+def server():
+    if not BINARY.exists():
+        pytest.skip("cargo build --bin amthe_parser requis")
+    work = Path(tempfile.mkdtemp(prefix="amthe_replay_"))
+    proc, port = start(work)
+    yield work, port
+    stop(proc)
 
 
 @pytest.fixture
@@ -192,3 +202,101 @@ def test_other_layers_and_access(server, mk):
     assert e.value.reason == "no_such_entry"
     with pytest.raises(ValueError):
         owner.replay_decision()
+
+
+def rotate(m, a):
+    """agent_register vers une NOUVELLE cle, avec la preuve signee par l'ancienne."""
+    import amthe_signing
+    _, new_pub, new_priv = amthe_signing.generate_keypair()
+    meta = {"encoder": m.ENCODER, "produced_by": m.ENCODER, "public_key": new_pub}
+    intent = {"purpose": "agent_register", "sender": a.name, "receiver": "server",
+              "name": a.name, "capabilities": "communication"}
+    sig = m.sign_intent(bytes.fromhex(new_priv), new_pub, meta=meta, intent=intent, relations=[])
+    proof = m.sign_intent(a.priv_bytes, a.pub_key, meta=meta, intent=intent, relations=[])
+    payload = a.client.build_payload(
+        encoder=m.ENCODER, produced_by=m.ENCODER, purpose="agent_register", sender=a.name,
+        receiver="server", relations=[], extra_meta={"public_key": new_pub},
+        extra_intent={"name": a.name, "capabilities": "communication", "signature": sig, "rotation_signature": proof})
+    with redirect_stdout(io.StringIO()):
+        return a.client.send_raw(payload)
+
+
+def test_then_uses_the_keys_in_force_at_the_time(server, mk):
+    """Les regles signees par une cle remplacee depuis ne comptent plus
+    aujourd'hui ; alors, elles comptaient : le rejeu relit la cle d'alors."""
+    import amthe_llm_agent as m
+    owner, helper, bot = mk("owner_ops"), mk("owner_aux"), mk("bot")
+    rules(owner, {"type": "PERFORM", "subject": bot.name, "object": "export_csv", "modality": "MAY"})
+    ok, seq = ask(bot, "export_csv")
+    assert ok
+    assert owner.replay_decision(seq)["verdict"] == "consistent"
+    assert rotate(m, owner).purpose == "agent_register_ack"
+    r = helper.replay_decision(seq)
+    # Alors : la regle comptait (cle d'alors), la decision revient.
+    assert r["then"]["reason"] == r["recorded"]["reason"] == "permitted", r
+    assert (r["verdict"], r["why"], r["changed"]) == ("policy_changed", "now_denied", "rules"), r
+
+
+def test_recorded_settings_and_batch(server, mk):
+    owner, bot = mk("owner_ops"), mk("bot")
+    rules(owner, {"type": "PERFORM", "subject": bot.name, "object": "close_ticket", "modality": "MAY"})
+    ok, first = ask(bot, "close_ticket")
+    assert ok
+    assert not ask(bot, "reopen_all")[0]
+    assert ask(bot, "close_ticket")[0]
+    r = owner.replay_decision(first)
+    assert r["settings_recorded"] == "true" and r["changed"] == "none", r
+    assert r["then"]["action_default"] == "deny"
+
+    # En lot : tout, puis seulement ce qui a change.
+    page = owner.replay_decisions(first, agent=bot.name)
+    assert page["scanned"] == page["shown"] == 3 and page["next_seq"] is None, page
+    assert [d["verdict"] for d in page["decisions"]] == ["consistent", "ambiguous", "consistent"]
+    assert page["decisions"][0]["seq"] == str(first)
+    rules(owner, {"type": "PERFORM", "subject": bot.name, "object": "close_ticket", "modality": "MUST_NOT",
+                  "priority": "5"})
+    page = owner.replay_decisions(first, agent=bot.name, verdict="policy_changed")
+    assert page["scanned"] == 3 and page["shown"] == 2, page
+    assert all(d["changed"] == "rules" and d["then"] == "allowed" and d["today"] == "denied"
+               for d in page["decisions"])
+    # Pagination.
+    page = owner.replay_decisions(first, agent=bot.name, limit=2)
+    assert page["scanned"] == 2 and page["next_seq"] is not None
+    assert owner.replay_decisions(page["next_seq"], agent=bot.name)["scanned"] == 1
+    # Un agent ne voit que les siennes, meme s'il demande un autre agent.
+    other = mk("bot")
+    assert other.replay_decisions(first, agent=bot.name)["scanned"] == 0
+    assert bot.replay_decisions(first)["scanned"] == 3
+
+
+def test_settings_change_is_named(tmp_path, monkeypatch):
+    """Les reglages d'alors sont inscrits avec la decision : un defaut change
+    au redemarrage se lit changed=settings, et alors reproduit l'inscrite."""
+    if not BINARY.exists():
+        pytest.skip("cargo build --bin amthe_parser requis")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    import amthe_llm_agent as m
+
+    def make(prefix, port):
+        with redirect_stdout(io.StringIO()):
+            a = m.AmtheAgent(f"{prefix}_{uuid.uuid4().hex[:8]}", "none", port=port)
+            assert a.register()
+        return a
+    proc, port = start(tmp_path)
+    try:
+        owner, bot = make("owner_ops", port), make("bot", port)
+        ok, seq = ask(bot, "archive_mail")
+        assert not ok
+    finally:
+        stop(proc)
+    proc, port = start(tmp_path, AMTHE_ACTION_DEFAULT="allow")
+    try:
+        for a in (owner, bot):
+            a.client.port = port
+            a.port = port
+        r = owner.replay_decision(seq)
+        assert r["then"]["allowed"] == "false" and r["then"]["action_default"] == "deny", r
+        assert r["today"]["allowed"] == "true" and r["today"]["action_default"] == "allow", r
+        assert (r["verdict"], r["changed"]) == ("policy_changed", "settings"), r
+    finally:
+        stop(proc)

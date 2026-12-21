@@ -1237,21 +1237,34 @@ maillon `seq`.
 - `then` : la politique telle qu'elle était avant le maillon `seq` : règles,
   faits, rôles, groupes et entités dont le message est entré dans la chaîne
   d'audit avant `seq` (les relations ne sont jamais effacées : une
-  politique passée se relit en entier), et les clés révoquées au plus tard à
-  l'heure de la décision ;
-- `today` : la politique d'aujourd'hui.
+  politique passée se relit en entier), la clé de chaque agent d'alors
+  (historique des clés, `agent_keys`), les clés déjà révoquées alors, et les
+  réglages du serveur inscrits avec la décision ;
+- `today` : la politique, les clés et les réglages d'aujourd'hui.
+
+Clés et révocations sont placées par maillon d'audit, pas à la seconde : une
+clé enregistrée ou révoquée quand le dernier maillon était L compte à partir
+du maillon L+1.
 
 Rien n'est enregistré. Un auteur de politique rejoue toute décision ; un
 agent, les siennes.
 
 Réponse : `purpose=decision_replayed, seq, audit_hash, agent, action,
-amount, at, verdict, why, stored=false`, puis trois blocs :
+amount, at, verdict, why, changed, settings_recorded, stored=false`, puis
+trois blocs :
 
 ```
 REPLAY [when=recorded, allowed, reason, rule]
-REPLAY [when=then, allowed, reason, rule, conflict, superseded, not_applicable, policy_hash, rule_text]
-REPLAY [when=today, allowed, reason, rule, conflict, superseded, not_applicable, policy_hash, rule_text]
+REPLAY [when=then, allowed, reason, rule, conflict, superseded, not_applicable, policy_hash, action_default, governed, rule_text]
+REPLAY [when=today, allowed, reason, rule, conflict, superseded, not_applicable, policy_hash, action_default, governed, rule_text]
 ```
+
+`changed` nomme ce qui a bougé entre alors et aujourd'hui : `rules`
+(l'empreinte de la politique : règles, faits, rôles, clés), `settings`
+(`AMTHE_POLICY_AUTHORS`, `AMTHE_ACTION_DEFAULT`, `AMTHE_GOVERNED_ACTIONS`,
+les motifs de paiement protégés), `both` ou `none`.
+`settings_recorded=false` : une décision d'avant l'inscription des réglages
+(2026-12-21) ; les réglages d'aujourd'hui tiennent lieu de ceux d'alors.
 
 `verdict`, dans cet ordre :
 
@@ -1266,17 +1279,31 @@ REPLAY [when=today, allowed, reason, rule, conflict, superseded, not_applicable,
 
 `policy_hash` est l'empreinte que le jeton porte avec `bind_policy`.
 
-Limites, dites plutôt que devinées : les réglages du serveur
-(`AMTHE_POLICY_AUTHORS`, `AMTHE_ACTION_DEFAULT`, `AMTHE_GOVERNED_ACTIONS`),
-les clés enregistrées des agents et les exécutions déclarées échouées depuis
-sont lus tels qu'aujourd'hui. Si cela change l'issue, le verdict est
+Limites, dites plutôt que devinées : les exécutions déclarées échouées
+depuis, et les réglages des décisions inscrites avant le 2026-12-21, sont
+lus tels qu'aujourd'hui. Si cela change l'issue, le verdict est
 `not_reproduced`, pas une supposition. Seule la couche de politique est
 rejouée : accords, mandats, grand livre et décideur externe sont nommés, pas
 relancés.
 
 Refus (`control_denied`) : `signature_required`, `no_such_entry`,
 `not_an_action_request`, `not_authorized`, `no_recorded_decision`,
-`unreadable_request`, `store_error`.
+`unreadable_request`, `store_error`, `invalid_range`.
+
+**En lot.** Avec `from_seq=<N>` (et au besoin `to_seq`, `agent`, `verdict`,
+`limit` de 1 à 500, 100 par défaut), chaque décision du maillon N à
+`to_seq` est rejouée de la même façon. Un agent qui n'est pas auteur de
+politique ne rejoue que les siennes (`agent` forcé à l'expéditeur).
+Réponse : `purpose=decisions_replayed, scanned, shown, next_seq (none si
+fini), stored=false`, puis un bloc par décision retenue par `verdict` :
+
+```
+DECISION [seq, audit_hash, agent, action, amount, at, verdict, why, changed, recorded, then, today, today_reason, today_rule_text]
+```
+
+`recorded`, `then` et `today` valent `allowed` ou `denied`. Continuer avec
+`from_seq=next_seq`. Après un changement de politique,
+`verdict=policy_changed` montre ce qu'il a touché.
 
 ### 8.3 Paquet de politique signé, décision locale (ajouté le 2026-12-05)
 

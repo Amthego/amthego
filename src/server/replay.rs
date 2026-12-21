@@ -27,6 +27,76 @@
 
 use super::action_authorization::Decision;
 
+/// Reglages qui changent une decision de politique, inscrits avec chaque
+/// decision (2026-12-21) : le rejeu « alors » les relit tels qu'ils etaient.
+/// Les valeurs sont celles de l'environnement (ou de la configuration
+/// signee, qui le remplit au demarrage).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Settings {
+    pub policy_authors: Option<String>,
+    pub action_default: Option<String>,
+    pub governed_actions: Option<String>,
+    /// Actions de paiement protegees (deux auteurs), deja calculees.
+    pub protected: Vec<String>,
+}
+
+impl Settings {
+    pub fn from_env() -> Self {
+        let get = |k: &str| std::env::var(k).ok();
+        Settings {
+            policy_authors: get("AMTHE_POLICY_AUTHORS"),
+            action_default: get("AMTHE_ACTION_DEFAULT"),
+            governed_actions: get("AMTHE_GOVERNED_ACTIONS"),
+            protected: super::approval::protected_payment_patterns(),
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// Les reglages inscrits ; `None` pour une decision d'avant le 2026-12-21
+    /// ou une valeur illisible.
+    pub fn from_json(text: Option<&str>) -> Option<Self> {
+        text.and_then(|t| serde_json::from_str(t).ok())
+    }
+
+    pub fn authors(&self) -> super::action_authorization::PolicyAuthors {
+        super::action_authorization::PolicyAuthors::parse(self.policy_authors.as_deref())
+    }
+
+    pub fn only(&self) -> bool {
+        matches!(
+            self.authors(),
+            super::action_authorization::PolicyAuthors::Only(_)
+        )
+    }
+
+    pub fn default_policy(&self) -> super::action_authorization::DefaultPolicy {
+        super::action_authorization::DefaultPolicy::parse(self.action_default.as_deref())
+    }
+
+    pub fn governed(&self) -> super::action_authorization::GovernedActions {
+        super::action_authorization::GovernedActions::parse(self.governed_actions.as_deref())
+    }
+}
+
+/// Ce qui a change entre alors et aujourd'hui : `rules` (regles, faits,
+/// roles, cles), `settings`, `both` ou `none`.
+pub fn what_changed(
+    fp_then: &str,
+    fp_today: &str,
+    then: &Settings,
+    today: &Settings,
+) -> &'static str {
+    match (fp_then != fp_today, then != today) {
+        (true, true) => "both",
+        (true, false) => "rules",
+        (false, true) => "settings",
+        (false, false) => "none",
+    }
+}
+
 /// Raisons que la politique elle-meme donne (`decide`, `govern`).
 const POLICY_REASONS: &[&str] = &[
     "permitted",
@@ -62,6 +132,16 @@ pub enum Verdict {
     OutsidePolicy,
     NotReproduced,
 }
+
+/// Les verdicts, pour filtrer un rejeu en lot.
+pub const VERDICTS: &[&str] = &[
+    "agent_misbehaved",
+    "policy_changed",
+    "ambiguous",
+    "consistent",
+    "outside_policy",
+    "not_reproduced",
+];
 
 impl Verdict {
     pub fn as_str(self) -> &'static str {

@@ -1034,11 +1034,37 @@ class AmtheAgent:
         if resp.purpose != "decision_replayed":
             raise ControlDenied("decision_replay", resp.fields.get("reason", resp.purpose), resp)
         out = {k: resp.fields.get(k) for k in ("verdict", "why", "seq", "audit_hash", "agent", "action",
-                                                 "amount", "at")}
+                                                 "amount", "at", "changed", "settings_recorded")}
         for b in resp.relations:
             if b.get("block") == "REPLAY" and b.get("when") in ("recorded", "then", "today"):
                 out[b["when"]] = {k: v for k, v in b.items() if k not in ("block", "when")}
         return out
+
+    def replay_decisions(self, from_seq: int, to_seq: Optional[int] = None, agent: Optional[str] = None,
+                         verdict: Optional[str] = None, limit: int = 100) -> dict:
+        """Rejeu EN LOT (2026-12-21) : chaque decision de `from_seq` a `to_seq`
+        (au plus `limit`, 500 max), rejouee comme `replay_decision`. Apres un
+        changement de politique : `verdict="policy_changed"` montre ce qu'il a
+        touche. Un agent ne rejoue que les siennes. Renvoie `{"scanned",
+        "shown", "next_seq" (None si fini), "decisions": [...]}` ; chaque
+        decision : seq, agent, action, amount, verdict, why, changed (rules |
+        settings | both | none), recorded / then / today (allowed | denied),
+        today_reason, today_rule_text."""
+        intent = {"request_id": uuid.uuid4().hex, "from_seq": str(int(from_seq)), "limit": str(int(limit))}
+        if to_seq is not None:
+            intent["to_seq"] = str(int(to_seq))
+        if agent:
+            intent["agent"] = agent
+        if verdict:
+            intent["verdict"] = verdict
+        resp = self._send_signed("decision_replay", "server", [], intent)
+        if resp.purpose != "decisions_replayed":
+            raise ControlDenied("decision_replay", resp.fields.get("reason", resp.purpose), resp)
+        nxt = resp.fields.get("next_seq")
+        return {"scanned": int(resp.fields.get("scanned", 0)), "shown": int(resp.fields.get("shown", 0)),
+                "next_seq": None if nxt in (None, "none") else int(nxt),
+                "decisions": [{k: v for k, v in b.items() if k != "block"}
+                              for b in resp.relations if b.get("block") == "DECISION"]}
 
     def review_agents(self) -> list:
         """Parrain ou auteur : chaque agent, son parrain, l'expiration et sa derniere decision."""
