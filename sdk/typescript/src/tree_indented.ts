@@ -9,6 +9,7 @@
 // - un objet dont une cle ressemble a un entier (« 1 ») garde l'ordre de
 //   JavaScript (ces cles d'abord) ; les valeurs relues sont les memes.
 import type { Json } from "./tree.js";
+import { put, own } from "./own.js";
 
 export class TreeIndentedError extends Error {}
 
@@ -124,7 +125,7 @@ function parseInline(s: string, i = 0): [Json, number] {
         }
         let val: Json;
         [val, i] = parseInline(s, i + 1);
-        obj[key] = val;
+        put(obj, key, val);
       } else {
         let val: Json;
         [val, i] = parseInline(s, i);
@@ -487,14 +488,14 @@ export function decodeTreeIndented(text: string, opts: DecodeOptions = {}): Json
     for (let k = 0; k < m; k++) {
       const c = cols[k];
       const [val, blk] = cellIn(toks[k]);
-      obj[c] = val;
-      if (blk !== null) pending.push([(v) => { obj[c] = v; }, blk]);
+      put(obj, c, val);
+      if (blk !== null) pending.push([(v) => put(obj, c, v), blk]);
     }
     for (const t of toks.slice(cols.length)) {
       const [name, raw] = named(t);
       const [val, blk] = raw ? cellIn(raw) : ["" as Json, null];
-      obj[name] = val;
-      if (blk !== null) pending.push([(v) => { obj[name] = v; }, blk]);
+      put(obj, name, val);
+      if (blk !== null) pending.push([(v) => put(obj, name, v), blk]);
     }
     takeBlocks(n, pending);
   };
@@ -600,8 +601,8 @@ export function decodeTreeIndented(text: string, opts: DecodeOptions = {}): Json
     const obj: Obj = {};
     fill(obj, toks, cols.slice(0, npos), n);
     const holder = stack.length ? stack[stack.length - 1].obj : root;
-    if (!Array.isArray(holder[key])) holder[key] = [];
-    (holder[key] as Json[]).push(obj);
+    if (!Array.isArray(own(holder, key))) put(holder, key, []);
+    (own(holder, key) as Json[]).push(obj);
     seen.set(key, (seen.get(key) ?? 0) + 1);
     if (stack.length) stack[stack.length - 1].seen += 1;
     stack.push({ depth, obj, key, expected, seen: 0, line: n });

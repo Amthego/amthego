@@ -3,6 +3,7 @@
 // Chaque element d'une liste d'objets devient une relation marquee tree=<id> ;
 // le serveur verifie les comptes (tree_n) et, avec une source, l'empreinte
 // engagee (tree_commit). Les nombres entiers sont de type int, les autres num.
+import { put, own } from "./own.js";
 import { createHash } from "node:crypto";
 
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
@@ -59,7 +60,7 @@ function putWire(rel: Relation, types: string[], name: string, v: Json): void {
   const parts: string[] = [];
   for (let i = 0; i < cps.length; i += WIRE_CHUNK) parts.push(cps.slice(i, i + WIRE_CHUNK).join(""));
   if (parts.length === 0) parts.push("");
-  rel[name] = parts[0];
+  put(rel, name, parts[0]);
   parts.slice(1).forEach((p, i) => { rel[`tree_c${i + 1}_${name}`] = p; });
   const t = parts.length > 1 ? `${t0 ?? "str"}/${parts.length}` : t0;
   if (t) types.push(`${name}:${t}`);
@@ -84,7 +85,7 @@ function fromWire(v: string, t: string | undefined): Json {
 }
 
 function getWire(rel: Relation, name: string, t: string | undefined): Json {
-  let v = rel[name];
+  let v = own(rel, name) ?? "";
   if (t && t.includes("/")) {
     const [base, n] = t.split("/", 2);
     for (let i = 1; i < Number(n); i++) {
@@ -111,7 +112,7 @@ export function treeToRelations(data: Json, treeId: string, opts: { source?: str
   } else if (isObj(data)) {
     for (const [k, v] of Object.entries(data)) {
       if (NAME_OK.test(k) && isObjList(v)) lists.push([k, v]);
-      else extra[k] = v;
+      else put(extra, k, v);
     }
     kind = Object.keys(extra).length ? "fields" : "tables";
   } else {
@@ -179,14 +180,17 @@ export function relationsToTree(rels: Relation[], treeId?: string): Json {
     const o: { [k: string]: Json } = r.tree_id === "1" ? { id: r.subject } : {};
     for (const k of Object.keys(r)) {
       if (SKIP.has(k) || k.startsWith("tree_c") || k.startsWith("tree_t")) continue;
-      o[unfield(k)] = getWire(r, k, types.get(k));
+      put(o, unfield(k), getWire(r, k, types.get(k)));
     }
     if (r.tree_kind) { kind = r.tree_kind; extra = o; continue; }
     nodes.set(r.subject, o);
-    if (r.object === "-") (root[r.type] ??= []).push(o);
-    else if (nodes.has(r.object)) {
+    if (r.object === "-") {
+      if (own(root, r.type) === undefined) put(root, r.type, []);
+      root[r.type].push(o);
+    } else if (nodes.has(r.object)) {
       const p = nodes.get(r.object)!;
-      ((p[r.type] ??= []) as Json[]).push(o);
+      if (own(p, r.type) === undefined) put(p, r.type, []);
+      (p[r.type] as Json[]).push(o);
     } else throw new TreeError(`parent inconnu ${r.object} pour ${r.subject}`);
   }
   const kids = new Map<string, number>();

@@ -1,5 +1,7 @@
 // Format texte AMTHE (specification controle v1, sections 2 et 3).
 
+import { put } from "./own.js";
+
 export type Fields = Record<string, string>;
 
 export interface Message {
@@ -62,7 +64,7 @@ export function splitFields(content: string): Fields {
   for (const p of parts) {
     const i = p.indexOf("=");
     if (i < 0) continue;
-    out[p.slice(0, i).trim()] = p.slice(i + 1).trim().replace(/^"+|"+$/g, "");
+    put(out, p.slice(0, i).trim(), p.slice(i + 1).trim().replace(/^"+|"+$/g, ""));
   }
   return out;
 }

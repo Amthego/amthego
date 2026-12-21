@@ -21,6 +21,7 @@
 // - le format de date d'une serie relue ne connait que %Y %m %d %H %M %S %%.
 import type { Json } from "./tree.js";
 import { CompactError } from "./compact.js";
+import { put } from "./own.js";
 import { cell, cellIn, iname, named, rawTokens, TreeIndentedError } from "./tree_indented.js";
 
 type Obj = { [k: string]: Json };
@@ -35,12 +36,6 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_.]*\n?$/;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const has = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 const err = (m: string) => new CompactError(m);
-
-/** o[k] = v, sans jamais toucher au prototype (« __proto__ » est une cle comme une autre). */
-function put(o: Obj, k: string, v: Json): void {
-  if (k === "__proto__") Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
-  else o[k] = v;
-}
 
 function pyStrip(s: string): string {
   return s.replace(new RegExp(`^${SP}+|${SP}+$`, "g"), "");
