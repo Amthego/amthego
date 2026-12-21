@@ -148,36 +148,31 @@ func DefaultKeyFile(name string) string {
 	return filepath.Join(home, ".amthe", "agent_"+name+".key")
 }
 
-// NewAgent reads the agent's raw 32-byte key from keyFile ("" for the default
-// file), or creates it with mode 0600. Host and port come from AMTHE_HOST and
+// NewAgent reads the agent's key from keyFile ("" for the default file): the
+// raw 32 bytes, or an encrypted PEM key read with AMTHE_KEY_PASSPHRASE (or
+// AMTHE_KEY_PASSPHRASE_FILE), as in the Python and TypeScript SDKs. A missing
+// file is created with mode 0600, encrypted when a passphrase is set. Host and port come from AMTHE_HOST and
 // AMTHE_PORT (127.0.0.1:5050 by default).
 func NewAgent(name, keyFile string) (*Agent, error) {
 	if keyFile == "" {
 		keyFile = DefaultKeyFile(name)
 	}
-	var seed []byte
-	data, err := os.ReadFile(keyFile)
+	seed, err := ReadPrivateKeyFile(keyFile)
 	switch {
 	case err == nil:
-		if bytes.HasPrefix(data, []byte("-----BEGIN ENCRYPTED PRIVATE KEY-----")) {
-			return nil, fmt.Errorf("%s est chiffree : le SDK Go ne lit que les cles non chiffrees", keyFile)
-		}
-		if len(data) != ed25519.SeedSize {
-			return nil, fmt.Errorf("%s : 32 octets attendus", keyFile)
-		}
-		if st, e := os.Stat(keyFile); e == nil && st.Mode().Perm()&0o077 != 0 {
-			_ = os.Chmod(keyFile, 0o600)
-		}
-		seed = data
 	case errors.Is(err, os.ErrNotExist):
 		seed = make([]byte, ed25519.SeedSize)
 		if _, err := rand.Read(seed); err != nil {
 			return nil, err
 		}
+		data, err := EncodePrivateKey(seed)
+		if err != nil {
+			return nil, err
+		}
 		if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(keyFile, seed, 0o600); err != nil {
+		if err := os.WriteFile(keyFile, data, 0o600); err != nil {
 			return nil, err
 		}
 	default:

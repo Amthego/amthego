@@ -2,7 +2,6 @@
 package amthe;
 
 import java.io.ByteArrayOutputStream;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -12,11 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.security.KeyStore;
 import java.security.PrivateKey;
 import java.security.SecureRandom;
-import java.security.cert.Certificate;
-import java.security.cert.CertificateFactory;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -27,7 +23,6 @@ import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
-import javax.net.ssl.TrustManagerFactory;
 
 /** A registered AMTHE agent with its own Ed25519 key. */
 public final class Agent {
@@ -62,19 +57,27 @@ public final class Agent {
         return Path.of(System.getProperty("user.home"), ".amthe", "agent_" + name + ".key");
     }
 
-    /** Reads the raw 32-byte key from keyFile (null: the default file), or creates it with mode 0600. */
+    /**
+     * Reads the agent's key from keyFile (null: the default file): the raw 32 bytes, or an encrypted
+     * PEM key read with AMTHE_KEY_PASSPHRASE (or AMTHE_KEY_PASSPHRASE_FILE), as in the other SDKs. A
+     * missing file is created with mode 0600, encrypted when a passphrase is set.
+     */
     public Agent(String name, Path keyFile) throws IOException {
         Path file = keyFile != null ? keyFile : defaultKeyFile(name);
         byte[] seed;
         if (Files.exists(file)) {
-            seed = Files.readAllBytes(file);
-            if (new String(seed, 0, Math.min(seed.length, 37), StandardCharsets.US_ASCII).equals("-----BEGIN ENCRYPTED PRIVATE KEY-----")) {
-                throw new IOException(file + " est chiffree : le SDK Java ne lit que les cles non chiffrees");
+            seed = KeyFile.read(file);
+            try {
+                if (!Files.getPosixFilePermissions(file).equals(PosixFilePermissions.fromString("rw-------"))) {
+                    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
+                }
+            } catch (UnsupportedOperationException e) {
+                // systeme sans droits POSIX
             }
-            if (seed.length != 32) throw new IOException(file + " : 32 octets attendus");
         } else {
             seed = new byte[32];
             new SecureRandom().nextBytes(seed);
+            byte[] data = KeyFile.encode(seed);
             Files.createDirectories(file.getParent());
             try {
                 Files.setPosixFilePermissions(file.getParent(), PosixFilePermissions.fromString("rwx------"));
@@ -82,7 +85,7 @@ public final class Agent {
             } catch (UnsupportedOperationException e) {
                 Files.createFile(file);
             }
-            Files.write(file, seed);
+            Files.write(file, data);
         }
         this.name = name;
         this.seqFile = file.resolveSibling(file.getFileName().toString().replaceAll("\\.key$", "") + ".seq");
@@ -110,21 +113,16 @@ public final class Agent {
         Socket plain = new Socket();
         plain.connect(new InetSocketAddress(host, port), timeoutMs);
         plain.setSoTimeout(timeoutMs);
-        String ca = setting("AMTHE_TLS_CA_PATH");
-        if (ca == null || ca.isEmpty()) return plain;
-        // TLS, as in the other SDKs: AMTHE_TLS_CA_PATH and AMTHE_TLS_SERVER_NAME (localhost).
-        // Mutual TLS (client certificate) is not supported by this SDK.
-        KeyStore ks = KeyStore.getInstance(KeyStore.getDefaultType());
-        ks.load(null, null);
-        try (InputStream in = new FileInputStream(ca)) {
-            int i = 0;
-            for (Certificate c : CertificateFactory.getInstance("X.509").generateCertificates(in)) ks.setCertificateEntry("ca" + i++, c);
-            if (i == 0) throw new IOException(ca + " : aucun certificat lisible");
+        // TLS, as in the other SDKs: AMTHE_TLS_CA_PATH, AMTHE_TLS_SERVER_NAME (localhost) and, for
+        // mutual TLS, AMTHE_TLS_CLIENT_CERT_PATH / AMTHE_TLS_CLIENT_KEY_PATH (see Tls).
+        SSLContext ctx;
+        try {
+            ctx = Tls.context();
+        } catch (Exception e) {
+            plain.close();
+            throw e;
         }
-        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-        tmf.init(ks);
-        SSLContext ctx = SSLContext.getInstance("TLS");
-        ctx.init(null, tmf.getTrustManagers(), null);
+        if (ctx == null) return plain;
         String serverName = setting("AMTHE_TLS_SERVER_NAME");
         if (serverName == null || serverName.isEmpty()) serverName = "localhost";
         SSLSocket s = (SSLSocket) ctx.getSocketFactory().createSocket(plain, serverName, port, true);
