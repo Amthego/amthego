@@ -42,6 +42,7 @@ pub mod quorum;
 pub mod quorum_wire;
 pub mod receipt;
 pub mod registration_limit;
+pub mod replay;
 pub mod replica;
 pub mod response_compression;
 pub mod rest_api;

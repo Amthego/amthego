@@ -97,6 +97,16 @@ def test_turnkey_flow(project):
     r = amthe("check", "agent_support", "wipe_db", ok=None)
     assert r.returncode == 2 and "REFUSE" in r.stdout
 
+    # Rejouer une decision (2026-12-21) : politique d'alors, d'aujourd'hui, verdict.
+    import re
+    seq = re.search(r"seq=(\d+)", r.stdout).group(1)
+    rp = amthe("audit", "replay", seq)
+    assert f"seq {seq}  agent_support wipe_db" in rp.stdout, rp.stdout
+    assert "VERDICT : agent_misbehaved (explicit_forbidden)" in rp.stdout, rp.stdout
+    assert "regle : MUST_NOT wipe_db" in rp.stdout, rp.stdout
+    r = amthe("audit", "replay", "abc", ok=None)
+    assert r.returncode == 1 and "seq" in r.stderr
+
     show = amthe("policy", "show", "agent_support", "--format", "compact")
     assert "wipe_db" in show.stdout and "refund_order" in show.stdout, show.stdout
 

@@ -211,7 +211,7 @@ def parse_response(raw: str) -> AmtheResponse:
             audit = kv
         elif block_name in ("RELATION", "VERIFICATION", "EMERGENCE_REPORT", "SEMANTIC_WARNING",
                             "POLICY_RULE", "POLICY_IGNORED", "APPROVAL", "AGENT", "SIMULATION",
-                            "APPROVER", "PAIR", "VOTE", "CONFIRM"):
+                            "APPROVER", "PAIR", "VOTE", "CONFIRM", "REPLAY"):
             relations.append({"block": block_name, **kv})
 
     purpose = intent.get("purpose", "")

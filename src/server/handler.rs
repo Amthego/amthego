@@ -229,10 +229,26 @@ fn key_in_force(
 }
 
 async fn revoked_keys(ctx: &ServerContext) -> std::collections::HashSet<String> {
+    revoked_keys_at(ctx, None).await
+}
+
+/// Politique d'un moment passe (2026-12-21, rejeu des decisions) : les
+/// relations entrees dans la chaine d'audit avant `seq`, et les cles
+/// revoquees au plus tard a `at` (secondes unix).
+#[derive(Debug, Clone, Copy)]
+struct AsOf {
+    seq: i64,
+    at: i64,
+}
+
+async fn revoked_keys_at(
+    ctx: &ServerContext,
+    at: Option<i64>,
+) -> std::collections::HashSet<String> {
     ctx.adn_store
         .lock()
         .await
-        .revoked_keys()
+        .revoked_keys_at(at)
         .unwrap_or_else(|e| {
             // Illisible : on ne peut pas savoir quelles cles sont revoquees. Aucune
             // cle n'est alors tenue pour valide (prudence).
@@ -248,14 +264,25 @@ async fn load_policy_rules(
     authors: &super::action_authorization::PolicyAuthors,
     sender: &str,
 ) -> Vec<super::action_authorization::Rule> {
+    load_policy_rules_as_of(ctx, authors, sender, None).await
+}
+
+async fn load_policy_rules_as_of(
+    ctx: &ServerContext,
+    authors: &super::action_authorization::PolicyAuthors,
+    sender: &str,
+    as_of: Option<AsOf>,
+) -> Vec<super::action_authorization::Rule> {
     let rows = {
         let store = ctx.adn_store.lock().await;
-        store.deontic_rules_for(sender).unwrap_or_else(|e| {
-            error!("[Handler] deontic_rules_with_authors failed: {}", e);
-            Vec::new()
-        })
+        store
+            .deontic_rules_for_before(sender, as_of.map(|a| a.seq))
+            .unwrap_or_else(|e| {
+                error!("[Handler] deontic_rules_with_authors failed: {}", e);
+                Vec::new()
+            })
     };
-    let revoked = revoked_keys(ctx).await;
+    let revoked = revoked_keys_at(ctx, as_of.map(|a| a.at)).await;
     let reg = ctx.agent_registry.read().await;
     let proven: Vec<bool> = rows
         .iter()
@@ -279,6 +306,256 @@ async fn load_policy_rules(
             }
         })
         .collect()
+}
+
+/// Etat cumule de la demande (totaux, totaux par valeur, budget commun,
+/// devises, historique pour sequences et quotas), lu seulement si une regle
+/// de l'action s'en sert. `before` : seulement ce qui est entre dans la chaine
+/// d'audit avant cette seq (rejeu des decisions). Renvoie les cles de valeur
+/// (`total_per`) a inscrire, et `true` si une lecture a echoue.
+fn load_cumulative(
+    store: &crate::adn_store::AdnStore,
+    sender: &str,
+    action: Option<&str>,
+    rules: &[super::action_authorization::Rule],
+    args_b64: Option<&str>,
+    req_ctx: &mut super::action_authorization::RequestContext,
+    before: Option<i64>,
+) -> (Vec<(String, String)>, bool) {
+    let for_action: Vec<&super::action_authorization::Rule> = rules
+        .iter()
+        .filter(|r| action == Some(r.object.as_str()))
+        .collect();
+    let needs_spent = for_action
+        .iter()
+        .any(|r| r.conditions.total_at_most.is_some() || r.conditions.total_above.is_some());
+    let needs_history = for_action.iter().any(|r| {
+        r.conditions.after_action.is_some()
+            || r.conditions.count_above.is_some()
+            || r.conditions.count_at_most.is_some()
+    });
+    // Etat cumule illisible (2026-12-14) : refus. Avant, une erreur
+    // de lecture donnait un historique VIDE, donc un total a zero :
+    // `total_at_most` et `count_at_most` laissaient passer, et une
+    // sequence `after_action` interdite n'etait plus vue.
+    let mut cumulative_unreadable = false;
+    if let (Some(a), true) = (action, needs_spent) {
+        req_ctx.spent = store
+            .authorized_amounts_before(sender, a, before)
+            .unwrap_or_else(|e| {
+                error!("[Handler] action_request: authorized_amounts failed: {}", e);
+                cumulative_unreadable = true;
+                Vec::new()
+            });
+    }
+    // Budget de toute l'organisation (2026-12-14, `total_scope=all`) :
+    // montants de TOUS les agents pour l'action, sur la plus longue
+    // fenetre ecrite (sans fenetre : tout l'historique).
+    let all_rules: Vec<_> = for_action
+        .iter()
+        .filter(|r| r.conditions.total_all)
+        .collect();
+    if let (Some(a), false) = (action, all_rules.is_empty()) {
+        let since = if all_rules
+            .iter()
+            .any(|r| r.conditions.total_window_secs.is_none())
+        {
+            0
+        } else {
+            let w = all_rules
+                .iter()
+                .filter_map(|r| r.conditions.total_window_secs)
+                .max()
+                .unwrap_or(0);
+            (req_ctx.now as i64).saturating_sub(w.min(i64::MAX as u64) as i64)
+        };
+        match store.authorized_amounts_all_before(a, since, before) {
+            Ok(v) => req_ctx.spent_all = Some(v),
+            Err(e) => {
+                error!(
+                    "[Handler] action_request: authorized_amounts_all failed: {}",
+                    e
+                );
+                cumulative_unreadable = true;
+            }
+        }
+    }
+    // Totaux par valeur d'argument (2026-12-13, `total_per=<arg>`) :
+    // montants deja autorises pour la MEME valeur, tous agents
+    // confondus, lus sous le meme verrou que la decision et
+    // l'inscription. Valeur illisible (arguments absents, objet,
+    // liste) : pas d'entree, donc prudence dans `applies`.
+    let mut per_keys: Vec<(String, String)> = Vec::new();
+    let call_args = || {
+        args_b64
+            .and_then(|b| {
+                use base64::Engine;
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(b)
+                    .ok()
+            })
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+    };
+    // Devise de l'appel (2026-12-13, `currency=`) : lue dans les
+    // arguments lies au jeton. Illisible : pas d'entree (prudence).
+    let mut cur_args: Vec<&str> = for_action
+        .iter()
+        .filter(|r| r.conditions.has_currency())
+        .map(|r| r.conditions.currency_arg_name())
+        .collect();
+    cur_args.sort();
+    cur_args.dedup();
+    if !cur_args.is_empty() {
+        let args = call_args();
+        for arg in cur_args {
+            if let Some(code) = args
+                .as_ref()
+                .and_then(|v| v.get(arg))
+                .and_then(|v| v.as_str())
+                .and_then(super::action_authorization::parse_currency)
+            {
+                req_ctx.currencies.insert(arg.to_string(), code);
+            }
+        }
+    }
+    if let Some(a) = action {
+        let mut per_args: Vec<&str> = for_action
+            .iter()
+            .filter_map(|r| r.conditions.total_per.as_deref())
+            .collect();
+        per_args.sort();
+        per_args.dedup();
+        if !per_args.is_empty() {
+            let args = call_args();
+            for arg in per_args {
+                let Some(n) = args
+                    .as_ref()
+                    .and_then(|v| v.get(arg))
+                    .and_then(super::approval::cap_value)
+                else {
+                    continue;
+                };
+                let key = super::approval::value_key(arg, &n);
+                match store.authorized_amounts_for_value_before(a, &key, before) {
+                    Ok(v) => {
+                        req_ctx.spent_per.insert(arg.to_string(), v);
+                        per_keys.push((arg.to_string(), key));
+                    }
+                    Err(e) => {
+                        error!(
+                            "[Handler] action_request: authorized_amounts_for_value failed: {}",
+                            e
+                        );
+                        cumulative_unreadable = true;
+                    }
+                }
+            }
+        }
+    }
+    // Sequences et quotas en nombre (2026-12-05) : ce qui a deja ete
+    // permis a l'agent, lu sous le meme verrou. Depuis le 2026-12-14 :
+    // seulement les actions que ces regles comptent (plus de limite de
+    // 10 000 lignes, que des actions anodines remplissaient), depuis
+    // le debut de leur plus longue fenetre ; 30 jours pour une regle
+    // sans fenetre, comme le dit la spec 6.2. Avant, une fenetre
+    // ECRITE de plus de 30 jours etait coupee a 30 jours en silence.
+    if needs_history {
+        const DEFAULT_SECS: u64 = 30 * 86400;
+        let mut counted: Vec<&str> = Vec::new();
+        let mut longest: u64 = 0;
+        for r in &for_action {
+            let c = &r.conditions;
+            if c.count_above.is_some() || c.count_at_most.is_some() {
+                counted.push(r.object.as_str());
+                longest = longest.max(c.count_window_secs.unwrap_or(DEFAULT_SECS));
+            }
+            if let Some(prev) = c.after_action.as_deref() {
+                counted.push(prev);
+                longest = longest.max(c.within_secs.unwrap_or(DEFAULT_SECS));
+            }
+        }
+        let since = (req_ctx.now as i64).saturating_sub(longest.min(i64::MAX as u64) as i64);
+        counted.sort();
+        counted.dedup();
+        req_ctx.history = store
+            .authorized_history_before(sender, &counted, since.max(0), before)
+            .unwrap_or_else(|e| {
+                error!("[Handler] action_request: authorized_history failed: {}", e);
+                cumulative_unreadable = true;
+                Vec::new()
+            });
+    }
+    (per_keys, cumulative_unreadable)
+}
+
+/// Une decision rejouee (2026-12-21, replay.rs) : la demande inscrite a `seq`,
+/// au moment `at`, decidee avec la politique d'avant `seq` (`as_of`) ou
+/// d'aujourd'hui (`None`). Les totaux deja autorises sont, dans les deux cas,
+/// ceux d'avant `seq` : seule la politique change d'un rejeu a l'autre.
+/// Renvoie la decision de la politique et l'empreinte de la politique.
+#[allow(clippy::too_many_arguments)]
+async fn replay_policy_decision(
+    ctx: &ServerContext,
+    authors: &super::action_authorization::PolicyAuthors,
+    sender: &str,
+    action: &str,
+    amount: Option<f64>,
+    resource: Option<&str>,
+    args_b64: Option<&str>,
+    seq: i64,
+    at: i64,
+    as_of: Option<AsOf>,
+) -> (super::action_authorization::Decision, String) {
+    use super::action_authorization as aa;
+    let rules = load_policy_rules_as_of(ctx, authors, sender, as_of).await;
+    let mut req_ctx = load_request_context_as_of(ctx, authors, sender, amount, as_of).await;
+    req_ctx.now = at.max(0) as u64;
+    let uses_entities = resource.is_some()
+        || rules
+            .iter()
+            .any(|r| r.conditions.when.is_some() || r.conditions.resource_type.is_some());
+    if uses_entities {
+        load_entities_as_of(ctx, authors, sender, resource, &mut req_ctx, as_of).await;
+    }
+    let unreadable = {
+        let store = ctx.adn_store.lock().await;
+        load_cumulative(
+            &store,
+            sender,
+            Some(action),
+            &rules,
+            args_b64,
+            &mut req_ctx,
+            Some(seq),
+        )
+        .1
+    };
+    let d = aa::govern(
+        aa::decide(
+            sender,
+            Some(action),
+            true,
+            true,
+            &rules,
+            aa::DefaultPolicy::from_env(),
+            authors,
+            &req_ctx,
+        ),
+        Some(action),
+        &aa::GovernedActions::from_env(),
+    );
+    let d = if unreadable {
+        aa::Decision {
+            allowed: false,
+            reason: "store_error",
+            rule: Some("cumulative_state".into()),
+            ..d
+        }
+    } else {
+        d
+    };
+    let fp = aa::policy_fingerprint(sender, action, &rules, authors, &req_ctx);
+    (d, fp)
 }
 
 /// Paquet de politique d'un agent pour le mode integre (embedded.rs) : ce
@@ -453,14 +730,26 @@ async fn load_request_context(
     sender: &str,
     amount: Option<f64>,
 ) -> super::action_authorization::RequestContext {
+    load_request_context_as_of(ctx, authors, sender, amount, None).await
+}
+
+async fn load_request_context_as_of(
+    ctx: &ServerContext,
+    authors: &super::action_authorization::PolicyAuthors,
+    sender: &str,
+    amount: Option<f64>,
+    as_of: Option<AsOf>,
+) -> super::action_authorization::RequestContext {
     let rows = {
         let store = ctx.adn_store.lock().await;
-        store.facts_and_roles_for(sender).unwrap_or_else(|e| {
-            error!("[Handler] facts_and_roles_with_authors failed: {}", e);
-            Vec::new()
-        })
+        store
+            .facts_and_roles_for_before(sender, as_of.map(|a| a.seq))
+            .unwrap_or_else(|e| {
+                error!("[Handler] facts_and_roles_with_authors failed: {}", e);
+                Vec::new()
+            })
     };
-    let revoked = revoked_keys(ctx).await;
+    let revoked = revoked_keys_at(ctx, as_of.map(|a| a.at)).await;
     let reg = ctx.agent_registry.read().await;
     let mut out = super::action_authorization::RequestContext::now();
     out.amount = amount;
@@ -576,6 +865,17 @@ async fn load_entities(
     resource: Option<&str>,
     out: &mut super::action_authorization::RequestContext,
 ) {
+    load_entities_as_of(ctx, authors, sender, resource, out, None).await
+}
+
+async fn load_entities_as_of(
+    ctx: &ServerContext,
+    authors: &super::action_authorization::PolicyAuthors,
+    sender: &str,
+    resource: Option<&str>,
+    out: &mut super::action_authorization::RequestContext,
+    as_of: Option<AsOf>,
+) {
     use super::policy_expr::Entity;
     let principal_id = format!("agent:{sender}");
     let mut ids = vec![principal_id.as_str()];
@@ -584,12 +884,14 @@ async fn load_entities(
     }
     let rows = {
         let store = ctx.adn_store.lock().await;
-        store.entity_relations(&ids).unwrap_or_else(|e| {
-            error!("[Handler] entity_relations failed: {}", e);
-            Vec::new()
-        })
+        store
+            .entity_relations_before(&ids, as_of.map(|a| a.seq))
+            .unwrap_or_else(|e| {
+                error!("[Handler] entity_relations failed: {}", e);
+                Vec::new()
+            })
     };
-    let revoked = revoked_keys(ctx).await;
+    let revoked = revoked_keys_at(ctx, as_of.map(|a| a.at)).await;
     let reg = ctx.agent_registry.read().await;
     let enforced = matches!(authors, super::action_authorization::PolicyAuthors::Only(_));
     let mut attrs: std::collections::HashMap<String, std::collections::HashMap<String, String>> =
@@ -2324,6 +2626,164 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                             out.push_str("---END---\n");
                             out
+                        };
+                        send_response(
+                            &mut socket,
+                            &response,
+                            &ctx,
+                            want_compressed_response,
+                            want_castle_response,
+                            &mut castle_parser,
+                        )
+                        .await?;
+                        continue;
+                    }
+
+                    // Rejeu d'une decision (2026-12-21, replay.rs) : le maillon `seq` (ou
+                    // `audit_hash`) d'une demande d'action, decide de nouveau avec la
+                    // politique d'alors et celle d'aujourd'hui. Rien n'est enregistre.
+                    // Un auteur de politique rejoue toute decision ; un agent, les siennes.
+                    if payload.intent.get("purpose").map(String::as_str) == Some("decision_replay")
+                    {
+                        let sender = payload.intent.get("sender").cloned().unwrap_or_default();
+                        let identity_proven = registered_pubkey_for_sender.is_some()
+                            && sig_check == SignatureCheck::Valid
+                            && embedded_pubkey == registered_pubkey_for_sender;
+                        let authors = super::action_authorization::PolicyAuthors::from_env();
+                        let is_author =
+                            matches!(authors, super::action_authorization::PolicyAuthors::Only(_))
+                                && authors.includes(&sender);
+                        let denied = |why: &str| {
+                            format!(
+                                "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=error]\n\
+                                 INTENT_PAYLOAD [purpose=control_denied, sender=server, receiver={}, request=decision_replay, reason={why}]\n---END---\n",
+                                wire_name(Some(&sender))
+                            )
+                        };
+                        let entry = if !identity_proven {
+                            Err("signature_required")
+                        } else {
+                            let store = ctx.adn_store.lock().await;
+                            let found = match (
+                                payload.intent.get("seq").map(|v| v.trim().parse::<i64>()),
+                                payload.intent.get("audit_hash"),
+                            ) {
+                                (Some(Ok(n)), _) => store.get_audit_entry_by_seq(n),
+                                (Some(Err(_)), _) => Ok(None),
+                                (None, Some(h)) => store.get_audit_entry(h.trim()),
+                                (None, None) => Ok(None),
+                            };
+                            match found {
+                                Err(e) => {
+                                    error!("[Handler] decision_replay: audit lookup failed: {}", e);
+                                    Err("store_error")
+                                }
+                                Ok(None) => Err("no_such_entry"),
+                                Ok(Some(e)) if e.purpose != "action_request" => {
+                                    Err("not_an_action_request")
+                                }
+                                Ok(Some(e)) if !is_author && e.sender != sender => {
+                                    Err("not_authorized")
+                                }
+                                Ok(Some(e)) => {
+                                    let rec = store.decision_for_audit_hash(&e.hash);
+                                    let msg = store.get(&e.hash);
+                                    match (rec, msg) {
+                                        (Ok(Some(r)), Ok(Some(m))) => {
+                                            match super::parser::parse_payload(&m.payload) {
+                                                Ok(p) => Ok((e, r, p)),
+                                                Err(_) => Err("unreadable_request"),
+                                            }
+                                        }
+                                        (Ok(None), _) => Err("no_recorded_decision"),
+                                        (_, Ok(None)) => Err("unreadable_request"),
+                                        _ => Err("store_error"),
+                                    }
+                                }
+                            }
+                        };
+                        let response = match entry {
+                            Err(why) => denied(why),
+                            Ok((entry, rec, req)) => {
+                                let (at, agent, action, amount_text, allowed, reason, rule) = rec;
+                                let get = |k: &str| req.intent.get(k).map(String::as_str);
+                                let amount = get("amount")
+                                    .and_then(super::action_authorization::parse_amount);
+                                let resource =
+                                    get("resource").filter(|r| super::policy_expr::is_entity_id(r));
+                                let args_b64 = get("args_b64");
+                                let seq = entry.seq as i64;
+                                let as_of = AsOf { seq, at };
+                                let (then, fp_then) = replay_policy_decision(
+                                    &ctx,
+                                    &authors,
+                                    &agent,
+                                    &action,
+                                    amount,
+                                    resource,
+                                    args_b64,
+                                    seq,
+                                    at,
+                                    Some(as_of),
+                                )
+                                .await;
+                                let (today, fp_today) = replay_policy_decision(
+                                    &ctx, &authors, &agent, &action, amount, resource, args_b64,
+                                    seq, at, None,
+                                )
+                                .await;
+                                let recorded = super::replay::Recorded {
+                                    allowed,
+                                    reason: reason.clone(),
+                                    rule: rule.clone(),
+                                };
+                                let (verdict, why) =
+                                    super::replay::verdict(&recorded, &then, &today);
+                                let line = |when: &str,
+                                            d: &super::action_authorization::Decision,
+                                            fp: &str| {
+                                    format!(
+                                        "REPLAY [when={when}, allowed={}, reason={}, rule={}, conflict={}, superseded={}, not_applicable={}, policy_hash={fp}{}]\n",
+                                        d.allowed,
+                                        d.reason,
+                                        d.rule.as_deref().unwrap_or("none"),
+                                        d.conflict,
+                                        d.superseded,
+                                        d.not_applicable,
+                                        d.rule_text
+                                            .as_deref()
+                                            .map(|t| format!(", rule_text={t}"))
+                                            .unwrap_or_default(),
+                                    )
+                                };
+                                let safe = |v: &str| -> String {
+                                    v.chars()
+                                        .filter(|c| {
+                                            !matches!(c, ',' | '[' | ']' | '"' | '\n' | '\r')
+                                        })
+                                        .take(128)
+                                        .collect()
+                                };
+                                let mut out = format!(
+                                    "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=AmtheNativeServer, produced_by=Server, status=processed]\n\
+                                     INTENT_PAYLOAD [purpose=decision_replayed, sender=server, receiver={sender}, seq={}, audit_hash={}, agent={}, action={}, amount={}, at={at}, verdict={}, why={why}, stored=false]\n",
+                                    entry.seq,
+                                    entry.hash,
+                                    safe(&agent),
+                                    safe(&action),
+                                    amount_text.as_deref().map(safe).unwrap_or_else(|| "none".into()),
+                                    verdict.as_str(),
+                                );
+                                out.push_str(&format!(
+                                    "REPLAY [when=recorded, allowed={allowed}, reason={}, rule={}]\n",
+                                    safe(&reason),
+                                    rule.as_deref().map(safe).unwrap_or_else(|| "none".into()),
+                                ));
+                                out.push_str(&line("then", &then, &fp_then));
+                                out.push_str(&line("today", &today, &fp_today));
+                                out.push_str("---END---\n");
+                                out
+                            }
                         };
                         send_response(
                             &mut socket,
@@ -4408,167 +4868,15 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // Historique lu SEULEMENT si une regle de cette action s'en sert
                             // (2026-12-05, scripts/load_benchmark.py) : le relire a chaque
                             // demande coutait de plus en plus cher a mesure qu'il grandit.
-                            let for_action: Vec<&super::action_authorization::Rule> = rules
-                                .iter()
-                                .filter(|r| action.as_deref() == Some(r.object.as_str()))
-                                .collect();
-                            let needs_spent = for_action.iter().any(|r| {
-                                r.conditions.total_at_most.is_some()
-                                    || r.conditions.total_above.is_some()
-                            });
-                            let needs_history = for_action.iter().any(|r| {
-                                r.conditions.after_action.is_some()
-                                    || r.conditions.count_above.is_some()
-                                    || r.conditions.count_at_most.is_some()
-                            });
-                            // Etat cumule illisible (2026-12-14) : refus. Avant, une erreur
-                            // de lecture donnait un historique VIDE, donc un total a zero :
-                            // `total_at_most` et `count_at_most` laissaient passer, et une
-                            // sequence `after_action` interdite n'etait plus vue.
-                            let mut cumulative_unreadable = false;
-                            if let (Some(a), true) = (action.as_deref(), needs_spent) {
-                                req_ctx.spent = store.authorized_amounts(&sender, a).unwrap_or_else(|e| {
-                                    error!("[Handler] action_request: authorized_amounts failed: {}", e);
-                                    cumulative_unreadable = true;
-                                    Vec::new()
-                                });
-                            }
-                            // Budget de toute l'organisation (2026-12-14, `total_scope=all`) :
-                            // montants de TOUS les agents pour l'action, sur la plus longue
-                            // fenetre ecrite (sans fenetre : tout l'historique).
-                            let all_rules: Vec<_> = for_action
-                                .iter()
-                                .filter(|r| r.conditions.total_all)
-                                .collect();
-                            if let (Some(a), false) = (action.as_deref(), all_rules.is_empty()) {
-                                let since = if all_rules
-                                    .iter()
-                                    .any(|r| r.conditions.total_window_secs.is_none())
-                                {
-                                    0
-                                } else {
-                                    let w = all_rules
-                                        .iter()
-                                        .filter_map(|r| r.conditions.total_window_secs)
-                                        .max()
-                                        .unwrap_or(0);
-                                    (req_ctx.now as i64)
-                                        .saturating_sub(w.min(i64::MAX as u64) as i64)
-                                };
-                                match store.authorized_amounts_all(a, since) {
-                                    Ok(v) => req_ctx.spent_all = Some(v),
-                                    Err(e) => {
-                                        error!("[Handler] action_request: authorized_amounts_all failed: {}", e);
-                                        cumulative_unreadable = true;
-                                    }
-                                }
-                            }
-                            // Totaux par valeur d'argument (2026-12-13, `total_per=<arg>`) :
-                            // montants deja autorises pour la MEME valeur, tous agents
-                            // confondus, lus sous le meme verrou que la decision et
-                            // l'inscription. Valeur illisible (arguments absents, objet,
-                            // liste) : pas d'entree, donc prudence dans `applies`.
-                            let mut per_keys: Vec<(String, String)> = Vec::new();
-                            let call_args = || {
-                                args_b64
-                                    .as_deref()
-                                    .and_then(|b| {
-                                        use base64::Engine;
-                                        base64::engine::general_purpose::URL_SAFE_NO_PAD
-                                            .decode(b)
-                                            .ok()
-                                    })
-                                    .and_then(|bytes| {
-                                        serde_json::from_slice::<serde_json::Value>(&bytes).ok()
-                                    })
-                            };
-                            // Devise de l'appel (2026-12-13, `currency=`) : lue dans les
-                            // arguments lies au jeton. Illisible : pas d'entree (prudence).
-                            let mut cur_args: Vec<&str> = for_action
-                                .iter()
-                                .filter(|r| r.conditions.has_currency())
-                                .map(|r| r.conditions.currency_arg_name())
-                                .collect();
-                            cur_args.sort();
-                            cur_args.dedup();
-                            if !cur_args.is_empty() {
-                                let args = call_args();
-                                for arg in cur_args {
-                                    if let Some(code) = args
-                                        .as_ref()
-                                        .and_then(|v| v.get(arg))
-                                        .and_then(|v| v.as_str())
-                                        .and_then(super::action_authorization::parse_currency)
-                                    {
-                                        req_ctx.currencies.insert(arg.to_string(), code);
-                                    }
-                                }
-                            }
-                            if let Some(a) = action.as_deref() {
-                                let mut per_args: Vec<&str> = for_action
-                                    .iter()
-                                    .filter_map(|r| r.conditions.total_per.as_deref())
-                                    .collect();
-                                per_args.sort();
-                                per_args.dedup();
-                                if !per_args.is_empty() {
-                                    let args = call_args();
-                                    for arg in per_args {
-                                        let Some(n) = args
-                                            .as_ref()
-                                            .and_then(|v| v.get(arg))
-                                            .and_then(super::approval::cap_value)
-                                        else {
-                                            continue;
-                                        };
-                                        let key = super::approval::value_key(arg, &n);
-                                        match store.authorized_amounts_for_value(a, &key) {
-                                            Ok(v) => {
-                                                req_ctx.spent_per.insert(arg.to_string(), v);
-                                                per_keys.push((arg.to_string(), key));
-                                            }
-                                            Err(e) => {
-                                                error!("[Handler] action_request: authorized_amounts_for_value failed: {}", e);
-                                                cumulative_unreadable = true;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            // Sequences et quotas en nombre (2026-12-05) : ce qui a deja ete
-                            // permis a l'agent, lu sous le meme verrou. Depuis le 2026-12-14 :
-                            // seulement les actions que ces regles comptent (plus de limite de
-                            // 10 000 lignes, que des actions anodines remplissaient), depuis
-                            // le debut de leur plus longue fenetre ; 30 jours pour une regle
-                            // sans fenetre, comme le dit la spec 6.2. Avant, une fenetre
-                            // ECRITE de plus de 30 jours etait coupee a 30 jours en silence.
-                            if needs_history {
-                                const DEFAULT_SECS: u64 = 30 * 86400;
-                                let mut counted: Vec<&str> = Vec::new();
-                                let mut longest: u64 = 0;
-                                for r in &for_action {
-                                    let c = &r.conditions;
-                                    if c.count_above.is_some() || c.count_at_most.is_some() {
-                                        counted.push(r.object.as_str());
-                                        longest = longest
-                                            .max(c.count_window_secs.unwrap_or(DEFAULT_SECS));
-                                    }
-                                    if let Some(prev) = c.after_action.as_deref() {
-                                        counted.push(prev);
-                                        longest =
-                                            longest.max(c.within_secs.unwrap_or(DEFAULT_SECS));
-                                    }
-                                }
-                                let since = (req_ctx.now as i64)
-                                    .saturating_sub(longest.min(i64::MAX as u64) as i64);
-                                counted.sort();
-                                counted.dedup();
-                                req_ctx.history = store.authorized_history(&sender, &counted, since.max(0)).unwrap_or_else(|e| {
-                                    error!("[Handler] action_request: authorized_history failed: {}", e);
-                                    cumulative_unreadable = true;
-                                    Vec::new()
-                                });
-                            }
+                            let (per_keys, cumulative_unreadable) = load_cumulative(
+                                &store,
+                                &sender,
+                                action.as_deref(),
+                                &rules,
+                                args_b64.as_deref(),
+                                &mut req_ctx,
+                                None,
+                            );
                             // Actions gouvernees (2026-11-25) : sans regle d'un auteur, refus.
                             let d = super::action_authorization::govern(
                                 super::action_authorization::decide(

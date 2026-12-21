@@ -610,6 +610,58 @@ def cmd_policy_simulate(args):
     return 0
 
 
+VERDICTS = {
+    "agent_misbehaved": "l'agent : une regle explicite refusait, alors et aujourd'hui",
+    "policy_changed": "la politique a change : aujourd'hui, la decision serait autre",
+    "ambiguous": "politique ambigue : aucune regle n'a tranche, ou des regles contraires",
+    "consistent": "permise par une regle explicite, alors et aujourd'hui",
+    "outside_policy": "decidee par une autre couche que la politique",
+    "not_reproduced": "le rejeu ne retrouve pas la decision inscrite (etat non relisible)",
+}
+
+
+def cmd_audit_replay(args):
+    """Rejoue une decision ancienne avec la politique d'alors et celle d'aujourd'hui (2026-12-21)."""
+    cfg = load_config(args)
+    need_server(cfg)
+    who = registered(agent(cfg, args.agent or cfg["owner"], create=not args.agent))
+    import amthe_llm_agent as m
+    target = args.entry.strip()
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            if target.startswith("sha256:"):
+                r = who.replay_decision(audit_hash=target)
+            elif target.isdigit():
+                r = who.replay_decision(int(target))
+            else:
+                raise CliError(f"{target} : un numero de seq ou un audit_hash sha256:...")
+    except m.ControlDenied as e:
+        raise CliError(f"rejeu refuse : {e.reason}") from None
+    if args.json:
+        print(json.dumps(r, ensure_ascii=False, indent=2))
+        return 0
+    amount = "" if r.get("amount") in (None, "none") else f" {r['amount']}"
+    print(f"seq {r['seq']}  {r['agent']} {r['action']}{amount}  ({r['audit_hash']})")
+
+    def show(label, d):
+        if not d:
+            return
+        out = "PERMIS" if d.get("allowed") == "true" else "REFUSE"
+        extra = ""
+        if d.get("rule_text"):
+            extra += f"  regle : {d['rule_text']}"
+        if d.get("conflict") == "true":
+            extra += "  (interdiction ET obligation)"
+        if d.get("superseded") == "true":
+            extra += "  (regle contraire remplacee)"
+        print(f"  {label:12} {out:7} {d.get('reason')}{extra}")
+    show("inscrite", r.get("recorded"))
+    show("alors", r.get("then"))
+    show("aujourd'hui", r.get("today"))
+    print(f"VERDICT : {r['verdict']} ({r['why']}) -- {VERDICTS.get(r['verdict'], '')}")
+    return 0
+
+
 def cmd_policy_show(args):
     cfg = load_config(args)
     need_server(cfg)
@@ -658,6 +710,8 @@ def cmd_check(args):
     for k in ("reason", "rule", "approval_id", "expires_at"):
         if f.get(k):
             print(f"  {k:12} {f[k]}")
+    if resp.audit_seq is not None:
+        print(f"  {'audit':12} seq={resp.audit_seq} (amthe audit replay {resp.audit_seq})")
     return 0 if allowed else 2
 
 
@@ -804,6 +858,13 @@ def parser():
     p.add_argument("agent")
     p.add_argument("--format", default="phrases", choices=("phrases", "compact", "symboles"))
     p.set_defaults(fn=cmd_policy_show)
+    au = sub.add_parser("audit", help="journal d'audit").add_subparsers(dest="aucmd", required=True)
+    p = au.add_parser("replay", parents=[common],
+                      help="rejoue une decision : politique d'alors et d'aujourd'hui, et qui est en cause")
+    p.add_argument("entry", help="numero de seq du maillon d'audit, ou son audit_hash (sha256:...)")
+    p.add_argument("--agent", help="rejouer sous l'identite de cet agent (ses propres decisions)")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_audit_replay)
     ag = sub.add_parser("agent", help="agents").add_subparsers(dest="acmd", required=True)
     p = ag.add_parser("add", parents=[common], help="cree la cle d'un agent et l'enregistre")
     p.add_argument("name")
