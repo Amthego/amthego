@@ -145,7 +145,7 @@ function parseInline(s: string, i = 0): [Json, number] {
   return [scalarIn(word, false), j];
 }
 
-function cell(v: Json, blocks: string[][]): string {
+export function cell(v: Json, blocks: string[][]): string {
   const out = scalarOut(v);
   if (out !== null) return out;
   if (Array.isArray(v) || isObj(v)) return inline(v);
@@ -161,7 +161,7 @@ function cell(v: Json, blocks: string[][]): string {
   return s;
 }
 
-function iname(k: string): string {
+export function iname(k: string): string {
   return IKEY_OK.test(k) ? k : JSON.stringify(k);
 }
 
@@ -213,7 +213,7 @@ function split(line: string): [string, boolean][] {
   return toks;
 }
 
-function cellIn(raw: string): [Json, number | null] {
+export function cellIn(raw: string): [Json, number | null] {
   const m = IBLOCK.exec(raw);
   if (m) return [null, Number(m[1])];
   if (raw[0] === "[" || raw[0] === "{" || raw === "?" || raw.startsWith("?{")) {
@@ -225,7 +225,7 @@ function cellIn(raw: string): [Json, number | null] {
   return [words.length ? scalarIn(words[0][0], words[0][1]) : "", null];
 }
 
-function named(tok: string): [string, string] {
+export function named(tok: string): [string, string] {
   if (tok.startsWith('"')) {
     const [name, j] = parseInline(tok);
     if (typeof name !== "string" || tok[j] !== "=") throw new TreeIndentedError(`« nom=valeur » attendu : ${JSON.stringify(tok)}`);
@@ -250,7 +250,7 @@ function isNamed(tok: string): boolean {
 }
 
 /** Mots d'une ligne, guillemets compris ; une valeur en ligne peut avoir des espaces autour de sa ponctuation. */
-function rawTokens(line: string): string[] {
+export function rawTokens(line: string): string[] {
   const out: string[] = [];
   let cur: string[] = [];
   let quoted = false;

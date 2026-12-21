@@ -337,8 +337,16 @@ Since 2026-11-29, TypeScript also has the indented tree:
 - the same text and the same values as Python on 25 documents
   (`test/tree_indented_vectors.json`).
 
-Only Python has the document forms. From any other language, use the
-`amthe tree` command (below).
+Since 2026-12-21, TypeScript also has the document forms of
+`amthe_formes`: `encodeSerie`/`decodeSerie`, `encodeGraphe`,
+`encodeConversation`, `encodeAppels`, `encodeMatrice`, `encodeMixte`,
+`encodeChangements`, `encodeRelationnel` (each with its `decode...`),
+`ENCODERS`/`DECODERS`, and `diff`/`apply` (JSON Patch). Same texts, values
+and refusals as Python on 540 documents, 3,040 damaged or hand-written texts
+and 600 diff/apply cases (`test/formes_vectors.json`, produced by
+`scripts/make_formes_vectors.py`; also checked once on 6,000 documents).
+Go and Java do not have them; from those languages, use the `amthe tree`
+command (below).
 
 Since 2026-12-05, TypeScript also has `verifyPolicy`, `simulatePolicy`,
 `policyBundle` and the local decision engine `LocalPolicy` (embedded mode,
