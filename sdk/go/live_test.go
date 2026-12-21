@@ -341,3 +341,60 @@ func TestLiveLocalPolicyMatchesServer(t *testing.T) {
 		t.Fatal("fausse signature acceptee")
 	}
 }
+
+func TestLiveTreeAndCompact(t *testing.T) {
+	dir, port := startServer(t)
+	owner, src, relay := newTestAgent(t, dir, "owner_ops", port), newTestAgent(t, dir, "shared_src", port), newTestAgent(t, dir, "bot_relay", port)
+	for _, a := range []*Agent{owner, src, relay} {
+		mustRegister(t, a)
+	}
+	// Tree: the source commits, a relay sends it, a changed copy is refused,
+	// and the tree reads back the same.
+	doc, err := ParseJSON([]byte(`{"client":"c_7","orders":[{"id":"o1","total":80.5,"lines":[{"item":"gpu","qty":2},{"item":"lic","qty":1}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid := "tree_go_" + newID()[:8]
+	salt, _, err := src.CommitTree(doc, tid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ok, err := relay.SendTree("server", doc, tid, TreeOptions{Source: src.Name, Nonce: salt})
+	if err != nil || ok.Intent["purpose"] == "tree_rejected" {
+		t.Fatalf("tree refused: %v %s", err, ok.Raw)
+	}
+	changed, _ := ParseJSON([]byte(`{"client":"c_7","orders":[{"id":"o1","total":8,"lines":[{"item":"gpu","qty":2},{"item":"lic","qty":1}]}]}`))
+	_, bad, err := relay.SendTree("server", changed, tid, TreeOptions{Source: src.Name, Nonce: salt})
+	if err != nil || bad.Intent["purpose"] != "tree_rejected" {
+		t.Fatalf("a changed tree was not refused: %v %s", err, bad.Raw)
+	}
+	back, err := relay.FetchTree(tid, src.Name)
+	if err != nil || pyJSON(back) != pyJSON(doc) {
+		t.Fatalf("read back %v: %s, want %s", err, pyJSON(back), pyJSON(doc))
+	}
+
+	// Compact: rules written in compact Amthe, applied, and the policy read
+	// back in symbols.
+	r, err := owner.SendCompact("server", "bot_relay !wipe_db \"production\"\nbot_relay ?refund_order <=100")
+	if err != nil || r.Meta["status"] == "error" {
+		t.Fatalf("compact refused: %v", err)
+	}
+	text, err := relay.PolicyText("symboles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`!wipe_db "production"`, `?refund_order <=100`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("%q missing from:\n%s", want, text)
+		}
+	}
+	if _, err := relay.Authorize("wipe_db", AuthorizeOptions{}); err == nil {
+		t.Fatal("wipe_db was allowed")
+	}
+	if _, err := relay.Authorize("refund_order", AuthorizeOptions{Amount: "50"}); err != nil {
+		t.Fatalf("refund_order 50: %v", err)
+	}
+	if _, err := relay.Authorize("refund_order", AuthorizeOptions{Amount: "500"}); err == nil {
+		t.Fatal("refund_order 500 was allowed")
+	}
+}
