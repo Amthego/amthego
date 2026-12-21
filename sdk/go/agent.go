@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -128,7 +129,10 @@ type Agent struct {
 	Port      int
 	Timeout   time.Duration
 	PublicKey string
-	key       ed25519.PrivateKey
+	// SeqFile holds the last policy_seq sent (shared with the Python and
+	// TypeScript SDKs): <key file without .key>.seq.
+	SeqFile string
+	key     ed25519.PrivateKey
 }
 
 func newID() string {
@@ -179,7 +183,9 @@ func NewAgent(name, keyFile string) (*Agent, error) {
 	default:
 		return nil, err
 	}
-	return NewAgentWithKey(name, seed), nil
+	a := NewAgentWithKey(name, seed)
+	a.SeqFile = strings.TrimSuffix(keyFile, ".key") + ".seq"
+	return a, nil
 }
 
 // NewAgentWithKey uses a raw 32-byte Ed25519 private key (seed).
@@ -194,7 +200,8 @@ func NewAgentWithKey(name string, seed []byte) *Agent {
 		host = "127.0.0.1"
 	}
 	return &Agent{Name: name, Host: host, Port: port, Timeout: 30 * time.Second,
-		PublicKey: hex.EncodeToString(key.Public().(ed25519.PublicKey)), key: key}
+		PublicKey: hex.EncodeToString(key.Public().(ed25519.PublicKey)), key: key,
+		SeqFile: strings.TrimSuffix(DefaultKeyFile(name), ".key") + ".seq"}
 }
 
 // Message builds a signed message: it signs exactly what is sent.
