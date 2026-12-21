@@ -28,8 +28,8 @@
 
 use base64::Engine as _;
 
-use crate::compression::response::{compress_response_blocks, ResponseBlock};
 use super::parser::split_top_level_commas;
+use crate::compression::response::{compress_response_blocks, ResponseBlock};
 
 /// Nom du bloc wire qui remplace l'ENSEMBLE des blocs d'une reponse
 /// compressee -- pendant unique de `COMPRESSED_PAYLOAD` cote requete, mais
@@ -184,7 +184,10 @@ AUDIT [hash=sha256:03d86bf1, parent_hash=root, seq=0]\n\
         // entraine sur le mauvais vocabulaire) -- la garde de taille doit
         // donc la laisser telle quelle, jamais lui faire payer ce surcout.
         let out = maybe_compress_response(SAMPLE_RESPONSE, true);
-        assert_eq!(out, SAMPLE_RESPONSE, "la garde de taille doit rejeter un gain negatif");
+        assert_eq!(
+            out, SAMPLE_RESPONSE,
+            "la garde de taille doit rejeter un gain negatif"
+        );
     }
 
     #[test]
@@ -202,13 +205,23 @@ AUDIT [hash=sha256:03d86bf1, parent_hash=root, seq=0]\n\
         // gain, voir la mesure honnete documentee dans le README.
         let mut body = String::new();
         for _ in 0..40 {
-            body.push_str("SEMANTIC_WARNING [detail=W608: DEFINE non reference par aucune RELATION]\n");
+            body.push_str(
+                "SEMANTIC_WARNING [detail=W608: DEFINE non reference par aucune RELATION]\n",
+            );
         }
         let large_response = format!("#!AMTHE v5.0.0 MODE=A\n{body}---END---\n");
 
         let out = maybe_compress_response(&large_response, true);
-        assert_ne!(out, large_response, "devrait compresser -- vocabulaire tres repete");
-        assert!(out.len() < large_response.len(), "devrait etre reellement plus petit: {} vs {}", out.len(), large_response.len());
+        assert_ne!(
+            out, large_response,
+            "devrait compresser -- vocabulaire tres repete"
+        );
+        assert!(
+            out.len() < large_response.len(),
+            "devrait etre reellement plus petit: {} vs {}",
+            out.len(),
+            large_response.len()
+        );
         assert!(out.contains("COMPRESSED_RESPONSE [data="));
 
         // Rejoue le cote reception: extrait le base64, decompresse, confirme
@@ -219,13 +232,20 @@ AUDIT [hash=sha256:03d86bf1, parent_hash=root, seq=0]\n\
         let blocks = parse_plain_blocks(body_out).unwrap();
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0].0, COMPRESSED_RESPONSE_BLOCK);
-        let data_b64 = blocks[0].1.iter().find(|(k, _)| k == "data").map(|(_, v)| v.as_str()).unwrap();
-        let compressed = base64::engine::general_purpose::STANDARD.decode(data_b64).unwrap();
-        let decompressed = crate::compression::response::decompress_response_blocks(&compressed).unwrap();
+        let data_b64 = blocks[0]
+            .1
+            .iter()
+            .find(|(k, _)| k == "data")
+            .map(|(_, v)| v.as_str())
+            .unwrap();
+        let compressed = base64::engine::general_purpose::STANDARD
+            .decode(data_b64)
+            .unwrap();
+        let decompressed =
+            crate::compression::response::decompress_response_blocks(&compressed).unwrap();
 
-        let original_blocks = parse_plain_blocks(
-            split_response(&large_response).unwrap().1
-        ).unwrap();
+        let original_blocks =
+            parse_plain_blocks(split_response(&large_response).unwrap().1).unwrap();
         assert_eq!(decompressed, original_blocks);
     }
 
@@ -248,10 +268,15 @@ INTENT_PAYLOAD [purpose=validation_error, errors=\"E304: Missing sender, E305: M
 ---END---\n";
         let (_, body, _) = split_response(response).unwrap();
         let blocks = parse_plain_blocks(body).unwrap();
-        assert_eq!(render_plain_blocks(&blocks), body, "garde octet-par-octet: doit roundtrip");
+        assert_eq!(
+            render_plain_blocks(&blocks),
+            body,
+            "garde octet-par-octet: doit roundtrip"
+        );
 
         let compressed = compress_response_blocks(&blocks);
-        let decompressed = crate::compression::response::decompress_response_blocks(&compressed).unwrap();
+        let decompressed =
+            crate::compression::response::decompress_response_blocks(&compressed).unwrap();
         assert_eq!(render_plain_blocks(&decompressed), body);
     }
 

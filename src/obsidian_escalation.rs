@@ -32,7 +32,10 @@ impl ObsidianEscalation {
     }
 
     pub fn escalate(&self, hash: &str, sigma: f64, details: &str) -> std::io::Result<()> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
         let entry = format!(
             "\n---\n## ⚠️ Escalade AMTHE — unix:{}\n**hash**: `{}`\n**sigma**: {}\n\n```\n{}\n```\n",
             now,
@@ -40,7 +43,10 @@ impl ObsidianEscalation {
             sigma,
             details.trim()
         );
-        let mut file = OpenOptions::new().create(true).append(true).open(&self.file_path)?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.file_path)?;
         file.write_all(entry.as_bytes())?;
         Ok(())
     }
@@ -65,8 +71,12 @@ mod tests {
         std::env::set_var("OBSIDIAN_VAULT_PATH", dir.to_str().unwrap());
 
         let escalation = ObsidianEscalation::from_env().unwrap();
-        escalation.escalate("sha256:abc", 0.09, "contradiction: X vs Y").unwrap();
-        escalation.escalate("sha256:def", 0.09, "cycle: A -> B -> A").unwrap();
+        escalation
+            .escalate("sha256:abc", 0.09, "contradiction: X vs Y")
+            .unwrap();
+        escalation
+            .escalate("sha256:def", 0.09, "cycle: A -> B -> A")
+            .unwrap();
 
         let content = std::fs::read_to_string(dir.join("AMTHE_Restricted_Council.md")).unwrap();
         assert!(content.contains("sha256:abc"));

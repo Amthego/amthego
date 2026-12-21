@@ -140,7 +140,12 @@ fn main() {
     // --- AMTHE (wire reel, meme syntaxe corrigee que benchmark_audit.rs) ---
     let define_lines: String = defines
         .iter()
-        .map(|(name, etype, def)| format!("DEFINE {name} AS {etype} [definition={}]\n", def.replace(' ', "+")))
+        .map(|(name, etype, def)| {
+            format!(
+                "DEFINE {name} AS {etype} [definition={}]\n",
+                def.replace(' ', "+")
+            )
+        })
         .collect();
     let relation_lines: String = relations
         .iter()
@@ -163,8 +168,22 @@ fn main() {
         receiver: "server".to_string(),
         purpose: "inform".to_string(),
         subject: "wire_format_comparison".to_string(),
-        defines: defines.iter().map(|(n, t, d)| JsonDefine { name: n.clone(), entity_type: t.clone(), definition: d.clone() }).collect(),
-        relations: relations.iter().map(|(s, o, obj)| JsonRelation { subject: s.clone(), operator: o.clone(), object: obj.clone() }).collect(),
+        defines: defines
+            .iter()
+            .map(|(n, t, d)| JsonDefine {
+                name: n.clone(),
+                entity_type: t.clone(),
+                definition: d.clone(),
+            })
+            .collect(),
+        relations: relations
+            .iter()
+            .map(|(s, o, obj)| JsonRelation {
+                subject: s.clone(),
+                operator: o.clone(),
+                object: obj.clone(),
+            })
+            .collect(),
     };
     let t0 = Instant::now();
     let json_bytes = serde_json::to_vec(&json_msg).expect("json serialize");
@@ -179,8 +198,22 @@ fn main() {
         receiver: "server".to_string(),
         purpose: "inform".to_string(),
         subject: "wire_format_comparison".to_string(),
-        defines: defines.iter().map(|(n, t, d)| ProtoDefine { name: n.clone(), entity_type: t.clone(), definition: d.clone() }).collect(),
-        relations: relations.iter().map(|(s, o, obj)| ProtoRelation { subject: s.clone(), operator: o.clone(), object: obj.clone() }).collect(),
+        defines: defines
+            .iter()
+            .map(|(n, t, d)| ProtoDefine {
+                name: n.clone(),
+                entity_type: t.clone(),
+                definition: d.clone(),
+            })
+            .collect(),
+        relations: relations
+            .iter()
+            .map(|(s, o, obj)| ProtoRelation {
+                subject: s.clone(),
+                operator: o.clone(),
+                object: obj.clone(),
+            })
+            .collect(),
     };
     let t0 = Instant::now();
     let proto_bytes = proto_msg.encode_to_vec();
@@ -192,7 +225,9 @@ fn main() {
     // --- Texte naturel (meme information, prose -- pas de grammaire a parser) ---
     let natural_defines: String = defines
         .iter()
-        .map(|(n, t, d)| format!("Le concept \"{n}\" est une entite de type {t}, defini comme suit : {d}. "))
+        .map(|(n, t, d)| {
+            format!("Le concept \"{n}\" est une entite de type {t}, defini comme suit : {d}. ")
+        })
         .collect();
     let natural_relations: String = relations
         .iter()
@@ -207,9 +242,14 @@ fn main() {
     // --- AMTHE via le pipeline reel de parsing (parse_payload) pour une
     // comparaison de vitesse de PARSING honnete face a serde_json/prost ---
     let t0 = Instant::now();
-    let parsed = amthe_parser::server::parser::parse_payload(&amthe_payload).expect("AMTHE doit parser");
+    let parsed =
+        amthe_parser::server::parser::parse_payload(&amthe_payload).expect("AMTHE doit parser");
     let amthe_parse_time = t0.elapsed();
-    println!("[verif] AMTHE parse: {} DEFINE, {} RELATIONS -- doit etre {N_CONCEPTS}/{N_CONCEPTS}", parsed.defines.len(), parsed.relations.len());
+    println!(
+        "[verif] AMTHE parse: {} DEFINE, {} RELATIONS -- doit etre {N_CONCEPTS}/{N_CONCEPTS}",
+        parsed.defines.len(),
+        parsed.relations.len()
+    );
     if parsed.defines.len() != N_CONCEPTS || parsed.relations.len() != N_CONCEPTS {
         eprintln!("[ATTENTION] le parsing AMTHE n'a pas recupere tout le contenu -- les chiffres ci-dessous seraient invalides, arret.");
         std::process::exit(1);
@@ -240,15 +280,33 @@ fn main() {
         ("Protobuf", proto_bytes.len(), proto_gz),
         ("Texte naturel", natural_text.len(), natural_gz),
     ] {
-        println!("  {label:32} {raw:>6}o -> {gz:>6}o gzip ({:.1}% de reduction)", 100.0 * (1.0 - gz as f64 / raw as f64));
+        println!(
+            "  {label:32} {raw:>6}o -> {gz:>6}o gzip ({:.1}% de reduction)",
+            100.0 * (1.0 - gz as f64 / raw as f64)
+        );
     }
 
     println!("\n--- Vitesse d'encodage/decodage (round-trip structure, N/A pour le texte naturel -- aucune grammaire a parser) ---");
-    println!("  AMTHE parse (pipeline reel, 1 passe)     : {:.3}ms", amthe_parse_time.as_secs_f64() * 1000.0);
-    println!("  JSON serialize                          : {:.3}ms", json_serialize_time.as_secs_f64() * 1000.0);
-    println!("  JSON deserialize                        : {:.3}ms", json_deserialize_time.as_secs_f64() * 1000.0);
-    println!("  Protobuf encode                         : {:.3}ms", proto_encode_time.as_secs_f64() * 1000.0);
-    println!("  Protobuf decode                         : {:.3}ms", proto_decode_time.as_secs_f64() * 1000.0);
+    println!(
+        "  AMTHE parse (pipeline reel, 1 passe)     : {:.3}ms",
+        amthe_parse_time.as_secs_f64() * 1000.0
+    );
+    println!(
+        "  JSON serialize                          : {:.3}ms",
+        json_serialize_time.as_secs_f64() * 1000.0
+    );
+    println!(
+        "  JSON deserialize                        : {:.3}ms",
+        json_deserialize_time.as_secs_f64() * 1000.0
+    );
+    println!(
+        "  Protobuf encode                         : {:.3}ms",
+        proto_encode_time.as_secs_f64() * 1000.0
+    );
+    println!(
+        "  Protobuf decode                         : {:.3}ms",
+        proto_decode_time.as_secs_f64() * 1000.0
+    );
     println!("  Texte naturel: N/A -- pas de grammaire formelle, rien a extraire de maniere deterministe sans un LLM/parseur NLP separe (hors scope, non mesure)");
 
     println!("\n[note] Le Master Compressor AMTHE (compression reelle de PRODUCTION, storage layer) n'est PAS mesure ici --");

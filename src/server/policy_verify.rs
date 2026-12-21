@@ -38,15 +38,28 @@ pub struct Case {
 impl Case {
     /// Forme courte, sans `,` ni `]` ni espace (valeur du fil AMTHE).
     pub fn describe(&self) -> String {
-        let mut p = vec![match self.amount { Some(a) => format!("amount:{a}"), None => "amount:none".into() }];
+        let mut p = vec![match self.amount {
+            Some(a) => format!("amount:{a}"),
+            None => "amount:none".into(),
+        }];
         if self.spent > 0.0 {
             p.push(format!("already_spent:{}", self.spent));
         }
         for (f, v) in &self.facts {
-            p.push(format!("{f}:{}", match v { Some(true) => "true", Some(false) => "false", None => "unknown" }));
+            p.push(format!(
+                "{f}:{}",
+                match v {
+                    Some(true) => "true",
+                    Some(false) => "false",
+                    None => "unknown",
+                }
+            ));
         }
         for (a, t) in &self.last_done {
-            p.push(match t { Some(s) => format!("{a}_done:{s}s_ago"), None => format!("{a}_done:never") });
+            p.push(match t {
+                Some(s) => format!("{a}_done:{s}s_ago"),
+                None => format!("{a}_done:never"),
+            });
         }
         if self.count > 0 {
             p.push(format!("prior_count:{}", self.count));
@@ -106,14 +119,29 @@ fn points(thresholds: &[f64]) -> Vec<f64> {
 
 fn product<T: Clone>(sets: &[Vec<T>]) -> Vec<Vec<T>> {
     sets.iter().fold(vec![Vec::new()], |acc, set| {
-        acc.iter().flat_map(|prefix| set.iter().map(move |x| { let mut p = prefix.clone(); p.push(x.clone()); p })).collect()
+        acc.iter()
+            .flat_map(|prefix| {
+                set.iter().map(move |x| {
+                    let mut p = prefix.clone();
+                    p.push(x.clone());
+                    p
+                })
+            })
+            .collect()
     })
 }
 
 /// Tous les cas, pour `sender` et `action`. `base` : roles, groupes et faits
 /// actuels (les faits cites par les regles sont, eux, tous essayes).
-pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAuthors, default: DefaultPolicy,
-               base: &RequestContext, any_roles: bool) -> Analysis {
+pub fn analyse(
+    sender: &str,
+    action: &str,
+    rules: &[Rule],
+    authors: &PolicyAuthors,
+    default: DefaultPolicy,
+    base: &RequestContext,
+    any_roles: bool,
+) -> Analysis {
     let relevant: Vec<&Rule> = rules.iter().filter(|r| r.object == action).collect();
     let mut amount_t = Vec::new();
     let mut total_t = Vec::new();
@@ -132,14 +160,25 @@ pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAutho
         let c = &r.conditions;
         if c.has_currency() {
             let arg = c.currency_arg_name().to_string();
-            let codes: Vec<String> = c.currency.iter().chain(c.currency_not_in.iter()).flatten().cloned().collect();
+            let codes: Vec<String> = c
+                .currency
+                .iter()
+                .chain(c.currency_not_in.iter())
+                .flatten()
+                .cloned()
+                .collect();
             match cur.iter_mut().find(|(a, _)| *a == arg) {
                 Some((_, l)) => l.extend(codes),
                 None => cur.push((arg, codes)),
             }
         }
         per_args.extend(c.total_per.iter().cloned());
-        amount_t.extend(c.amount_above.iter().chain(c.amount_at_most.iter()).copied());
+        amount_t.extend(
+            c.amount_above
+                .iter()
+                .chain(c.amount_at_most.iter())
+                .copied(),
+        );
         total_t.extend(c.total_above.iter().chain(c.total_at_most.iter()).copied());
         for t in c.valid_from.iter().chain(c.valid_until.iter()) {
             times.extend([t.saturating_sub(1), *t, t + 1]);
@@ -174,47 +213,95 @@ pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAutho
         why_incomplete = Some("several_count_windows");
     }
 
-    let amounts: Vec<Option<f64>> = std::iter::once(None).chain(points(&amount_t.iter().chain(&total_t).copied().collect::<Vec<_>>()).into_iter().map(Some)).collect();
-    let spents: Vec<f64> = if total_t.is_empty() { vec![0.0] } else { points(&total_t) };
-    let fact_sets: Vec<Vec<Option<bool>>> = product(&vec![vec![Some(true), Some(false), None]; facts.len()]);
-    let seq_sets: Vec<Vec<Option<u64>>> = product(&seq.iter().map(|(_, ws)| {
-        let mut v = vec![None, Some(0)];
-        for w in ws {
-            v.extend([Some(*w), Some(w + 1)]);
-        }
-        v.extend([Some(30 * 86400)]);
-        v.sort();
-        v.dedup();
-        v
-    }).collect::<Vec<_>>());
+    let amounts: Vec<Option<f64>> = std::iter::once(None)
+        .chain(
+            points(&amount_t.iter().chain(&total_t).copied().collect::<Vec<_>>())
+                .into_iter()
+                .map(Some),
+        )
+        .collect();
+    let spents: Vec<f64> = if total_t.is_empty() {
+        vec![0.0]
+    } else {
+        points(&total_t)
+    };
+    let fact_sets: Vec<Vec<Option<bool>>> =
+        product(&vec![vec![Some(true), Some(false), None]; facts.len()]);
+    let seq_sets: Vec<Vec<Option<u64>>> = product(
+        &seq.iter()
+            .map(|(_, ws)| {
+                let mut v = vec![None, Some(0)];
+                for w in ws {
+                    v.extend([Some(*w), Some(w + 1)]);
+                }
+                v.extend([Some(30 * 86400)]);
+                v.sort();
+                v.dedup();
+                v
+            })
+            .collect::<Vec<_>>(),
+    );
     let mut counts: Vec<u64> = vec![0];
     for n in &count_t {
         counts.extend([n.saturating_sub(1), *n, n + 1]);
     }
     counts.sort();
     counts.dedup();
-    let cur_sets: Vec<Vec<Option<String>>> = product(&cur.iter_mut().map(|(_, codes)| {
-        codes.sort();
-        codes.dedup();
-        let other = ["XXX", "XTS", "ZZZ", "QQQ"].iter().find(|x| !codes.iter().any(|c| c == *x)).map(|x| x.to_string());
-        std::iter::once(None).chain(codes.iter().cloned().map(Some)).chain(other.map(Some)).collect()
-    }).collect::<Vec<_>>());
-    let role_sets: Vec<Vec<String>> = if any_roles && !role_names.is_empty() && role_names.len() <= 8 {
-        (0..(1u32 << role_names.len())).map(|m| role_names.iter().enumerate().filter(|(i, _)| m >> i & 1 == 1).map(|(_, r)| r.clone()).collect()).collect()
-    } else {
-        if any_roles && role_names.len() > 8 {
-            // Audit 2 (2026-12-18) : les combinaisons de roles n'etaient pas
-            // essayees, et la reponse se disait pourtant complete.
-            why_incomplete = Some("too_many_roles");
-        }
-        vec![Vec::new()]
-    };
+    let cur_sets: Vec<Vec<Option<String>>> = product(
+        &cur.iter_mut()
+            .map(|(_, codes)| {
+                codes.sort();
+                codes.dedup();
+                let other = ["XXX", "XTS", "ZZZ", "QQQ"]
+                    .iter()
+                    .find(|x| !codes.iter().any(|c| c == *x))
+                    .map(|x| x.to_string());
+                std::iter::once(None)
+                    .chain(codes.iter().cloned().map(Some))
+                    .chain(other.map(Some))
+                    .collect()
+            })
+            .collect::<Vec<_>>(),
+    );
+    let role_sets: Vec<Vec<String>> =
+        if any_roles && !role_names.is_empty() && role_names.len() <= 8 {
+            (0..(1u32 << role_names.len()))
+                .map(|m| {
+                    role_names
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| m >> i & 1 == 1)
+                        .map(|(_, r)| r.clone())
+                        .collect()
+                })
+                .collect()
+        } else {
+            if any_roles && role_names.len() > 8 {
+                // Audit 2 (2026-12-18) : les combinaisons de roles n'etaient pas
+                // essayees, et la reponse se disait pourtant complete.
+                why_incomplete = Some("too_many_roles");
+            }
+            vec![Vec::new()]
+        };
 
-    let total = amounts.len().saturating_mul(spents.len()).saturating_mul(fact_sets.len()).saturating_mul(seq_sets.len())
-        .saturating_mul(counts.len()).saturating_mul(times.len()).saturating_mul(role_sets.len())
+    let total = amounts
+        .len()
+        .saturating_mul(spents.len())
+        .saturating_mul(fact_sets.len())
+        .saturating_mul(seq_sets.len())
+        .saturating_mul(counts.len())
+        .saturating_mul(times.len())
+        .saturating_mul(role_sets.len())
         .saturating_mul(cur_sets.len());
-    let mut out = Analysis { cases: 0, allowed: 0, complete: true, allowed_example: None, denied_example: None,
-                             max_allowed_amount: None, why_incomplete };
+    let mut out = Analysis {
+        cases: 0,
+        allowed: 0,
+        complete: true,
+        allowed_example: None,
+        denied_example: None,
+        max_allowed_amount: None,
+        why_incomplete,
+    };
     if total > MAX_CASES {
         out.complete = false;
         out.why_incomplete = Some("too_many_cases");
@@ -227,53 +314,87 @@ pub fn analyse(sender: &str, action: &str, rules: &[Rule], authors: &PolicyAutho
                     for ss in &seq_sets {
                         for &count in &counts {
                             for roles in &role_sets {
-                              for cs in &cur_sets {
-                                let mut ctx = base.clone();
-                                ctx.currencies.clear();
-                                for ((arg, _), c) in cur.iter().zip(cs) {
-                                    if let Some(code) = c {
-                                        ctx.currencies.insert(arg.clone(), code.clone());
+                                for cs in &cur_sets {
+                                    let mut ctx = base.clone();
+                                    ctx.currencies.clear();
+                                    for ((arg, _), c) in cur.iter().zip(cs) {
+                                        if let Some(code) = c {
+                                            ctx.currencies.insert(arg.clone(), code.clone());
+                                        }
+                                    }
+                                    ctx.now = now;
+                                    ctx.amount = amount;
+                                    ctx.spent = if spent > 0.0 {
+                                        vec![(now, spent)]
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    // `total_per` : la valeur de l'appel a deja le meme total.
+                                    for arg in &per_args {
+                                        ctx.spent_per.insert(arg.clone(), ctx.spent.clone());
+                                    }
+                                    for (f, v) in facts.iter().zip(fs) {
+                                        match v {
+                                            Some(b) => ctx.set_fact(f, *b),
+                                            None => ctx.forget_fact(f),
+                                        }
+                                    }
+                                    ctx.history = Vec::new();
+                                    for ((a, _), t) in seq.iter().zip(ss) {
+                                        if let Some(ago) = t {
+                                            ctx.history.push((now.saturating_sub(*ago), a.clone()));
+                                        }
+                                    }
+                                    for _ in 0..count {
+                                        ctx.history.push((now, action.to_string()));
+                                    }
+                                    ctx.roles.extend(roles.iter().cloned());
+                                    let d = decide(
+                                        sender,
+                                        Some(action),
+                                        true,
+                                        true,
+                                        rules,
+                                        default,
+                                        authors,
+                                        &ctx,
+                                    );
+                                    out.cases += 1;
+                                    let case = || Case {
+                                        amount,
+                                        spent,
+                                        now,
+                                        roles: roles.clone(),
+                                        count,
+                                        facts: facts
+                                            .iter()
+                                            .cloned()
+                                            .zip(fs.iter().copied())
+                                            .collect(),
+                                        last_done: seq
+                                            .iter()
+                                            .map(|(a, _)| a.clone())
+                                            .zip(ss.iter().copied())
+                                            .collect(),
+                                        currencies: cur
+                                            .iter()
+                                            .map(|(a, _)| a.clone())
+                                            .zip(cs.iter().cloned())
+                                            .collect(),
+                                    };
+                                    if d.allowed {
+                                        out.allowed += 1;
+                                        if out.allowed_example.is_none() {
+                                            out.allowed_example = Some(case());
+                                        }
+                                        let a = amount.unwrap_or(0.0);
+                                        out.max_allowed_amount = Some(
+                                            out.max_allowed_amount.map_or(a, |m: f64| m.max(a)),
+                                        );
+                                    } else if out.denied_example.is_none() {
+                                        out.denied_example = Some(case());
                                     }
                                 }
-                                ctx.now = now;
-                                ctx.amount = amount;
-                                ctx.spent = if spent > 0.0 { vec![(now, spent)] } else { Vec::new() };
-                                // `total_per` : la valeur de l'appel a deja le meme total.
-                                for arg in &per_args {
-                                    ctx.spent_per.insert(arg.clone(), ctx.spent.clone());
-                                }
-                                for (f, v) in facts.iter().zip(fs) {
-                                    match v { Some(b) => ctx.set_fact(f, *b), None => ctx.forget_fact(f) }
-                                }
-                                ctx.history = Vec::new();
-                                for ((a, _), t) in seq.iter().zip(ss) {
-                                    if let Some(ago) = t {
-                                        ctx.history.push((now.saturating_sub(*ago), a.clone()));
-                                    }
-                                }
-                                for _ in 0..count {
-                                    ctx.history.push((now, action.to_string()));
-                                }
-                                ctx.roles.extend(roles.iter().cloned());
-                                let d = decide(sender, Some(action), true, true, rules, default, authors, &ctx);
-                                out.cases += 1;
-                                let case = || Case {
-                                    amount, spent, now, roles: roles.clone(), count,
-                                    facts: facts.iter().cloned().zip(fs.iter().copied()).collect(),
-                                    last_done: seq.iter().map(|(a, _)| a.clone()).zip(ss.iter().copied()).collect(),
-                                    currencies: cur.iter().map(|(a, _)| a.clone()).zip(cs.iter().cloned()).collect(),
-                                };
-                                if d.allowed {
-                                    out.allowed += 1;
-                                    if out.allowed_example.is_none() {
-                                        out.allowed_example = Some(case());
-                                    }
-                                    let a = amount.unwrap_or(0.0);
-                                    out.max_allowed_amount = Some(out.max_allowed_amount.map_or(a, |m: f64| m.max(a)));
-                                } else if out.denied_example.is_none() {
-                                    out.denied_example = Some(case());
-                                }
-                              }
                             }
                         }
                     }
@@ -294,23 +415,76 @@ mod tests {
     use crate::server::action_authorization::Conditions;
 
     fn rule(subject: &str, object: &str, modality: &str, attrs: &[(&str, &str)]) -> Rule {
-        let attrs: std::collections::HashMap<String, String> = attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        Rule { subject: subject.into(), object: object.into(), modality: modality.into(), authorized: true,
-               author: Some("owner".into()), reason: None, why_ignored: None, conditions: Conditions::from_attrs(&attrs) }
+        let attrs: std::collections::HashMap<String, String> = attrs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        Rule {
+            subject: subject.into(),
+            object: object.into(),
+            modality: modality.into(),
+            authorized: true,
+            author: Some("owner".into()),
+            reason: None,
+            why_ignored: None,
+            conditions: Conditions::from_attrs(&attrs),
+        }
     }
-    fn ctx() -> RequestContext { RequestContext { now: 1_800_000_000, ..Default::default() } }
+    fn ctx() -> RequestContext {
+        RequestContext {
+            now: 1_800_000_000,
+            ..Default::default()
+        }
+    }
     const ONLY: fn() -> PolicyAuthors = || PolicyAuthors::Only(vec!["owner".into()]);
 
     #[test]
     fn a_cap_in_one_currency_is_shown_open_in_another() {
         // Un plafond en USD seul : la preuve trouve qu'une autre devise passe sans limite.
-        let usd = vec![rule("bot", "refund", "MUST_NOT", &[("amount_above", "100"), ("currency", "USD")])];
-        let a = analyse("bot", "refund", &usd, &ONLY(), DefaultPolicy::Allow, &ctx(), false);
+        let usd = vec![rule(
+            "bot",
+            "refund",
+            "MUST_NOT",
+            &[("amount_above", "100"), ("currency", "USD")],
+        )];
+        let a = analyse(
+            "bot",
+            "refund",
+            &usd,
+            &ONLY(),
+            DefaultPolicy::Allow,
+            &ctx(),
+            false,
+        );
         assert_eq!(a.max_allowed_amount, Some(f64::INFINITY), "{a:?}");
-        assert!(a.allowed_example.as_ref().unwrap().describe().contains("currency:"), "{a:?}");
+        assert!(
+            a.allowed_example
+                .as_ref()
+                .unwrap()
+                .describe()
+                .contains("currency:"),
+            "{a:?}"
+        );
         // Avec « toute autre devise : non », le plafond tient partout.
-        let closed = [usd, vec![rule("bot", "refund", "MUST_NOT", &[("currency_not_in", "USD")])]].concat();
-        let a = analyse("bot", "refund", &closed, &ONLY(), DefaultPolicy::Allow, &ctx(), false);
+        let closed = [
+            usd,
+            vec![rule(
+                "bot",
+                "refund",
+                "MUST_NOT",
+                &[("currency_not_in", "USD")],
+            )],
+        ]
+        .concat();
+        let a = analyse(
+            "bot",
+            "refund",
+            &closed,
+            &ONLY(),
+            DefaultPolicy::Allow,
+            &ctx(),
+            false,
+        );
         assert!(a.complete && a.max_allowed_amount == Some(100.0), "{a:?}");
         assert!(a.denied_example.is_some());
     }
@@ -318,7 +492,15 @@ mod tests {
     #[test]
     fn a_forbidden_action_is_proven_never_allowed() {
         let rules = vec![rule("bot", "wipe_db", "MUST_NOT", &[])];
-        let a = analyse("bot", "wipe_db", &rules, &ONLY(), DefaultPolicy::Allow, &ctx(), false);
+        let a = analyse(
+            "bot",
+            "wipe_db",
+            &rules,
+            &ONLY(),
+            DefaultPolicy::Allow,
+            &ctx(),
+            false,
+        );
         assert_eq!(a.verdict(), "never");
         assert!(a.complete && a.allowed_example.is_none());
     }
@@ -326,12 +508,28 @@ mod tests {
     #[test]
     fn an_amount_cap_is_found_exactly() {
         let rules = vec![rule("bot", "refund", "MAY", &[("amount_at_most", "100")])];
-        let a = analyse("bot", "refund", &rules, &ONLY(), DefaultPolicy::Deny, &ctx(), false);
+        let a = analyse(
+            "bot",
+            "refund",
+            &rules,
+            &ONLY(),
+            DefaultPolicy::Deny,
+            &ctx(),
+            false,
+        );
         assert_eq!(a.verdict(), "sometimes");
         assert_eq!(a.max_allowed_amount, Some(100.0));
         // Sans plafond, et sans montant : refus prudent possible, mais montant illimite.
         let open = vec![rule("bot", "refund", "MAY", &[])];
-        let b = analyse("bot", "refund", &open, &ONLY(), DefaultPolicy::Deny, &ctx(), false);
+        let b = analyse(
+            "bot",
+            "refund",
+            &open,
+            &ONLY(),
+            DefaultPolicy::Deny,
+            &ctx(),
+            false,
+        );
         assert_eq!(b.verdict(), "always");
         assert_eq!(b.max_allowed_amount, Some(f64::INFINITY));
     }
@@ -340,9 +538,22 @@ mod tests {
     fn a_fact_that_lifts_a_prohibition_gives_a_counterexample() {
         let rules = vec![
             rule("bot", "liquidate", "MAY", &[]),
-            rule("bot", "liquidate", "MUST_NOT", &[("if_fact", "incident"), ("priority", "1")]),
+            rule(
+                "bot",
+                "liquidate",
+                "MUST_NOT",
+                &[("if_fact", "incident"), ("priority", "1")],
+            ),
         ];
-        let a = analyse("bot", "liquidate", &rules, &ONLY(), DefaultPolicy::Deny, &ctx(), false);
+        let a = analyse(
+            "bot",
+            "liquidate",
+            &rules,
+            &ONLY(),
+            DefaultPolicy::Deny,
+            &ctx(),
+            false,
+        );
         assert_eq!(a.verdict(), "sometimes");
         // Refuse quand l'incident est vrai OU inconnu (prudence) ; permis seulement s'il est faux.
         let ex = a.allowed_example.unwrap();
@@ -354,12 +565,37 @@ mod tests {
     fn sequences_time_windows_and_quotas_are_covered() {
         let rules = vec![
             rule("bot", "send_email", "MAY", &[("valid_until", "1800000100")]),
-            rule("bot", "send_email", "MUST_NOT", &[("after_action", "read_secrets"), ("within_secs", "600"), ("priority", "1")]),
+            rule(
+                "bot",
+                "send_email",
+                "MUST_NOT",
+                &[
+                    ("after_action", "read_secrets"),
+                    ("within_secs", "600"),
+                    ("priority", "1"),
+                ],
+            ),
         ];
-        let a = analyse("bot", "send_email", &rules, &ONLY(), DefaultPolicy::Deny, &ctx(), false);
+        let a = analyse(
+            "bot",
+            "send_email",
+            &rules,
+            &ONLY(),
+            DefaultPolicy::Deny,
+            &ctx(),
+            false,
+        );
         assert_eq!(a.verdict(), "sometimes");
         let quota = vec![rule("bot", "call_api", "MAY", &[("count_at_most", "3")])];
-        let q = analyse("bot", "call_api", &quota, &ONLY(), DefaultPolicy::Deny, &ctx(), false);
+        let q = analyse(
+            "bot",
+            "call_api",
+            &quota,
+            &ONLY(),
+            DefaultPolicy::Deny,
+            &ctx(),
+            false,
+        );
         assert_eq!(q.verdict(), "sometimes");
         assert!(q.denied_example.unwrap().count >= 3);
     }
@@ -367,28 +603,92 @@ mod tests {
     #[test]
     fn roles_can_be_explored() {
         let rules = vec![rule("role:admin", "drop_table", "MAY", &[])];
-        let now_only = analyse("bot", "drop_table", &rules, &ONLY(), DefaultPolicy::Deny, &ctx(), false);
+        let now_only = analyse(
+            "bot",
+            "drop_table",
+            &rules,
+            &ONLY(),
+            DefaultPolicy::Deny,
+            &ctx(),
+            false,
+        );
         assert_eq!(now_only.verdict(), "never");
-        let any = analyse("bot", "drop_table", &rules, &ONLY(), DefaultPolicy::Deny, &ctx(), true);
+        let any = analyse(
+            "bot",
+            "drop_table",
+            &rules,
+            &ONLY(),
+            DefaultPolicy::Deny,
+            &ctx(),
+            true,
+        );
         assert_eq!(any.verdict(), "sometimes");
-        assert_eq!(any.allowed_example.unwrap().roles, vec!["admin".to_string()]);
+        assert_eq!(
+            any.allowed_example.unwrap().roles,
+            vec!["admin".to_string()]
+        );
     }
 
     #[test]
     fn an_incomplete_enumeration_never_claims_never_or_always() {
         // Audit 2 (2026-12-18) : `verdict=never` sortait avec `complete=false`.
-        let quotas = vec![rule("bot", "send", "MUST_NOT", &[]),
-                          rule("bot", "send", "MUST_NOT", &[("count_above", "5"), ("count_window_secs", "3600")]),
-                          rule("bot", "send", "MUST_NOT", &[("count_above", "50"), ("count_window_secs", "86400")])];
-        let a = analyse("bot", "send", &quotas, &ONLY(), DefaultPolicy::Deny, &ctx(), false);
+        let quotas = vec![
+            rule("bot", "send", "MUST_NOT", &[]),
+            rule(
+                "bot",
+                "send",
+                "MUST_NOT",
+                &[("count_above", "5"), ("count_window_secs", "3600")],
+            ),
+            rule(
+                "bot",
+                "send",
+                "MUST_NOT",
+                &[("count_above", "50"), ("count_window_secs", "86400")],
+            ),
+        ];
+        let a = analyse(
+            "bot",
+            "send",
+            &quotas,
+            &ONLY(),
+            DefaultPolicy::Deny,
+            &ctx(),
+            false,
+        );
         assert!(!a.complete && a.allowed == 0, "{a:?}");
         assert_eq!(a.verdict(), "unknown");
         // Neuf roles : leurs combinaisons ne sont pas essayees, donc incomplet.
-        let roles: Vec<Rule> = (1..=9).map(|n| rule(&format!("role:r{n}"), "deploy", "MAY", &[])).collect();
-        let b = analyse("bot", "deploy", &roles, &ONLY(), DefaultPolicy::Deny, &ctx(), true);
-        assert_eq!((b.complete, b.why_incomplete, b.verdict()), (false, Some("too_many_roles"), "unknown"), "{b:?}");
-        let few = analyse("bot", "deploy", &roles[..3], &ONLY(), DefaultPolicy::Deny, &ctx(), true);
-        assert_eq!((few.complete, few.verdict()), (true, "sometimes"), "{few:?}");
+        let roles: Vec<Rule> = (1..=9)
+            .map(|n| rule(&format!("role:r{n}"), "deploy", "MAY", &[]))
+            .collect();
+        let b = analyse(
+            "bot",
+            "deploy",
+            &roles,
+            &ONLY(),
+            DefaultPolicy::Deny,
+            &ctx(),
+            true,
+        );
+        assert_eq!(
+            (b.complete, b.why_incomplete, b.verdict()),
+            (false, Some("too_many_roles"), "unknown"),
+            "{b:?}"
+        );
+        let few = analyse(
+            "bot",
+            "deploy",
+            &roles[..3],
+            &ONLY(),
+            DefaultPolicy::Deny,
+            &ctx(),
+            true,
+        );
+        assert_eq!(
+            (few.complete, few.verdict()),
+            (true, "sometimes"),
+            "{few:?}"
+        );
     }
-
 }

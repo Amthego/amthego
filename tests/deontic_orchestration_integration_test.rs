@@ -1,14 +1,14 @@
+use chrono::Utc;
 use std::sync::Arc;
 use uuid::Uuid;
-use chrono::Utc;
 
 mod common {
-    use std::sync::Arc;
-    use tokio::sync::Mutex;
     use amthe_parser::adn_store::AdnStore;
     use amthe_parser::governance::GovernanceTracker;
     use amthe_parser::restricted_council::RestrictedCouncil;
     use amthe_parser::server::deontic_orchestration::DeonticOrchestrator;
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
 
     pub fn create_test_orchestrator() -> DeonticOrchestrator {
         create_test_orchestrator_with_store().0
@@ -61,7 +61,12 @@ async fn test_event_routing_to_multiple_agents() {
     let executions = orchestrator.emit_event(event).await;
 
     assert_eq!(executions.len(), 2);
-    assert!(executions.iter().all(|e| e.result == amthe_parser::server::deontic_orchestration::ExecutionResult::Success));
+    assert!(
+        executions
+            .iter()
+            .all(|e| e.result
+                == amthe_parser::server::deontic_orchestration::ExecutionResult::Success)
+    );
 }
 
 #[tokio::test]
@@ -72,33 +77,39 @@ async fn test_conflict_resolution_must_vs_must_not() {
         "message_relay",
         "all_messages",
         "relay_message",
-    ).with_priority(200);
+    )
+    .with_priority(200);
 
     let rule_must_not = amthe_parser::server::deontic_orchestration::DeonticRule::new_must_not(
         "message_relay",
         "sender=malicious_agent",
         "block_message",
-    ).with_priority(210);
+    )
+    .with_priority(210);
 
     orchestrator.register_rule(rule_must).await;
     orchestrator.register_rule(rule_must_not).await;
 
-    let event_from_malicious = amthe_parser::server::deontic_orchestration::DeonticEvent::MessageRelay {
-        event_id: Uuid::new_v4().to_string(),
-        sender_id: "malicious_agent".to_string(),
-        receiver_id: "victim".to_string(),
-        payload: "attack".to_string(),
-        timestamp: Utc::now(),
-    };
+    let event_from_malicious =
+        amthe_parser::server::deontic_orchestration::DeonticEvent::MessageRelay {
+            event_id: Uuid::new_v4().to_string(),
+            sender_id: "malicious_agent".to_string(),
+            receiver_id: "victim".to_string(),
+            payload: "attack".to_string(),
+            timestamp: Utc::now(),
+        };
 
     let executions = orchestrator.emit_event(event_from_malicious).await;
 
-    let must_not_execution = executions
-        .iter()
-        .find(|e| e.modality == amthe_parser::server::deontic_orchestration::DeonticModality::MustNot);
+    let must_not_execution = executions.iter().find(|e| {
+        e.modality == amthe_parser::server::deontic_orchestration::DeonticModality::MustNot
+    });
 
     assert!(must_not_execution.is_some());
-    assert_eq!(must_not_execution.unwrap().result, amthe_parser::server::deontic_orchestration::ExecutionResult::Rejected);
+    assert_eq!(
+        must_not_execution.unwrap().result,
+        amthe_parser::server::deontic_orchestration::ExecutionResult::Rejected
+    );
 }
 
 #[tokio::test]
@@ -111,39 +122,45 @@ async fn test_governance_breach_escalation() {
         "log_low_breach",
     );
 
-    let rule_high_severity = amthe_parser::server::deontic_orchestration::DeonticRule::new_must_not(
-        "governance_breach",
-        "severity>=8",
-        "isolate_agent",
-    ).with_priority(220);
+    let rule_high_severity =
+        amthe_parser::server::deontic_orchestration::DeonticRule::new_must_not(
+            "governance_breach",
+            "severity>=8",
+            "isolate_agent",
+        )
+        .with_priority(220);
 
     orchestrator.register_rule(rule_low_severity).await;
     orchestrator.register_rule(rule_high_severity).await;
 
-    let low_severity_breach = amthe_parser::server::deontic_orchestration::DeonticEvent::GovernanceBreach {
-        breach_id: Uuid::new_v4().to_string(),
-        agent_id: "agent_slow".to_string(),
-        breach_type: "high_latency".to_string(),
-        severity: 3,
-        timestamp: Utc::now(),
-    };
+    let low_severity_breach =
+        amthe_parser::server::deontic_orchestration::DeonticEvent::GovernanceBreach {
+            breach_id: Uuid::new_v4().to_string(),
+            agent_id: "agent_slow".to_string(),
+            breach_type: "high_latency".to_string(),
+            severity: 3,
+            timestamp: Utc::now(),
+        };
 
     let executions_low = orchestrator.emit_event(low_severity_breach).await;
-    let rejected_low = executions_low.iter().any(|e| e.result == amthe_parser::server::deontic_orchestration::ExecutionResult::Rejected);
+    let rejected_low = executions_low.iter().any(|e| {
+        e.result == amthe_parser::server::deontic_orchestration::ExecutionResult::Rejected
+    });
     assert!(!rejected_low);
 
-    let high_severity_breach = amthe_parser::server::deontic_orchestration::DeonticEvent::GovernanceBreach {
-        breach_id: Uuid::new_v4().to_string(),
-        agent_id: "agent_rogue".to_string(),
-        breach_type: "unauthorized_state_change".to_string(),
-        severity: 9,
-        timestamp: Utc::now(),
-    };
+    let high_severity_breach =
+        amthe_parser::server::deontic_orchestration::DeonticEvent::GovernanceBreach {
+            breach_id: Uuid::new_v4().to_string(),
+            agent_id: "agent_rogue".to_string(),
+            breach_type: "unauthorized_state_change".to_string(),
+            severity: 9,
+            timestamp: Utc::now(),
+        };
 
     let executions_high = orchestrator.emit_event(high_severity_breach).await;
-    let rejected_high = executions_high
-        .iter()
-        .any(|e| e.result == amthe_parser::server::deontic_orchestration::ExecutionResult::Rejected);
+    let rejected_high = executions_high.iter().any(|e| {
+        e.result == amthe_parser::server::deontic_orchestration::ExecutionResult::Rejected
+    });
     assert!(rejected_high);
 }
 
@@ -184,7 +201,8 @@ async fn test_arbitration_ruling_enforcement() {
         "arbitration_ruling",
         "all_rulings",
         "enforce_ruling",
-    ).with_priority(200);
+    )
+    .with_priority(200);
 
     orchestrator.register_rule(rule).await;
 
@@ -199,8 +217,14 @@ async fn test_arbitration_ruling_enforcement() {
     let executions = orchestrator.emit_event(ruling).await;
 
     assert_eq!(executions.len(), 1);
-    assert_eq!(executions[0].modality, amthe_parser::server::deontic_orchestration::DeonticModality::Must);
-    assert_eq!(executions[0].result, amthe_parser::server::deontic_orchestration::ExecutionResult::Success);
+    assert_eq!(
+        executions[0].modality,
+        amthe_parser::server::deontic_orchestration::DeonticModality::Must
+    );
+    assert_eq!(
+        executions[0].result,
+        amthe_parser::server::deontic_orchestration::ExecutionResult::Success
+    );
 }
 
 #[tokio::test]
@@ -211,19 +235,23 @@ async fn test_priority_based_rule_execution() {
         "message_relay",
         "all_messages",
         "log_message",
-    ).with_priority(50);
+    )
+    .with_priority(50);
 
     let rule_medium_priority = amthe_parser::server::deontic_orchestration::DeonticRule::new_must(
         "message_relay",
         "all_messages",
         "relay_message",
-    ).with_priority(150);
+    )
+    .with_priority(150);
 
-    let rule_high_priority = amthe_parser::server::deontic_orchestration::DeonticRule::new_must_not(
-        "message_relay",
-        "sender=attacker",
-        "block_message",
-    ).with_priority(250);
+    let rule_high_priority =
+        amthe_parser::server::deontic_orchestration::DeonticRule::new_must_not(
+            "message_relay",
+            "sender=attacker",
+            "block_message",
+        )
+        .with_priority(250);
 
     orchestrator.register_rule(rule_low_priority).await;
     orchestrator.register_rule(rule_medium_priority).await;
@@ -252,7 +280,8 @@ async fn test_multi_agent_registration_workflow() {
         "agent_register",
         "all_agents",
         "process_registration",
-    ).with_priority(200);
+    )
+    .with_priority(200);
 
     orchestrator.register_rule(rule_register).await;
 
@@ -268,7 +297,10 @@ async fn test_multi_agent_registration_workflow() {
 
         let executions = orchestrator.emit_event(event).await;
         assert_eq!(executions.len(), 1);
-        assert_eq!(executions[0].result, amthe_parser::server::deontic_orchestration::ExecutionResult::Success);
+        assert_eq!(
+            executions[0].result,
+            amthe_parser::server::deontic_orchestration::ExecutionResult::Success
+        );
     }
 
     let all_executions = orchestrator.get_executions().await;
@@ -309,19 +341,22 @@ async fn test_mixed_modality_execution_order() {
         "message_relay",
         "sender=blocked",
         "reject",
-    ).with_priority(220);
+    )
+    .with_priority(220);
 
     let must_rule = amthe_parser::server::deontic_orchestration::DeonticRule::new_must(
         "message_relay",
         "all_messages",
         "relay",
-    ).with_priority(200);
+    )
+    .with_priority(200);
 
     let may_rule = amthe_parser::server::deontic_orchestration::DeonticRule::new_may(
         "message_relay",
         "all_messages",
         "log",
-    ).with_priority(100);
+    )
+    .with_priority(100);
 
     orchestrator.register_rule(must_not_rule).await;
     orchestrator.register_rule(must_rule).await;
@@ -340,8 +375,14 @@ async fn test_mixed_modality_execution_order() {
     assert_eq!(executions.len(), 3);
 
     let must_not_exec = &executions[0];
-    assert_eq!(must_not_exec.modality, amthe_parser::server::deontic_orchestration::DeonticModality::MustNot);
-    assert_eq!(must_not_exec.result, amthe_parser::server::deontic_orchestration::ExecutionResult::NoMatch);
+    assert_eq!(
+        must_not_exec.modality,
+        amthe_parser::server::deontic_orchestration::DeonticModality::MustNot
+    );
+    assert_eq!(
+        must_not_exec.result,
+        amthe_parser::server::deontic_orchestration::ExecutionResult::NoMatch
+    );
 }
 
 #[tokio::test]
@@ -382,7 +423,10 @@ async fn test_audit_trail_persistence() {
     assert!(all_successful);
 
     let persisted_count = adn_store.lock().await.count_deontic_executions().unwrap();
-    assert_eq!(persisted_count, 5, "les 5 executions MUST doivent etre persistees en SQLite, pas seulement en memoire");
+    assert_eq!(
+        persisted_count, 5,
+        "les 5 executions MUST doivent etre persistees en SQLite, pas seulement en memoire"
+    );
 }
 
 #[tokio::test]
@@ -411,27 +455,37 @@ async fn test_must_not_rejection_leaves_audit_comment() {
     let executions = orchestrator.emit_event(event).await;
 
     assert_eq!(executions.len(), 1);
-    assert_eq!(executions[0].result, amthe_parser::server::deontic_orchestration::ExecutionResult::Rejected);
+    assert_eq!(
+        executions[0].result,
+        amthe_parser::server::deontic_orchestration::ExecutionResult::Rejected
+    );
 
     let after = adn_store.lock().await.count_audit_comments().unwrap();
-    assert_eq!(after, before + 1, "le rejet MUST_NOT doit ajouter EXACTEMENT un commentaire d'audit");
+    assert_eq!(
+        after,
+        before + 1,
+        "le rejet MUST_NOT doit ajouter EXACTEMENT un commentaire d'audit"
+    );
 }
 
 #[tokio::test]
 async fn test_conditional_rule_matching() {
     let orchestrator = common::create_test_orchestrator();
 
-    let rule_specific_sender = amthe_parser::server::deontic_orchestration::DeonticRule::new_must_not(
-        "message_relay",
-        "sender=specific_agent",
-        "block",
-    ).with_priority(210);
+    let rule_specific_sender =
+        amthe_parser::server::deontic_orchestration::DeonticRule::new_must_not(
+            "message_relay",
+            "sender=specific_agent",
+            "block",
+        )
+        .with_priority(210);
 
     let rule_all_messages = amthe_parser::server::deontic_orchestration::DeonticRule::new_may(
         "message_relay",
         "all_messages",
         "log",
-    ).with_priority(100);
+    )
+    .with_priority(100);
 
     orchestrator.register_rule(rule_specific_sender).await;
     orchestrator.register_rule(rule_all_messages).await;
@@ -447,7 +501,9 @@ async fn test_conditional_rule_matching() {
     let executions1 = orchestrator.emit_event(event1).await;
     let rejected_count1 = executions1
         .iter()
-        .filter(|e| e.result == amthe_parser::server::deontic_orchestration::ExecutionResult::Rejected)
+        .filter(|e| {
+            e.result == amthe_parser::server::deontic_orchestration::ExecutionResult::Rejected
+        })
         .count();
     assert_eq!(rejected_count1, 1);
 
@@ -462,7 +518,9 @@ async fn test_conditional_rule_matching() {
     let executions2 = orchestrator.emit_event(event2).await;
     let rejected_count2 = executions2
         .iter()
-        .filter(|e| e.result == amthe_parser::server::deontic_orchestration::ExecutionResult::Rejected)
+        .filter(|e| {
+            e.result == amthe_parser::server::deontic_orchestration::ExecutionResult::Rejected
+        })
         .count();
     assert_eq!(rejected_count2, 0);
 }
@@ -546,7 +604,8 @@ async fn test_rule_priority_execution_order() {
             "governance_breach",
             "all_breaches",
             &format!("action_priority_{}", priority),
-        ).with_priority(priority);
+        )
+        .with_priority(priority);
 
         orchestrator.register_rule(rule).await;
     }

@@ -21,7 +21,9 @@ const DB_PATH: &str = "amthe_adn.db";
 
 async fn send(payload: &str) -> (String, Duration) {
     let t0 = Instant::now();
-    let mut stream = TcpStream::connect(("127.0.0.1", TCP_PORT)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", TCP_PORT))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -42,7 +44,11 @@ async fn send(payload: &str) -> (String, Duration) {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -80,14 +86,22 @@ fn stats_line(label: &str, mut samples_ms: Vec<f64>) -> String {
 
 #[tokio::main]
 async fn main() {
-    println!("=== GRILLE D'AUDIT AMTHE -- 10 POINTS (serveur live, port {TCP_PORT}/{REST_PORT}) ===\n");
+    println!(
+        "=== GRILLE D'AUDIT AMTHE -- 10 POINTS (serveur live, port {TCP_PORT}/{REST_PORT}) ===\n"
+    );
 
     // Verifie que le serveur est bien joignable avant de commencer --
     // echoue fort plutot que de produire des zeros silencieux si le
     // serveur n'est pas la.
     let http = reqwest::Client::new();
-    match http.get(format!("http://127.0.0.1:{REST_PORT}/health")).send().await {
-        Ok(r) if r.status().is_success() => println!("[precheck] serveur REST joignable (/health 200 OK)\n"),
+    match http
+        .get(format!("http://127.0.0.1:{REST_PORT}/health"))
+        .send()
+        .await
+    {
+        Ok(r) if r.status().is_success() => {
+            println!("[precheck] serveur REST joignable (/health 200 OK)\n")
+        }
         Ok(r) => {
             eprintln!("[precheck] /health a repondu {} -- arret", r.status());
             std::process::exit(1);
@@ -161,7 +175,11 @@ async fn main() {
         );
         let (resp, _) = send(&payload).await;
         let hash = extract_field(&resp, "AUDIT", "hash");
-        println!("      payload '{label}' ({} octets bruts) envoye, hash={:?}", payload.len(), hash);
+        println!(
+            "      payload '{label}' ({} octets bruts) envoye, hash={:?}",
+            payload.len(),
+            hash
+        );
         if let Some(h) = hash {
             compression_hashes.push((label.to_string(), h));
         }
@@ -197,12 +215,14 @@ async fn main() {
     // Point 4: overhead de verification de signature Ed25519
     // ============================================================
     println!("--- Point 4/10: Overhead de verification de signature Ed25519 (meme pipeline, sender non-enregistre vs enregistre+signe) ---");
-    let unsigned_payload = |i: usize| format!(
+    let unsigned_payload = |i: usize| {
+        format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=BenchmarkAudit, produced_by=BenchmarkAudit]\n\
          INTENT_PAYLOAD [purpose=inform, sender=bench_sig_unregistered, receiver=server, subject=sig_overhead_unsigned_{i}]\n\
          ---END---\n"
-    );
+    )
+    };
     let n_sig = 30;
     let mut unsigned_latencies = Vec::with_capacity(n_sig);
     for i in 0..n_sig {
@@ -221,7 +241,8 @@ async fn main() {
          INTENT_PAYLOAD [purpose=agent_register, sender={agent_name}, receiver=server, name={agent_name}, capabilities=communication]\n\
          ---END---\n"
     );
-    let parsed_draft = amthe_parser::server::parser::parse_payload(&draft).expect("brouillon doit parser");
+    let parsed_draft =
+        amthe_parser::server::parser::parse_payload(&draft).expect("brouillon doit parser");
     let sig = signing_key.sign(&amthe_parser::server::audit::signing_bytes(&parsed_draft));
     let sig_hex = hex::encode(sig.to_bytes());
     let register_payload = format!(
@@ -231,8 +252,16 @@ async fn main() {
          ---END---\n"
     );
     let (resp_reg, _) = send(&register_payload).await;
-    let reg_ok = extract_field(&resp_reg, "INTENT_PAYLOAD", "purpose").as_deref() == Some("agent_register_ack");
-    println!("      inscription de l'agent signe: {}", if reg_ok { "OK" } else { "ECHEC -- le reste du point 4 sera invalide" });
+    let reg_ok = extract_field(&resp_reg, "INTENT_PAYLOAD", "purpose").as_deref()
+        == Some("agent_register_ack");
+    println!(
+        "      inscription de l'agent signe: {}",
+        if reg_ok {
+            "OK"
+        } else {
+            "ECHEC -- le reste du point 4 sera invalide"
+        }
+    );
 
     let mut signed_latencies = Vec::with_capacity(n_sig);
     if reg_ok {
@@ -256,9 +285,21 @@ async fn main() {
             signed_latencies.push(dt.as_secs_f64() * 1000.0);
         }
     }
-    println!("{}", stats_line("non-signe (sender inconnu, verif ignoree)", unsigned_latencies.clone()));
+    println!(
+        "{}",
+        stats_line(
+            "non-signe (sender inconnu, verif ignoree)",
+            unsigned_latencies.clone()
+        )
+    );
     if !signed_latencies.is_empty() {
-        println!("{}", stats_line("signe+verifie (sender enregistre avec cle)", signed_latencies.clone()));
+        println!(
+            "{}",
+            stats_line(
+                "signe+verifie (sender enregistre avec cle)",
+                signed_latencies.clone()
+            )
+        );
         let mean_u: f64 = unsigned_latencies.iter().sum::<f64>() / unsigned_latencies.len() as f64;
         let mean_s: f64 = signed_latencies.iter().sum::<f64>() / signed_latencies.len() as f64;
         println!("      delta moyen attribuable a la verification Ed25519 (+ parsing du champ signature): {:.3}ms", mean_s - mean_u);
@@ -334,7 +375,8 @@ async fn main() {
     let ruling_id = "ruling_bench_1";
     let decision = "accept_assertion_A";
     let justification = "benchmark_justification";
-    let ruling_sig = arbiter_key.sign(format!("{ruling_id}||{decision}||{justification}").as_bytes());
+    let ruling_sig =
+        arbiter_key.sign(format!("{ruling_id}||{decision}||{justification}").as_bytes());
     let ruling_sig_hex = hex::encode(ruling_sig.to_bytes());
     let t0 = Instant::now();
     let _ = send(&format!(
@@ -373,13 +415,18 @@ async fn main() {
          ---END---\n"
     )).await.0;
     step_times.push(("finalize_case", t0.elapsed()));
-    let finalize_ok = extract_field(&resp_finalize, "INTENT_PAYLOAD", "purpose").as_deref() == Some("case_finalized");
+    let finalize_ok = extract_field(&resp_finalize, "INTENT_PAYLOAD", "purpose").as_deref()
+        == Some("case_finalized");
 
     let cycle_total = t_cycle_start.elapsed();
     for (step, dt) in &step_times {
         println!("      {step}: {:.2}ms", dt.as_secs_f64() * 1000.0);
     }
-    println!("      TOTAL cycle (8 round-trips TCP): {:.2}ms -- finalize_case reussi: {}", cycle_total.as_secs_f64() * 1000.0, finalize_ok);
+    println!(
+        "      TOTAL cycle (8 round-trips TCP): {:.2}ms -- finalize_case reussi: {}",
+        cycle_total.as_secs_f64() * 1000.0,
+        finalize_ok
+    );
     println!();
 
     // ============================================================
@@ -399,7 +446,10 @@ async fn main() {
         let mut lat = Vec::with_capacity(20);
         for _ in 0..20 {
             let t0 = Instant::now();
-            let _ = http.get(format!("http://127.0.0.1:{REST_PORT}{ep}")).send().await;
+            let _ = http
+                .get(format!("http://127.0.0.1:{REST_PORT}{ep}"))
+                .send()
+                .await;
             lat.push(t0.elapsed().as_secs_f64() * 1000.0);
         }
         println!("{}", stats_line(&format!("GET {ep}"), lat));
@@ -430,11 +480,20 @@ async fn main() {
         )).await;
         change_lat.push(dt.as_secs_f64() * 1000.0);
     }
-    println!("{}", stats_line("NoChange (parent identique)", nochange_lat.clone()));
-    println!("{}", stats_line("Changement reel (diff calcule)", change_lat.clone()));
+    println!(
+        "{}",
+        stats_line("NoChange (parent identique)", nochange_lat.clone())
+    );
+    println!(
+        "{}",
+        stats_line("Changement reel (diff calcule)", change_lat.clone())
+    );
     let mean_nc: f64 = nochange_lat.iter().sum::<f64>() / nochange_lat.len() as f64;
     let mean_c: f64 = change_lat.iter().sum::<f64>() / change_lat.len() as f64;
-    println!("      delta moyen attribuable au calcul de diff reel: {:.3}ms\n", mean_c - mean_nc);
+    println!(
+        "      delta moyen attribuable au calcul de diff reel: {:.3}ms\n",
+        mean_c - mean_nc
+    );
 
     // ============================================================
     // Point 8: croissance reelle de la DB
@@ -442,7 +501,8 @@ async fn main() {
     println!("--- Point 8/10: Croissance de la base SQLite ---");
     tokio::time::sleep(Duration::from_millis(200)).await;
     let db_size_after = std::fs::metadata(DB_PATH).map(|m| m.len()).unwrap_or(0);
-    let total_messages_sent = n_latency + sizes.len() + n_sig + n_sig + step_times.len() + 1 + 15 + 15;
+    let total_messages_sent =
+        n_latency + sizes.len() + n_sig + n_sig + step_times.len() + 1 + 15 + 15;
     let growth = db_size_after.saturating_sub(db_size_before);
     println!(
         "      taille avant: {db_size_before} octets, apres: {db_size_after} octets, croissance: {growth} octets sur ~{total_messages_sent} messages envoyes par ce benchmark -> ~{:.0} octets/message (moyenne grossiere, inclut index/overhead SQLite, pas juste les octets utiles)\n",
@@ -460,13 +520,19 @@ async fn main() {
     ];
     for q in &graphify_queries {
         let t0 = Instant::now();
-        let resp = http.get(format!("http://127.0.0.1:{REST_PORT}{q}")).send().await;
+        let resp = http
+            .get(format!("http://127.0.0.1:{REST_PORT}{q}"))
+            .send()
+            .await;
         let dt = t0.elapsed();
         match resp {
             Ok(r) => {
                 let body: serde_json::Value = r.json().await.unwrap_or_default();
                 let node_count = body["nodes"].as_array().map(|a| a.len()).unwrap_or(0);
-                println!("      GET {q} -> {:.2}ms, {node_count} noeud(s)", dt.as_secs_f64() * 1000.0);
+                println!(
+                    "      GET {q} -> {:.2}ms, {node_count} noeud(s)",
+                    dt.as_secs_f64() * 1000.0
+                );
             }
             Err(e) => println!("      GET {q} -> echec: {e}"),
         }

@@ -62,40 +62,68 @@ pub struct Device {
 
 /// La cle publique a-t-elle la bonne forme pour l'algorithme ?
 pub fn valid_public_key(alg: Alg, hex_key: &str) -> bool {
-    let Ok(bytes) = hex::decode(hex_key.trim()) else { return false };
+    let Ok(bytes) = hex::decode(hex_key.trim()) else {
+        return false;
+    };
     match alg {
-        Alg::Ed25519 => <[u8; 32]>::try_from(bytes.as_slice()).ok()
-            .and_then(|b| ed25519_dalek::VerifyingKey::from_bytes(&b).ok()).is_some(),
-        Alg::Es256 => bytes.len() == 65 && bytes[0] == 4 && p256::ecdsa::VerifyingKey::from_sec1_bytes(&bytes).is_ok(),
+        Alg::Ed25519 => <[u8; 32]>::try_from(bytes.as_slice())
+            .ok()
+            .and_then(|b| ed25519_dalek::VerifyingKey::from_bytes(&b).ok())
+            .is_some(),
+        Alg::Es256 => {
+            bytes.len() == 65
+                && bytes[0] == 4
+                && p256::ecdsa::VerifyingKey::from_sec1_bytes(&bytes).is_ok()
+        }
     }
 }
 
 /// Le defi que la cle doit signer pour une demande.
 pub fn challenge(approval_id: &str, args_sha256: Option<&str>) -> String {
     let mut h = Sha256::new();
-    h.update(format!("amthe-device-v1\n{approval_id}\n{}", args_sha256.unwrap_or("")).as_bytes());
+    h.update(
+        format!(
+            "amthe-device-v1\n{approval_id}\n{}",
+            args_sha256.unwrap_or("")
+        )
+        .as_bytes(),
+    );
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(h.finalize())
 }
 
 fn b64(v: &str) -> Option<Vec<u8>> {
     let t = v.trim().trim_end_matches('=');
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(t).ok()
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(t)
+        .ok()
 }
 
 /// Verifie une assertion. Ok(nouveau compteur), ou la raison du refus.
-pub fn verify(dev: &Device, approval_id: &str, args_sha256: Option<&str>,
-              authenticator_data_b64: &str, client_data_b64: &str, signature_b64: &str) -> Result<u32, &'static str> {
+pub fn verify(
+    dev: &Device,
+    approval_id: &str,
+    args_sha256: Option<&str>,
+    authenticator_data_b64: &str,
+    client_data_b64: &str,
+    signature_b64: &str,
+) -> Result<u32, &'static str> {
     let auth = b64(authenticator_data_b64).ok_or("device_bad_encoding")?;
     let client = b64(client_data_b64).ok_or("device_bad_encoding")?;
     let sig = b64(signature_b64).ok_or("device_bad_encoding")?;
     if auth.len() < 37 || client.len() > 4096 {
         return Err("device_bad_authenticator_data");
     }
-    let cd: serde_json::Value = serde_json::from_slice(&client).map_err(|_| "device_bad_client_data")?;
+    let cd: serde_json::Value =
+        serde_json::from_slice(&client).map_err(|_| "device_bad_client_data")?;
     if cd.get("type").and_then(|v| v.as_str()) != Some("webauthn.get") {
         return Err("device_bad_type");
     }
-    if cd.get("challenge").and_then(|v| v.as_str()).map(|c| c.trim_end_matches('=')) != Some(challenge(approval_id, args_sha256).as_str()) {
+    if cd
+        .get("challenge")
+        .and_then(|v| v.as_str())
+        .map(|c| c.trim_end_matches('='))
+        != Some(challenge(approval_id, args_sha256).as_str())
+    {
         return Err("device_wrong_challenge");
     }
     if cd.get("origin").and_then(|v| v.as_str()) != Some(dev.origin.as_str()) {
@@ -117,15 +145,20 @@ pub fn verify(dev: &Device, approval_id: &str, args_sha256: Option<&str>,
     let ok = match dev.alg {
         Alg::Ed25519 => {
             use ed25519_dalek::Verifier;
-            let k = <[u8; 32]>::try_from(key.as_slice()).ok().and_then(|b| ed25519_dalek::VerifyingKey::from_bytes(&b).ok())
+            let k = <[u8; 32]>::try_from(key.as_slice())
+                .ok()
+                .and_then(|b| ed25519_dalek::VerifyingKey::from_bytes(&b).ok())
                 .ok_or("device_bad_key")?;
             let s = <[u8; 64]>::try_from(sig.as_slice()).map_err(|_| "device_bad_signature")?;
-            k.verify(&signed, &ed25519_dalek::Signature::from_bytes(&s)).is_ok()
+            k.verify(&signed, &ed25519_dalek::Signature::from_bytes(&s))
+                .is_ok()
         }
         Alg::Es256 => {
             use p256::ecdsa::signature::Verifier;
-            let k = p256::ecdsa::VerifyingKey::from_sec1_bytes(&key).map_err(|_| "device_bad_key")?;
-            let s = p256::ecdsa::DerSignature::from_bytes(&sig).map_err(|_| "device_bad_signature")?;
+            let k =
+                p256::ecdsa::VerifyingKey::from_sec1_bytes(&key).map_err(|_| "device_bad_key")?;
+            let s =
+                p256::ecdsa::DerSignature::from_bytes(&sig).map_err(|_| "device_bad_signature")?;
             k.verify(&signed, &s).is_ok()
         }
     };
@@ -146,7 +179,10 @@ pub fn required_for(mode: &str, note: Option<&str>) -> bool {
     match mode {
         "all" => true,
         "changes" => note.unwrap_or("").split(", ").any(|p| {
-            matches!(p.split_once('=').map(|(k, _)| k), Some("replaces" | "country_changed" | "new_values"))
+            matches!(
+                p.split_once('=').map(|(k, _)| k),
+                Some("replaces" | "country_changed" | "new_values")
+            )
         }),
         _ => false,
     }
@@ -180,8 +216,16 @@ mod tests {
         let sk = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
         let pk = hex::encode(sk.verifying_key().to_sec1_point(false).as_bytes());
         assert!(valid_public_key(Alg::Es256, &pk));
-        let dev = Device { approver: "human_a".into(), credential_id: "c1".into(), alg: Alg::Es256, public_key: pk,
-                           rp_id: "amthe.example".into(), origin: "https://amthe.example".into(), require_uv: false, counter: 5 };
+        let dev = Device {
+            approver: "human_a".into(),
+            credential_id: "c1".into(),
+            alg: Alg::Es256,
+            public_key: pk,
+            rp_id: "amthe.example".into(),
+            origin: "https://amthe.example".into(),
+            require_uv: false,
+            counter: 5,
+        };
         let h = "ab".repeat(32);
         let ch = challenge("ap1", Some(&h));
         let sign = |auth: &[u8], client: &[u8]| -> String {
@@ -189,33 +233,118 @@ mod tests {
             enc(s.to_der().as_bytes())
         };
         let (auth, client) = assertion("amthe.example", "https://amthe.example", &ch, 0x01, 6);
-        assert_eq!(verify(&dev, "ap1", Some(&h), &enc(&auth), &enc(&client), &sign(&auth, &client)), Ok(6));
+        assert_eq!(
+            verify(
+                &dev,
+                "ap1",
+                Some(&h),
+                &enc(&auth),
+                &enc(&client),
+                &sign(&auth, &client)
+            ),
+            Ok(6)
+        );
         // Autre demande, autres arguments : le defi ne correspond plus.
-        assert_eq!(verify(&dev, "ap2", Some(&h), &enc(&auth), &enc(&client), &sign(&auth, &client)), Err("device_wrong_challenge"));
-        assert_eq!(verify(&dev, "ap1", Some(&"cd".repeat(32)), &enc(&auth), &enc(&client), &sign(&auth, &client)), Err("device_wrong_challenge"));
+        assert_eq!(
+            verify(
+                &dev,
+                "ap2",
+                Some(&h),
+                &enc(&auth),
+                &enc(&client),
+                &sign(&auth, &client)
+            ),
+            Err("device_wrong_challenge")
+        );
+        assert_eq!(
+            verify(
+                &dev,
+                "ap1",
+                Some(&"cd".repeat(32)),
+                &enc(&auth),
+                &enc(&client),
+                &sign(&auth, &client)
+            ),
+            Err("device_wrong_challenge")
+        );
         // Bouton pas presse.
         let (a0, c0) = assertion("amthe.example", "https://amthe.example", &ch, 0x00, 7);
-        assert_eq!(verify(&dev, "ap1", Some(&h), &enc(&a0), &enc(&c0), &sign(&a0, &c0)), Err("device_user_not_present"));
+        assert_eq!(
+            verify(&dev, "ap1", Some(&h), &enc(&a0), &enc(&c0), &sign(&a0, &c0)),
+            Err("device_user_not_present")
+        );
         // Site d'hameconnage : autre origine, autre rp_id.
         let (a1, c1) = assertion("amthe.example", "https://amthe-example.evil", &ch, 0x01, 7);
-        assert_eq!(verify(&dev, "ap1", Some(&h), &enc(&a1), &enc(&c1), &sign(&a1, &c1)), Err("device_wrong_origin"));
+        assert_eq!(
+            verify(&dev, "ap1", Some(&h), &enc(&a1), &enc(&c1), &sign(&a1, &c1)),
+            Err("device_wrong_origin")
+        );
         let (a2, c2) = assertion("evil.example", "https://amthe.example", &ch, 0x01, 7);
-        assert_eq!(verify(&dev, "ap1", Some(&h), &enc(&a2), &enc(&c2), &sign(&a2, &c2)), Err("device_wrong_rp_id"));
+        assert_eq!(
+            verify(&dev, "ap1", Some(&h), &enc(&a2), &enc(&c2), &sign(&a2, &c2)),
+            Err("device_wrong_rp_id")
+        );
         // Compteur qui ne monte pas : cle clonee ou rejeu.
         let (a3, c3) = assertion("amthe.example", "https://amthe.example", &ch, 0x01, 5);
-        assert_eq!(verify(&dev, "ap1", Some(&h), &enc(&a3), &enc(&c3), &sign(&a3, &c3)), Err("device_counter_replayed"));
+        assert_eq!(
+            verify(&dev, "ap1", Some(&h), &enc(&a3), &enc(&c3), &sign(&a3, &c3)),
+            Err("device_counter_replayed")
+        );
         // Signature d'une autre cle, ou donnees modifiees apres signature.
         let other = p256::ecdsa::SigningKey::from_slice(&[9u8; 32]).unwrap();
         let s: p256::ecdsa::Signature = other.sign(&signed(&auth, &client));
-        assert_eq!(verify(&dev, "ap1", Some(&h), &enc(&auth), &enc(&client), &enc(s.to_der().as_bytes())), Err("device_bad_signature"));
+        assert_eq!(
+            verify(
+                &dev,
+                "ap1",
+                Some(&h),
+                &enc(&auth),
+                &enc(&client),
+                &enc(s.to_der().as_bytes())
+            ),
+            Err("device_bad_signature")
+        );
         let mut tampered = auth.clone();
         tampered[36] = 99;
-        assert_eq!(verify(&dev, "ap1", Some(&h), &enc(&tampered), &enc(&client), &sign(&auth, &client)), Err("device_bad_signature"));
+        assert_eq!(
+            verify(
+                &dev,
+                "ap1",
+                Some(&h),
+                &enc(&tampered),
+                &enc(&client),
+                &sign(&auth, &client)
+            ),
+            Err("device_bad_signature")
+        );
         // UV exige : il faut aussi le code ou l'empreinte.
-        let strict = Device { require_uv: true, ..dev.clone() };
-        assert_eq!(verify(&strict, "ap1", Some(&h), &enc(&auth), &enc(&client), &sign(&auth, &client)), Err("device_user_not_verified"));
+        let strict = Device {
+            require_uv: true,
+            ..dev.clone()
+        };
+        assert_eq!(
+            verify(
+                &strict,
+                "ap1",
+                Some(&h),
+                &enc(&auth),
+                &enc(&client),
+                &sign(&auth, &client)
+            ),
+            Err("device_user_not_verified")
+        );
         let (a5, c5) = assertion("amthe.example", "https://amthe.example", &ch, 0x05, 8);
-        assert_eq!(verify(&strict, "ap1", Some(&h), &enc(&a5), &enc(&c5), &sign(&a5, &c5)), Ok(8));
+        assert_eq!(
+            verify(
+                &strict,
+                "ap1",
+                Some(&h),
+                &enc(&a5),
+                &enc(&c5),
+                &sign(&a5, &c5)
+            ),
+            Ok(8)
+        );
     }
 
     #[test]
@@ -226,18 +355,43 @@ mod tests {
         assert!(valid_public_key(Alg::Ed25519, &pk));
         assert!(!valid_public_key(Alg::Es256, &pk));
         assert!(!valid_public_key(Alg::Ed25519, "zz"));
-        let dev = Device { approver: "h".into(), credential_id: "c".into(), alg: Alg::Ed25519, public_key: pk,
-                           rp_id: "localhost".into(), origin: "http://localhost:8080".into(), require_uv: false, counter: 0 };
+        let dev = Device {
+            approver: "h".into(),
+            credential_id: "c".into(),
+            alg: Alg::Ed25519,
+            public_key: pk,
+            rp_id: "localhost".into(),
+            origin: "http://localhost:8080".into(),
+            require_uv: false,
+            counter: 0,
+        };
         let ch = challenge("ap", None);
         let (auth, client) = assertion("localhost", "http://localhost:8080", &ch, 0x01, 0);
         let sig = sk.sign(&signed(&auth, &client));
-        assert_eq!(verify(&dev, "ap", None, &enc(&auth), &enc(&client), &enc(&sig.to_bytes())), Ok(0), "cle sans compteur");
-        assert_eq!(verify(&dev, "ap", None, "!!", &enc(&client), &enc(&sig.to_bytes())), Err("device_bad_encoding"));
+        assert_eq!(
+            verify(
+                &dev,
+                "ap",
+                None,
+                &enc(&auth),
+                &enc(&client),
+                &enc(&sig.to_bytes())
+            ),
+            Ok(0),
+            "cle sans compteur"
+        );
+        assert_eq!(
+            verify(&dev, "ap", None, "!!", &enc(&client), &enc(&sig.to_bytes())),
+            Err("device_bad_encoding")
+        );
         assert_eq!(Alg::parse("ES256"), Some(Alg::Es256));
         assert_eq!(Alg::parse("-8"), Some(Alg::Ed25519));
         assert_eq!(Alg::parse("rs256"), None);
         assert!(required_for("all", None));
-        assert!(required_for("changes", Some("new_values=to_iban, replaces=to_iban")));
+        assert!(required_for(
+            "changes",
+            Some("new_values=to_iban, replaces=to_iban")
+        ));
         assert!(!required_for("changes", Some("above_approved=to_iban")));
         assert!(!required_for("", Some("replaces=to_iban")));
     }

@@ -28,7 +28,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -87,44 +89,63 @@ async fn main() {
 
     // ---- Scenario 1: toutes les entites referencees (par id) ----
     println!("[1/3] Toutes les entites referencees par id (aucun W608 attendu)...");
-    let resp1 = send(port, &payload(
-        "DEFINE Party AS Entity [id=e001]\n\
+    let resp1 = send(
+        port,
+        &payload(
+            "DEFINE Party AS Entity [id=e001]\n\
          DEFINE Competitor AS Entity [id=e002]\n",
-        "RELATION [type=ACQUIRED_BY, subject=e001, object=e002]\n",
-    )).await;
+            "RELATION [type=ACQUIRED_BY, subject=e001, object=e002]\n",
+        ),
+    )
+    .await;
     let has_w608_1 = resp1.contains("W608");
     println!("      W608_present={}", has_w608_1);
     if has_w608_1 {
-        failures.push(format!("scenario 1: toutes referencees, aucun W608 attendu, reponse: {}", resp1));
+        failures.push(format!(
+            "scenario 1: toutes referencees, aucun W608 attendu, reponse: {}",
+            resp1
+        ));
     }
 
     // ---- Scenario 2: reproduction exacte de legal_003 -- Agreement orphelin ----
     println!("[2/3] Agreement (e004) defini mais jamais reference (sujet mal cable sur e001)...");
-    let resp2 = send(port, &payload(
-        "DEFINE Party AS Entity [id=e001]\n\
+    let resp2 = send(
+        port,
+        &payload(
+            "DEFINE Party AS Entity [id=e001]\n\
          DEFINE Competitor AS Entity [id=e002]\n\
          DEFINE Acquisition AS Event [id=e003]\n\
          DEFINE Agreement AS Contract [id=e004]\n",
-        // Operateurs officiels (TERMINATES_IF/REQUIRES de legal_003 d'origine sont
-        // hors catalogue et seraient rejetes E101 par la whitelist avant meme
-        // d'atteindre la detection W608 testee ici). Meme graphe : e004 jamais
-        // reference.
-        "RELATION [type=ENTAILS, subject=e001, object=e003]\n\
+            // Operateurs officiels (TERMINATES_IF/REQUIRES de legal_003 d'origine sont
+            // hors catalogue et seraient rejetes E101 par la whitelist avant meme
+            // d'atteindre la detection W608 testee ici). Meme graphe : e004 jamais
+            // reference.
+            "RELATION [type=ENTAILS, subject=e001, object=e003]\n\
          RELATION [type=INVOLVES, subject=e003, object=e002]\n",
-    )).await;
-    let has_w608_2 = resp2.contains("W608") && resp2.contains("e004") && resp2.contains("Agreement");
+        ),
+    )
+    .await;
+    let has_w608_2 =
+        resp2.contains("W608") && resp2.contains("e004") && resp2.contains("Agreement");
     println!("      W608_present_et_nomme_Agreement={}", has_w608_2);
     if !has_w608_2 {
-        failures.push(format!("scenario 2: Agreement (e004) orphelin doit produire W608 le nommant, reponse: {}", resp2));
+        failures.push(format!(
+            "scenario 2: Agreement (e004) orphelin doit produire W608 le nommant, reponse: {}",
+            resp2
+        ));
     }
 
     // ---- Scenario 3: reference par NOM plutot que par id (style legal_001) ----
     println!("[3/3] Reference par nom (Tenant/Rent), pas par id (aucun W608 attendu)...");
-    let resp3 = send(port, &payload(
-        "DEFINE Tenant AS Party [id=e001]\n\
+    let resp3 = send(
+        port,
+        &payload(
+            "DEFINE Tenant AS Party [id=e001]\n\
          DEFINE Rent AS Obligation [id=e002]\n",
-        "RELATION [type=MUST, subject=Tenant, object=Rent]\n",
-    )).await;
+            "RELATION [type=MUST, subject=Tenant, object=Rent]\n",
+        ),
+    )
+    .await;
     let has_w608_3 = resp3.contains("W608");
     println!("      W608_present={}", has_w608_3);
     if has_w608_3 {

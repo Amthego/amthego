@@ -16,11 +16,11 @@
 //! - Les arbitres en peer review doivent correspondre aux clés publiques enregistrées
 //! - Finality requiert quorum_size() signatures distinctes de la RestrictedCouncil
 
-use std::sync::Arc;
+use crate::adn_store::AdnStore;
+use crate::restricted_council::RestrictedCouncil;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use crate::restricted_council::RestrictedCouncil;
-use crate::adn_store::AdnStore;
+use std::sync::Arc;
 
 /// Niveaux d'autorité pour les arbitres (hiérarchie de décision)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -137,17 +137,11 @@ pub trait ArbitrageManager {
     ) -> Result<String, ArbitrationError>;
 
     /// Assigner des arbitres à un dossier (round-robin sur les arbitres actifs)
-    fn assign_arbiters(
-        &self,
-        case_id: &str,
-        count: usize,
-    ) -> Result<Vec<String>, ArbitrationError>;
+    fn assign_arbiters(&self, case_id: &str, count: usize)
+        -> Result<Vec<String>, ArbitrationError>;
 
     /// Soumettre un ruling signé d'un arbitre
-    fn submit_ruling(
-        &self,
-        ruling: ArbitrationRuling,
-    ) -> Result<(), ArbitrationError>;
+    fn submit_ruling(&self, ruling: ArbitrationRuling) -> Result<(), ArbitrationError>;
 
     /// Ajouter une signature de peer review (un arbitre valide un ruling)
     fn peer_review(
@@ -158,16 +152,10 @@ pub trait ArbitrageManager {
     ) -> Result<(), ArbitrationError>;
 
     /// Finaliser un cas quand quorum de peer reviews atteint
-    fn finalize_case(
-        &self,
-        case_id: &str,
-    ) -> Result<ArbitrationRulingFinal, ArbitrationError>;
+    fn finalize_case(&self, case_id: &str) -> Result<ArbitrationRulingFinal, ArbitrationError>;
 
     /// Escalader un cas au conseil restreint (expert override ou stalemate)
-    fn escalate_to_council(
-        &self,
-        case_id: &str,
-    ) -> Result<(), ArbitrationError>;
+    fn escalate_to_council(&self, case_id: &str) -> Result<(), ArbitrationError>;
 }
 
 /// Erreurs du système d'arbitrage
@@ -192,7 +180,11 @@ impl std::fmt::Display for ArbitrationError {
             Self::RulingNotFound(id) => write!(f, "Ruling '{}' not found", id),
             Self::InvalidSignature => write!(f, "Signature verification failed"),
             Self::QuorumNotReached(current, required) => {
-                write!(f, "Quorum not reached: {} of {} signatures", current, required)
+                write!(
+                    f,
+                    "Quorum not reached: {} of {} signatures",
+                    current, required
+                )
             }
             Self::CaseAlreadyFinalized(id) => write!(f, "Case '{}' already finalized", id),
             Self::UnauthorizedArbiter(id) => write!(f, "Arbiter '{}' not authorized", id),
@@ -233,7 +225,8 @@ pub async fn open_case_async(
 
     log::info!(
         "[Arbitrage] Case {} opened (contradiction: {:?})",
-        case_id, contradiction_type
+        case_id,
+        contradiction_type
     );
     Ok(case_id)
 }
@@ -257,9 +250,10 @@ pub async fn assign_arbiters_async(
     };
 
     if case.status != "Open" {
-        return Err(ArbitrationError::ArbitersAssignmentFailed(
-            format!("Case {} not in Open status", case_id),
-        ));
+        return Err(ArbitrationError::ArbitersAssignmentFailed(format!(
+            "Case {} not in Open status",
+            case_id
+        )));
     }
 
     let assigned = {
@@ -274,8 +268,7 @@ pub async fn assign_arbiters_async(
         ));
     }
 
-    let assigned_json = serde_json::to_string(&assigned)
-        .unwrap_or_else(|_| "[]".to_string());
+    let assigned_json = serde_json::to_string(&assigned).unwrap_or_else(|_| "[]".to_string());
 
     let now = Utc::now();
     use crate::adn_store::ArbitrageCase;
@@ -322,18 +315,22 @@ pub async fn submit_ruling_async(
     };
 
     if case.status != "InProgress" {
-        return Err(ArbitrationError::ArbitersAssignmentFailed(
-            format!("Case {} not in InProgress status", ruling.case_id),
-        ));
+        return Err(ArbitrationError::ArbitersAssignmentFailed(format!(
+            "Case {} not in InProgress status",
+            ruling.case_id
+        )));
     }
 
-    let assigned_arbiters: Vec<String> = case.assigned_arbiters
+    let assigned_arbiters: Vec<String> = case
+        .assigned_arbiters
         .as_ref()
         .and_then(|s| serde_json::from_str(s).ok())
         .unwrap_or_default();
 
     if !assigned_arbiters.contains(&ruling.arbiter_id) {
-        return Err(ArbitrationError::UnauthorizedArbiter(ruling.arbiter_id.clone()));
+        return Err(ArbitrationError::UnauthorizedArbiter(
+            ruling.arbiter_id.clone(),
+        ));
     }
 
     use crate::adn_store::DbArbitrationRuling;
@@ -372,7 +369,8 @@ pub async fn submit_ruling_async(
 
     log::info!(
         "[Arbitrage] Ruling submitted by {} on case {}",
-        ruling.arbiter_id, ruling.case_id
+        ruling.arbiter_id,
+        ruling.case_id
     );
     Ok(())
 }
@@ -384,7 +382,13 @@ pub async fn peer_review_async(
     review_signature: String,
 ) -> Result<(), ArbitrationError> {
     let payload = format!("{}||{}", reviewing_arbiter_id, ruling_id);
-    verify_ruling_signatures(adn_store, &reviewing_arbiter_id, &payload, &review_signature).await?;
+    verify_ruling_signatures(
+        adn_store,
+        &reviewing_arbiter_id,
+        &payload,
+        &review_signature,
+    )
+    .await?;
 
     let _ruling = {
         let adn = adn_store.lock().await;
@@ -412,10 +416,7 @@ pub async fn peer_review_async(
             .map_err(|e| ArbitrationError::DatabaseError(e.to_string()))?;
     }
 
-    log::info!(
-        "[Arbitrage] Peer review added to ruling {}",
-        ruling_id
-    );
+    log::info!("[Arbitrage] Peer review added to ruling {}", ruling_id);
     Ok(())
 }
 
@@ -478,7 +479,9 @@ pub async fn finalize_case_async(
     }
 
     // Convert DB ruling to application type
-    let (decision, justification) = db_ruling.ruling_text.split_once(" | ")
+    let (decision, justification) = db_ruling
+        .ruling_text
+        .split_once(" | ")
         .map(|(d, j)| (d.to_string(), j.to_string()))
         .unwrap_or((db_ruling.ruling_text.clone(), String::new()));
 
@@ -558,11 +561,7 @@ pub fn select_arbiters_round_robin(adn: &AdnStore, count: usize) -> Result<Vec<S
         return Err("No active arbiters registered".to_string());
     }
 
-    let selected: Vec<String> = arbiters
-        .iter()
-        .cycle()
-        .take(count).cloned()
-        .collect();
+    let selected: Vec<String> = arbiters.iter().cycle().take(count).cloned().collect();
 
     Ok(selected)
 }
@@ -600,8 +599,8 @@ pub async fn verify_ruling_signatures(
         adn.get_arbiter_public_key(arbiter_id)
             .map_err(|e| ArbitrationError::DatabaseError(e.to_string()))?
     };
-    let public_key_hex = public_key_hex
-        .ok_or_else(|| ArbitrationError::ArbiterNotFound(arbiter_id.to_string()))?;
+    let public_key_hex =
+        public_key_hex.ok_or_else(|| ArbitrationError::ArbiterNotFound(arbiter_id.to_string()))?;
 
     match crate::signing::verify_raw(payload.as_bytes(), &public_key_hex, signature) {
         crate::signing::SignatureCheck::Valid => Ok(()),
@@ -631,8 +630,14 @@ pub async fn register_arbiter_async(
         AuthorityLevel::Expert => "expert",
     };
     let adn = adn_store.lock().await;
-    adn.save_arbiter(arbiter_id, public_key_hex, level_str, stake_amount as i64, true)
-        .map_err(|e| ArbitrationError::DatabaseError(e.to_string()))
+    adn.save_arbiter(
+        arbiter_id,
+        public_key_hex,
+        level_str,
+        stake_amount as i64,
+        true,
+    )
+    .map_err(|e| ArbitrationError::DatabaseError(e.to_string()))
 }
 
 pub fn check_finality_threshold(
@@ -643,7 +648,10 @@ pub fn check_finality_threshold(
     if peer_review_count >= required {
         Ok(())
     } else {
-        Err(ArbitrationError::QuorumNotReached(peer_review_count, required))
+        Err(ArbitrationError::QuorumNotReached(
+            peer_review_count,
+            required,
+        ))
     }
 }
 
@@ -718,11 +726,8 @@ mod tests {
 
     #[test]
     fn test_finality_threshold_fail() {
-        let council = RestrictedCouncil::new(vec![
-            "a".to_string(),
-            "b".to_string(),
-            "c".to_string(),
-        ]);
+        let council =
+            RestrictedCouncil::new(vec!["a".to_string(), "b".to_string(), "c".to_string()]);
         let result = check_finality_threshold(1, &council);
         assert!(result.is_err());
     }
@@ -763,41 +768,68 @@ mod tests {
         let signing_key = crate::signing::generate_signing_key();
         let public_key_hex = hex::encode(signing_key.verifying_key().to_bytes());
 
-        register_arbiter_async(&adn_store, "arbiter_alice", &public_key_hex, AuthorityLevel::Senior, 100_000)
-            .await
-            .unwrap();
+        register_arbiter_async(
+            &adn_store,
+            "arbiter_alice",
+            &public_key_hex,
+            AuthorityLevel::Senior,
+            100_000,
+        )
+        .await
+        .unwrap();
 
         let payload = "ruling_001||accept_assertion_A||justification texte";
         let signature = signing_key.sign(payload.as_bytes());
         let signature_hex = hex::encode(signature.to_bytes());
 
         // Signature valide, du bon arbitre, sur le bon payload -> accepte.
-        let ok = verify_ruling_signatures(&adn_store, "arbiter_alice", payload, &signature_hex).await;
-        assert!(ok.is_ok(), "expected valid signature to verify, got {:?}", ok);
+        let ok =
+            verify_ruling_signatures(&adn_store, "arbiter_alice", payload, &signature_hex).await;
+        assert!(
+            ok.is_ok(),
+            "expected valid signature to verify, got {:?}",
+            ok
+        );
 
         // Meme signature, mais payload different (ruling falsifie) -> rejete.
         let tampered = verify_ruling_signatures(
-            &adn_store, "arbiter_alice", "ruling_001||accept_assertion_B||justification texte", &signature_hex,
-        ).await;
+            &adn_store,
+            "arbiter_alice",
+            "ruling_001||accept_assertion_B||justification texte",
+            &signature_hex,
+        )
+        .await;
         assert!(tampered.is_err(), "tampered payload must not verify");
 
         // Meme signature valide, mais attribuee a un AUTRE arbitre enregistre
         // avec une cle differente -> rejete (usurpation d'identite).
         let other_key = crate::signing::generate_signing_key();
         let other_key_hex = hex::encode(other_key.verifying_key().to_bytes());
-        register_arbiter_async(&adn_store, "arbiter_bob", &other_key_hex, AuthorityLevel::Trainee, 0)
-            .await
-            .unwrap();
-        let impersonation = verify_ruling_signatures(&adn_store, "arbiter_bob", payload, &signature_hex).await;
-        assert!(impersonation.is_err(), "alice's signature must not verify under bob's key");
+        register_arbiter_async(
+            &adn_store,
+            "arbiter_bob",
+            &other_key_hex,
+            AuthorityLevel::Trainee,
+            0,
+        )
+        .await
+        .unwrap();
+        let impersonation =
+            verify_ruling_signatures(&adn_store, "arbiter_bob", payload, &signature_hex).await;
+        assert!(
+            impersonation.is_err(),
+            "alice's signature must not verify under bob's key"
+        );
     }
 
     #[test]
     fn test_contradiction_type_variants() {
-        let types = [ContradictionType::MutuallyExclusive,
+        let types = [
+            ContradictionType::MutuallyExclusive,
             ContradictionType::LogicalBreak,
             ContradictionType::RefusalToComply,
-            ContradictionType::InvalidProof];
+            ContradictionType::InvalidProof,
+        ];
         assert_eq!(types.len(), 4);
         assert_eq!(types[0], ContradictionType::MutuallyExclusive);
     }
@@ -829,7 +861,7 @@ mod tests {
     async fn test_open_case_async_malicious_payload() {
         // Test: ouverture d'un cas avec détection de payload malveillant (description vide)
         let adn_store = Arc::new(tokio::sync::Mutex::new(
-            crate::adn_store::AdnStore::open(":memory:").unwrap()
+            crate::adn_store::AdnStore::open(":memory:").unwrap(),
         ));
 
         let result = open_case_async(
@@ -837,7 +869,8 @@ mod tests {
             "malicious_agent".to_string(),
             ContradictionType::InvalidProof,
             String::new(), // Empty description simulates malicious input
-        ).await;
+        )
+        .await;
 
         // The operation should succeed even with empty description, as it's valid AMTHE
         assert!(result.is_ok());
@@ -877,7 +910,9 @@ mod tests {
             case_id: "case_human_001".to_string(),
             arbiter_id: "expert_arbiter".to_string(),
             decision: "accept_assertion_A_after_manual_review".to_string(),
-            justification: "Human expert determined assertion A is legally sound and technically correct".to_string(),
+            justification:
+                "Human expert determined assertion A is legally sound and technically correct"
+                    .to_string(),
             signature: "ed25519_signature_from_expert_key".to_string(),
             ruled_at: Utc::now(),
         };

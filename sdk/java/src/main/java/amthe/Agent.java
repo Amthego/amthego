@@ -36,6 +36,8 @@ public final class Agent {
     public String host;
     public int port;
     public int timeoutMs = 30000;
+    /** The last policy_seq sent, shared with the Python, TypeScript and Go SDKs: the key file without .key, plus .seq. */
+    public Path seqFile;
     private final PrivateKey key;
 
     /** Optional parts of an action_request. */
@@ -83,6 +85,7 @@ public final class Agent {
             Files.write(file, seed);
         }
         this.name = name;
+        this.seqFile = file.resolveSibling(file.getFileName().toString().replaceAll("\\.key$", "") + ".seq");
         this.key = Signing.privateKeyFromSeed(seed);
         this.publicKey = Signing.publicHexFromSeed(seed);
         String h = System.getenv("AMTHE_HOST");
@@ -249,5 +252,187 @@ public final class Agent {
         List<Map<String, String>> rules = new ArrayList<>();
         for (Wire.Block b : r.blocks) if (b.name().equals("POLICY_RULE")) rules.add(b.fields());
         return rules;
+    }
+
+    // ---- trees and compact Amthe (2026-12-21) ----
+
+    private Response sendTo(String receiver, List<Map<String, String>> rels) throws Exception {
+        Map<String, String> in = new LinkedHashMap<>();
+        if (receiver != null && !receiver.isEmpty()) in.put("receiver", receiver);
+        return send("inform", rels, in);
+    }
+
+    /** Sends a nested JSON document (see {@link Tree#toRelations}); returns {treeId, response}. treeId null picks a fresh one. */
+    public Object[] sendTree(String receiver, Object tree, String treeId, String source, String nonce) throws Exception {
+        String id = treeId != null ? treeId : "tree_" + newId().substring(0, 12);
+        return new Object[] {id, sendTo(receiver, Tree.toRelations(tree, id, source, nonce))};
+    }
+
+    /** The SOURCE commits to a tree (a signed hash, with a salt); returns the nonce the sender must pass. */
+    public String commitTree(Object tree, String treeId) throws Exception {
+        byte[] b = new byte[16];
+        new java.security.SecureRandom().nextBytes(b);
+        String nonce = java.util.HexFormat.of().formatHex(b);
+        String digest = Tree.hash(Tree.toRelations(tree, treeId, name, nonce), treeId);
+        Map<String, String> rel = new LinkedHashMap<>();
+        rel.put("type", "tree_commit");
+        rel.put("subject", treeId);
+        rel.put("object", digest);
+        Response r = sendRelations(List.of(rel));
+        if ("error".equals(r.meta.get("status"))) throw new IllegalStateException("tree_commit refuse : " + r.raw);
+        return nonce;
+    }
+
+    /** Reads a tree back (its last version, or the one that claims {@code source}, if not null). */
+    public Object fetchTree(String treeId, String source) throws Exception {
+        Map<String, String> in = new LinkedHashMap<>();
+        in.put("tree", treeId);
+        in.put("request_id", newId());
+        if (source != null && !source.isEmpty()) in.put("source", source);
+        Response r = send("tree_query", null, in);
+        if (!"tree".equals(r.intent.get("purpose"))) {
+            throw new IllegalStateException("arbre refuse : " + r.intent.getOrDefault("reason", r.intent.get("purpose")));
+        }
+        List<Map<String, String>> rels = new ArrayList<>();
+        for (Wire.Block b : r.blocks) if (b.name().equals("RELATION")) rels.add(b.fields());
+        return Tree.fromRelations(rels, treeId);
+    }
+
+    /** The effective policy as {@link Compact#policyToCompact} and {@link Compact#policyToSymbols} read it. */
+    public Compact.PolicyView policyView() throws Exception {
+        Response r = send("policy_query", null, Map.of("request_id", newId()));
+        if (!"policy".equals(r.intent.get("purpose"))) {
+            throw new IllegalStateException("policy_query refuse : " + r.intent.getOrDefault("reason", r.intent.get("purpose")));
+        }
+        Compact.PolicyView v = new Compact.PolicyView();
+        v.defaultDecision = r.intent.getOrDefault("default", "allow");
+        for (Wire.Block b : r.blocks) {
+            if (b.name().equals("POLICY_IGNORED")) v.ignored.add(b.fields());
+            if (!b.name().equals("POLICY_RULE")) continue;
+            Map<String, String> e = new LinkedHashMap<>(b.fields());
+            String d = e.remove("decision");
+            ("required".equals(d) ? v.required : "permitted".equals(d) ? v.permitted : v.forbidden).add(e);
+        }
+        return v;
+    }
+
+    /** The effective policy written for a model: "compact", or "symboles" (the shortest, and the default). */
+    public String policyText(String fmt) throws Exception {
+        Compact.PolicyView v = policyView();
+        return "compact".equals(fmt) ? Compact.policyToCompact(v) : Compact.policyToSymbols(v);
+    }
+
+    /** Relations written in compact Amthe (by a model), read back without guessing, signed and sent. */
+    public Response sendCompact(String receiver, String text) throws Exception {
+        return sendTo(receiver, Compact.decode(text));
+    }
+
+    // ---- approvals, mandates, revocation, emergency stop (2026-12-21) ----
+
+    /** A strictly increasing policy_seq, shared with the other SDKs through the same file. */
+    private synchronized String nextSeq() throws IOException {
+        java.math.BigInteger last = java.math.BigInteger.ZERO;
+        if (Files.exists(seqFile)) {
+            String t = Files.readString(seqFile).strip();
+            if (t.matches("\\d+")) last = new java.math.BigInteger(t);
+        }
+        java.math.BigInteger now = java.math.BigInteger.valueOf(System.currentTimeMillis()).multiply(java.math.BigInteger.valueOf(1000));
+        java.math.BigInteger seq = now.compareTo(last) > 0 ? now : last.add(java.math.BigInteger.ONE);
+        if (seqFile.getParent() != null) Files.createDirectories(seqFile.getParent());
+        Files.writeString(seqFile, seq.toString());
+        return seq.toString();
+    }
+
+    private static final Map<String, String> CONTROL_DONE = Map.of("key_revoke", "key_revoked", "key_enroll", "key_enrolled",
+            "emergency_stop", "emergency_stop_set", "approval_decision", "approval_recorded", "mandate_grant", "mandate_recorded",
+            "mandate_revoke", "mandate_revoked", "agent_sponsor", "agent_sponsored");
+
+    /** A signed control request; null values are left out. */
+    private Map<String, String> control(String purpose, String... kv) throws Exception {
+        Map<String, String> in = new LinkedHashMap<>();
+        in.put("policy_seq", nextSeq());
+        for (int i = 0; i + 1 < kv.length; i += 2) if (kv[i + 1] != null) in.put(kv[i], kv[i + 1]);
+        Response r = send(purpose, null, in);
+        if (!CONTROL_DONE.get(purpose).equals(r.intent.get("purpose"))) {
+            throw new ControlDenied(purpose, r.intent.getOrDefault("reason", r.intent.getOrDefault("purpose", "refuse")), r);
+        }
+        return r.intent;
+    }
+
+    /** Approver: the requests waiting for a human decision. */
+    public List<Map<String, String>> pendingApprovals() throws Exception {
+        Response r = send("approval_list", null, Map.of("request_id", newId()));
+        if (!"approvals".equals(r.intent.get("purpose"))) {
+            throw new ControlDenied("approval_list", r.intent.getOrDefault("reason", r.intent.getOrDefault("purpose", "refuse")), r);
+        }
+        List<Map<String, String>> out = new ArrayList<>();
+        for (Wire.Block b : r.blocks) if (b.name().equals("APPROVAL")) out.add(b.fields());
+        return out;
+    }
+
+    /** Approver: a signed approval, for one request, once. */
+    public Map<String, String> approve(String approvalId, String reason) throws Exception {
+        return control("approval_decision", "approval_id", approvalId, "decision", "approve", "reason", reason);
+    }
+
+    /** Approver: a signed refusal. */
+    public Map<String, String> reject(String approvalId, String reason) throws Exception {
+        return control("approval_decision", "approval_id", approvalId, "decision", "reject", "reason", reason);
+    }
+
+    /** What a mandate allows beyond its holder and actions. Unset parts are left out; it expires in one hour by default. */
+    public static final class MandateOptions {
+        public long expiresInSecs = 3600;
+        public String maxAmount, parent, text, id;
+        public Integer uses;
+        public Object args;
+        public boolean hasArgs;
+
+        public MandateOptions expiresIn(long secs) { expiresInSecs = secs; return this; }
+        public MandateOptions maxAmount(String a) { maxAmount = a; return this; }
+        public MandateOptions uses(int n) { uses = n; return this; }
+        public MandateOptions parent(String p) { parent = p; return this; }
+        public MandateOptions args(Object a) { args = a; hasArgs = true; return this; }
+        public MandateOptions text(String t) { text = t; return this; }
+        public MandateOptions id(String i) { id = i; return this; }
+    }
+
+    /**
+     * A signed mandate (spec 7.9): a human intention (AMTHE_PRINCIPALS) or a narrower delegation. Returns
+     * its id, to cite with {@code new Options().mandate(id)}.
+     */
+    public String grantMandate(String holder, List<String> actions, MandateOptions o) throws Exception {
+        if (o == null) o = new MandateOptions();
+        String id = o.id != null ? o.id : "m" + newId();
+        String argsSha = o.hasArgs ? Json.sha256Hex(Json.canonicalArgs(o.args)) : null;
+        String textSha = o.text != null ? Json.sha256Hex(o.text.getBytes(StandardCharsets.UTF_8)) : null;
+        control("mandate_grant", "mandate_id", id, "holder", holder, "actions", String.join("|", actions),
+                "expires_at", String.valueOf(System.currentTimeMillis() / 1000 + o.expiresInSecs), "max_amount", o.maxAmount,
+                "uses", o.uses == null ? null : String.valueOf(o.uses), "parent", o.parent, "args_sha256", argsSha, "text_sha256", textSha);
+        return id;
+    }
+
+    public Map<String, String> revokeMandate(String mandateId) throws Exception {
+        return control("mandate_revoke", "mandate_id", mandateId);
+    }
+
+    /** Vouches for {@code agent} for {@code days} days (null: the server's default). */
+    public Map<String, String> sponsor(String agent, Integer days) throws Exception {
+        return control("agent_sponsor", "agent", agent, "days", days == null ? null : String.valueOf(days));
+    }
+
+    /** Revokes a key for good: by default this agent's own. A policy author can revoke any agent's key. */
+    public Map<String, String> revokeKey(String agent, String publicKey, String reason) throws Exception {
+        return control("key_revoke", "agent", agent, "public_key", publicKey, "reason", reason);
+    }
+
+    /** Policy author: lets {@code agent}, whose key is revoked, register again with {@code publicKey}. */
+    public Map<String, String> enrollKey(String agent, String publicKey) throws Exception {
+        return control("key_enroll", "agent", agent, "public_key", publicKey);
+    }
+
+    /** Policy author: stops (on) or restarts (off) actions; scope "all", "agent:<name>" or "action:<pattern>". */
+    public Map<String, String> emergencyStop(String scope, boolean on, String reason) throws Exception {
+        return control("emergency_stop", "scope", scope == null ? "all" : scope, "state", on ? "on" : "off", "reason", reason);
     }
 }

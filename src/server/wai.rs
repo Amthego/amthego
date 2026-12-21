@@ -5,8 +5,8 @@
 //! Agents reference dictionary versions by hash, enabling cross-agent compression.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use sha2::{Sha256, Digest};
 
 /// A versioned dictionary snapshot (immutable)
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -438,11 +438,7 @@ pub struct WaiEncodedPayload {
 
 impl WaiEncodedPayload {
     /// Create a WAI payload referencing a dictionary version
-    pub fn new(
-        dict_version_hash: String,
-        registry_id: String,
-        encoded_data: Vec<u8>,
-    ) -> Self {
+    pub fn new(dict_version_hash: String, registry_id: String, encoded_data: Vec<u8>) -> Self {
         WaiEncodedPayload {
             dict_version_hash,
             registry_id,
@@ -617,12 +613,9 @@ mod tests {
 
     #[test]
     fn test_wai_payload_with_fallback() {
-        let payload = WaiEncodedPayload::new(
-            "abc123".to_string(),
-            "node1".to_string(),
-            vec![1, 2, 3],
-        )
-        .with_fallback(vec![(0, "test".to_string())]);
+        let payload =
+            WaiEncodedPayload::new("abc123".to_string(), "node1".to_string(), vec![1, 2, 3])
+                .with_fallback(vec![(0, "test".to_string())]);
 
         assert!(payload.fallback_symbols.is_some());
     }
@@ -648,12 +641,16 @@ mod tests {
     fn test_decode_truncated_symbol_is_error_on_both_paths() {
         let dict = DictionaryVersion::new(vec![(0x0001, "STATE".to_string())]);
         let data = [b'a', 0x80];
-        assert!(decode_with_dict(&data, &dict).unwrap_err().contains("Truncated"));
+        assert!(decode_with_dict(&data, &dict)
+            .unwrap_err()
+            .contains("Truncated"));
 
         let mut lookup = HashMap::new();
         lookup.insert(0x0001u16, "STATE".to_string());
         // Avant le fix : renvoyait Ok("a\u{80}") -- caractere parasite.
-        assert!(decode_with_symbols(&data, &lookup).unwrap_err().contains("Truncated"));
+        assert!(decode_with_symbols(&data, &lookup)
+            .unwrap_err()
+            .contains("Truncated"));
     }
 
     #[test]

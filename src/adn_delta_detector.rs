@@ -71,11 +71,7 @@ impl ADNDeltaDetector {
     ///
     /// # Returns
     /// `Result<DeltaReport, String>` avec le rapport détaillé des deltas
-    pub fn detect_deltas(
-        &self,
-        old_hash: &str,
-        new_hash: &str,
-    ) -> Result<DeltaReport, String> {
+    pub fn detect_deltas(&self, old_hash: &str, new_hash: &str) -> Result<DeltaReport, String> {
         compute_delta_report(&self.store, old_hash, new_hash)
     }
 
@@ -187,10 +183,7 @@ fn diff_lines(old_lines: &[&str], new_lines: &[&str]) -> Vec<String> {
 
 /// Compte le nombre de bytes différents
 fn count_byte_diffs(old: &[u8], new: &[u8]) -> usize {
-    old.iter()
-        .zip(new.iter())
-        .filter(|&(x, y)| x != y)
-        .count()
+    old.iter().zip(new.iter()).filter(|&(x, y)| x != y).count()
         + (old.len() as isize - new.len() as isize).unsigned_abs()
 }
 
@@ -550,7 +543,11 @@ mod tests {
         assert!(amthe.contains("line_diff_count=2"));
         // Format sur une seule ligne (voir le commentaire de format_amthe):
         // un seul bloc "ADN_DELTA [...]", pas de saut de ligne interne.
-        assert_eq!(amthe.matches('\n').count(), 1, "le bloc ADN_DELTA doit etre sur une seule ligne: {amthe}");
+        assert_eq!(
+            amthe.matches('\n').count(),
+            1,
+            "le bloc ADN_DELTA doit etre sur une seule ligne: {amthe}"
+        );
         // delta_old_ref/delta_new_ref, PAS old_hash=/new_hash= (collision
         // de sous-chaine "hash=" avec AUDIT [hash=...] ailleurs dans le wire).
         assert!(amthe.contains("delta_old_ref=abc123def456"));

@@ -66,20 +66,20 @@
 //! non temps-reel, PAS branche dans `server/handler.rs` -- le cout CPU
 //! supplementaire importe moins ici qu'au chemin live).
 
-use std::collections::HashMap;
-use std::io::Write;
-use flate2::write::GzEncoder;
+use super::stable_dictionary::{decode_stable, encode_stable, StableDictError};
+use super::structural::{decode_structural, encode_structural, StructuralError, StructuralStreams};
+use super::text_dictionary::{decode_text, encode_text, TextDictError};
+use super::variable_delta::{decode_variable, encode_variable, VariableDeltaError};
+use super::wai_core::{decode_varint, encode_varint};
 use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
 use flate2::Compression;
+use std::collections::HashMap;
 use std::io::Read;
+use std::io::Write;
 use std::sync::OnceLock;
 use zstd::bulk::{Compressor as ZstdCompressor, Decompressor as ZstdDecompressor};
 use zstd::dict::{DecoderDictionary, EncoderDictionary};
-use super::wai_core::{encode_varint, decode_varint};
-use super::structural::{encode_structural, decode_structural, StructuralStreams, StructuralError};
-use super::stable_dictionary::{encode_stable, decode_stable, StableDictError};
-use super::text_dictionary::{encode_text, decode_text, TextDictError};
-use super::variable_delta::{encode_variable, decode_variable, VariableDeltaError};
 
 const MODE_DICTIONARIES: u8 = 0x00;
 const MODE_GZIP_STRUCTURAL: u8 = 0x01;
@@ -133,14 +133,19 @@ impl std::fmt::Display for MasterError {
 }
 impl std::error::Error for MasterError {}
 
-type Triple = (Vec<HashMap<String, String>>, Vec<HashMap<String, String>>, Vec<HashMap<String, String>>);
+type Triple = (
+    Vec<HashMap<String, String>>,
+    Vec<HashMap<String, String>>,
+    Vec<HashMap<String, String>>,
+);
 
 /// Candidat DICTIONARIES (sans l'octet de mode -- ajoute par l'appelant).
 /// C'est l'ancien corps de `master_compress`, inchange.
 fn compress_dictionaries(streams: &StructuralStreams) -> Result<Vec<u8>, MasterError> {
     let stable_encoded = encode_stable(&streams.stable);
     let text_encoded = encode_text(&streams.text);
-    let variable_encoded = encode_variable(&streams.variable).map_err(MasterError::VariableDelta)?;
+    let variable_encoded =
+        encode_variable(&streams.variable).map_err(MasterError::VariableDelta)?;
 
     let mut out = Vec::new();
     out.extend_from_slice(&encode_varint(stable_encoded.len() as u32));
@@ -155,24 +160,33 @@ fn compress_dictionaries(streams: &StructuralStreams) -> Result<Vec<u8>, MasterE
 
 fn decompress_dictionaries(bytes: &[u8]) -> Result<StructuralStreams, MasterError> {
     let mut pos = 0usize;
-    let (stable_len, used) = decode_varint(bytes).map_err(|_| MasterError::Truncated("longueur flux stable"))?;
+    let (stable_len, used) =
+        decode_varint(bytes).map_err(|_| MasterError::Truncated("longueur flux stable"))?;
     pos += used;
     let stable_len = stable_len as usize;
-    if pos + stable_len > bytes.len() { return Err(MasterError::Truncated("flux stable")); }
+    if pos + stable_len > bytes.len() {
+        return Err(MasterError::Truncated("flux stable"));
+    }
     let stable_encoded = &bytes[pos..pos + stable_len];
     pos += stable_len;
 
-    let (text_len, used) = decode_varint(&bytes[pos..]).map_err(|_| MasterError::Truncated("longueur flux texte"))?;
+    let (text_len, used) =
+        decode_varint(&bytes[pos..]).map_err(|_| MasterError::Truncated("longueur flux texte"))?;
     pos += used;
     let text_len = text_len as usize;
-    if pos + text_len > bytes.len() { return Err(MasterError::Truncated("flux texte")); }
+    if pos + text_len > bytes.len() {
+        return Err(MasterError::Truncated("flux texte"));
+    }
     let text_encoded = &bytes[pos..pos + text_len];
     pos += text_len;
 
-    let (ids_len, used) = decode_varint(&bytes[pos..]).map_err(|_| MasterError::Truncated("longueur flux ids"))?;
+    let (ids_len, used) =
+        decode_varint(&bytes[pos..]).map_err(|_| MasterError::Truncated("longueur flux ids"))?;
     pos += used;
     let ids_len = ids_len as usize;
-    if pos + ids_len > bytes.len() { return Err(MasterError::Truncated("flux ids")); }
+    if pos + ids_len > bytes.len() {
+        return Err(MasterError::Truncated("flux ids"));
+    }
     let ids = bytes[pos..pos + ids_len].to_vec();
     pos += ids_len;
 
@@ -182,7 +196,12 @@ fn decompress_dictionaries(bytes: &[u8]) -> Result<StructuralStreams, MasterErro
     let text = decode_text(text_encoded).map_err(MasterError::TextDict)?;
     let variable = decode_variable(variable_encoded).map_err(MasterError::VariableDelta)?;
 
-    Ok(StructuralStreams { stable, text, ids, variable })
+    Ok(StructuralStreams {
+        stable,
+        text,
+        ids,
+        variable,
+    })
 }
 
 /// Concatene les 4 flux structurels BRUTS (aucun dictionnaire applique)
@@ -201,36 +220,56 @@ fn flatten_streams(streams: &StructuralStreams) -> Vec<u8> {
     flat
 }
 
-fn unflatten_streams(flat: &[u8], ctx_prefix: &'static str) -> Result<StructuralStreams, MasterError> {
+fn unflatten_streams(
+    flat: &[u8],
+    ctx_prefix: &'static str,
+) -> Result<StructuralStreams, MasterError> {
     let mut pos = 0usize;
-    let (stable_len, used) = decode_varint(&flat[pos..]).map_err(|_| MasterError::Truncated(ctx_prefix))?;
+    let (stable_len, used) =
+        decode_varint(&flat[pos..]).map_err(|_| MasterError::Truncated(ctx_prefix))?;
     pos += used;
     let stable_len = stable_len as usize;
-    if pos + stable_len > flat.len() { return Err(MasterError::Truncated(ctx_prefix)); }
+    if pos + stable_len > flat.len() {
+        return Err(MasterError::Truncated(ctx_prefix));
+    }
     let stable = flat[pos..pos + stable_len].to_vec();
     pos += stable_len;
 
-    let (text_len, used) = decode_varint(&flat[pos..]).map_err(|_| MasterError::Truncated(ctx_prefix))?;
+    let (text_len, used) =
+        decode_varint(&flat[pos..]).map_err(|_| MasterError::Truncated(ctx_prefix))?;
     pos += used;
     let text_len = text_len as usize;
-    if pos + text_len > flat.len() { return Err(MasterError::Truncated(ctx_prefix)); }
+    if pos + text_len > flat.len() {
+        return Err(MasterError::Truncated(ctx_prefix));
+    }
     let text = flat[pos..pos + text_len].to_vec();
     pos += text_len;
 
-    let (ids_len, used) = decode_varint(&flat[pos..]).map_err(|_| MasterError::Truncated(ctx_prefix))?;
+    let (ids_len, used) =
+        decode_varint(&flat[pos..]).map_err(|_| MasterError::Truncated(ctx_prefix))?;
     pos += used;
     let ids_len = ids_len as usize;
-    if pos + ids_len > flat.len() { return Err(MasterError::Truncated(ctx_prefix)); }
+    if pos + ids_len > flat.len() {
+        return Err(MasterError::Truncated(ctx_prefix));
+    }
     let ids = flat[pos..pos + ids_len].to_vec();
     pos += ids_len;
 
-    let (variable_len, used) = decode_varint(&flat[pos..]).map_err(|_| MasterError::Truncated(ctx_prefix))?;
+    let (variable_len, used) =
+        decode_varint(&flat[pos..]).map_err(|_| MasterError::Truncated(ctx_prefix))?;
     pos += used;
     let variable_len = variable_len as usize;
-    if pos + variable_len > flat.len() { return Err(MasterError::Truncated(ctx_prefix)); }
+    if pos + variable_len > flat.len() {
+        return Err(MasterError::Truncated(ctx_prefix));
+    }
     let variable = flat[pos..pos + variable_len].to_vec();
 
-    Ok(StructuralStreams { stable, text, ids, variable })
+    Ok(StructuralStreams {
+        stable,
+        text,
+        ids,
+        variable,
+    })
 }
 
 /// Candidat GZIP (sans l'octet de mode) : les 4 flux BRUTS concatenes puis
@@ -239,13 +278,19 @@ fn unflatten_streams(flat: &[u8], ctx_prefix: &'static str) -> Result<Structural
 fn compress_gzip_structural(streams: &StructuralStreams) -> Result<Vec<u8>, MasterError> {
     let flat = flatten_streams(streams);
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(&flat).map_err(|e| MasterError::Gzip(e.to_string()))?;
-    encoder.finish().map_err(|e| MasterError::Gzip(e.to_string()))
+    encoder
+        .write_all(&flat)
+        .map_err(|e| MasterError::Gzip(e.to_string()))?;
+    encoder
+        .finish()
+        .map_err(|e| MasterError::Gzip(e.to_string()))
 }
 
 fn decompress_gzip_structural(bytes: &[u8]) -> Result<StructuralStreams, MasterError> {
     let mut flat = Vec::new();
-    GzDecoder::new(bytes).read_to_end(&mut flat).map_err(|e| MasterError::Gzip(e.to_string()))?;
+    GzDecoder::new(bytes)
+        .read_to_end(&mut flat)
+        .map_err(|e| MasterError::Gzip(e.to_string()))?;
     unflatten_streams(&flat, "gzip: flux tronque")
 }
 
@@ -259,7 +304,9 @@ fn compress_zstd_dict_structural(streams: &StructuralStreams) -> Result<Vec<u8>,
     let flat = flatten_streams(streams);
     let mut compressor = ZstdCompressor::with_prepared_dictionary(zstd_encoder_dict())
         .map_err(|e| MasterError::Gzip(format!("zstd compressor: {e}")))?;
-    let body = compressor.compress(&flat).map_err(|e| MasterError::Gzip(format!("zstd compress: {e}")))?;
+    let body = compressor
+        .compress(&flat)
+        .map_err(|e| MasterError::Gzip(format!("zstd compress: {e}")))?;
 
     let mut out = Vec::with_capacity(body.len() + 5);
     out.extend_from_slice(&encode_varint(flat.len() as u32));
@@ -268,7 +315,8 @@ fn compress_zstd_dict_structural(streams: &StructuralStreams) -> Result<Vec<u8>,
 }
 
 fn decompress_zstd_dict_structural(bytes: &[u8]) -> Result<StructuralStreams, MasterError> {
-    let (flat_len, used) = decode_varint(bytes).map_err(|_| MasterError::Truncated("zstd: longueur flux decompresse"))?;
+    let (flat_len, used) = decode_varint(bytes)
+        .map_err(|_| MasterError::Truncated("zstd: longueur flux decompresse"))?;
     let body = &bytes[used..];
     let mut decompressor = ZstdDecompressor::with_prepared_dictionary(zstd_decoder_dict())
         .map_err(|e| MasterError::Gzip(format!("zstd decompressor: {e}")))?;
@@ -335,7 +383,10 @@ mod tests {
     use super::*;
 
     fn m(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
@@ -353,11 +404,19 @@ mod tests {
     fn test_zstd_dict_candidate_roundtrip_isolated() {
         let defines = vec![
             m(&[("name", "Tenant"), ("entity_type", "Party"), ("id", "e001")]),
-            m(&[("name", "Landlord"), ("entity_type", "Party"), ("id", "e002")]),
+            m(&[
+                ("name", "Landlord"),
+                ("entity_type", "Party"),
+                ("id", "e002"),
+            ]),
         ];
-        let relations = vec![
-            m(&[("type", "PERFORM"), ("subject", "Tenant"), ("object", "Rent"), ("modality", "MUST"), ("id", "r001")]),
-        ];
+        let relations = vec![m(&[
+            ("type", "PERFORM"),
+            ("subject", "Tenant"),
+            ("object", "Rent"),
+            ("modality", "MUST"),
+            ("id", "r001"),
+        ])];
         let streams = encode_structural(&defines, &relations, &[]);
 
         let compressed = compress_zstd_dict_structural(&streams).unwrap();
@@ -377,12 +436,32 @@ mod tests {
     fn test_master_picks_zstd_dict_for_typical_small_message() {
         let defines = vec![
             m(&[("name", "Tenant"), ("entity_type", "Party"), ("id", "e001")]),
-            m(&[("name", "Landlord"), ("entity_type", "Party"), ("id", "e002")]),
-            m(&[("name", "Rent"), ("entity_type", "Obligation"), ("id", "e003")]),
+            m(&[
+                ("name", "Landlord"),
+                ("entity_type", "Party"),
+                ("id", "e002"),
+            ]),
+            m(&[
+                ("name", "Rent"),
+                ("entity_type", "Obligation"),
+                ("id", "e003"),
+            ]),
         ];
         let relations = vec![
-            m(&[("type", "PERFORM"), ("subject", "Tenant"), ("object", "Rent"), ("modality", "MUST"), ("id", "r001")]),
-            m(&[("type", "ARR.ACCESS"), ("subject", "Tenant"), ("object", "SecurityDeposit"), ("modality", "MUST_NOT"), ("id", "r002")]),
+            m(&[
+                ("type", "PERFORM"),
+                ("subject", "Tenant"),
+                ("object", "Rent"),
+                ("modality", "MUST"),
+                ("id", "r001"),
+            ]),
+            m(&[
+                ("type", "ARR.ACCESS"),
+                ("subject", "Tenant"),
+                ("object", "SecurityDeposit"),
+                ("modality", "MUST_NOT"),
+                ("id", "r002"),
+            ]),
         ];
         let compressed = master_compress(&defines, &relations, &[]).unwrap();
         assert_eq!(compressed[0], MODE_ZSTD_DICT, "le mode choisi devrait etre MODE_ZSTD_DICT pour ce message typique, octet de mode = {}", compressed[0]);
@@ -400,12 +479,32 @@ mod tests {
     fn test_master_with_split_dictionaries_real_measured_ratio() {
         let defines = vec![
             m(&[("name", "Tenant"), ("entity_type", "Party"), ("id", "e001")]),
-            m(&[("name", "Landlord"), ("entity_type", "Party"), ("id", "e002")]),
-            m(&[("name", "Rent"), ("entity_type", "Obligation"), ("id", "e003")]),
+            m(&[
+                ("name", "Landlord"),
+                ("entity_type", "Party"),
+                ("id", "e002"),
+            ]),
+            m(&[
+                ("name", "Rent"),
+                ("entity_type", "Obligation"),
+                ("id", "e003"),
+            ]),
         ];
         let relations = vec![
-            m(&[("type", "PERFORM"), ("subject", "Tenant"), ("object", "Rent"), ("modality", "MUST"), ("id", "r001")]),
-            m(&[("type", "ARR.ACCESS"), ("subject", "Tenant"), ("object", "SecurityDeposit"), ("modality", "MUST_NOT"), ("id", "r002")]),
+            m(&[
+                ("type", "PERFORM"),
+                ("subject", "Tenant"),
+                ("object", "Rent"),
+                ("modality", "MUST"),
+                ("id", "r001"),
+            ]),
+            m(&[
+                ("type", "ARR.ACCESS"),
+                ("subject", "Tenant"),
+                ("object", "SecurityDeposit"),
+                ("modality", "MUST_NOT"),
+                ("id", "r002"),
+            ]),
         ];
         let uncertainty: Vec<HashMap<String, String>> = vec![];
 
@@ -426,12 +525,34 @@ mod tests {
     fn test_master_larger_corpus_measured_ratio() {
         let mut defines = Vec::new();
         let mut relations = Vec::new();
-        let entities = ["Tenant", "Landlord", "Rent", "SecurityDeposit", "LeaseAgreement", "Property", "PaymentSchedule", "Inspector"];
+        let entities = [
+            "Tenant",
+            "Landlord",
+            "Rent",
+            "SecurityDeposit",
+            "LeaseAgreement",
+            "Property",
+            "PaymentSchedule",
+            "Inspector",
+        ];
         let types = ["Party", "Obligation", "Asset", "Document", "Event"];
         for (i, name) in entities.iter().enumerate() {
-            defines.push(m(&[("name", name), ("entity_type", types[i % types.len()]), ("id", &format!("e{i:03}"))]));
+            defines.push(m(&[
+                ("name", name),
+                ("entity_type", types[i % types.len()]),
+                ("id", &format!("e{i:03}")),
+            ]));
         }
-        let ops = ["PERFORM", "ARR.ACCESS", "MAINTAIN", "TRANSMIT_FAITHFUL", "COMMAND", "ENTAILS", "BEFORE", "OPPOSES"];
+        let ops = [
+            "PERFORM",
+            "ARR.ACCESS",
+            "MAINTAIN",
+            "TRANSMIT_FAITHFUL",
+            "COMMAND",
+            "ENTAILS",
+            "BEFORE",
+            "OPPOSES",
+        ];
         let modalities = ["MUST", "MUST_NOT", "MAY", "SHOULD"];
         for i in 0..16usize {
             relations.push(m(&[
@@ -443,7 +564,11 @@ mod tests {
             ]));
         }
         let uncertainty = vec![
-            m(&[("identifier", "e001"), ("status", "ESTIMATED"), ("sigma", "0.3")]),
+            m(&[
+                ("identifier", "e001"),
+                ("status", "ESTIMATED"),
+                ("sigma", "0.3"),
+            ]),
             m(&[("identifier", "r005"), ("status", "UNKNOWN")]),
         ];
 
@@ -455,17 +580,26 @@ mod tests {
 
         let mut text = String::new();
         for def in &defines {
-            text.push_str(&format!("DEFINE {} AS {} [id={}]\n", def["name"], def["entity_type"], def["id"]));
+            text.push_str(&format!(
+                "DEFINE {} AS {} [id={}]\n",
+                def["name"], def["entity_type"], def["id"]
+            ));
         }
         text.push_str("CONSTRAINTS [\n");
         for rel in &relations {
-            text.push_str(&format!("  ({}) {} {} {} [id={}]\n", rel["modality"], rel["subject"], rel["type"], rel["object"], rel["id"]));
+            text.push_str(&format!(
+                "  ({}) {} {} {} [id={}]\n",
+                rel["modality"], rel["subject"], rel["type"], rel["object"], rel["id"]
+            ));
         }
         text.push_str("]\n");
         text.push_str("UNCERTAINTY [\n");
         for u in &uncertainty {
             match u.get("sigma") {
-                Some(s) => text.push_str(&format!("  {} {} [sigma={}]\n", u["identifier"], u["status"], s)),
+                Some(s) => text.push_str(&format!(
+                    "  {} {} [sigma={}]\n",
+                    u["identifier"], u["status"], s
+                )),
                 None => text.push_str(&format!("  {} {}\n", u["identifier"], u["status"])),
             }
         }
@@ -478,6 +612,3 @@ mod tests {
         );
     }
 }
-
-
-

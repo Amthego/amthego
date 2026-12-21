@@ -9,10 +9,10 @@
 //!
 //! Status: 2026-09-14 — Couche 9 complète, multi-agent ready
 
-use std::sync::Arc;
-use tokio::sync::{broadcast, Mutex};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use tokio::sync::{broadcast, Mutex};
 use uuid::Uuid;
 
 use crate::adn_store::AdnStore;
@@ -236,7 +236,11 @@ impl DeonticOrchestrator {
     }
 
     /// Apply deontic rules to an event
-    async fn apply_deontic_rules(&self, event: &DeonticEvent, event_id: &str) -> Vec<DeonticExecution> {
+    async fn apply_deontic_rules(
+        &self,
+        event: &DeonticEvent,
+        event_id: &str,
+    ) -> Vec<DeonticExecution> {
         let mut executions = Vec::new();
         let rules = self.rules.lock().await.clone();
 
@@ -263,15 +267,9 @@ impl DeonticOrchestrator {
 
             // Execute based on modality
             let result = match rule.modality {
-                DeonticModality::Must => {
-                    self.execute_must_rule(event, &rule).await
-                }
-                DeonticModality::MustNot => {
-                    self.execute_must_not_rule(event, &rule).await
-                }
-                DeonticModality::May => {
-                    self.execute_may_rule(event, &rule).await
-                }
+                DeonticModality::Must => self.execute_must_rule(event, &rule).await,
+                DeonticModality::MustNot => self.execute_must_not_rule(event, &rule).await,
+                DeonticModality::May => self.execute_may_rule(event, &rule).await,
             };
 
             let execution = DeonticExecution {
@@ -297,7 +295,12 @@ impl DeonticOrchestrator {
             // fondationnel"). Erreur de persistance loguee, jamais
             // avalee silencieusement (meme patron que handler.rs
             // save_audit_entry).
-            if let Err(e) = self.adn_store.lock().await.save_deontic_execution(&execution) {
+            if let Err(e) = self
+                .adn_store
+                .lock()
+                .await
+                .save_deontic_execution(&execution)
+            {
                 eprintln!(
                     "[DeonticOrchestrator] save_deontic_execution failed (rule={}, event={}): {}",
                     execution.rule_id, execution.event_id, e
@@ -352,9 +355,16 @@ impl DeonticOrchestrator {
                 eprintln!("[MUST] Registering agent: {}", agent_id);
                 ExecutionResult::Success
             }
-            DeonticEvent::MessageRelay { sender_id, receiver_id, .. } => {
+            DeonticEvent::MessageRelay {
+                sender_id,
+                receiver_id,
+                ..
+            } => {
                 // MUST: immediately relay the message
-                eprintln!("[MUST] Relaying message from {} to {}", sender_id, receiver_id);
+                eprintln!(
+                    "[MUST] Relaying message from {} to {}",
+                    sender_id, receiver_id
+                );
                 ExecutionResult::Success
             }
             DeonticEvent::ArbitrationRuling { ruling_id, .. } => {
@@ -371,7 +381,11 @@ impl DeonticOrchestrator {
     }
 
     /// Execute MUST_NOT rule (rejection + audit)
-    async fn execute_must_not_rule(&self, event: &DeonticEvent, rule: &DeonticRule) -> ExecutionResult {
+    async fn execute_must_not_rule(
+        &self,
+        event: &DeonticEvent,
+        rule: &DeonticRule,
+    ) -> ExecutionResult {
         eprintln!("[MUST_NOT] Rejecting action: {}", rule.action);
 
         // Audit the rejection -- meme situation que save_deontic_execution
@@ -382,7 +396,9 @@ impl DeonticOrchestrator {
         // trail, les contraintes deontiques deviennent inapplicables").
         let audit_msg = format!(
             "REJECTION: Rule {} prevented action: {} (event_type={})",
-            rule.rule_id, rule.action, event.event_type()
+            rule.rule_id,
+            rule.action,
+            event.event_type()
         );
         if let Err(e) = self.adn_store.lock().await.append_comment(&audit_msg) {
             eprintln!(
@@ -468,11 +484,8 @@ mod tests {
         let orchestrator = create_test_orchestrator();
 
         // Register MUST_NOT rule: reject messages from specific sender
-        let rule = DeonticRule::new_must_not(
-            "message_relay",
-            "sender=blocked_agent",
-            "reject_message",
-        );
+        let rule =
+            DeonticRule::new_must_not("message_relay", "sender=blocked_agent", "reject_message");
         orchestrator.register_rule(rule).await;
 
         // Emit message relay event
@@ -496,11 +509,7 @@ mod tests {
         let orchestrator = create_test_orchestrator();
 
         // Register MAY rule: log governance breaches
-        let rule = DeonticRule::new_may(
-            "governance_breach",
-            "all_breaches",
-            "log_breach",
-        );
+        let rule = DeonticRule::new_may("governance_breach", "all_breaches", "log_breach");
         orchestrator.register_rule(rule).await;
 
         // Emit governance breach event
@@ -524,23 +533,14 @@ mod tests {
         let orchestrator = create_test_orchestrator();
 
         // Register rules with different priorities
-        let rule_may = DeonticRule::new_may(
-            "message_relay",
-            "all_messages",
-            "log_message",
-        );
+        let rule_may = DeonticRule::new_may("message_relay", "all_messages", "log_message");
 
-        let rule_must = DeonticRule::new_must(
-            "message_relay",
-            "all_messages",
-            "relay_message",
-        ).with_priority(200);
+        let rule_must = DeonticRule::new_must("message_relay", "all_messages", "relay_message")
+            .with_priority(200);
 
-        let rule_must_not = DeonticRule::new_must_not(
-            "message_relay",
-            "sender=attacker",
-            "block_message",
-        ).with_priority(210);
+        let rule_must_not =
+            DeonticRule::new_must_not("message_relay", "sender=attacker", "block_message")
+                .with_priority(210);
 
         orchestrator.register_rule(rule_may).await;
         orchestrator.register_rule(rule_must).await;
@@ -570,7 +570,9 @@ mod tests {
             .iter()
             .filter(|e| e.modality == DeonticModality::Must)
             .collect();
-        assert!(must_results.iter().any(|e| e.result == ExecutionResult::Success));
+        assert!(must_results
+            .iter()
+            .any(|e| e.result == ExecutionResult::Success));
     }
 
     #[tokio::test]
@@ -595,20 +597,18 @@ mod tests {
         });
 
         // Receive event (with timeout)
-        let _result = tokio::time::timeout(
-            tokio::time::Duration::from_secs(2),
-            async {
-                loop {
-                    if let Ok(received) = rx.recv().await {
-                        if received.event_type() == "agent_register" {
-                            return Some(received);
-                        }
-                    } else {
-                        return None;
+        let _result = tokio::time::timeout(tokio::time::Duration::from_secs(2), async {
+            loop {
+                if let Ok(received) = rx.recv().await {
+                    if received.event_type() == "agent_register" {
+                        return Some(received);
                     }
+                } else {
+                    return None;
                 }
             }
-        ).await;
+        })
+        .await;
 
         eprintln!("[TEST] Event broadcast test completed");
     }
@@ -620,25 +620,22 @@ mod tests {
         // Setup scenario: Alice registers, then Bob tries to breach governance
 
         // Rule 1: MUST - Always accept valid agent registrations
-        let rule_register = DeonticRule::new_must(
-            "agent_register",
-            "all_agents",
-            "process_registration",
-        ).with_priority(200);
+        let rule_register =
+            DeonticRule::new_must("agent_register", "all_agents", "process_registration")
+                .with_priority(200);
 
         // Rule 2: MUST_NOT - Reject agents with low authority on governance operations
-        let rule_block_breach = DeonticRule::new_must_not(
-            "governance_breach",
-            "severity>=8",
-            "isolate_agent",
-        ).with_priority(220);
+        let rule_block_breach =
+            DeonticRule::new_must_not("governance_breach", "severity>=8", "isolate_agent")
+                .with_priority(220);
 
         // Rule 3: MAY - Log all governance breaches
         let rule_log_breach = DeonticRule::new_may(
             "governance_breach",
             "all_breaches",
             "audit_governance_event",
-        ).with_priority(100);
+        )
+        .with_priority(100);
 
         orchestrator.register_rule(rule_register).await;
         orchestrator.register_rule(rule_block_breach).await;
@@ -694,11 +691,8 @@ mod tests {
         let orchestrator = create_test_orchestrator();
 
         // Rule: MUST - Always apply arbitration rulings
-        let rule = DeonticRule::new_must(
-            "arbitration_ruling",
-            "all_rulings",
-            "apply_ruling",
-        ).with_priority(200);
+        let rule = DeonticRule::new_must("arbitration_ruling", "all_rulings", "apply_ruling")
+            .with_priority(200);
 
         orchestrator.register_rule(rule).await;
 

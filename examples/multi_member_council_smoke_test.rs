@@ -36,7 +36,9 @@ use amthe_parser::server::AmtheNativeServer;
 use ed25519_dalek::{Signer, SigningKey};
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
@@ -57,7 +59,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -83,7 +89,12 @@ fn born_in_payload(sender: &str, subject: &str, city: &str) -> String {
 
 /// Construit + auto-signe un vrai payload `agent_register`, exactement comme
 /// le ferait un client reel (parse son propre brouillon, signe, injecte).
-fn agent_register_signed(name: &str, capabilities: &str, sk: &SigningKey, pubkey_hex: &str) -> String {
+fn agent_register_signed(
+    name: &str,
+    capabilities: &str,
+    sk: &SigningKey,
+    pubkey_hex: &str,
+) -> String {
     let draft = format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest, public_key={pubkey_hex}]\n\
@@ -101,7 +112,12 @@ fn agent_register_signed(name: &str, capabilities: &str, sk: &SigningKey, pubkey
     )
 }
 
-fn council_decision_draft(sender: &str, target_hash: &str, decision: &str, pubkey_hex: &str) -> String {
+fn council_decision_draft(
+    sender: &str,
+    target_hash: &str,
+    decision: &str,
+    pubkey_hex: &str,
+) -> String {
     format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest, public_key={pubkey_hex}]\n\
@@ -110,7 +126,13 @@ fn council_decision_draft(sender: &str, target_hash: &str, decision: &str, pubke
     )
 }
 
-fn council_decision_signed(sender: &str, target_hash: &str, decision: &str, pubkey_hex: &str, sig_hex: &str) -> String {
+fn council_decision_signed(
+    sender: &str,
+    target_hash: &str,
+    decision: &str,
+    pubkey_hex: &str,
+    sig_hex: &str,
+) -> String {
     format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest, public_key={pubkey_hex}]\n\
@@ -119,7 +141,13 @@ fn council_decision_signed(sender: &str, target_hash: &str, decision: &str, pubk
     )
 }
 
-fn sign_council_decision(sk: &SigningKey, sender: &str, target_hash: &str, decision: &str, pubkey_hex: &str) -> String {
+fn sign_council_decision(
+    sk: &SigningKey,
+    sender: &str,
+    target_hash: &str,
+    decision: &str,
+    pubkey_hex: &str,
+) -> String {
     let draft = council_decision_draft(sender, target_hash, decision, pubkey_hex);
     let parsed = parse_payload(&draft).expect("le brouillon council_decision doit parser");
     let sig = sk.sign(&signing_bytes(&parsed));
@@ -146,8 +174,16 @@ async fn main() {
     // with_data_path(":memory:") -- meme raison que les autres smoke-tests:
     // ne jamais toucher un vrai amthe_adn.db sur disque.
     let server = AmtheNativeServer::with_data_path(port, ":memory:");
-    assert_eq!(server.restricted_council.member_count(), 3, "from_env() doit avoir lu AMTHE_COUNCIL_MEMBERS=A,B,C");
-    assert_eq!(server.restricted_council.quorum_size(), 2, "ceil(2/3 * 3) = 2");
+    assert_eq!(
+        server.restricted_council.member_count(),
+        3,
+        "from_env() doit avoir lu AMTHE_COUNCIL_MEMBERS=A,B,C"
+    );
+    assert_eq!(
+        server.restricted_council.quorum_size(),
+        2,
+        "ceil(2/3 * 3) = 2"
+    );
     tokio::spawn(async move {
         server.start().await.expect("server start");
     });
@@ -171,69 +207,124 @@ async fn main() {
     // handler trouve une destination pour les payloads born_in du reste du
     // test -- sans agent "communication" enregistre, ces payloads seraient
     // rejetes avant meme de produire un AUDIT/hash a voter.
-    let resp_a = send(port, &agent_register_signed("A", "council;communication", &sk_a, &pk_a)).await;
+    let resp_a = send(
+        port,
+        &agent_register_signed("A", "council;communication", &sk_a, &pk_a),
+    )
+    .await;
     let resp_b = send(port, &agent_register_signed("B", "council", &sk_b, &pk_b)).await;
     let resp_c = send(port, &agent_register_signed("C", "council", &sk_c, &pk_c)).await;
     let purpose_a = extract_field(&resp_a, "INTENT_PAYLOAD", "purpose");
     let purpose_b = extract_field(&resp_b, "INTENT_PAYLOAD", "purpose");
     let purpose_c = extract_field(&resp_c, "INTENT_PAYLOAD", "purpose");
-    println!("      A={:?} B={:?} C={:?}", purpose_a, purpose_b, purpose_c);
+    println!(
+        "      A={:?} B={:?} C={:?}",
+        purpose_a, purpose_b, purpose_c
+    );
     if purpose_a.as_deref() != Some("agent_register_ack")
         || purpose_b.as_deref() != Some("agent_register_ack")
         || purpose_c.as_deref() != Some("agent_register_ack")
     {
-        failures.push("scenario 1: les 3 agents auraient du s'enregistrer avec succes (agent_register_ack)".to_string());
+        failures.push(
+            "scenario 1: les 3 agents auraient du s'enregistrer avec succes (agent_register_ack)"
+                .to_string(),
+        );
     }
 
     // ---- Scenario 2+3: A vote, puis B vote sur la MEME entree ----
     println!("[2/5] Quorum 2/3 reel: A vote seul -> pas encore atteint...");
-    let resp_seed = send(port, &born_in_payload("some_agent", "multi_council_subject_1", "Oslo")).await;
+    let resp_seed = send(
+        port,
+        &born_in_payload("some_agent", "multi_council_subject_1", "Oslo"),
+    )
+    .await;
     let target_hash = extract_field(&resp_seed, "AUDIT", "hash").expect("hash pour scenario 2/3");
-    let vote_a = send(port, &sign_council_decision(&sk_a, "A", &target_hash, "commit", &pk_a)).await;
+    let vote_a = send(
+        port,
+        &sign_council_decision(&sk_a, "A", &target_hash, "commit", &pk_a),
+    )
+    .await;
     let purpose_va = extract_field(&vote_a, "INTENT_PAYLOAD", "purpose");
     let quorum_va = extract_field(&vote_a, "INTENT_PAYLOAD", "quorum");
     let committed_va = extract_field(&vote_a, "INTENT_PAYLOAD", "committed");
-    println!("      vote A: purpose={:?} quorum={:?} committed={:?}", purpose_va, quorum_va, committed_va);
-    if purpose_va.as_deref() != Some("council_decision_recorded") || quorum_va.as_deref() != Some("1/2") || committed_va.as_deref() != Some("false") {
+    println!(
+        "      vote A: purpose={:?} quorum={:?} committed={:?}",
+        purpose_va, quorum_va, committed_va
+    );
+    if purpose_va.as_deref() != Some("council_decision_recorded")
+        || quorum_va.as_deref() != Some("1/2")
+        || committed_va.as_deref() != Some("false")
+    {
         failures.push("scenario 2: le vote de A seul (1/3 membres) ne doit PAS committer -- quorum=1/2, committed=false attendu".to_string());
     }
 
     println!("[3/5] B vote ensuite (cle distincte) -> quorum atteint, committed APRES ce 2e vote seulement...");
-    let vote_b = send(port, &sign_council_decision(&sk_b, "B", &target_hash, "commit", &pk_b)).await;
+    let vote_b = send(
+        port,
+        &sign_council_decision(&sk_b, "B", &target_hash, "commit", &pk_b),
+    )
+    .await;
     let purpose_vb = extract_field(&vote_b, "INTENT_PAYLOAD", "purpose");
     let quorum_vb = extract_field(&vote_b, "INTENT_PAYLOAD", "quorum");
     let committed_vb = extract_field(&vote_b, "INTENT_PAYLOAD", "committed");
-    println!("      vote B: purpose={:?} quorum={:?} committed={:?}", purpose_vb, quorum_vb, committed_vb);
-    if purpose_vb.as_deref() != Some("council_decision_applied") || quorum_vb.as_deref() != Some("2/2") || committed_vb.as_deref() != Some("true") {
+    println!(
+        "      vote B: purpose={:?} quorum={:?} committed={:?}",
+        purpose_vb, quorum_vb, committed_vb
+    );
+    if purpose_vb.as_deref() != Some("council_decision_applied")
+        || quorum_vb.as_deref() != Some("2/2")
+        || committed_vb.as_deref() != Some("true")
+    {
         failures.push("scenario 3: le vote de B (2e voix distincte) doit atteindre le quorum et committer -- quorum=2/2, committed=true attendu".to_string());
     }
 
     // ---- Scenario 4: sur une entree DIFFERENTE, un seul vote (C) ----
     println!("[4/5] Sur une entree fraiche, un seul vote sur 3 membres (C) -> reste en attente...");
-    let resp_seed2 = send(port, &born_in_payload("some_agent", "multi_council_subject_2", "Helsinki")).await;
+    let resp_seed2 = send(
+        port,
+        &born_in_payload("some_agent", "multi_council_subject_2", "Helsinki"),
+    )
+    .await;
     let target_hash2 = extract_field(&resp_seed2, "AUDIT", "hash").expect("hash pour scenario 4");
-    let vote_c = send(port, &sign_council_decision(&sk_c, "C", &target_hash2, "commit", &pk_c)).await;
+    let vote_c = send(
+        port,
+        &sign_council_decision(&sk_c, "C", &target_hash2, "commit", &pk_c),
+    )
+    .await;
     let purpose_vc = extract_field(&vote_c, "INTENT_PAYLOAD", "purpose");
     let quorum_vc = extract_field(&vote_c, "INTENT_PAYLOAD", "quorum");
     let committed_vc = extract_field(&vote_c, "INTENT_PAYLOAD", "committed");
-    println!("      vote C: purpose={:?} quorum={:?} committed={:?}", purpose_vc, quorum_vc, committed_vc);
-    if purpose_vc.as_deref() != Some("council_decision_recorded") || quorum_vc.as_deref() != Some("1/2") || committed_vc.as_deref() != Some("false") {
+    println!(
+        "      vote C: purpose={:?} quorum={:?} committed={:?}",
+        purpose_vc, quorum_vc, committed_vc
+    );
+    if purpose_vc.as_deref() != Some("council_decision_recorded")
+        || quorum_vc.as_deref() != Some("1/2")
+        || committed_vc.as_deref() != Some("false")
+    {
         failures.push("scenario 4: 1 vote sur 3 membres (quorum_size=2) doit rester en attente -- quorum=1/2, committed=false attendu".to_string());
     }
 
     // ---- Scenario 5: imposteur usurpe sender=A avec SA PROPRE cle ----
     println!("[5/5] Imposteur usurpant sender=A avec une cle qui ne correspond pas au registre...");
-    let impostor_vote = sign_council_decision(&sk_impostor, "A", &target_hash2, "commit", &pk_impostor);
+    let impostor_vote =
+        sign_council_decision(&sk_impostor, "A", &target_hash2, "commit", &pk_impostor);
     let resp_impostor = send(port, &impostor_vote).await;
     let purpose_imp = extract_field(&resp_impostor, "INTENT_PAYLOAD", "purpose");
     let reason_imp = extract_field(&resp_impostor, "INTENT_PAYLOAD", "reason");
     println!("      purpose={:?} reason={:?}", purpose_imp, reason_imp);
-    if purpose_imp.as_deref() != Some("signature_rejected") || reason_imp.as_deref() != Some("public_key_mismatch") {
+    if purpose_imp.as_deref() != Some("signature_rejected")
+        || reason_imp.as_deref() != Some("public_key_mismatch")
+    {
         failures.push("scenario 5: un vote signe par une cle differente de celle enregistree pour 'A' doit etre rejete (public_key_mismatch), aucun faux quorum possible".to_string());
     }
     // Verification supplementaire: le vote impostor ne doit pas avoir fait
     // progresser le quorum de l'entree 2 (toujours 1/2, C seul).
-    let vote_recheck = send(port, &sign_council_decision(&sk_b, "B", &target_hash2, "commit", &pk_b)).await;
+    let vote_recheck = send(
+        port,
+        &sign_council_decision(&sk_b, "B", &target_hash2, "commit", &pk_b),
+    )
+    .await;
     let quorum_recheck = extract_field(&vote_recheck, "INTENT_PAYLOAD", "quorum");
     let committed_recheck = extract_field(&vote_recheck, "INTENT_PAYLOAD", "committed");
     println!("      controle: vote B (legitime, 2e voix distincte) apres tentative d'imposteur -> quorum={:?} committed={:?}", quorum_recheck, committed_recheck);

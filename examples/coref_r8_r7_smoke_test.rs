@@ -25,7 +25,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -45,7 +47,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -110,7 +116,9 @@ async fn main() {
         failures.push("scenario 1: un coref_with valide ne doit pas etre rejete".to_string());
     }
     if has_r8 {
-        failures.push("scenario 1: coref_with vers un DEFINE existant ne doit PAS produire R8".to_string());
+        failures.push(
+            "scenario 1: coref_with vers un DEFINE existant ne doit PAS produire R8".to_string(),
+        );
     }
 
     // ---- Scenario 2: coref_with orphelin -> SEMANTIC_WARNING R8 ----
@@ -122,10 +130,16 @@ async fn main() {
     let has_r8_2 = resp2.contains("R8:") && resp2.contains("e999");
     println!("      status={:?} R8_present={}", status2, has_r8_2);
     if status2.as_deref() != Some("processed") {
-        failures.push("scenario 2: coref_with orphelin ne doit PAS etre rejete (avertissement seul)".to_string());
+        failures.push(
+            "scenario 2: coref_with orphelin ne doit PAS etre rejete (avertissement seul)"
+                .to_string(),
+        );
     }
     if !has_r8_2 {
-        failures.push("scenario 2: coref_with=e999 (jamais DEFINE) doit produire un SEMANTIC_WARNING R8".to_string());
+        failures.push(
+            "scenario 2: coref_with=e999 (jamais DEFINE) doit produire un SEMANTIC_WARNING R8"
+                .to_string(),
+        );
     }
 
     // ---- Scenario 3: DEFINE mal forme (pas de "AS") -> R7 remonte au client,
@@ -137,12 +151,20 @@ async fn main() {
     let status3 = extract_field(&resp3, "META", "status");
     let has_r7 = resp3.contains("R7:");
     let has_r8_3 = resp3.contains("R8:") && resp3.contains("e001");
-    println!("      status={:?} R7_present={} R8_present={}", status3, has_r7, has_r8_3);
+    println!(
+        "      status={:?} R7_present={} R8_present={}",
+        status3, has_r7, has_r8_3
+    );
     if status3.as_deref() != Some("processed") {
-        failures.push("scenario 3: un DEFINE mal forme ne doit PAS faire rejeter tout le payload".to_string());
+        failures.push(
+            "scenario 3: un DEFINE mal forme ne doit PAS faire rejeter tout le payload".to_string(),
+        );
     }
     if !has_r7 {
-        failures.push("scenario 3: DEFINE sans 'AS' doit produire un avertissement R7 remonte au client".to_string());
+        failures.push(
+            "scenario 3: DEFINE sans 'AS' doit produire un avertissement R7 remonte au client"
+                .to_string(),
+        );
     }
     if !has_r8_3 {
         failures.push("scenario 3: le DEFINE malforme etant droppe, coref_with=e001 devient orphelin -> R8 attendu aussi".to_string());

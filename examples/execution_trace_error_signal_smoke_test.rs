@@ -51,7 +51,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -71,7 +73,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -160,12 +166,17 @@ async fn main() {
     }
 
     // ---- Scenario 2: MUST puis MUST_NOT sur le meme (subject,object) -> ERROR_SIGNAL ----
-    println!("[2/5] MUST puis MUST_NOT historique -> ERROR_SIGNAL [signal_type=DEONTIC_VIOLATION]...");
+    println!(
+        "[2/5] MUST puis MUST_NOT historique -> ERROR_SIGNAL [signal_type=DEONTIC_VIOLATION]..."
+    );
     let body2a = "RELATION [type=PERFORM, subject=agentX, object=actionY, modality=MUST]";
     let resp2a = send(port, &payload("agent_2a", "smoke_deontic_1", body2a)).await;
     let status2a = extract_field(&resp2a, "META", "status");
     if status2a.as_deref() != Some("processed") {
-        failures.push(format!("scenario 2 (setup): le premier payload MUST doit etre accepte, recu: {}", resp2a));
+        failures.push(format!(
+            "scenario 2 (setup): le premier payload MUST doit etre accepte, recu: {}",
+            resp2a
+        ));
     }
 
     let body2b = "RELATION [type=PERFORM, subject=agentX, object=actionY, modality=MUST_NOT]";
@@ -180,16 +191,26 @@ async fn main() {
         status2b, error_signal_type, error_signal_status, error_signal_subject, error_signal_object
     );
     if status2b.as_deref() != Some("processed") {
-        failures.push("scenario 2: une contradiction deontique historique reste INFORMATIVE, jamais un rejet".to_string());
+        failures.push(
+            "scenario 2: une contradiction deontique historique reste INFORMATIVE, jamais un rejet"
+                .to_string(),
+        );
     }
-    if error_signal_type.as_deref() != Some("DEONTIC_VIOLATION") || error_signal_status.as_deref() != Some("DETECTED") {
+    if error_signal_type.as_deref() != Some("DEONTIC_VIOLATION")
+        || error_signal_status.as_deref() != Some("DETECTED")
+    {
         failures.push(format!(
             "scenario 2: ERROR_SIGNAL [signal_type=DEONTIC_VIOLATION, status=DETECTED] attendu, reponse: {}",
             resp2b
         ));
     }
-    if error_signal_subject.as_deref() != Some("agentX") || error_signal_object.as_deref() != Some("actionY") {
-        failures.push("scenario 2: ERROR_SIGNAL doit porter le subject/object exacts de la violation".to_string());
+    if error_signal_subject.as_deref() != Some("agentX")
+        || error_signal_object.as_deref() != Some("actionY")
+    {
+        failures.push(
+            "scenario 2: ERROR_SIGNAL doit porter le subject/object exacts de la violation"
+                .to_string(),
+        );
     }
 
     // ---- Scenario 3: payload propre SANS requete -> aucun ERROR_SIGNAL ----
@@ -209,9 +230,15 @@ async fn main() {
     let status4 = extract_field(&resp4, "META", "status");
     let signal_type4 = extract_field(&resp4, "ERROR_SIGNAL", "signal_type");
     let signal_status4 = extract_field(&resp4, "ERROR_SIGNAL", "status");
-    println!("      status={:?} signal_type={:?} signal_status={:?}", status4, signal_type4, signal_status4);
+    println!(
+        "      status={:?} signal_type={:?} signal_status={:?}",
+        status4, signal_type4, signal_status4
+    );
     if status4.as_deref() != Some("processed") {
-        failures.push("scenario 4: une requete ERROR_SIGNAL bien formee ne doit pas faire rejeter le payload".to_string());
+        failures.push(
+            "scenario 4: une requete ERROR_SIGNAL bien formee ne doit pas faire rejeter le payload"
+                .to_string(),
+        );
     }
     if signal_type4.as_deref() != Some("NONE") || signal_status4.as_deref() != Some("CLEAN") {
         failures.push(format!(
@@ -220,7 +247,10 @@ async fn main() {
         ));
     }
     if count_blocks(&resp4, "ERROR_SIGNAL") != 1 {
-        failures.push("scenario 4: exactement un ERROR_SIGNAL attendu (pas de doublon avec l'auto-emission)".to_string());
+        failures.push(
+            "scenario 4: exactement un ERROR_SIGNAL attendu (pas de doublon avec l'auto-emission)"
+                .to_string(),
+        );
     }
 
     // ---- Scenario 5: ERROR_SIGNAL [role=REPORT] envoye par un client -> E316 ----
@@ -231,7 +261,10 @@ async fn main() {
     let has_e316 = resp5.contains("E316");
     println!("      status={:?} E316_present={}", status5, has_e316);
     if status5.as_deref() != Some("error") || !has_e316 {
-        failures.push(format!("scenario 5: role=REPORT venant d'un client doit etre rejete avec E316, reponse: {}", resp5));
+        failures.push(format!(
+            "scenario 5: role=REPORT venant d'un client doit etre rejete avec E316, reponse: {}",
+            resp5
+        ));
     }
 
     println!();

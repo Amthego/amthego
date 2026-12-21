@@ -148,7 +148,10 @@ impl FSEEncoder {
                 return Ok(sym as u8);
             }
         }
-        Err(format!("slot {} hors de toute plage de la table normalisee", slot))
+        Err(format!(
+            "slot {} hors de toute plage de la table normalisee",
+            slot
+        ))
     }
 
     /// Encode symbol sequence into a real rANS bitstream (table externe,
@@ -205,8 +208,10 @@ impl FSEEncoder {
             return Err("Bitstream too short".to_string());
         }
 
-        let count = u32::from_le_bytes([bitstream[0], bitstream[1], bitstream[2], bitstream[3]]) as usize;
-        let mut state = u32::from_le_bytes([bitstream[4], bitstream[5], bitstream[6], bitstream[7]]);
+        let count =
+            u32::from_le_bytes([bitstream[0], bitstream[1], bitstream[2], bitstream[3]]) as usize;
+        let mut state =
+            u32::from_le_bytes([bitstream[4], bitstream[5], bitstream[6], bitstream[7]]);
         let mut byte_pos = 8usize;
         let mask = PROB_SCALE - 1;
 
@@ -231,7 +236,6 @@ impl FSEEncoder {
         Ok(out)
     }
 
-
     pub fn get_max_state(&self) -> usize {
         self.max_state
     }
@@ -255,9 +259,16 @@ mod tests {
         assert!(!encoded.is_empty(), "Encoded output should not be empty");
 
         let decoded = encoder.decode(&encoded).expect("Decoding failed");
-        assert_eq!(decoded, symbols, "roundtrip doit restituer exactement les symboles d'origine");
+        assert_eq!(
+            decoded, symbols,
+            "roundtrip doit restituer exactement les symboles d'origine"
+        );
 
-        assert_eq!(encoder.get_max_state(), 128, "Max state should be power of 2 >= total freq (100)");
+        assert_eq!(
+            encoder.get_max_state(),
+            128,
+            "Max state should be power of 2 >= total freq (100)"
+        );
     }
 
     #[test]
@@ -303,8 +314,11 @@ mod tests {
         let encoded = encoder.encode(&symbols).unwrap();
         let decoded = encoder.decode(&encoded).unwrap();
         assert_eq!(decoded, symbols);
-        assert!(encoded.len() < symbols.len() / 4,
+        assert!(
+            encoded.len() < symbols.len() / 4,
             "distribution tres skewed (90% A) doit compresser fortement: {} -> {}",
-            symbols.len(), encoded.len());
+            symbols.len(),
+            encoded.len()
+        );
     }
 }

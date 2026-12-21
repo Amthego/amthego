@@ -84,7 +84,9 @@ impl fmt::Display for FseEncoderError {
         match self {
             FseEncoderError::AlphabetSizeExceeded => write!(f, "Alphabet size exceeded"),
             FseEncoderError::InvalidStateTransition => write!(f, "Invalid state transition"),
-            FseEncoderError::TableGenerationFailed(e) => write!(f, "Table generation failed: {}", e),
+            FseEncoderError::TableGenerationFailed(e) => {
+                write!(f, "Table generation failed: {}", e)
+            }
             FseEncoderError::EncodingFailed(e) => write!(f, "Encoding failed: {}", e),
             FseEncoderError::DecodingFailed(e) => write!(f, "Decoding failed: {}", e),
             FseEncoderError::InvalidStateRange => write!(f, "Invalid state range"),
@@ -244,7 +246,8 @@ impl NormalizedFreqTable {
         }
         if acc_check != PROB_SCALE as u64 {
             return Err(FseEncoderError::DecodingFailed(format!(
-                "table: sum {} != PROB_SCALE {}", acc_check, PROB_SCALE
+                "table: sum {} != PROB_SCALE {}",
+                acc_check, PROB_SCALE
             )));
         }
         let mut cum = [0u32; 257];
@@ -346,7 +349,10 @@ impl FseEncoder {
             let sym = b as usize;
             let freq = table.freq[sym];
             let start = table.cum[sym];
-            debug_assert!(freq > 0, "symbole present dans les donnees mais freq=0 dans la table");
+            debug_assert!(
+                freq > 0,
+                "symbole present dans les donnees mais freq=0 dans la table"
+            );
 
             // Renormalisation : emet des octets bas de `state` tant que
             // l'etat serait hors de la plage valide apres la transition.
@@ -387,9 +393,12 @@ impl FseEncoder {
         pos += consumed;
 
         if pos + 4 > data.len() {
-            return Err(FseEncoderError::DecodingFailed("missing final state".into()));
+            return Err(FseEncoderError::DecodingFailed(
+                "missing final state".into(),
+            ));
         }
-        let mut state = u32::from_le_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]);
+        let mut state =
+            u32::from_le_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]);
         pos += 4;
 
         let mut byte_pos = pos;
@@ -534,8 +543,12 @@ mod tests {
         let decoded = enc.decode(&encoded).unwrap();
         assert_eq!(decoded, data.as_bytes());
         // Alphabet tres skewed (3 symboles) -- doit compresser nettement.
-        assert!(encoded.len() < data.len() / 2,
-            "attendu compression nette sur donnees repetitives: {} -> {}", data.len(), encoded.len());
+        assert!(
+            encoded.len() < data.len() / 2,
+            "attendu compression nette sur donnees repetitives: {} -> {}",
+            data.len(),
+            encoded.len()
+        );
     }
 
     #[test]
@@ -561,7 +574,9 @@ RELATION [type=PERFORM, subject=e002, object=e005, modality=MUST]\n\
         // Mesure honnete, imprimee pour verification manuelle (cargo test -- --nocapture).
         println!(
             "AMTHE payload: {} octets -> {} octets rANS ({:.1}% de l'original)",
-            amthe.len(), encoded.len(), 100.0 * encoded.len() as f64 / amthe.len() as f64
+            amthe.len(),
+            encoded.len(),
+            100.0 * encoded.len() as f64 / amthe.len() as f64
         );
     }
 
@@ -590,7 +605,9 @@ RELATION [type=PERFORM, subject=e002, object=e005, modality=MUST]\n\
         }
         let mut seed: u64 = 0x243F6A8885A308D3;
         for len in [1usize, 2, 3, 5, 7, 13, 50, 200, 777, 2000] {
-            let data: Vec<u8> = (0..len).map(|_| (xorshift(&mut seed) & 0xff) as u8).collect();
+            let data: Vec<u8> = (0..len)
+                .map(|_| (xorshift(&mut seed) & 0xff) as u8)
+                .collect();
             let mut enc = FseEncoder::new();
             let encoded = enc.encode(&data).unwrap();
             let decoded = enc.decode(&encoded).unwrap();

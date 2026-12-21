@@ -50,7 +50,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// entre les `Instant` (horloge monotone, en memoire) de ce module et les
 /// horodatages unix (horloge murale) que la base SQLite persiste.
 fn now_unix() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 /// Fenêtre du circuit breaker: nombre d'incohérences tolérées sur cette
@@ -98,7 +101,11 @@ struct SenderWindow {
 
 impl SenderWindow {
     fn new() -> Self {
-        Self { inconsistency_events: Vec::new(), drift_samples: Vec::new(), last_alert: None }
+        Self {
+            inconsistency_events: Vec::new(),
+            drift_samples: Vec::new(),
+            last_alert: None,
+        }
     }
 }
 
@@ -181,7 +188,9 @@ impl GovernanceTracker {
     /// plutot que paniquer.
     fn instant_for(ts_unix: i64) -> Instant {
         let age_secs = (now_unix() - ts_unix).max(0) as u64;
-        Instant::now().checked_sub(Duration::from_secs(age_secs)).unwrap_or_else(Instant::now)
+        Instant::now()
+            .checked_sub(Duration::from_secs(age_secs))
+            .unwrap_or_else(Instant::now)
     }
 
     /// Rejoue UN evenement persiste (un appel `record()` passe) dans la
@@ -191,13 +200,24 @@ impl GovernanceTracker {
     /// direct. `had_inconsistency` alimente `inconsistency_events` (breaker),
     /// `had_semantic_warning` alimente `drift_samples` (drift) -- exactement
     /// comme le fait `record()` pour un evenement live, colonne par colonne.
-    pub fn restore_event(&mut self, sender: &str, ts_unix: i64, had_inconsistency: bool, had_semantic_warning: bool) {
+    pub fn restore_event(
+        &mut self,
+        sender: &str,
+        ts_unix: i64,
+        had_inconsistency: bool,
+        had_semantic_warning: bool,
+    ) {
         let instant = Self::instant_for(ts_unix);
-        let window = self.senders.entry(sender.to_string()).or_insert_with(SenderWindow::new);
+        let window = self
+            .senders
+            .entry(sender.to_string())
+            .or_insert_with(SenderWindow::new);
         if had_inconsistency {
-            window.inconsistency_events.push((instant, 1.0));  // Poids legacy = 1.0
+            window.inconsistency_events.push((instant, 1.0)); // Poids legacy = 1.0
         }
-        window.drift_samples.push((instant, had_semantic_warning, 1.0));  // Poids legacy = 1.0
+        window
+            .drift_samples
+            .push((instant, had_semantic_warning, 1.0)); // Poids legacy = 1.0
     }
 
     /// Rejoue le dernier horodatage d'alerte connu pour `sender` -- pour que
@@ -206,7 +226,10 @@ impl GovernanceTracker {
     /// session.
     pub fn restore_alert(&mut self, sender: &str, ts_unix: i64) {
         let instant = Self::instant_for(ts_unix);
-        let window = self.senders.entry(sender.to_string()).or_insert_with(SenderWindow::new);
+        let window = self
+            .senders
+            .entry(sender.to_string())
+            .or_insert_with(SenderWindow::new);
         window.last_alert = Some(instant);
     }
 
@@ -217,7 +240,12 @@ impl GovernanceTracker {
     ///
     /// Paramètre optionnel `server_sigma_effective` (Couche 5, Double Livre v5.2):
     /// pondère l'importance de chaque événement par la confiance du serveur.
-    pub fn record(&mut self, sender: &str, reasons: &[EventReason], server_sigma_effective: Option<f64>) -> GovernanceState {
+    pub fn record(
+        &mut self,
+        sender: &str,
+        reasons: &[EventReason],
+        server_sigma_effective: Option<f64>,
+    ) -> GovernanceState {
         let now = Instant::now();
         let breaker_window = self.breaker_window;
         let breaker_threshold = self.breaker_threshold;
@@ -229,7 +257,10 @@ impl GovernanceTracker {
         // Poids de confiance par sigma: si sigma absent/None, défaut 1.0 (legacy)
         let sigma_weight = server_sigma_effective.unwrap_or(1.0).clamp(0.0, 1.0);
 
-        let window = self.senders.entry(sender.to_string()).or_insert_with(SenderWindow::new);
+        let window = self
+            .senders
+            .entry(sender.to_string())
+            .or_insert_with(SenderWindow::new);
 
         // FIX 2026-11-17 (decision Olivier) : chaque incoherence compte 1.0 dans
         // le breaker, QUEL QUE SOIT le sigma. La ponderation par sigma faisait
@@ -240,20 +271,28 @@ impl GovernanceTracker {
         if reasons.contains(&EventReason::Inconsistency) {
             window.inconsistency_events.push((now, 1.0));
         }
-        window.inconsistency_events.retain(|(t, _)| now.duration_since(*t) <= breaker_window);
+        window
+            .inconsistency_events
+            .retain(|(t, _)| now.duration_since(*t) <= breaker_window);
 
         let had_semantic_warning = reasons.contains(&EventReason::SemanticWarning);
-        window.drift_samples.push((now, had_semantic_warning, sigma_weight));
-        window.drift_samples.retain(|(t, _, _)| now.duration_since(*t) <= drift_window);
+        window
+            .drift_samples
+            .push((now, had_semantic_warning, sigma_weight));
+        window
+            .drift_samples
+            .retain(|(t, _, _)| now.duration_since(*t) <= drift_window);
 
         // breaker_trips: somme des poids sigma au lieu de simple compte
         let breaker_trips_weighted: f64 = window.inconsistency_events.iter().map(|(_, w)| w).sum();
-        let breaker_trips = breaker_trips_weighted as u32;  // Conversion pour affichage (compatible legacy)
+        let breaker_trips = breaker_trips_weighted as u32; // Conversion pour affichage (compatible legacy)
         let circuit_open = breaker_trips_weighted >= breaker_threshold as f64;
 
         // drift_ratio: moyenne pondérée (poids avec warnings / poids total)
         let total_weight: f64 = window.drift_samples.iter().map(|(_, _, w)| w).sum();
-        let warned_weight: f64 = window.drift_samples.iter()
+        let warned_weight: f64 = window
+            .drift_samples
+            .iter()
             .filter(|(_, had_warning, _)| *had_warning)
             .map(|(_, _, w)| w)
             .sum();
@@ -263,7 +302,8 @@ impl GovernanceTracker {
         } else {
             0.0
         };
-        let drift_flagged = total_samples >= drift_min_samples && drift_ratio >= drift_ratio_threshold;
+        let drift_flagged =
+            total_samples >= drift_min_samples && drift_ratio >= drift_ratio_threshold;
 
         let wants_alert = circuit_open || drift_flagged;
         let cooldown_elapsed = match window.last_alert {
@@ -275,7 +315,13 @@ impl GovernanceTracker {
             window.last_alert = Some(now);
         }
 
-        GovernanceState { circuit_open, breaker_trips, drift_ratio, drift_flagged, should_alert }
+        GovernanceState {
+            circuit_open,
+            breaker_trips,
+            drift_ratio,
+            drift_flagged,
+            should_alert,
+        }
     }
 }
 
@@ -367,7 +413,10 @@ mod tests {
         // drift_min_samples=3 dans tracker_for_tests()
         t.record("alice", &[EventReason::SemanticWarning], None);
         let state = t.record("alice", &[EventReason::SemanticWarning], None);
-        assert!(!state.drift_flagged, "seulement 2 échantillons, min_samples=3");
+        assert!(
+            !state.drift_flagged,
+            "seulement 2 échantillons, min_samples=3"
+        );
     }
 
     #[test]
@@ -417,6 +466,9 @@ mod tests {
         std::thread::sleep(ms(150)); // > alert_cooldown (100ms)
         let later = t.record("alice", &[EventReason::Inconsistency], None);
         assert!(later.circuit_open);
-        assert!(later.should_alert, "cooldown ecoule, une nouvelle alerte doit pouvoir partir");
+        assert!(
+            later.should_alert,
+            "cooldown ecoule, une nouvelle alerte doit pouvoir partir"
+        );
     }
 }

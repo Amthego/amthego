@@ -97,10 +97,16 @@ pub type Used = (String, String, bool);
 
 /// Une tolerance lisible : pourcentage de 0 a 100, ou ecart absolu >= 0.
 fn tolerance(t: &str) -> Option<(f64, bool)> {
-    let (n, pct) = match t.strip_suffix('%') { Some(n) => (n, true), None => (t, false) };
+    let (n, pct) = match t.strip_suffix('%') {
+        Some(n) => (n, true),
+        None => (t, false),
+    };
     let v: f64 = n.trim().parse().ok()?;
-    (v.is_finite() && v >= 0.0 && (!pct || v <= 100.0)
-        && n.trim().chars().all(|c| c.is_ascii_digit() || c == '.')).then_some((v, pct))
+    (v.is_finite()
+        && v >= 0.0
+        && (!pct || v <= 100.0)
+        && n.trim().chars().all(|c| c.is_ascii_digit() || c == '.'))
+    .then_some((v, pct))
 }
 
 /// Les preuves qu'une action exige. `Err` : entree mal ecrite (prudence :
@@ -114,12 +120,17 @@ pub struct Rule {
 fn parse_requirement(r: &str) -> Option<Requirement> {
     let r = r.trim();
     let (r, signed_by) = match r.rsplit_once(")^") {
-        Some((head, arg)) if valid(arg.trim()) => (format!("{head})"), Some(arg.trim().to_string())),
+        Some((head, arg)) if valid(arg.trim()) => {
+            (format!("{head})"), Some(arg.trim().to_string()))
+        }
         Some(_) => return None,
         None => (r.to_string(), None),
     };
     let (kind, rest) = r.trim().split_once('(')?;
-    let (kind, reusable) = match kind.trim().strip_suffix('*') { Some(k) => (k, true), None => (kind, false) };
+    let (kind, reusable) = match kind.trim().strip_suffix('*') {
+        Some(k) => (k, true),
+        None => (kind, false),
+    };
     let inner = rest.strip_suffix(')')?;
     let (id_arg, fields) = match inner.split_once(';') {
         Some((i, f)) => (i.trim(), f),
@@ -134,11 +145,19 @@ fn parse_requirement(r: &str) -> Option<Requirement> {
                 names.push(n.trim().to_string());
                 tolerances.push(Some(t.trim().to_string()));
             }
-            None => { names.push(f.to_string()); tolerances.push(None); }
+            None => {
+                names.push(f.to_string());
+                tolerances.push(None);
+            }
         }
     }
     (valid(kind.trim()) && valid(id_arg) && names.iter().all(|f| valid(f))).then(|| Requirement {
-        kind: kind.trim().to_string(), id_arg: id_arg.to_string(), fields: names, tolerances, reusable, signed_by,
+        kind: kind.trim().to_string(),
+        id_arg: id_arg.to_string(),
+        fields: names,
+        tolerances,
+        reusable,
+        signed_by,
     })
 }
 
@@ -151,37 +170,53 @@ pub fn parse_required(v: &str) -> Vec<Rule> {
         match c {
             '(' => depth += 1,
             ')' => depth -= 1,
-            ',' if depth == 0 => { entries.push(std::mem::take(&mut cur)); continue; }
+            ',' if depth == 0 => {
+                entries.push(std::mem::take(&mut cur));
+                continue;
+            }
             _ => {}
         }
         cur.push(c);
     }
     entries.push(cur);
-    entries.into_iter().map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).map(|e| {
-        match e.split_once(':') {
-            Some((a, reqs)) if !a.trim().is_empty() => {
-                let parsed: Option<Vec<Requirement>> = reqs.split('+').map(parse_requirement).collect();
-                Rule {
-                    action: a.trim().to_string(),
-                    // Aucune preuve ne se valide elle-meme (2026-12-10) : celui qui
-                    // recoit l'argent ne peut pas etre la seule preuve. Au moins une
-                    // preuve doit venir d'une autre source que le fournisseur (`^`).
-                    requires: parsed.filter(|p| !p.is_empty() && p.iter().any(|q| q.signed_by.is_none()))
-                        .ok_or_else(|| e.clone()),
+    entries
+        .into_iter()
+        .map(|e| e.trim().to_string())
+        .filter(|e| !e.is_empty())
+        .map(|e| {
+            match e.split_once(':') {
+                Some((a, reqs)) if !a.trim().is_empty() => {
+                    let parsed: Option<Vec<Requirement>> =
+                        reqs.split('+').map(parse_requirement).collect();
+                    Rule {
+                        action: a.trim().to_string(),
+                        // Aucune preuve ne se valide elle-meme (2026-12-10) : celui qui
+                        // recoit l'argent ne peut pas etre la seule preuve. Au moins une
+                        // preuve doit venir d'une autre source que le fournisseur (`^`).
+                        requires: parsed
+                            .filter(|p| !p.is_empty() && p.iter().any(|q| q.signed_by.is_none()))
+                            .ok_or_else(|| e.clone()),
+                    }
                 }
+                // Sans action lisible : toutes les actions deviennent impossibles.
+                _ => Rule {
+                    action: "*".to_string(),
+                    requires: Err(e.clone()),
+                },
             }
-            // Sans action lisible : toutes les actions deviennent impossibles.
-            _ => Rule { action: "*".to_string(), requires: Err(e.clone()) },
-        }
-    }).collect()
+        })
+        .collect()
 }
 
 /// (type, motif de source) de `AMTHE_EVIDENCE_SOURCES`.
 pub fn parse_sources(v: &str) -> Vec<(String, String)> {
-    v.split(',').filter_map(|e| {
-        let (k, s) = e.trim().split_once(':')?;
-        (!k.trim().is_empty() && !s.trim().is_empty()).then(|| (k.trim().to_string(), s.trim().to_string()))
-    }).collect()
+    v.split(',')
+        .filter_map(|e| {
+            let (k, s) = e.trim().split_once(':')?;
+            (!k.trim().is_empty() && !s.trim().is_empty())
+                .then(|| (k.trim().to_string(), s.trim().to_string()))
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -200,34 +235,53 @@ impl EvidencePolicy {
             rules: parse_required(&std::env::var("AMTHE_EVIDENCE_REQUIRED").unwrap_or_default()),
             sources: parse_sources(&std::env::var("AMTHE_EVIDENCE_SOURCES").unwrap_or_default()),
             // Mal ecrit : 0 (pas avant l'echeance), jamais desactive en silence.
-            due_days: std::env::var("AMTHE_EVIDENCE_DUE_DAYS").ok()
-                .map(|v| v.trim().parse::<i64>().ok().filter(|n| (0..=365).contains(n)).unwrap_or(0)),
+            due_days: std::env::var("AMTHE_EVIDENCE_DUE_DAYS").ok().map(|v| {
+                v.trim()
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|n| (0..=365).contains(n))
+                    .unwrap_or(0)
+            }),
         }
     }
 
     /// Regles qui n'exigent QUE des preuves signees par le fournisseur
     /// (`^`) : le serveur refuse de demarrer avec elles.
     pub fn supplier_only_rules(&self) -> Vec<String> {
-        self.rules.iter().filter_map(|r| match &r.requires {
-            Err(text) => {
-                let reqs = text.split_once(':').map(|(_, q)| q).unwrap_or("");
-                let parts: Vec<Option<Requirement>> = reqs.split('+').map(parse_requirement).collect();
-                (!parts.is_empty() && parts.iter().all(|p| p.as_ref().is_some_and(|q| q.signed_by.is_some())))
+        self.rules
+            .iter()
+            .filter_map(|r| match &r.requires {
+                Err(text) => {
+                    let reqs = text.split_once(':').map(|(_, q)| q).unwrap_or("");
+                    let parts: Vec<Option<Requirement>> =
+                        reqs.split('+').map(parse_requirement).collect();
+                    (!parts.is_empty()
+                        && parts
+                            .iter()
+                            .all(|p| p.as_ref().is_some_and(|q| q.signed_by.is_some())))
                     .then(|| text.clone())
-            }
-            Ok(_) => None,
-        }).collect()
+                }
+                Ok(_) => None,
+            })
+            .collect()
     }
 
     /// Cet agent peut-il deposer une preuve de ce type ?
     pub fn is_source(&self, kind: &str, agent: &str) -> bool {
-        self.sources.iter().any(|(k, s)| k == kind && matches(s, agent))
+        self.sources
+            .iter()
+            .any(|(k, s)| k == kind && matches(s, agent))
     }
 
     /// Types de preuve qu'un fournisseur inscrit peut deposer lui-meme.
     pub fn supplier_kinds(&self) -> Vec<String> {
-        self.rules.iter().filter_map(|r| r.requires.as_ref().ok()).flatten()
-            .filter(|q| q.signed_by.is_some()).map(|q| q.kind.clone()).collect()
+        self.rules
+            .iter()
+            .filter_map(|r| r.requires.as_ref().ok())
+            .flatten()
+            .filter(|q| q.signed_by.is_some())
+            .map(|q| q.kind.clone())
+            .collect()
     }
 
     /// Ce qu'on demanderait aux fournisseurs pour cet appel (2026-12-09) :
@@ -235,21 +289,32 @@ impl EvidencePolicy {
     /// exigence `^fournisseur` dont l'appel donne le fournisseur et
     /// l'identifiant. Le serveur ne garde la demande que pour un fournisseur
     /// inscrit dont la preuve manque.
-    pub fn supplier_asks(&self, action: &str, args: Option<&Value>) -> Vec<(String, String, String, Value)> {
+    pub fn supplier_asks(
+        &self,
+        action: &str,
+        args: Option<&Value>,
+    ) -> Vec<(String, String, String, Value)> {
         let mut out = Vec::new();
         for rule in self.for_action(action) {
-            let Ok(reqs) = rule.requires.as_ref() else { continue };
+            let Ok(reqs) = rule.requires.as_ref() else {
+                continue;
+            };
             for req in reqs {
                 let Some(arg) = &req.signed_by else { continue };
-                let supplier = args.and_then(|a| a.get(arg)).and_then(super::approval::normalize_value);
+                let supplier = args
+                    .and_then(|a| a.get(arg))
+                    .and_then(super::approval::normalize_value);
                 let id = args.and_then(|a| a.get(&req.id_arg)).and_then(|v| match v {
                     Value::String(s) if valid(s.trim()) => Some(s.trim().to_string()),
                     Value::Number(n) => Some(n.to_string()),
                     _ => None,
                 });
                 if let (Some(s), Some(i)) = (supplier, id) {
-                    let fields: serde_json::Map<String, Value> = req.fields.iter()
-                        .filter_map(|f| args.and_then(|a| a.get(f)).map(|v| (f.clone(), v.clone()))).collect();
+                    let fields: serde_json::Map<String, Value> = req
+                        .fields
+                        .iter()
+                        .filter_map(|f| args.and_then(|a| a.get(f)).map(|v| (f.clone(), v.clone())))
+                        .collect();
                     out.push((s, req.kind.clone(), i, Value::Object(fields)));
                 }
             }
@@ -264,7 +329,9 @@ impl EvidencePolicy {
 
     /// Les regles qui couvrent cette action.
     pub fn for_action<'a>(&'a self, action: &'a str) -> impl Iterator<Item = &'a Rule> + 'a {
-        self.rules.iter().filter(move |r| matches(&r.action, action))
+        self.rules
+            .iter()
+            .filter(move |r| matches(&r.action, action))
     }
 }
 
@@ -281,7 +348,11 @@ pub struct Stored {
 fn same(a: &Value, b: &Value) -> bool {
     let num = |v: &Value| match v {
         Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.trim().parse::<f64>().ok().filter(|_| !s.trim().is_empty()),
+        Value::String(s) => s
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|_| !s.trim().is_empty()),
         _ => None,
     };
     if let (Some(x), Some(y)) = (num(a), num(b)) {
@@ -289,7 +360,10 @@ fn same(a: &Value, b: &Value) -> bool {
             return x == y;
         }
     }
-    match (super::approval::normalize_value(a), super::approval::normalize_value(b)) {
+    match (
+        super::approval::normalize_value(a),
+        super::approval::normalize_value(b),
+    ) {
         (Some(x), Some(y)) => x == y,
         _ => false,
     }
@@ -303,7 +377,9 @@ fn close(a: &Value, b: &Value, tol: &str) -> bool {
         _ => None,
     };
     match (num(a), num(b), tolerance(tol)) {
-        (Some(x), Some(y), Some((t, pct))) => (x - y).abs() <= if pct { y.abs() * t / 100.0 } else { t } + 1e-9,
+        (Some(x), Some(y), Some((t, pct))) => {
+            (x - y).abs() <= if pct { y.abs() * t / 100.0 } else { t } + 1e-9
+        }
         _ => false,
     }
 }
@@ -318,7 +394,11 @@ fn number(v: &Value) -> Option<f64> {
 
 /// Ce que cet appel depense sur les preuves reutilisables (type, id, champ,
 /// valeur) : a enregistrer quand le jeton est donne.
-pub fn budget_spends(policy: &EvidencePolicy, action: &str, args: Option<&Value>) -> Vec<(String, String, String, f64)> {
+pub fn budget_spends(
+    policy: &EvidencePolicy,
+    action: &str,
+    args: Option<&Value>,
+) -> Vec<(String, String, String, f64)> {
     let mut out = Vec::new();
     for rule in policy.for_action(action) {
         let Ok(reqs) = &rule.requires else { continue };
@@ -327,7 +407,9 @@ pub fn budget_spends(policy: &EvidencePolicy, action: &str, args: Option<&Value>
                 Value::String(s) if valid(s.trim()) => Some(s.trim().to_string()),
                 Value::Number(n) => Some(n.to_string()),
                 _ => None,
-            }) else { continue };
+            }) else {
+                continue;
+            };
             for f in &req.fields {
                 if let Some(x) = args.and_then(|a| a.get(f)).and_then(number) {
                     out.push((req.kind.clone(), id.clone(), f.clone(), x));
@@ -340,21 +422,34 @@ pub fn budget_spends(policy: &EvidencePolicy, action: &str, args: Option<&Value>
 
 /// Verifie un appel. `lookup(type, id)` rend la preuve la plus recente.
 /// `Err((raison, regle))` : refus.
-pub fn check(policy: &EvidencePolicy, action: &str, agent: &str, args: Option<&Value>,
-             mut lookup: impl FnMut(&str, &str) -> Option<Stored>,
-             mut signer: impl FnMut(&str) -> Option<Signer>,
-             mut spent: impl FnMut(&str, &str, &str) -> f64) -> Result<Vec<Used>, (&'static str, String)> {
+pub fn check(
+    policy: &EvidencePolicy,
+    action: &str,
+    agent: &str,
+    args: Option<&Value>,
+    mut lookup: impl FnMut(&str, &str) -> Option<Stored>,
+    mut signer: impl FnMut(&str) -> Option<Signer>,
+    mut spent: impl FnMut(&str, &str, &str) -> f64,
+) -> Result<Vec<Used>, (&'static str, String)> {
     let mut used: Vec<Used> = Vec::new();
     let mut sources: Vec<(String, String)> = Vec::new();
     for rule in policy.for_action(action) {
-        let reqs = rule.requires.as_ref().map_err(|_| ("evidence_config_invalid", format!("evidence:{}", rule.action)))?;
+        let reqs = rule.requires.as_ref().map_err(|_| {
+            (
+                "evidence_config_invalid",
+                format!("evidence:{}", rule.action),
+            )
+        })?;
         for req in reqs {
             let tag = format!("evidence:{}", req.kind);
-            let id = args.and_then(|a| a.get(&req.id_arg)).and_then(|v| match v {
-                Value::String(s) if valid(s.trim()) => Some(s.trim().to_string()),
-                Value::Number(n) => Some(n.to_string()),
-                _ => None,
-            }).ok_or(("evidence_missing", tag.clone()))?;
+            let id = args
+                .and_then(|a| a.get(&req.id_arg))
+                .and_then(|v| match v {
+                    Value::String(s) if valid(s.trim()) => Some(s.trim().to_string()),
+                    Value::Number(n) => Some(n.to_string()),
+                    _ => None,
+                })
+                .ok_or(("evidence_missing", tag.clone()))?;
             let ev = lookup(&req.kind, &id).ok_or(("evidence_missing", tag.clone()))?;
             // Une annulation a ete permise a l'ecriture (source, auteur ou
             // approbateur) : elle l'emporte, d'ou qu'elle vienne.
@@ -365,7 +460,9 @@ pub fn check(policy: &EvidencePolicy, action: &str, agent: &str, args: Option<&V
             // source (le lecteur de courriels) a depose la preuve.
             let enrolled = match &req.signed_by {
                 Some(arg) => {
-                    let name = args.and_then(|a| a.get(arg)).and_then(super::approval::normalize_value)
+                    let name = args
+                        .and_then(|a| a.get(arg))
+                        .and_then(super::approval::normalize_value)
                         .ok_or(("evidence_missing", tag.clone()))?;
                     signer(&name)
                 }
@@ -375,20 +472,28 @@ pub fn check(policy: &EvidencePolicy, action: &str, agent: &str, args: Option<&V
                 Some(s) if ev.source != s.agent => return Err(("evidence_not_from_supplier", tag)),
                 Some(s) if !s.key_ok => return Err(("supplier_key_changed", tag)),
                 Some(_) => {}
-                None if !policy.is_source(&req.kind, &ev.source) => return Err(("evidence_missing", tag)),
+                None if !policy.is_source(&req.kind, &ev.source) => {
+                    return Err(("evidence_missing", tag))
+                }
                 None => {}
             }
             if ev.source == agent {
                 return Err(("evidence_self", tag));
             }
-            if sources.iter().any(|(k, s)| *s == ev.source && *k != req.kind) {
+            if sources
+                .iter()
+                .any(|(k, s)| *s == ev.source && *k != req.kind)
+            {
                 return Err(("evidence_same_source", tag));
             }
             sources.push((req.kind.clone(), ev.source.clone()));
             // Facture pas encore due (2026-12-10) : refus jusqu'a N jours avant l'echeance.
             if let (Some(days), Some(due)) = (policy.due_days, ev.fields.get("due_date")) {
                 let today = chrono::Utc::now().date_naive();
-                match due.as_str().and_then(|d| chrono::NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok()) {
+                match due
+                    .as_str()
+                    .and_then(|d| chrono::NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok())
+                {
                     Some(d) if today >= d - chrono::Duration::days(days) => {}
                     Some(_) => return Err(("evidence_not_due", tag)),
                     None => return Err(("evidence_due_date_invalid", tag)),
@@ -400,7 +505,9 @@ pub fn check(policy: &EvidencePolicy, action: &str, agent: &str, args: Option<&V
                     // Les paiements deja accordes sur elle, plus celui-ci, ne depassent
                     // pas sa valeur (tolerance comprise). Une commande payee en
                     // plusieurs fois ne peut plus etre payee au-dela de son montant.
-                    (Some(x), Some(y)) if req.reusable && number(x).is_some() && number(y).is_some() => {
+                    (Some(x), Some(y))
+                        if req.reusable && number(x).is_some() && number(y).is_some() =>
+                    {
                         let (x, y) = (number(x).unwrap_or(f64::NAN), number(y).unwrap_or(f64::NAN));
                         let cap = match tol.as_deref().and_then(tolerance) {
                             Some((t, true)) => y + y.abs() * t / 100.0,
@@ -413,7 +520,10 @@ pub fn check(policy: &EvidencePolicy, action: &str, agent: &str, args: Option<&V
                             return Err(("evidence_budget_exceeded", format!("{tag}.{f}")));
                         }
                     }
-                    (Some(x), Some(y)) if tol.as_deref().map_or_else(|| same(x, y), |t| close(x, y, t)) => {}
+                    (Some(x), Some(y))
+                        if tol
+                            .as_deref()
+                            .map_or_else(|| same(x, y), |t| close(x, y, t)) => {}
                     _ => return Err(("evidence_mismatch", format!("{tag}.{f}"))),
                 }
             }
@@ -428,8 +538,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn check_ns(p: &EvidencePolicy, action: &str, agent: &str, args: Option<&Value>,
-                lookup: impl FnMut(&str, &str) -> Option<Stored>) -> Result<Vec<Used>, (&'static str, String)> {
+    fn check_ns(
+        p: &EvidencePolicy,
+        action: &str,
+        agent: &str,
+        args: Option<&Value>,
+        lookup: impl FnMut(&str, &str) -> Option<Stored>,
+    ) -> Result<Vec<Used>, (&'static str, String)> {
         check(p, action, agent, args, lookup, |_| None, |_, _, _| 0.0)
     }
 
@@ -445,52 +560,183 @@ mod tests {
     fn the_configuration_is_read_and_fails_closed() {
         let p = policy();
         assert_eq!(p.rules.len(), 2);
-        assert_eq!(p.rules[0].requires.as_ref().unwrap()[0],
-                   Requirement { kind: "invoice".into(), id_arg: "invoice_id".into(), fields: vec!["to_iban".into(), "amount".into(), "supplier".into()],
-                                 tolerances: vec![None, None, None], reusable: false, signed_by: None });
-        assert!(p.is_source("invoice", "reader_mail") && !p.is_source("receipt", "reader_mail") && !p.is_source("invoice", "bot"));
-        for bad in ["wire_*:po(p;amount~)", "wire_*:po(p;amount~-1%)", "wire_*:po(p;amount~101%)", "wire_*:po(p;amount~1e3)",
-                    "wire_*:invoice", "wire_*:invoice(;x)", "wire_*:", ":invoice(a)", "wire_*:in voice(a)"] {
+        assert_eq!(
+            p.rules[0].requires.as_ref().unwrap()[0],
+            Requirement {
+                kind: "invoice".into(),
+                id_arg: "invoice_id".into(),
+                fields: vec!["to_iban".into(), "amount".into(), "supplier".into()],
+                tolerances: vec![None, None, None],
+                reusable: false,
+                signed_by: None
+            }
+        );
+        assert!(
+            p.is_source("invoice", "reader_mail")
+                && !p.is_source("receipt", "reader_mail")
+                && !p.is_source("invoice", "bot")
+        );
+        for bad in [
+            "wire_*:po(p;amount~)",
+            "wire_*:po(p;amount~-1%)",
+            "wire_*:po(p;amount~101%)",
+            "wire_*:po(p;amount~1e3)",
+            "wire_*:invoice",
+            "wire_*:invoice(;x)",
+            "wire_*:",
+            ":invoice(a)",
+            "wire_*:in voice(a)",
+        ] {
             let r = parse_required(bad);
             assert!(r.len() == 1 && r[0].requires.is_err(), "{bad}");
         }
-        let bad = EvidencePolicy { rules: parse_required("garbage"), ..policy() };
-        assert_eq!(check_ns(&bad, "read_logs", "bot", None, |_, _| None).unwrap_err().0, "evidence_config_invalid");
+        let bad = EvidencePolicy {
+            rules: parse_required("garbage"),
+            ..policy()
+        };
+        assert_eq!(
+            check_ns(&bad, "read_logs", "bot", None, |_, _| None)
+                .unwrap_err()
+                .0,
+            "evidence_config_invalid"
+        );
     }
 
     #[test]
     fn the_call_must_match_a_valid_evidence_from_a_named_source() {
         let p = policy();
-        let inv = Stored { source: "reader_mail".into(), status: "valid".into(),
-                           fields: json!({"to_iban": "FR76 3000 0189", "amount": "100.00", "supplier": "Acme"}) };
-        let rec = Stored { source: "warehouse".into(), status: "valid".into(), fields: json!({}) };
-        let look = |inv: Stored, rec: Stored| move |k: &str, id: &str| match (k, id) {
-            ("invoice", "INV-1") => Some(inv.clone()),
-            ("receipt", "INV-1") => Some(rec.clone()),
-            _ => None,
+        let inv = Stored {
+            source: "reader_mail".into(),
+            status: "valid".into(),
+            fields: json!({"to_iban": "FR76 3000 0189", "amount": "100.00", "supplier": "Acme"}),
+        };
+        let rec = Stored {
+            source: "warehouse".into(),
+            status: "valid".into(),
+            fields: json!({}),
+        };
+        let look = |inv: Stored, rec: Stored| {
+            move |k: &str, id: &str| match (k, id) {
+                ("invoice", "INV-1") => Some(inv.clone()),
+                ("receipt", "INV-1") => Some(rec.clone()),
+                _ => None,
+            }
         };
         let call = json!({"invoice_id": "INV-1", "to_iban": "fr76-3000-0189", "amount": 100, "supplier": "ACME"});
-        assert_eq!(check_ns(&p, "wire_transfer", "bot", Some(&call), look(inv.clone(), rec.clone())).unwrap(),
-                   vec![("invoice".to_string(), "INV-1".to_string(), false), ("receipt".to_string(), "INV-1".to_string(), false)]);
+        assert_eq!(
+            check_ns(
+                &p,
+                "wire_transfer",
+                "bot",
+                Some(&call),
+                look(inv.clone(), rec.clone())
+            )
+            .unwrap(),
+            vec![
+                ("invoice".to_string(), "INV-1".to_string(), false),
+                ("receipt".to_string(), "INV-1".to_string(), false)
+            ]
+        );
         let other_iban = json!({"invoice_id": "INV-1", "to_iban": "LT12 1000", "amount": 100, "supplier": "Acme"});
-        assert_eq!(check_ns(&p, "wire_transfer", "bot", Some(&other_iban), look(inv.clone(), rec.clone())).unwrap_err(),
-                   ("evidence_mismatch", "evidence:invoice.to_iban".to_string()));
+        assert_eq!(
+            check_ns(
+                &p,
+                "wire_transfer",
+                "bot",
+                Some(&other_iban),
+                look(inv.clone(), rec.clone())
+            )
+            .unwrap_err(),
+            ("evidence_mismatch", "evidence:invoice.to_iban".to_string())
+        );
         let more = json!({"invoice_id": "INV-1", "to_iban": "FR7630000189", "amount": 100.5, "supplier": "Acme"});
-        assert_eq!(check_ns(&p, "wire_transfer", "bot", Some(&more), look(inv.clone(), rec.clone())).unwrap_err().0, "evidence_mismatch");
+        assert_eq!(
+            check_ns(
+                &p,
+                "wire_transfer",
+                "bot",
+                Some(&more),
+                look(inv.clone(), rec.clone())
+            )
+            .unwrap_err()
+            .0,
+            "evidence_mismatch"
+        );
         let unknown = json!({"invoice_id": "INV-2", "to_iban": "FR7630000189", "amount": 100, "supplier": "Acme"});
-        assert_eq!(check_ns(&p, "wire_transfer", "bot", Some(&unknown), look(inv.clone(), rec.clone())).unwrap_err().0, "evidence_missing");
-        assert_eq!(check_ns(&p, "wire_transfer", "bot", None, look(inv.clone(), rec.clone())).unwrap_err().0, "evidence_missing");
+        assert_eq!(
+            check_ns(
+                &p,
+                "wire_transfer",
+                "bot",
+                Some(&unknown),
+                look(inv.clone(), rec.clone())
+            )
+            .unwrap_err()
+            .0,
+            "evidence_missing"
+        );
+        assert_eq!(
+            check_ns(
+                &p,
+                "wire_transfer",
+                "bot",
+                None,
+                look(inv.clone(), rec.clone())
+            )
+            .unwrap_err()
+            .0,
+            "evidence_missing"
+        );
         // Deposee par une source qui n'en a pas (ou plus) le droit : absente.
-        let forged = Stored { source: "bot".into(), ..inv.clone() };
-        assert_eq!(check_ns(&p, "wire_transfer", "bot", Some(&call), look(forged, rec.clone())).unwrap_err().0, "evidence_missing");
+        let forged = Stored {
+            source: "bot".into(),
+            ..inv.clone()
+        };
+        assert_eq!(
+            check_ns(
+                &p,
+                "wire_transfer",
+                "bot",
+                Some(&call),
+                look(forged, rec.clone())
+            )
+            .unwrap_err()
+            .0,
+            "evidence_missing"
+        );
         // Contestee : refus, quoi qu'en disent les champs.
-        let void = Stored { status: "void".into(), ..inv.clone() };
-        assert_eq!(check_ns(&p, "wire_transfer", "bot", Some(&call), look(void, rec.clone())).unwrap_err().0, "evidence_void");
+        let void = Stored {
+            status: "void".into(),
+            ..inv.clone()
+        };
+        assert_eq!(
+            check_ns(
+                &p,
+                "wire_transfer",
+                "bot",
+                Some(&call),
+                look(void, rec.clone())
+            )
+            .unwrap_err()
+            .0,
+            "evidence_void"
+        );
         // Sans reception : refus, rule=evidence:receipt.
-        assert_eq!(check_ns(&p, "wire_transfer", "bot", Some(&call), |k: &str, _: &str| (k == "invoice").then(|| inv.clone())).unwrap_err(),
-                   ("evidence_missing", "evidence:receipt".to_string()));
+        assert_eq!(
+            check_ns(
+                &p,
+                "wire_transfer",
+                "bot",
+                Some(&call),
+                |k: &str, _: &str| (k == "invoice").then(|| inv.clone())
+            )
+            .unwrap_err(),
+            ("evidence_missing", "evidence:receipt".to_string())
+        );
         // Une action non couverte n'exige rien.
-        assert!(check_ns(&p, "read_logs", "bot", None, |_, _| None).unwrap().is_empty());
+        assert!(check_ns(&p, "read_logs", "bot", None, |_, _| None)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -501,29 +747,84 @@ mod tests {
             due_days: None,
         };
         let r = &p.rules[0].requires.as_ref().unwrap()[1];
-        assert_eq!((r.fields.clone(), r.tolerances.clone()),
-                   (vec!["supplier".to_string(), "amount".to_string()], vec![None, Some("1%".to_string())]));
-        let store = |inv_amount: f64, po_amount: f64, received: bool| move |k: &str, id: &str| match (k, id) {
-            ("invoice", "F-1") => Some(Stored { source: "reader_1".into(), status: "valid".into(),
-                fields: json!({"to_iban": "FR76", "amount": inv_amount, "supplier": "acme", "po_id": "PO-7"}) }),
-            ("po", "PO-7") => Some(Stored { source: "erp".into(), status: "valid".into(),
-                fields: json!({"supplier": "acme", "amount": po_amount}) }),
-            ("receipt", "PO-7") if received => Some(Stored { source: "warehouse".into(), status: "valid".into(), fields: json!({}) }),
-            _ => None,
+        assert_eq!(
+            (r.fields.clone(), r.tolerances.clone()),
+            (
+                vec!["supplier".to_string(), "amount".to_string()],
+                vec![None, Some("1%".to_string())]
+            )
+        );
+        let store = |inv_amount: f64, po_amount: f64, received: bool| {
+            move |k: &str, id: &str| match (k, id) {
+                ("invoice", "F-1") => Some(Stored {
+                    source: "reader_1".into(),
+                    status: "valid".into(),
+                    fields: json!({"to_iban": "FR76", "amount": inv_amount, "supplier": "acme", "po_id": "PO-7"}),
+                }),
+                ("po", "PO-7") => Some(Stored {
+                    source: "erp".into(),
+                    status: "valid".into(),
+                    fields: json!({"supplier": "acme", "amount": po_amount}),
+                }),
+                ("receipt", "PO-7") if received => Some(Stored {
+                    source: "warehouse".into(),
+                    status: "valid".into(),
+                    fields: json!({}),
+                }),
+                _ => None,
+            }
         };
         let call = |amount: f64| json!({"invoice_id": "F-1", "to_iban": "FR76", "amount": amount, "supplier": "acme", "po_id": "PO-7"});
         // facture 1005 pour un bon de 1000 : dans le 1 %
-        assert_eq!(check_ns(&p, "wire_x", "bot", Some(&call(1005.0)), store(1005.0, 1000.0, true)).unwrap().len(), 3);
+        assert_eq!(
+            check_ns(
+                &p,
+                "wire_x",
+                "bot",
+                Some(&call(1005.0)),
+                store(1005.0, 1000.0, true)
+            )
+            .unwrap()
+            .len(),
+            3
+        );
         // facture 1020 : surfacturation, refusee sur le bon de commande
-        assert_eq!(check_ns(&p, "wire_x", "bot", Some(&call(1020.0)), store(1020.0, 1000.0, true)).unwrap_err(),
-                   ("evidence_mismatch", "evidence:po.amount".to_string()));
+        assert_eq!(
+            check_ns(
+                &p,
+                "wire_x",
+                "bot",
+                Some(&call(1020.0)),
+                store(1020.0, 1000.0, true)
+            )
+            .unwrap_err(),
+            ("evidence_mismatch", "evidence:po.amount".to_string())
+        );
         // jamais recue
-        assert_eq!(check_ns(&p, "wire_x", "bot", Some(&call(1000.0)), store(1000.0, 1000.0, false)).unwrap_err(),
-                   ("evidence_missing", "evidence:receipt".to_string()));
+        assert_eq!(
+            check_ns(
+                &p,
+                "wire_x",
+                "bot",
+                Some(&call(1000.0)),
+                store(1000.0, 1000.0, false)
+            )
+            .unwrap_err(),
+            ("evidence_missing", "evidence:receipt".to_string())
+        );
         // un autre bon de commande que celui de la facture
         let other = json!({"invoice_id": "F-1", "to_iban": "FR76", "amount": 1000, "supplier": "acme", "po_id": "PO-8"});
-        assert_eq!(check_ns(&p, "wire_x", "bot", Some(&other), store(1000.0, 1000.0, true)).unwrap_err(),
-                   ("evidence_mismatch", "evidence:invoice.po_id".to_string()));
+        assert_eq!(
+            check_ns(
+                &p,
+                "wire_x",
+                "bot",
+                Some(&other),
+                store(1000.0, 1000.0, true)
+            )
+            .unwrap_err(),
+            ("evidence_mismatch", "evidence:invoice.po_id".to_string())
+        );
         // une tolerance ne vaut que pour des nombres
         assert!(!close(&json!("abc"), &json!("abc"), "1%"));
         assert!(close(&json!("99"), &json!(100), "1%") && !close(&json!(98.9), &json!(100), "1%"));
@@ -539,84 +840,271 @@ mod tests {
         };
         assert!(p.rules[0].requires.as_ref().unwrap()[0].reusable);
         let call = json!({"po_id": "PO-1", "amount": 10});
-        let with = |po_src: &'static str, rec_src: &'static str| move |k: &str, _: &str| Some(Stored {
-            source: if k == "po" { po_src.into() } else { rec_src.into() }, status: "valid".into(), fields: json!({"amount": 10}),
-        });
+        let with = |po_src: &'static str, rec_src: &'static str| {
+            move |k: &str, _: &str| {
+                Some(Stored {
+                    source: if k == "po" {
+                        po_src.into()
+                    } else {
+                        rec_src.into()
+                    },
+                    status: "valid".into(),
+                    fields: json!({"amount": 10}),
+                })
+            }
+        };
         // Le meme systeme cree la commande et declare la reception : refuse.
-        assert_eq!(check_ns(&p, "pay", "bot", Some(&call), with("erp_1", "erp_1")).unwrap_err(),
-                   ("evidence_same_source", "evidence:receipt".to_string()));
+        assert_eq!(
+            check_ns(&p, "pay", "bot", Some(&call), with("erp_1", "erp_1")).unwrap_err(),
+            ("evidence_same_source", "evidence:receipt".to_string())
+        );
         // L'agent qui paie ne fournit jamais sa propre preuve.
-        assert_eq!(check_ns(&p, "pay", "bot", Some(&call), with("erp_1", "bot")).unwrap_err().0, "evidence_self");
-        assert_eq!(check_ns(&p, "pay", "bot", Some(&call), with("erp_1", "erp_2")).unwrap(),
-                   vec![("po".to_string(), "PO-1".to_string(), true), ("receipt".to_string(), "PO-1".to_string(), false)]);
+        assert_eq!(
+            check_ns(&p, "pay", "bot", Some(&call), with("erp_1", "bot"))
+                .unwrap_err()
+                .0,
+            "evidence_self"
+        );
+        assert_eq!(
+            check_ns(&p, "pay", "bot", Some(&call), with("erp_1", "erp_2")).unwrap(),
+            vec![
+                ("po".to_string(), "PO-1".to_string(), true),
+                ("receipt".to_string(), "PO-1".to_string(), false)
+            ]
+        );
     }
 
     #[test]
     fn an_enrolled_supplier_must_sign_its_own_invoice() {
         let p = EvidencePolicy {
-            rules: parse_required("wire_*:invoice(invoice_id;to_iban,amount)^supplier+receipt(invoice_id)"),
+            rules: parse_required(
+                "wire_*:invoice(invoice_id;to_iban,amount)^supplier+receipt(invoice_id)",
+            ),
             sources: parse_sources("invoice:reader_*,receipt:wh_*"),
             due_days: None,
         };
         // Aucune preuve ne se valide elle-meme : la facture du fournisseur seule
         // ne suffit jamais, une autre source est exigee.
-        let only = EvidencePolicy { rules: parse_required("wire_*:invoice(invoice_id;amount)^supplier"), sources: vec![], due_days: None };
+        let only = EvidencePolicy {
+            rules: parse_required("wire_*:invoice(invoice_id;amount)^supplier"),
+            sources: vec![],
+            due_days: None,
+        };
         assert!(only.rules[0].requires.is_err());
         assert_eq!(only.supplier_only_rules().len(), 1);
         assert!(p.supplier_only_rules().is_empty());
-        assert_eq!(p.rules[0].requires.as_ref().unwrap()[0].signed_by.as_deref(), Some("supplier"));
+        assert_eq!(
+            p.rules[0].requires.as_ref().unwrap()[0]
+                .signed_by
+                .as_deref(),
+            Some("supplier")
+        );
         assert_eq!(p.supplier_kinds(), vec!["invoice".to_string()]);
-        assert!(parse_required("wire:invoice(id)^").iter().all(|r| r.requires.is_err()));
+        assert!(parse_required("wire:invoice(id)^")
+            .iter()
+            .all(|r| r.requires.is_err()));
         let call = json!({"invoice_id": "F1", "to_iban": "FR76", "amount": 10, "supplier": "ACME"});
-        let ev = |src: &str| { let s = src.to_string(); move |kind: &str, _: &str| Some(Stored {
-            source: if kind == "receipt" { "wh_1".into() } else { s.clone() },
-            status: "valid".into(), fields: json!({"to_iban": "FR76", "amount": 10}) }) };
-        let acme = |key_ok: bool| move |name: &str| (name == "acme").then(|| Signer { agent: "supplier_acme".into(), key_ok });
+        let ev = |src: &str| {
+            let s = src.to_string();
+            move |kind: &str, _: &str| {
+                Some(Stored {
+                    source: if kind == "receipt" {
+                        "wh_1".into()
+                    } else {
+                        s.clone()
+                    },
+                    status: "valid".into(),
+                    fields: json!({"to_iban": "FR76", "amount": 10}),
+                })
+            }
+        };
+        let acme = |key_ok: bool| {
+            move |name: &str| {
+                (name == "acme").then(|| Signer {
+                    agent: "supplier_acme".into(),
+                    key_ok,
+                })
+            }
+        };
         // Inscrit : sa signature seulement, et avec la cle inscrite.
-        assert_eq!(check(&p, "wire_s", "bot", Some(&call), ev("supplier_acme"), acme(true), |_, _, _| 0.0).unwrap().len(), 2);
-        assert_eq!(check(&p, "wire_s", "bot", Some(&call), ev("reader_1"), acme(true), |_, _, _| 0.0).unwrap_err().0, "evidence_not_from_supplier");
-        assert_eq!(check(&p, "wire_s", "bot", Some(&call), ev("supplier_acme"), acme(false), |_, _, _| 0.0).unwrap_err().0, "supplier_key_changed");
+        assert_eq!(
+            check(
+                &p,
+                "wire_s",
+                "bot",
+                Some(&call),
+                ev("supplier_acme"),
+                acme(true),
+                |_, _, _| 0.0
+            )
+            .unwrap()
+            .len(),
+            2
+        );
+        assert_eq!(
+            check(
+                &p,
+                "wire_s",
+                "bot",
+                Some(&call),
+                ev("reader_1"),
+                acme(true),
+                |_, _, _| 0.0
+            )
+            .unwrap_err()
+            .0,
+            "evidence_not_from_supplier"
+        );
+        assert_eq!(
+            check(
+                &p,
+                "wire_s",
+                "bot",
+                Some(&call),
+                ev("supplier_acme"),
+                acme(false),
+                |_, _, _| 0.0
+            )
+            .unwrap_err()
+            .0,
+            "supplier_key_changed"
+        );
         // Non inscrit : le lecteur de courriels suffit ; un agent quelconque non.
-        assert_eq!(check(&p, "wire_s", "bot", Some(&call), ev("reader_1"), |_| None, |_, _, _| 0.0).unwrap().len(), 2);
-        assert_eq!(check(&p, "wire_s", "bot", Some(&call), ev("supplier_acme"), |_| None, |_, _, _| 0.0).unwrap_err().0, "evidence_missing");
+        assert_eq!(
+            check(
+                &p,
+                "wire_s",
+                "bot",
+                Some(&call),
+                ev("reader_1"),
+                |_| None,
+                |_, _, _| 0.0
+            )
+            .unwrap()
+            .len(),
+            2
+        );
+        assert_eq!(
+            check(
+                &p,
+                "wire_s",
+                "bot",
+                Some(&call),
+                ev("supplier_acme"),
+                |_| None,
+                |_, _, _| 0.0
+            )
+            .unwrap_err()
+            .0,
+            "evidence_missing"
+        );
         // Ce qu'on demanderait au fournisseur : ses champs, pas les autres.
         assert_eq!(p.supplier_asks("signed", Some(&call)), vec![]);
         let asks = p.supplier_asks("wire_s", Some(&call));
-        assert_eq!(asks, vec![("acme".to_string(), "invoice".to_string(), "F1".to_string(), json!({"to_iban": "FR76", "amount": 10}))]);
+        assert_eq!(
+            asks,
+            vec![(
+                "acme".to_string(),
+                "invoice".to_string(),
+                "F1".to_string(),
+                json!({"to_iban": "FR76", "amount": 10})
+            )]
+        );
         // Sans fournisseur dans l'appel : refus.
         let no_supplier = json!({"invoice_id": "F1", "to_iban": "FR76", "amount": 10});
-        assert_eq!(check(&p, "wire_s", "bot", Some(&no_supplier), ev("reader_1"), |_| None, |_, _, _| 0.0).unwrap_err().0, "evidence_missing");
+        assert_eq!(
+            check(
+                &p,
+                "wire_s",
+                "bot",
+                Some(&no_supplier),
+                ev("reader_1"),
+                |_| None,
+                |_, _, _| 0.0
+            )
+            .unwrap_err()
+            .0,
+            "evidence_missing"
+        );
     }
 
     #[test]
     fn a_purchase_order_paid_in_instalments_cannot_exceed_its_amount() {
         let p = EvidencePolicy {
             rules: parse_required("pay_po:po*(po_id;amount~1%)+receipt(po_id)"),
-            sources: parse_sources("po:erp_*,receipt:wh_*"), due_days: None,
+            sources: parse_sources("po:erp_*,receipt:wh_*"),
+            due_days: None,
         };
-        let ev = |kind: &str, _: &str| Some(Stored {
-            source: if kind == "po" { "erp_1".into() } else { "wh_1".into() },
-            status: "valid".into(), fields: json!({"amount": 1000}) });
+        let ev = |kind: &str, _: &str| {
+            Some(Stored {
+                source: if kind == "po" {
+                    "erp_1".into()
+                } else {
+                    "wh_1".into()
+                },
+                status: "valid".into(),
+                fields: json!({"amount": 1000}),
+            })
+        };
         let call = |amount: f64| json!({"po_id": "PO-1", "amount": amount});
-        let run = |amount: f64, already: f64| check(&p, "pay_po", "bot", Some(&call(amount)), ev, |_| None, move |_, _, _| already);
+        let run = |amount: f64, already: f64| {
+            check(
+                &p,
+                "pay_po",
+                "bot",
+                Some(&call(amount)),
+                ev,
+                |_| None,
+                move |_, _, _| already,
+            )
+        };
         assert!(run(400.0, 0.0).is_ok());
         assert!(run(600.0, 400.0).is_ok());
         assert!(run(10.0, 1000.0).is_ok(), "tolerance de 1 %");
-        assert_eq!(run(11.0, 1000.0).unwrap_err(), ("evidence_budget_exceeded", "evidence:po.amount".to_string()));
+        assert_eq!(
+            run(11.0, 1000.0).unwrap_err(),
+            ("evidence_budget_exceeded", "evidence:po.amount".to_string())
+        );
         assert_eq!(run(-5.0, 0.0).unwrap_err().0, "evidence_budget_exceeded");
-        assert_eq!(budget_spends(&p, "pay_po", Some(&call(400.0))), vec![("po".into(), "PO-1".into(), "amount".into(), 400.0)]);
+        assert_eq!(
+            budget_spends(&p, "pay_po", Some(&call(400.0))),
+            vec![("po".into(), "PO-1".into(), "amount".into(), 400.0)]
+        );
     }
 
     #[test]
     fn an_invoice_not_yet_due_is_not_paid() {
-        let mut p = EvidencePolicy { rules: parse_required("pay:invoice(invoice_id)"), sources: parse_sources("invoice:reader_*"), due_days: Some(5) };
-        let ev = |due: &'static str| move |_: &str, _: &str| Some(Stored {
-            source: "reader_1".into(), status: "valid".into(), fields: json!({"due_date": due}) });
+        let mut p = EvidencePolicy {
+            rules: parse_required("pay:invoice(invoice_id)"),
+            sources: parse_sources("invoice:reader_*"),
+            due_days: Some(5),
+        };
+        let ev = |due: &'static str| {
+            move |_: &str, _: &str| {
+                Some(Stored {
+                    source: "reader_1".into(),
+                    status: "valid".into(),
+                    fields: json!({"due_date": due}),
+                })
+            }
+        };
         let call = json!({"invoice_id": "F1"});
         assert!(check_ns(&p, "pay", "bot", Some(&call), ev("2020-01-01")).is_ok());
-        assert_eq!(check_ns(&p, "pay", "bot", Some(&call), ev("2999-01-01")).unwrap_err().0, "evidence_not_due");
-        assert_eq!(check_ns(&p, "pay", "bot", Some(&call), ev("bientot")).unwrap_err().0, "evidence_due_date_invalid");
-        let soon = (chrono::Utc::now().date_naive() + chrono::Duration::days(3)).format("%Y-%m-%d").to_string();
+        assert_eq!(
+            check_ns(&p, "pay", "bot", Some(&call), ev("2999-01-01"))
+                .unwrap_err()
+                .0,
+            "evidence_not_due"
+        );
+        assert_eq!(
+            check_ns(&p, "pay", "bot", Some(&call), ev("bientot"))
+                .unwrap_err()
+                .0,
+            "evidence_due_date_invalid"
+        );
+        let soon = (chrono::Utc::now().date_naive() + chrono::Duration::days(3))
+            .format("%Y-%m-%d")
+            .to_string();
         let soon: &'static str = Box::leak(soon.into_boxed_str());
         assert!(check_ns(&p, "pay", "bot", Some(&call), ev(soon)).is_ok());
         p.due_days = None;

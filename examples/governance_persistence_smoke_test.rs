@@ -52,7 +52,9 @@ async fn register_router(server: &AmtheNativeServer, name: &str) {
 }
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -72,7 +74,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -152,27 +158,54 @@ async fn main() {
 
     println!("[1/4] Session 1: 3 incoherences consecutives pour breaker_sender...");
     let subject = "gov_persist_subject_breaker";
-    let _ = send(port_a, &born_in_payload("breaker_sender", subject, "Varsovie")).await; // baseline
+    let _ = send(
+        port_a,
+        &born_in_payload("breaker_sender", subject, "Varsovie"),
+    )
+    .await; // baseline
     let _ = send(port_a, &born_in_payload("breaker_sender", subject, "Paris")).await; // trip 1
-    let _ = send(port_a, &born_in_payload("breaker_sender", subject, "Berlin")).await; // trip 2
-    let resp1 = send(port_a, &born_in_payload("breaker_sender", subject, "Londres")).await; // trip 3 -> open
+    let _ = send(
+        port_a,
+        &born_in_payload("breaker_sender", subject, "Berlin"),
+    )
+    .await; // trip 2
+    let resp1 = send(
+        port_a,
+        &born_in_payload("breaker_sender", subject, "Londres"),
+    )
+    .await; // trip 3 -> open
     let circuit1 = extract_field(&resp1, "GOVERNANCE", "circuit");
     let trips1 = extract_field(&resp1, "GOVERNANCE", "breaker_trips");
     println!("      circuit={:?} breaker_trips={:?}", circuit1, trips1);
     if circuit1.as_deref() != Some("open") || trips1.as_deref() != Some("3") {
-        failures.push("scenario 1: circuit breaker attendu ouvert avec 3 trips avant redemarrage".to_string());
+        failures.push(
+            "scenario 1: circuit breaker attendu ouvert avec 3 trips avant redemarrage".to_string(),
+        );
     }
 
     println!("[2/4] Session 1: 5 SEMANTIC_WARNING pour drift_sender (drift_min_samples=5)...");
     for i in 0..4 {
-        let _ = send(port_a, &semantic_warning_payload("drift_sender", &format!("drift_subject_{i}"))).await;
+        let _ = send(
+            port_a,
+            &semantic_warning_payload("drift_sender", &format!("drift_subject_{i}")),
+        )
+        .await;
     }
-    let resp2 = send(port_a, &semantic_warning_payload("drift_sender", "drift_subject_4")).await;
+    let resp2 = send(
+        port_a,
+        &semantic_warning_payload("drift_sender", "drift_subject_4"),
+    )
+    .await;
     let drift_ratio2 = extract_field(&resp2, "GOVERNANCE", "drift_ratio");
     let drift_flagged2 = extract_field(&resp2, "GOVERNANCE", "drift_flagged");
-    println!("      drift_ratio={:?} drift_flagged={:?}", drift_ratio2, drift_flagged2);
+    println!(
+        "      drift_ratio={:?} drift_flagged={:?}",
+        drift_ratio2, drift_flagged2
+    );
     if drift_ratio2.as_deref() != Some("1.00") || drift_flagged2.as_deref() != Some("true") {
-        failures.push("scenario 2: drift attendu ratio=1.00, flagged=true avant redemarrage".to_string());
+        failures.push(
+            "scenario 2: drift attendu ratio=1.00, flagged=true avant redemarrage".to_string(),
+        );
     }
 
     // ---- "Redemarrage" : server_b, NOUVELLE instance, MEME fichier ----
@@ -188,10 +221,21 @@ async fn main() {
     // Un seul payload NORMAL (sans nouvelle incoherence) pour breaker_sender
     // sur server_b -- si l'etat n'avait PAS survecu, ce serait breaker_trips=0
     // et circuit=closed (un seul payload propre ne peut pas ouvrir le circuit).
-    let resp3 = send(port_b, &born_in_payload("breaker_sender", "gov_persist_subject_breaker_after_restart", "Rome")).await;
+    let resp3 = send(
+        port_b,
+        &born_in_payload(
+            "breaker_sender",
+            "gov_persist_subject_breaker_after_restart",
+            "Rome",
+        ),
+    )
+    .await;
     let circuit3 = extract_field(&resp3, "GOVERNANCE", "circuit");
     let trips3 = extract_field(&resp3, "GOVERNANCE", "breaker_trips");
-    println!("      breaker_sender apres redemarrage: circuit={:?} breaker_trips={:?}", circuit3, trips3);
+    println!(
+        "      breaker_sender apres redemarrage: circuit={:?} breaker_trips={:?}",
+        circuit3, trips3
+    );
     if circuit3.as_deref() != Some("open") || trips3.as_deref() != Some("3") {
         failures.push(format!(
             "scenario 3a: apres 'redemarrage', circuit=open/breaker_trips=3 attendus (survie), obtenu circuit={:?} breaker_trips={:?} -- \
@@ -204,10 +248,21 @@ async fn main() {
     // (born_in normal) -- si l'etat avait survecu, le ratio doit baisser
     // legerement (6 echantillons, 5 avec warning) mais rester flagged,
     // PAS repartir de 0/false.
-    let resp4 = send(port_b, &born_in_payload("drift_sender", "gov_persist_subject_drift_after_restart", "Tokyo")).await;
+    let resp4 = send(
+        port_b,
+        &born_in_payload(
+            "drift_sender",
+            "gov_persist_subject_drift_after_restart",
+            "Tokyo",
+        ),
+    )
+    .await;
     let drift_ratio4 = extract_field(&resp4, "GOVERNANCE", "drift_ratio");
     let drift_flagged4 = extract_field(&resp4, "GOVERNANCE", "drift_flagged");
-    println!("      drift_sender apres redemarrage: drift_ratio={:?} drift_flagged={:?}", drift_ratio4, drift_flagged4);
+    println!(
+        "      drift_sender apres redemarrage: drift_ratio={:?} drift_flagged={:?}",
+        drift_ratio4, drift_flagged4
+    );
     if drift_flagged4.as_deref() != Some("true") {
         failures.push(format!(
             "scenario 3b: apres 'redemarrage', drift_flagged=true attendu (survie, 5 warnings persistes + 1 nouveau payload propre), obtenu drift_ratio={:?} drift_flagged={:?}",
@@ -217,7 +272,11 @@ async fn main() {
 
     // ---- Isolation: un sender jamais vu doit rester neutre ----
     println!("[4/4] Sender jamais vu (aucune contamination croisee via la persistance)...");
-    let resp5 = send(port_b, &born_in_payload("never_seen_sender", "gov_persist_subject_fresh", "Vienne")).await;
+    let resp5 = send(
+        port_b,
+        &born_in_payload("never_seen_sender", "gov_persist_subject_fresh", "Vienne"),
+    )
+    .await;
     let circuit5 = extract_field(&resp5, "GOVERNANCE", "circuit");
     let trips5 = extract_field(&resp5, "GOVERNANCE", "breaker_trips");
     println!("      circuit={:?} breaker_trips={:?}", circuit5, trips5);

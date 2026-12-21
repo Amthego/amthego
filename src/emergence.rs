@@ -166,13 +166,19 @@ mod tests {
     #[test]
     fn test_extract_decision_colon_style() {
         let payload = "META [x=y]\nDECISION: option_B_ratified [sigma=0.91]\n---END---";
-        assert_eq!(extract_decision(payload).as_deref(), Some("option_B_ratified"));
+        assert_eq!(
+            extract_decision(payload).as_deref(),
+            Some("option_B_ratified")
+        );
     }
 
     #[test]
     fn test_extract_decision_block_style() {
         let payload = "META [x=y]\nDECISION [option_B_ratified]\n---END---";
-        assert_eq!(extract_decision(payload).as_deref(), Some("option_B_ratified"));
+        assert_eq!(
+            extract_decision(payload).as_deref(),
+            Some("option_B_ratified")
+        );
     }
 
     #[test]
@@ -184,7 +190,10 @@ mod tests {
     fn test_extract_decision_block_style_not_truncated_past_80_chars() {
         let long_value = format!("{}AAAA", "X".repeat(80));
         let payload = format!("META [x=y]\nDECISION [{}]\n---END---", long_value);
-        assert_eq!(extract_decision(&payload).as_deref(), Some(long_value.as_str()));
+        assert_eq!(
+            extract_decision(&payload).as_deref(),
+            Some(long_value.as_str())
+        );
     }
 
     #[test]
@@ -196,31 +205,77 @@ mod tests {
         let shared_prefix = "X".repeat(80);
         let solo_decision = format!("DECISION [{}AAAA]", shared_prefix);
         let trio_decision = format!("DECISION [{}BBBB]", shared_prefix);
-        store.put("solo_x", &solo_decision, None, None, 0.80, None, None, None).unwrap();
-        store.put("trio_x", &trio_decision, None, None, 0.90, None, None, None).unwrap();
+        store
+            .put("solo_x", &solo_decision, None, None, 0.80, None, None, None)
+            .unwrap();
+        store
+            .put("trio_x", &trio_decision, None, None, 0.90, None, None, None)
+            .unwrap();
 
         let mut solo_hashes = HashMap::new();
         solo_hashes.insert("Agent_X".to_string(), "solo_x".to_string());
 
         let reports = detect_revisions(&store, "trio_x", &solo_hashes, "Q_long").unwrap();
         assert_eq!(reports.len(), 1);
-        assert!(reports[0].revised, "la revision cachee apres 80 caracteres doit etre detectee");
+        assert!(
+            reports[0].revised,
+            "la revision cachee apres 80 caracteres doit etre detectee"
+        );
     }
 
     #[test]
     fn test_parse_solo_hashes_roundtrip() {
         let parsed = parse_solo_hashes("Agent_CLAUDE:sha256:abc123;Agent_GPT:sha256:def456");
-        assert_eq!(parsed.get("Agent_CLAUDE").map(String::as_str), Some("sha256:abc123"));
-        assert_eq!(parsed.get("Agent_GPT").map(String::as_str), Some("sha256:def456"));
+        assert_eq!(
+            parsed.get("Agent_CLAUDE").map(String::as_str),
+            Some("sha256:abc123")
+        );
+        assert_eq!(
+            parsed.get("Agent_GPT").map(String::as_str),
+            Some("sha256:def456")
+        );
         assert_eq!(parsed.len(), 2);
     }
 
     #[test]
     fn test_detect_revisions_flags_the_agent_that_changed() {
         let store = AdnStore::open(":memory:").unwrap();
-        store.put("solo_claude", "DECISION: option_C [sigma=0.82]", None, None, 0.82, None, None, None).unwrap();
-        store.put("solo_gpt", "DECISION: option_D [sigma=0.84]", None, None, 0.84, None, None, None).unwrap();
-        store.put("trio_final", "DECISION: option_D [sigma=0.91]", None, None, 0.91, None, None, None).unwrap();
+        store
+            .put(
+                "solo_claude",
+                "DECISION: option_C [sigma=0.82]",
+                None,
+                None,
+                0.82,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .put(
+                "solo_gpt",
+                "DECISION: option_D [sigma=0.84]",
+                None,
+                None,
+                0.84,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        store
+            .put(
+                "trio_final",
+                "DECISION: option_D [sigma=0.91]",
+                None,
+                None,
+                0.91,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         let mut solo_hashes = HashMap::new();
         solo_hashes.insert("Agent_CLAUDE".to_string(), "solo_claude".to_string());
@@ -240,7 +295,10 @@ mod tests {
 
         let proofs = store.get_emergence_proofs().unwrap();
         assert_eq!(proofs.len(), 1);
-        assert_eq!(proofs[0].position_changed_by.as_deref(), Some("Agent_CLAUDE"));
+        assert_eq!(
+            proofs[0].position_changed_by.as_deref(),
+            Some("Agent_CLAUDE")
+        );
     }
 
     #[test]

@@ -50,13 +50,23 @@ RELATIONS [
 ---END---
 "#;
     let parsed = parse_payload(relations_payload).expect("doit parser");
-    println!("[RELATIONS] defines={} relations={} warnings={:?}",
-        parsed.defines.len(), parsed.relations.len(), parsed.parse_warnings);
+    println!(
+        "[RELATIONS] defines={} relations={} warnings={:?}",
+        parsed.defines.len(),
+        parsed.relations.len(),
+        parsed.parse_warnings
+    );
     if parsed.defines.len() != 2 {
-        failures.push(format!("RELATIONS: defines attendu=2, obtenu={}", parsed.defines.len()));
+        failures.push(format!(
+            "RELATIONS: defines attendu=2, obtenu={}",
+            parsed.defines.len()
+        ));
     }
     if parsed.relations.len() != 1 {
-        failures.push(format!("RELATIONS: relations attendu=1 (regression -- le bloc ne desucre plus), obtenu={}", parsed.relations.len()));
+        failures.push(format!(
+            "RELATIONS: relations attendu=1 (regression -- le bloc ne desucre plus), obtenu={}",
+            parsed.relations.len()
+        ));
     } else {
         let r = &parsed.relations[0];
         if r.get("type").map(String::as_str) != Some("PERFORM")
@@ -64,11 +74,17 @@ RELATIONS [
             || r.get("object").map(String::as_str) != Some("Landlord")
             || r.get("id").map(String::as_str) != Some("r001")
         {
-            failures.push(format!("RELATIONS: champs incorrects apres desucrage: {:?}", r));
+            failures.push(format!(
+                "RELATIONS: champs incorrects apres desucrage: {:?}",
+                r
+            ));
         }
     }
     if !parsed.parse_warnings.is_empty() {
-        failures.push(format!("RELATIONS: avertissements inattendus: {:?}", parsed.parse_warnings));
+        failures.push(format!(
+            "RELATIONS: avertissements inattendus: {:?}",
+            parsed.parse_warnings
+        ));
     }
 
     // --- CONSTRAINTS [...] : desucre vers `relations` + modality= ---
@@ -85,17 +101,30 @@ CONSTRAINTS [
 ---END---
 "#;
     let parsed_c = parse_payload(constraints_payload).expect("doit parser");
-    println!("[CONSTRAINTS] relations={} warnings={:?}", parsed_c.relations.len(), parsed_c.parse_warnings);
+    println!(
+        "[CONSTRAINTS] relations={} warnings={:?}",
+        parsed_c.relations.len(),
+        parsed_c.parse_warnings
+    );
     if parsed_c.relations.len() != 2 {
-        failures.push(format!("CONSTRAINTS: relations attendu=2, obtenu={}", parsed_c.relations.len()));
+        failures.push(format!(
+            "CONSTRAINTS: relations attendu=2, obtenu={}",
+            parsed_c.relations.len()
+        ));
     } else {
         let r1 = &parsed_c.relations[0];
         if r1.get("modality").map(String::as_str) != Some("MUST") {
-            failures.push(format!("CONSTRAINTS: modality MUST (forme paren) non desucree: {:?}", r1));
+            failures.push(format!(
+                "CONSTRAINTS: modality MUST (forme paren) non desucree: {:?}",
+                r1
+            ));
         }
         let r2 = &parsed_c.relations[1];
         if r2.get("modality").map(String::as_str) != Some("MUST_NOT") {
-            failures.push(format!("CONSTRAINTS: modality MUST_NOT (forme crochet) non desucree: {:?}", r2));
+            failures.push(format!(
+                "CONSTRAINTS: modality MUST_NOT (forme crochet) non desucree: {:?}",
+                r2
+            ));
         }
     }
 
@@ -111,9 +140,13 @@ CONSTRAINTS [
 ]
 ---END---
 "#;
-    let parsed_bad = parse_payload(bad_modality_payload).expect("doit parser (rejet au niveau ligne, pas payload)");
+    let parsed_bad = parse_payload(bad_modality_payload)
+        .expect("doit parser (rejet au niveau ligne, pas payload)");
     if !parsed_bad.relations.is_empty() {
-        failures.push(format!("CONSTRAINTS modalite invalide: relations attendu=0, obtenu={}", parsed_bad.relations.len()));
+        failures.push(format!(
+            "CONSTRAINTS modalite invalide: relations attendu=0, obtenu={}",
+            parsed_bad.relations.len()
+        ));
     }
     if parsed_bad.parse_warnings.is_empty() {
         failures.push("CONSTRAINTS modalite invalide: aucun avertissement produit (devrait signaler la ligne rejetee)".to_string());
@@ -132,9 +165,16 @@ UNCERTAINTY [
 ---END---
 "#;
     let parsed_u = parse_payload(uncertainty_payload).expect("doit parser");
-    println!("[UNCERTAINTY] entries={} warnings={:?}", parsed_u.uncertainty.len(), parsed_u.parse_warnings);
+    println!(
+        "[UNCERTAINTY] entries={} warnings={:?}",
+        parsed_u.uncertainty.len(),
+        parsed_u.parse_warnings
+    );
     if parsed_u.uncertainty.len() != 2 {
-        failures.push(format!("UNCERTAINTY: entries attendu=2, obtenu={}", parsed_u.uncertainty.len()));
+        failures.push(format!(
+            "UNCERTAINTY: entries attendu=2, obtenu={}",
+            parsed_u.uncertainty.len()
+        ));
     } else {
         let u1 = &parsed_u.uncertainty[0];
         if u1.get("identifier").map(String::as_str) != Some("e001")
@@ -153,12 +193,17 @@ UNCERTAINTY [
 
     println!("\n{}", "=".repeat(70));
     if failures.is_empty() {
-        println!("RELATIONS/CONSTRAINTS/UNCERTAINTY (forme bloc, spec §7/§8/§10) sont \
+        println!(
+            "RELATIONS/CONSTRAINTS/UNCERTAINTY (forme bloc, spec §7/§8/§10) sont \
                    maintenant reconnus par le parser reel. Desucrage verifie vers `relations` \
                    (RELATIONS, CONSTRAINTS+modality) et nouveau champ `uncertainty`. Modalite \
-                   ou statut invalide rejette la ligne avec avertissement, pas tout le payload.");
+                   ou statut invalide rejette la ligne avec avertissement, pas tout le payload."
+        );
     } else {
-        println!("ECHEC ({} point(s)) -- regression sur le fix du 2026-09-27:", failures.len());
+        println!(
+            "ECHEC ({} point(s)) -- regression sur le fix du 2026-09-27:",
+            failures.len()
+        );
         for f in &failures {
             println!("  - {}", f);
         }

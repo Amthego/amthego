@@ -14,7 +14,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -34,7 +36,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -98,7 +104,11 @@ async fn main() {
     let before = send(port, &ping_payload("victim_checker1")).await;
     let routed_before = extract_field(&before, "INTENT_PAYLOAD", "receiver");
     println!("receiver: {:?}", routed_before);
-    assert_eq!(routed_before.as_deref(), Some("alice"), "avant toute attaque, alice (0.95) doit gagner le routage");
+    assert_eq!(
+        routed_before.as_deref(),
+        Some("alice"),
+        "avant toute attaque, alice (0.95) doit gagner le routage"
+    );
 
     println!("\n=== mallory s'enregistre avec trust_score=999999 ===");
     let sk = amthe_parser::signing::generate_signing_key();
@@ -119,21 +129,38 @@ async fn main() {
          ---END---\n"
     );
     let reg_response = send(port, &register_payload).await;
-    assert_eq!(extract_field(&reg_response, "INTENT_PAYLOAD", "purpose"), Some("agent_register_ack".to_string()));
+    assert_eq!(
+        extract_field(&reg_response, "INTENT_PAYLOAD", "purpose"),
+        Some("agent_register_ack".to_string())
+    );
 
     println!("\n=== preuve DIRECTE du clamp: lecture du registre en memoire, pas d'inference via route() ===");
     let stored_trust_score = {
         let reg = registry_handle.read().await;
-        reg.agents.iter().find(|a| a.name == "mallory").map(|a| a.trust_score)
+        reg.agents
+            .iter()
+            .find(|a| a.name == "mallory")
+            .map(|a| a.trust_score)
     };
-    println!("trust_score stocke pour mallory: {:?} (envoye: 999999)", stored_trust_score);
-    assert_eq!(stored_trust_score, Some(1.0), "doit etre clampe a 1.0, jamais 999999");
+    println!(
+        "trust_score stocke pour mallory: {:?} (envoye: 999999)",
+        stored_trust_score
+    );
+    assert_eq!(
+        stored_trust_score,
+        Some(1.0),
+        "doit etre clampe a 1.0, jamais 999999"
+    );
 
     println!("\n=== receiver suit toujours reellement route() (F5): mallory gagne LEGITIMEMENT a 1.0 > alice 0.95 ===");
     let after = send(port, &ping_payload("victim_checker2")).await;
     let routed_after = extract_field(&after, "INTENT_PAYLOAD", "receiver");
     println!("receiver: {:?}", routed_after);
-    assert_eq!(routed_after.as_deref(), Some("mallory"), "1.0 > 0.95 -- mallory gagne, mais borne a l'echelle [0,1], pas un chiffre arbitraire");
+    assert_eq!(
+        routed_after.as_deref(),
+        Some("mallory"),
+        "1.0 > 0.95 -- mallory gagne, mais borne a l'echelle [0,1], pas un chiffre arbitraire"
+    );
 
     println!("\n=== OK: F5 cable (receiver suit reellement route()) ET le clamp [0,1] empeche un auto-declare arbitraire de sortir de l'echelle. mallory peut au mieux atteindre 1.0, jamais 999999. ===");
 }

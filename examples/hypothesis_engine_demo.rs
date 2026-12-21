@@ -31,33 +31,58 @@ fn main() {
     // (co-lauréats, meme domaine, meme institution) mais n'ont, dans ce jeu de
     // donnees simule, AUCUNE relation directe deja connue entre elles.
     let marie_curie_neighbors = set(&[
-        "Q_Nobel_Physics_1903", "Q_Sorbonne", "Q_Poland", "Q_Radioactivity",
-        "Q_Henri_Becquerel", "Q_Pierre_Curie",
+        "Q_Nobel_Physics_1903",
+        "Q_Sorbonne",
+        "Q_Poland",
+        "Q_Radioactivity",
+        "Q_Henri_Becquerel",
+        "Q_Pierre_Curie",
     ]);
     let candidate_neighbors = set(&[
-        "Q_Nobel_Physics_1903", "Q_Sorbonne", "Q_Radioactivity", "Q_Henri_Becquerel",
+        "Q_Nobel_Physics_1903",
+        "Q_Sorbonne",
+        "Q_Radioactivity",
+        "Q_Henri_Becquerel",
     ]);
 
-    let common = marie_curie_neighbors.intersection(&candidate_neighbors).count();
+    let common = marie_curie_neighbors
+        .intersection(&candidate_neighbors)
+        .count();
     let overlap = amthe_parser::hypothesis_engine::overlap_coefficient(
-        &marie_curie_neighbors, &candidate_neighbors,
+        &marie_curie_neighbors,
+        &candidate_neighbors,
     );
 
     let hypothesis = EntanglementHypothesis::new(
-        "Q7186", "Q_candidate_demo",
-        Some("Marie Curie".to_string()), Some("Candidat simulé".to_string()),
-        common, overlap,
+        "Q7186",
+        "Q_candidate_demo",
+        Some("Marie Curie".to_string()),
+        Some("Candidat simulé".to_string()),
+        common,
+        overlap,
     );
 
     println!("Voisins communs: {common}");
-    println!("Coefficient de recouvrement: {:.2}", hypothesis.overlap_coefficient);
-    println!("Sigma genere (delibrement bas, jamais BELIEVES/KNOWS): {:.2}", hypothesis.sigma);
+    println!(
+        "Coefficient de recouvrement: {:.2}",
+        hypothesis.overlap_coefficient
+    );
+    println!(
+        "Sigma genere (delibrement bas, jamais BELIEVES/KNOWS): {:.2}",
+        hypothesis.sigma
+    );
     println!();
     println!("Relation AMTHE proposee:");
     println!("{}", hypothesis.to_amthe_relation());
 
-    assert!(hypothesis.sigma < 0.8, "sigma ne doit jamais atteindre le seuil KNOWS");
-    assert!(hypothesis.common_neighbors >= 3, "le seuil min_common_neighbors typique doit etre atteint dans cette demo");
+    assert!(
+        hypothesis.sigma < 0.8,
+        "sigma ne doit jamais atteindre le seuil KNOWS"
+    );
+    assert!(
+        hypothesis.common_neighbors >= 3,
+        "le seuil min_common_neighbors typique doit etre atteint dans cette demo"
+    );
     println!();
     println!("✅ Pipeline recouvrement -> sigma -> formatage AMTHE verifie hors-reseau.");
     println!("   L'orchestration reseau reelle (detect_entanglement contre Wikidata) reste");

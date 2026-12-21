@@ -44,10 +44,14 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
-use base64::Engine as _;
 use amthe_parser::compression::master::{master_compress, master_decompress};
-use amthe_parser::compression::response::{compress_response_blocks, decompress_response_blocks, ResponseBlock};
-use amthe_parser::server::castle::{decode_encoded_payload, deserialize_encoded_payload, Dictionary};
+use amthe_parser::compression::response::{
+    compress_response_blocks, decompress_response_blocks, ResponseBlock,
+};
+use amthe_parser::server::castle::{
+    decode_encoded_payload, deserialize_encoded_payload, Dictionary,
+};
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize, Default)]
@@ -68,15 +72,18 @@ fn read_stdin_all() -> io::Result<String> {
 
 fn run_compress() -> Result<(), String> {
     let raw = read_stdin_all().map_err(|e| format!("lecture stdin: {e}"))?;
-    let triple: Triple = serde_json::from_str(raw.trim())
-        .map_err(|e| format!("JSON d'entree invalide (attendu {{defines,relations,uncertainty}}): {e}"))?;
+    let triple: Triple = serde_json::from_str(raw.trim()).map_err(|e| {
+        format!("JSON d'entree invalide (attendu {{defines,relations,uncertainty}}): {e}")
+    })?;
 
     let compressed = master_compress(&triple.defines, &triple.relations, &triple.uncertainty)
         .map_err(|e| format!("master_compress: {e}"))?;
 
     let b64 = base64::engine::general_purpose::STANDARD.encode(&compressed);
     print!("{b64}");
-    io::stdout().flush().map_err(|e| format!("ecriture stdout: {e}"))?;
+    io::stdout()
+        .flush()
+        .map_err(|e| format!("ecriture stdout: {e}"))?;
     Ok(())
 }
 
@@ -89,22 +96,31 @@ fn run_decompress() -> Result<(), String> {
     let (defines, relations, uncertainty) =
         master_decompress(&bytes).map_err(|e| format!("master_decompress: {e}"))?;
 
-    let triple = Triple { defines, relations, uncertainty };
+    let triple = Triple {
+        defines,
+        relations,
+        uncertainty,
+    };
     let json = serde_json::to_string(&triple).map_err(|e| format!("serialisation JSON: {e}"))?;
     print!("{json}");
-    io::stdout().flush().map_err(|e| format!("ecriture stdout: {e}"))?;
+    io::stdout()
+        .flush()
+        .map_err(|e| format!("ecriture stdout: {e}"))?;
     Ok(())
 }
 
 fn run_compress_response() -> Result<(), String> {
     let raw = read_stdin_all().map_err(|e| format!("lecture stdin: {e}"))?;
-    let blocks: Vec<ResponseBlock> = serde_json::from_str(raw.trim())
-        .map_err(|e| format!("JSON d'entree invalide (attendu [[nom, [[cle,valeur],...]], ...]): {e}"))?;
+    let blocks: Vec<ResponseBlock> = serde_json::from_str(raw.trim()).map_err(|e| {
+        format!("JSON d'entree invalide (attendu [[nom, [[cle,valeur],...]], ...]): {e}")
+    })?;
 
     let compressed = compress_response_blocks(&blocks);
     let b64 = base64::engine::general_purpose::STANDARD.encode(&compressed);
     print!("{b64}");
-    io::stdout().flush().map_err(|e| format!("ecriture stdout: {e}"))?;
+    io::stdout()
+        .flush()
+        .map_err(|e| format!("ecriture stdout: {e}"))?;
     Ok(())
 }
 
@@ -114,11 +130,14 @@ fn run_decompress_response() -> Result<(), String> {
         .decode(raw.trim())
         .map_err(|e| format!("base64 d'entree invalide: {e}"))?;
 
-    let blocks = decompress_response_blocks(&bytes).map_err(|e| format!("decompress_response_blocks: {e}"))?;
+    let blocks = decompress_response_blocks(&bytes)
+        .map_err(|e| format!("decompress_response_blocks: {e}"))?;
 
     let json = serde_json::to_string(&blocks).map_err(|e| format!("serialisation JSON: {e}"))?;
     print!("{json}");
-    io::stdout().flush().map_err(|e| format!("ecriture stdout: {e}"))?;
+    io::stdout()
+        .flush()
+        .map_err(|e| format!("ecriture stdout: {e}"))?;
     Ok(())
 }
 
@@ -154,8 +173,9 @@ struct CastleDecodeResponse {
 
 fn run_decode_castle_response() -> Result<(), String> {
     let raw = read_stdin_all().map_err(|e| format!("lecture stdin: {e}"))?;
-    let req: CastleDecodeRequest = serde_json::from_str(raw.trim())
-        .map_err(|e| format!("JSON d'entree invalide (attendu {{dict_json?, payload_b64}}): {e}"))?;
+    let req: CastleDecodeRequest = serde_json::from_str(raw.trim()).map_err(|e| {
+        format!("JSON d'entree invalide (attendu {{dict_json?, payload_b64}}): {e}")
+    })?;
 
     let mut dict: Dictionary = match &req.dict_json {
         Some(j) => serde_json::from_str(j).map_err(|e| format!("dict_json invalide: {e}"))?,
@@ -172,7 +192,9 @@ fn run_decode_castle_response() -> Result<(), String> {
     let resp = CastleDecodeResponse { decoded, dict_json };
     let json = serde_json::to_string(&resp).map_err(|e| format!("serialisation JSON: {e}"))?;
     print!("{json}");
-    io::stdout().flush().map_err(|e| format!("ecriture stdout: {e}"))?;
+    io::stdout()
+        .flush()
+        .map_err(|e| format!("ecriture stdout: {e}"))?;
     Ok(())
 }
 

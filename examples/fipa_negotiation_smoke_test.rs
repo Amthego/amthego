@@ -39,7 +39,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -59,7 +61,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -104,8 +110,7 @@ async fn main() {
 
     // ---- Etape 1: un vrai PROPOSE, on capture le hash reel de la reponse ----
     println!("[1/6] PROPOSE (offre de prix) -> capture du hash AUDIT reel...");
-    let propose_payload =
-        "#!AMTHE v5.0.0 MODE=A\n\
+    let propose_payload = "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest]\n\
          INTENT_PAYLOAD [purpose=PROPOSE, sender=agent_buyer, receiver=server]\n\
          RELATION [type=STATE, subject=price, object=100_usd]\n\
@@ -117,7 +122,9 @@ async fn main() {
             h
         }
         None => {
-            failures.push(format!("1) pas de hash AUDIT dans la reponse au PROPOSE -- reponse: {resp_propose}"));
+            failures.push(format!(
+                "1) pas de hash AUDIT dans la reponse au PROPOSE -- reponse: {resp_propose}"
+            ));
             String::new()
         }
     };
@@ -133,7 +140,9 @@ async fn main() {
     let resp_refuse = send(port, &refuse_payload).await;
     match extract_field(&resp_refuse, "NEGOTIATION", "status") {
         Some(s) if s == "refused" => println!("    OK: NEGOTIATION[status=refused]"),
-        other => failures.push(format!("2) attendu status=refused, obtenu {other:?} -- reponse: {resp_refuse}")),
+        other => failures.push(format!(
+            "2) attendu status=refused, obtenu {other:?} -- reponse: {resp_refuse}"
+        )),
     }
     match extract_field(&resp_refuse, "NEGOTIATION", "original_proposal") {
         Some(h) if h == original_hash => println!("    OK: original_proposal pointe vers le vrai hash du PROPOSE"),
@@ -142,29 +151,42 @@ async fn main() {
         )),
     }
     match extract_field(&resp_refuse, "NEGOTIATION", "original_purpose") {
-        Some(p) if p == "PROPOSE" => println!("    OK: original_purpose=PROPOSE retrouve dans audit_trail"),
-        other => failures.push(format!("2) attendu original_purpose=PROPOSE, obtenu {other:?}")),
+        Some(p) if p == "PROPOSE" => {
+            println!("    OK: original_purpose=PROPOSE retrouve dans audit_trail")
+        }
+        other => failures.push(format!(
+            "2) attendu original_purpose=PROPOSE, obtenu {other:?}"
+        )),
     }
     match extract_field(&resp_refuse, "NEGOTIATION", "counter_eligible") {
-        Some(v) if v == "true" => println!("    OK: counter_eligible=true (une contre-proposition a du sens ici)"),
-        other => failures.push(format!("2) attendu counter_eligible=true, obtenu {other:?}")),
+        Some(v) if v == "true" => {
+            println!("    OK: counter_eligible=true (une contre-proposition a du sens ici)")
+        }
+        other => failures.push(format!(
+            "2) attendu counter_eligible=true, obtenu {other:?}"
+        )),
     }
 
     // ---- Etape 3: REFUSE sans in_reply_to ----
-    println!("[3/6] REFUSE sans in_reply_to -> counter_eligible=false, reason=missing_in_reply_to...");
-    let refuse_no_ref =
-        "#!AMTHE v5.0.0 MODE=A\n\
+    println!(
+        "[3/6] REFUSE sans in_reply_to -> counter_eligible=false, reason=missing_in_reply_to..."
+    );
+    let refuse_no_ref = "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest]\n\
          INTENT_PAYLOAD [purpose=REFUSE, sender=agent_seller, receiver=server]\n\
          ---END---\n";
     let resp3 = send(port, refuse_no_ref).await;
     match extract_field(&resp3, "NEGOTIATION", "reason") {
         Some(r) if r == "missing_in_reply_to" => println!("    OK: reason=missing_in_reply_to"),
-        other => failures.push(format!("3) attendu reason=missing_in_reply_to, obtenu {other:?} -- reponse: {resp3}")),
+        other => failures.push(format!(
+            "3) attendu reason=missing_in_reply_to, obtenu {other:?} -- reponse: {resp3}"
+        )),
     }
     match extract_field(&resp3, "NEGOTIATION", "counter_eligible") {
         Some(v) if v == "false" => println!("    OK: counter_eligible=false"),
-        other => failures.push(format!("3) attendu counter_eligible=false, obtenu {other:?}")),
+        other => failures.push(format!(
+            "3) attendu counter_eligible=false, obtenu {other:?}"
+        )),
     }
 
     // ---- Etape 4: REFUSE avec in_reply_to inconnu ----
@@ -177,7 +199,9 @@ async fn main() {
     let resp4 = send(port, refuse_unknown).await;
     match extract_field(&resp4, "NEGOTIATION", "reason") {
         Some(r) if r == "original_not_found" => println!("    OK: reason=original_not_found"),
-        other => failures.push(format!("4) attendu reason=original_not_found, obtenu {other:?} -- reponse: {resp4}")),
+        other => failures.push(format!(
+            "4) attendu reason=original_not_found, obtenu {other:?} -- reponse: {resp4}"
+        )),
     }
 
     // ---- Etape 5: ACCEPT_PROPOSAL qui reference le meme PROPOSE ----
@@ -191,15 +215,23 @@ async fn main() {
     let resp5 = send(port, &accept_payload).await;
     match extract_field(&resp5, "NEGOTIATION", "status") {
         Some(s) if s == "accepted" => println!("    OK: NEGOTIATION[status=accepted]"),
-        other => failures.push(format!("5) attendu status=accepted, obtenu {other:?} -- reponse: {resp5}")),
+        other => failures.push(format!(
+            "5) attendu status=accepted, obtenu {other:?} -- reponse: {resp5}"
+        )),
     }
     match extract_field(&resp5, "NEGOTIATION", "counter_eligible") {
-        Some(v) if v == "false" => println!("    OK: counter_eligible=false (un accord ne se contre-propose pas)"),
-        other => failures.push(format!("5) attendu counter_eligible=false, obtenu {other:?}")),
+        Some(v) if v == "false" => {
+            println!("    OK: counter_eligible=false (un accord ne se contre-propose pas)")
+        }
+        other => failures.push(format!(
+            "5) attendu counter_eligible=false, obtenu {other:?}"
+        )),
     }
 
     // ---- Etape 6: un PROPOSE ne recoit jamais de bloc NEGOTIATION ----
-    println!("[6/6] PROPOSE (meme avec in_reply_to) -> AUCUN bloc NEGOTIATION attendu (regression)...");
+    println!(
+        "[6/6] PROPOSE (meme avec in_reply_to) -> AUCUN bloc NEGOTIATION attendu (regression)..."
+    );
     let propose_with_ref = format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest]\n\
@@ -208,9 +240,13 @@ async fn main() {
     );
     let resp6 = send(port, &propose_with_ref).await;
     if resp6.contains("NEGOTIATION") {
-        failures.push(format!("6) bloc NEGOTIATION present a tort pour un PROPOSE -- reponse: {resp6}"));
+        failures.push(format!(
+            "6) bloc NEGOTIATION present a tort pour un PROPOSE -- reponse: {resp6}"
+        ));
     } else {
-        println!("    OK: aucun bloc NEGOTIATION pour PROPOSE (PROPOSE/CFP n'ouvrent jamais ce bloc)");
+        println!(
+            "    OK: aucun bloc NEGOTIATION pour PROPOSE (PROPOSE/CFP n'ouvrent jamais ce bloc)"
+        );
     }
 
     if failures.is_empty() {

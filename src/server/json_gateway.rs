@@ -40,8 +40,13 @@ use serde_json::{json, Map, Value};
 
 /// Une cle d'attribut portable sur le fil.
 fn check_key(where_: &str, k: &str) -> Result<(), String> {
-    if k.is_empty() || k.chars().any(|c| c.is_whitespace() || matches!(c, '=' | ',' | '[' | ']' | '"')) {
-        return Err(format!("{where_} : cle invalide {k:?} (ni vide, ni espace, ni = , [ ] \")"));
+    if k.is_empty()
+        || k.chars()
+            .any(|c| c.is_whitespace() || matches!(c, '=' | ',' | '[' | ']' | '"'))
+    {
+        return Err(format!(
+            "{where_} : cle invalide {k:?} (ni vide, ni espace, ni = , [ ] \")"
+        ));
     }
     Ok(())
 }
@@ -50,25 +55,43 @@ fn check_key(where_: &str, k: &str) -> Result<(), String> {
 fn wire_value(where_: &str, k: &str, v: &Value) -> Result<String, String> {
     let s = match v {
         Value::String(s) => s.as_str(),
-        _ => return Err(format!("{where_}.{k} : la valeur doit etre une chaine JSON (recu {v})")),
+        _ => {
+            return Err(format!(
+                "{where_}.{k} : la valeur doit etre une chaine JSON (recu {v})"
+            ))
+        }
     };
     if s.contains('"') {
-        return Err(format!("{where_}.{k} : guillemet \" non transportable sur le fil AMTHE"));
+        return Err(format!(
+            "{where_}.{k} : guillemet \" non transportable sur le fil AMTHE"
+        ));
     }
     if s.contains('\n') || s.contains('\r') {
-        return Err(format!("{where_}.{k} : retour a la ligne non transportable sur le fil AMTHE"));
+        return Err(format!(
+            "{where_}.{k} : retour a la ligne non transportable sur le fil AMTHE"
+        ));
     }
     if s.trim() != s {
-        return Err(format!("{where_}.{k} : espaces en debut ou fin de valeur non transportables"));
+        return Err(format!(
+            "{where_}.{k} : espaces en debut ou fin de valeur non transportables"
+        ));
     }
     if s.contains("---END---") {
-        return Err(format!("{where_}.{k} : la valeur contient le marqueur ---END---"));
+        return Err(format!(
+            "{where_}.{k} : la valeur contient le marqueur ---END---"
+        ));
     }
-    Ok(if s.contains(',') || s.contains('[') || s.contains(']') { format!("\"{s}\"") } else { s.to_string() })
+    Ok(if s.contains(',') || s.contains('[') || s.contains(']') {
+        format!("\"{s}\"")
+    } else {
+        s.to_string()
+    })
 }
 
 fn wire_block(name: &str, where_: &str, obj: &Value) -> Result<String, String> {
-    let map = obj.as_object().ok_or_else(|| format!("{where_} : un objet JSON est attendu"))?;
+    let map = obj
+        .as_object()
+        .ok_or_else(|| format!("{where_} : un objet JSON est attendu"))?;
     let mut parts = Vec::with_capacity(map.len());
     for (k, v) in map {
         check_key(where_, k)?;
@@ -80,19 +103,31 @@ fn wire_block(name: &str, where_: &str, obj: &Value) -> Result<String, String> {
 /// Message JSON -> texte AMTHE. Les champs inconnus sont refuses (une faute
 /// de frappe ne doit pas disparaitre en silence).
 pub fn json_to_wire(msg: &Value) -> Result<String, String> {
-    let obj = msg.as_object().ok_or("le message doit etre un objet JSON")?;
+    let obj = msg
+        .as_object()
+        .ok_or("le message doit etre un objet JSON")?;
     for k in obj.keys() {
-        if !matches!(k.as_str(), "version" | "mode" | "meta" | "intent" | "relations") {
-            return Err(format!("champ inconnu {k:?} (attendus : version, mode, meta, intent, relations)"));
+        if !matches!(
+            k.as_str(),
+            "version" | "mode" | "meta" | "intent" | "relations"
+        ) {
+            return Err(format!(
+                "champ inconnu {k:?} (attendus : version, mode, meta, intent, relations)"
+            ));
         }
     }
-    let version = obj.get("version").and_then(Value::as_str).unwrap_or("v5.0.0");
+    let version = obj
+        .get("version")
+        .and_then(Value::as_str)
+        .unwrap_or("v5.0.0");
     let mode = obj.get("mode").and_then(Value::as_str).unwrap_or("A");
     let version_ok = version
         .strip_prefix('v')
         .map(|r| {
             let n: Vec<&str> = r.split('.').collect();
-            (2..=3).contains(&n.len()) && n.iter().all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()))
+            (2..=3).contains(&n.len())
+                && n.iter()
+                    .all(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit()))
         })
         .unwrap_or(false);
     if !version_ok {
@@ -107,7 +142,9 @@ pub fn json_to_wire(msg: &Value) -> Result<String, String> {
     out += &wire_block("META", "meta", meta)?;
     out += &wire_block("INTENT_PAYLOAD", "intent", intent)?;
     if let Some(rels) = obj.get("relations") {
-        let rels = rels.as_array().ok_or("relations : une liste est attendue")?;
+        let rels = rels
+            .as_array()
+            .ok_or("relations : une liste est attendue")?;
         for (i, r) in rels.iter().enumerate() {
             out += &wire_block("RELATION", &format!("relations[{i}]"), r)?;
         }
@@ -121,7 +158,12 @@ pub fn json_to_wire(msg: &Value) -> Result<String, String> {
 fn parse_line(line: &str) -> Option<(String, Map<String, Value>)> {
     let open = line.find(" [")?;
     let name = &line[..open];
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') || !line.ends_with(']') {
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        || !line.ends_with(']')
+    {
         return None;
     }
     let mut fields = Map::new();
@@ -131,7 +173,10 @@ fn parse_line(line: &str) -> Option<(String, Map<String, Value>)> {
             continue;
         }
         let (k, v) = part.split_once('=')?;
-        fields.insert(k.trim().to_string(), Value::String(v.trim().trim_matches('"').to_string()));
+        fields.insert(
+            k.trim().to_string(),
+            Value::String(v.trim().trim_matches('"').to_string()),
+        );
     }
     Some((name.to_string(), fields))
 }
@@ -177,11 +222,15 @@ pub async fn relay(wire: &str, port: u16) -> Result<String, String> {
             None => exchange(sock, wire).await,
             Some(tls) => {
                 let name = rustls::pki_types::ServerName::try_from(tls.server_name.clone())
-                    .map_err(|e| format!("nom de serveur TLS invalide '{}' : {e}", tls.server_name))?;
+                    .map_err(|e| {
+                        format!("nom de serveur TLS invalide '{}' : {e}", tls.server_name)
+                    })?;
                 let stream = tokio_rustls::TlsConnector::from(tls.config)
                     .connect(name, sock)
                     .await
-                    .map_err(|e| format!("poignee de main TLS avec le serveur AMTHE refusee : {e}"))?;
+                    .map_err(|e| {
+                        format!("poignee de main TLS avec le serveur AMTHE refusee : {e}")
+                    })?;
                 exchange(stream, wire).await
             }
         }
@@ -204,12 +253,26 @@ pub struct GatewayTls {
 
 impl GatewayTls {
     pub fn from_env() -> Result<Option<Self>, String> {
-        let Ok(cert) = std::env::var("AMTHE_TLS_CERT_PATH") else { return Ok(None) };
-        let read = |var: &str, path: &str| std::fs::read(path).map_err(|e| format!("lecture de {var}='{path}' impossible : {e}"));
-        let ca_var = if std::env::var("AMTHE_GATEWAY_TLS_CA_PATH").is_ok() { "AMTHE_GATEWAY_TLS_CA_PATH" } else { "AMTHE_TLS_CERT_PATH" };
+        let Ok(cert) = std::env::var("AMTHE_TLS_CERT_PATH") else {
+            return Ok(None);
+        };
+        let read = |var: &str, path: &str| {
+            std::fs::read(path).map_err(|e| format!("lecture de {var}='{path}' impossible : {e}"))
+        };
+        let ca_var = if std::env::var("AMTHE_GATEWAY_TLS_CA_PATH").is_ok() {
+            "AMTHE_GATEWAY_TLS_CA_PATH"
+        } else {
+            "AMTHE_TLS_CERT_PATH"
+        };
         let trust = read(ca_var, &std::env::var(ca_var).unwrap_or(cert))?;
-        let client = match (std::env::var("AMTHE_GATEWAY_CLIENT_CERT_PATH"), std::env::var("AMTHE_GATEWAY_CLIENT_KEY_PATH")) {
-            (Ok(c), Ok(k)) => Some((read("AMTHE_GATEWAY_CLIENT_CERT_PATH", &c)?, read("AMTHE_GATEWAY_CLIENT_KEY_PATH", &k)?)),
+        let client = match (
+            std::env::var("AMTHE_GATEWAY_CLIENT_CERT_PATH"),
+            std::env::var("AMTHE_GATEWAY_CLIENT_KEY_PATH"),
+        ) {
+            (Ok(c), Ok(k)) => Some((
+                read("AMTHE_GATEWAY_CLIENT_CERT_PATH", &c)?,
+                read("AMTHE_GATEWAY_CLIENT_KEY_PATH", &k)?,
+            )),
             _ => None,
         };
         let config = super::tls::client_config(
@@ -217,14 +280,23 @@ impl GatewayTls {
             client.as_ref().map(|c| c.0.as_slice()),
             client.as_ref().map(|c| c.1.as_slice()),
         )?;
-        let server_name = std::env::var("AMTHE_GATEWAY_TLS_SERVER_NAME").unwrap_or_else(|_| "localhost".to_string());
-        Ok(Some(GatewayTls { config, server_name }))
+        let server_name = std::env::var("AMTHE_GATEWAY_TLS_SERVER_NAME")
+            .unwrap_or_else(|_| "localhost".to_string());
+        Ok(Some(GatewayTls {
+            config,
+            server_name,
+        }))
     }
 }
 
-async fn exchange<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut sock: S, wire: &str) -> Result<String, String> {
+async fn exchange<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    mut sock: S,
+    wire: &str,
+) -> Result<String, String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    sock.write_all(wire.as_bytes()).await.map_err(|e| e.to_string())?;
+    sock.write_all(wire.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
     sock.flush().await.map_err(|e| e.to_string())?;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -283,7 +355,13 @@ mod tests {
 
     #[test]
     fn values_the_wire_cannot_carry_are_refused() {
-        for bad in [json!("a\"b"), json!("a\nb"), json!(" a"), json!(3), json!("x---END---")] {
+        for bad in [
+            json!("a\"b"),
+            json!("a\nb"),
+            json!(" a"),
+            json!(3),
+            json!("x---END---"),
+        ] {
             let mut m = sample();
             m["intent"]["note"] = bad;
             assert!(json_to_wire(&m).is_err());

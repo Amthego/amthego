@@ -146,7 +146,11 @@ mod tests {
         let response = "#!AMTHE v5.0.0 MODE=A\nMETA [status=processed]\n---END---\n";
         let out = maybe_castle_compress_response(response, &mut parser, false);
         assert_eq!(out, response);
-        assert_eq!(parser.symbol_count(), 0, "parser must stay untouched when want_castle=false");
+        assert_eq!(
+            parser.symbol_count(),
+            0,
+            "parser must stay untouched when want_castle=false"
+        );
     }
 
     #[test]
@@ -159,7 +163,11 @@ mod tests {
         let response = "#!AMTHE v5.0.0 MODE=A\nMETA [status=processed]\n---END---\n";
         let out = maybe_castle_compress_response(response, &mut parser, true);
         assert_eq!(out, response);
-        assert_eq!(parser.symbol_count(), 0, "a rejected trial must never advance the live dictionary");
+        assert_eq!(
+            parser.symbol_count(),
+            0,
+            "a rejected trial must never advance the live dictionary"
+        );
     }
 
     #[test]
@@ -182,18 +190,28 @@ mod tests {
             let response = format!("#!AMTHE v5.0.0 MODE=A\n{body}---END---\n");
             let out = maybe_castle_compress_response(&response, &mut parser, true);
             if reps <= 10 {
-                assert_eq!(out, response, "reps={reps}: short realistic text must stay plain text (size guard)");
+                assert_eq!(
+                    out, response,
+                    "reps={reps}: short realistic text must stay plain text (size guard)"
+                );
             }
             if out == response {
                 continue;
             }
-            assert!(out.len() < response.len(), "reps={reps}: a compressed response must be smaller");
+            assert!(
+                out.len() < response.len(),
+                "reps={reps}: a compressed response must be smaller"
+            );
             let (_, body_only, _) = split_response(&response).unwrap();
             let data_start = out.find("data=").unwrap() + "data=".len();
             let data_end = out[data_start..].find(']').map(|p| p + data_start).unwrap();
-            let decoded = decode_castle_response_block(&out[data_start..data_end], &mut parser.clone())
-                .expect("decode must succeed");
-            assert_eq!(decoded, body_only, "reps={reps}: compressed block must decode to the same body");
+            let decoded =
+                decode_castle_response_block(&out[data_start..data_end], &mut parser.clone())
+                    .expect("decode must succeed");
+            assert_eq!(
+                decoded, body_only,
+                "reps={reps}: compressed block must decode to the same body"
+            );
         }
     }
 
@@ -218,13 +236,17 @@ mod tests {
             out.contains(CASTLE_RESPONSE_BLOCK),
             "repeated non-fragmenting vocabulary must compress"
         );
-        assert!(out.len() < response.len(), "compressed response must be smaller");
+        assert!(
+            out.len() < response.len(),
+            "compressed response must be smaller"
+        );
 
         let (_, body_only, _) = split_response(&response).unwrap();
         let data_start = out.find("data=").unwrap() + "data=".len();
         let data_end = out[data_start..].find(']').map(|p| p + data_start).unwrap();
         let data_b64 = &out[data_start..data_end];
-        let decoded = decode_castle_response_block(data_b64, &mut parser.clone()).expect("decode must succeed");
+        let decoded = decode_castle_response_block(data_b64, &mut parser.clone())
+            .expect("decode must succeed");
         assert_eq!(decoded, body_only);
     }
 
@@ -239,19 +261,27 @@ mod tests {
         let mut parser = CastleParser::new(true);
         let tiny = "#!AMTHE v5.0.0 MODE=A\nMETA [status=processed]\n---END---\n";
         let _ = maybe_castle_compress_response(tiny, &mut parser, true);
-        assert_eq!(parser.symbol_count(), 0, "rejected trial must not advance the dictionary");
+        assert_eq!(
+            parser.symbol_count(),
+            0,
+            "rejected trial must not advance the dictionary"
+        );
 
         let word = "XyzKkkWqhGdBmIpOcVwJ";
         let body = format!("{word},").repeat(30);
         let favorable = format!("#!AMTHE v5.0.0 MODE=A\n{body}---END---\n");
         let out = maybe_castle_compress_response(&favorable, &mut parser, true);
-        assert!(out.contains(CASTLE_RESPONSE_BLOCK), "favorable response should compress");
+        assert!(
+            out.contains(CASTLE_RESPONSE_BLOCK),
+            "favorable response should compress"
+        );
 
         let (_, body_only, _) = split_response(&favorable).unwrap();
         let data_start = out.find("data=").unwrap() + "data=".len();
         let data_end = out[data_start..].find(']').map(|p| p + data_start).unwrap();
         let data_b64 = &out[data_start..data_end];
-        let decoded = decode_castle_response_block(data_b64, &mut parser.clone()).expect("decode must succeed");
+        let decoded = decode_castle_response_block(data_b64, &mut parser.clone())
+            .expect("decode must succeed");
         assert_eq!(decoded, body_only);
     }
 }

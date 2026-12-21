@@ -79,9 +79,12 @@ func mustRegister(t *testing.T, a *Agent) {
 func reason(err error) string {
 	var d *ActionDenied
 	var u *Unauthorized
+	var c *ControlDenied
 	switch {
 	case errors.As(err, &d):
 		return d.Reason
+	case errors.As(err, &c):
+		return c.Reason
 	case errors.As(err, &u):
 		return u.Reason
 	case err == nil:
@@ -339,5 +342,159 @@ func TestLiveLocalPolicyMatchesServer(t *testing.T) {
 	}
 	if _, err := lp.Load(b64, strings.Repeat("00", 64), float64(time.Now().Unix())); err == nil {
 		t.Fatal("fausse signature acceptee")
+	}
+}
+
+func TestLiveTreeAndCompact(t *testing.T) {
+	dir, port := startServer(t)
+	owner, src, relay := newTestAgent(t, dir, "owner_ops", port), newTestAgent(t, dir, "shared_src", port), newTestAgent(t, dir, "bot_relay", port)
+	for _, a := range []*Agent{owner, src, relay} {
+		mustRegister(t, a)
+	}
+	// Tree: the source commits, a relay sends it, a changed copy is refused,
+	// and the tree reads back the same.
+	doc, err := ParseJSON([]byte(`{"client":"c_7","orders":[{"id":"o1","total":80.5,"lines":[{"item":"gpu","qty":2},{"item":"lic","qty":1}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tid := "tree_go_" + newID()[:8]
+	salt, _, err := src.CommitTree(doc, tid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ok, err := relay.SendTree("server", doc, tid, TreeOptions{Source: src.Name, Nonce: salt})
+	if err != nil || ok.Intent["purpose"] == "tree_rejected" {
+		t.Fatalf("tree refused: %v %s", err, ok.Raw)
+	}
+	changed, _ := ParseJSON([]byte(`{"client":"c_7","orders":[{"id":"o1","total":8,"lines":[{"item":"gpu","qty":2},{"item":"lic","qty":1}]}]}`))
+	_, bad, err := relay.SendTree("server", changed, tid, TreeOptions{Source: src.Name, Nonce: salt})
+	if err != nil || bad.Intent["purpose"] != "tree_rejected" {
+		t.Fatalf("a changed tree was not refused: %v %s", err, bad.Raw)
+	}
+	back, err := relay.FetchTree(tid, src.Name)
+	if err != nil || pyJSON(back) != pyJSON(doc) {
+		t.Fatalf("read back %v: %s, want %s", err, pyJSON(back), pyJSON(doc))
+	}
+
+	// Compact: rules written in compact Amthe, applied, and the policy read
+	// back in symbols.
+	r, err := owner.SendCompact("server", "bot_relay !wipe_db \"production\"\nbot_relay ?refund_order <=100")
+	if err != nil || r.Meta["status"] == "error" {
+		t.Fatalf("compact refused: %v", err)
+	}
+	text, err := relay.PolicyText("symboles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`!wipe_db "production"`, `?refund_order <=100`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("%q missing from:\n%s", want, text)
+		}
+	}
+	if _, err := relay.Authorize("wipe_db", AuthorizeOptions{}); err == nil {
+		t.Fatal("wipe_db was allowed")
+	}
+	if _, err := relay.Authorize("refund_order", AuthorizeOptions{Amount: "50"}); err != nil {
+		t.Fatalf("refund_order 50: %v", err)
+	}
+	if _, err := relay.Authorize("refund_order", AuthorizeOptions{Amount: "500"}); err == nil {
+		t.Fatal("refund_order 500 was allowed")
+	}
+}
+
+func TestLiveApprovalsRevocationMandatesStop(t *testing.T) {
+	dir, port := startServer(t, "AMTHE_APPROVERS=human_*", "AMTHE_APPROVAL_ACTIONS=wipe_*")
+	owner, bot, other := newTestAgent(t, dir, "owner_ops", port), newTestAgent(t, dir, "bot_ctl", port), newTestAgent(t, dir, "bot_other", port)
+	human, helper := newTestAgent(t, dir, "human_ann", port), newTestAgent(t, dir, "bot_helper", port)
+	for _, a := range []*Agent{owner, bot, other, human, helper} {
+		mustRegister(t, a)
+	}
+	var rules []Fields
+	for _, who := range []string{"bot_ctl", "bot_other"} {
+		for _, act := range []string{"refund_order", "read_logs", "wipe_cache", "export_report"} {
+			rules = append(rules, Fields{"type": "PERFORM", "subject": who, "object": act, "modality": "MAY"})
+		}
+	}
+	rules = append(rules, Fields{"type": "PERFORM", "subject": "bot_helper", "object": "export_report", "modality": "MAY"})
+	if r, err := owner.SendRelations(rules); err != nil || r.Meta["status"] == "error" {
+		t.Fatalf("rules refused: %v", err)
+	}
+
+	// Human approval: required, listed, approved, then the token is given.
+	_, err := bot.Authorize("wipe_cache", AuthorizeOptions{})
+	var d *ActionDenied
+	if !errors.As(err, &d) || d.Reason != "approval_required" || d.ApprovalID == "" {
+		t.Fatalf("approval not required: %v", err)
+	}
+	pending, err := human.PendingApprovals()
+	found := false
+	for _, p := range pending {
+		found = found || p["approval_id"] == d.ApprovalID
+	}
+	if err != nil || !found {
+		t.Fatalf("approval not listed: %v %v", err, pending)
+	}
+	if _, err := bot.Approve(d.ApprovalID, "self"); reason(err) != "not_authorized" {
+		t.Fatalf("a non-approver approved: %v", err)
+	}
+	if _, err := human.Approve(d.ApprovalID, "ok"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bot.Authorize("wipe_cache", AuthorizeOptions{ApprovalID: d.ApprovalID}); err != nil {
+		t.Fatalf("approved action refused: %v", err)
+	}
+
+	// Mandate: a narrower delegation, its amount, its scope, then revoked.
+	mid, err := bot.GrantMandate("bot_helper", []string{"export_report"}, MandateOptions{MaxAmount: "10", Uses: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := helper.Authorize("export_report", AuthorizeOptions{Amount: "5", Mandate: mid})
+	if err != nil || tok.Mandate != mid || tok.OnBehalfOf != "bot_ctl" {
+		t.Fatalf("mandate token: %v %+v", err, tok)
+	}
+	if _, err := helper.Authorize("export_report", AuthorizeOptions{Amount: "50", Mandate: mid}); reason(err) != "mandate_amount" {
+		t.Fatalf("over the mandate amount: %v", err)
+	}
+	if _, err := bot.RevokeMandate(mid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := helper.Authorize("export_report", AuthorizeOptions{Amount: "5", Mandate: mid}); reason(err) != "mandate_revoked" {
+		t.Fatalf("revoked mandate used: %v", err)
+	}
+
+	// Emergency stop on one action pattern, only by a policy author.
+	if _, err := owner.EmergencyStop("action:refund_*", true, "fraude"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bot.Authorize("refund_order", AuthorizeOptions{Amount: "5"}); reason(err) != "emergency_stop" {
+		t.Fatalf("refund during the stop: %v", err)
+	}
+	if _, err := bot.Authorize("read_logs", AuthorizeOptions{}); err != nil {
+		t.Fatalf("read_logs during a refund stop: %v", err)
+	}
+	if _, err := bot.EmergencyStop("action:refund_*", false, ""); reason(err) != "not_authorized" {
+		t.Fatalf("a bot lifted the stop: %v", err)
+	}
+	if _, err := owner.EmergencyStop("action:refund_*", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bot.Authorize("refund_order", AuthorizeOptions{Amount: "5"}); err != nil {
+		t.Fatalf("refund after the stop: %v", err)
+	}
+
+	// Revocation of a stolen key: only by a policy author, and only that key.
+	if _, err := bot.RevokeKey("bot_other", "", ""); reason(err) != "not_authorized" {
+		t.Fatalf("a bot revoked another's key: %v", err)
+	}
+	r, err := owner.RevokeKey("bot_ctl", "", "volee")
+	if err != nil || r["public_key"] != bot.PublicKey {
+		t.Fatalf("revoke: %v %v", err, r)
+	}
+	if _, err := bot.Authorize("read_logs", AuthorizeOptions{}); reason(err) != "key_revoked" {
+		t.Fatalf("revoked key used: %v", err)
+	}
+	if _, err := other.Authorize("read_logs", AuthorizeOptions{}); err != nil {
+		t.Fatalf("another agent hit by the revocation: %v", err)
 	}
 }

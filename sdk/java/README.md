@@ -1,16 +1,16 @@
 # Amthe — Java client
 
-On Maven Central from 0.2.16 (Java 17+, no runtime dependency):
+On Maven Central once its publishing is set up (Java 17+, no runtime dependency):
 
 ```xml
 <dependency>
-  <groupId>io.github.oliviergoyette30-commits</groupId>
+  <groupId>io.github.amthego</groupId>
   <artifactId>amthego</artifactId>
-  <version>0.2.16</version>
+  <version>0.2.17</version>
 </dependency>
 ```
 
-Gradle: `implementation("io.github.oliviergoyette30-commits:amthego:0.2.16")`.
+Gradle: `implementation("io.github.amthego:amthego:0.2.17")`.
 Under Apache-2.0 (`LICENSE` in this folder); the server is not.
 
 A Java 17+ client for the Amthe control layer (`docs/AMTHE_CONTROLE_SPEC_v1.md`),
@@ -41,6 +41,18 @@ Tests: `mvn test` — the conformance vectors (same bytes and verdicts as
 Python, TypeScript, Go and Rust), then live tests against
 `target/debug/amthe_parser` (skipped if it is not built), TLS included.
 
-Not in this SDK (use Python or TypeScript): mutual TLS, trees, compact Amthe,
-the local decision engine, approvals, revocation, mandates management,
-encrypted key files.
+Also here: the local decision engine (`LocalPolicy`, from a signed bundle),
+compact Amthe (`Compact.encode`, `encodeSymbols`, `decode`,
+`policyToSymbols`; `agent.policyText`, `agent.sendCompact`) and trees
+(`Tree.toRelations`, `fromRelations`, `hash`; `agent.sendTree`,
+`agent.commitTree`, `agent.fetchTree`), with the same texts and hashes as
+Python.
+
+Approvals, mandates, revocation and the emergency stop: `pendingApprovals`,
+`approve`, `reject`, `grantMandate`, `revokeMandate`, `sponsor`, `revokeKey`,
+`enrollKey`, `emergencyStop` (refusals as `ControlDenied`).
+
+The indented tree text: `TreeIndented.encode`, `decode` (lenient, with
+expected headers) and `headers`, the same text as Python.
+
+Not in this SDK (use Python or TypeScript): mutual TLS, encrypted key files.

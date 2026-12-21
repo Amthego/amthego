@@ -34,7 +34,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -54,7 +56,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -109,17 +115,29 @@ async fn main() {
 
     // ---- Scenario 1: GUARDRAIL_REPORT bien forme -> relaye fidelement ----
     println!("[1/4] GUARDRAIL_REPORT [status=BLOCKED, reason=...] relaye...");
-    let body1 = "GUARDRAIL_REPORT [status=BLOCKED, reason=policy_violation, blocked_operator=PERFORM]";
+    let body1 =
+        "GUARDRAIL_REPORT [status=BLOCKED, reason=policy_violation, blocked_operator=PERFORM]";
     let resp1 = send(port, &payload("agent_1", body1)).await;
     let status1 = extract_field(&resp1, "META", "status");
     let relayed_status = extract_field(&resp1, "GUARDRAIL_REPORT_RELAYED", "status");
     let relayed_reason = extract_field(&resp1, "GUARDRAIL_REPORT_RELAYED", "reason");
-    println!("      status={:?} relayed_status={:?} relayed_reason={:?}", status1, relayed_status, relayed_reason);
+    println!(
+        "      status={:?} relayed_status={:?} relayed_reason={:?}",
+        status1, relayed_status, relayed_reason
+    );
     if status1.as_deref() != Some("processed") {
-        failures.push("scenario 1: un GUARDRAIL_REPORT bien forme ne doit pas faire rejeter le payload".to_string());
+        failures.push(
+            "scenario 1: un GUARDRAIL_REPORT bien forme ne doit pas faire rejeter le payload"
+                .to_string(),
+        );
     }
-    if relayed_status.as_deref() != Some("BLOCKED") || relayed_reason.as_deref() != Some("policy_violation") {
-        failures.push("scenario 1: GUARDRAIL_REPORT_RELAYED doit reprendre fidelement status/reason".to_string());
+    if relayed_status.as_deref() != Some("BLOCKED")
+        || relayed_reason.as_deref() != Some("policy_violation")
+    {
+        failures.push(
+            "scenario 1: GUARDRAIL_REPORT_RELAYED doit reprendre fidelement status/reason"
+                .to_string(),
+        );
     }
 
     // ---- Scenario 2: GUARDRAIL_REPORT sans 'status' -> rejet E311 ----
@@ -130,7 +148,9 @@ async fn main() {
     let has_e311 = resp2.contains("E311");
     println!("      status={:?} E311_present={}", status2, has_e311);
     if status2.as_deref() != Some("error") || !has_e311 {
-        failures.push("scenario 2: GUARDRAIL_REPORT sans 'status' doit etre rejete avec E311".to_string());
+        failures.push(
+            "scenario 2: GUARDRAIL_REPORT sans 'status' doit etre rejete avec E311".to_string(),
+        );
     }
 
     // ---- Scenario 3: SCOPE_LOCK STRICT sans derive -> SCOPE_LOCK_ACK ----
@@ -142,9 +162,14 @@ async fn main() {
     let status3 = extract_field(&resp3, "META", "status");
     let ack_mode = extract_field(&resp3, "SCOPE_LOCK_ACK", "mode");
     let has_w607_3 = resp3.contains("W607");
-    println!("      status={:?} ack_mode={:?} W607_present={}", status3, ack_mode, has_w607_3);
+    println!(
+        "      status={:?} ack_mode={:?} W607_present={}",
+        status3, ack_mode, has_w607_3
+    );
     if status3.as_deref() != Some("processed") {
-        failures.push("scenario 3: un SCOPE_LOCK bien forme sans derive ne doit pas etre rejete".to_string());
+        failures.push(
+            "scenario 3: un SCOPE_LOCK bien forme sans derive ne doit pas etre rejete".to_string(),
+        );
     }
     if ack_mode.as_deref() != Some("STRICT") {
         failures.push("scenario 3: SCOPE_LOCK_ACK doit confirmer mode=STRICT".to_string());
@@ -162,7 +187,10 @@ async fn main() {
     let has_w607_4 = resp4.contains("W607") && resp4.contains("e999");
     println!("      status={:?} W607_present={}", status4, has_w607_4);
     if status4.as_deref() != Some("processed") {
-        failures.push("scenario 4: une derive de scope ne doit etre qu'un avertissement, pas un rejet".to_string());
+        failures.push(
+            "scenario 4: une derive de scope ne doit etre qu'un avertissement, pas un rejet"
+                .to_string(),
+        );
     }
     if !has_w607_4 {
         failures.push("scenario 4: RELATION.object=e999 hors allowed_ids doit produire un SEMANTIC_WARNING W607".to_string());

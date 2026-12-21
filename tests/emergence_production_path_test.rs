@@ -47,14 +47,23 @@ use tokio::net::TcpStream;
 /// applique en réception (`find_message_end` dans handler.rs), pour ne pas
 /// couper une réponse qui arriverait en plusieurs `read()` TCP.
 async fn send_and_receive(addr: std::net::SocketAddr, payload: &str) -> String {
-    let mut stream = TcpStream::connect(addr).await.expect("connexion TCP au serveur de test");
-    stream.write_all(payload.as_bytes()).await.expect("envoi du payload");
+    let mut stream = TcpStream::connect(addr)
+        .await
+        .expect("connexion TCP au serveur de test");
+    stream
+        .write_all(payload.as_bytes())
+        .await
+        .expect("envoi du payload");
 
     let mut accumulated = Vec::new();
     let mut buf = [0u8; 8192];
     loop {
         let n = stream.read(&mut buf).await.expect("lecture de la reponse");
-        assert!(n > 0, "connexion fermee avant ---END--- -- reponse incomplete: {:?}", String::from_utf8_lossy(&accumulated));
+        assert!(
+            n > 0,
+            "connexion fermee avant ---END--- -- reponse incomplete: {:?}",
+            String::from_utf8_lossy(&accumulated)
+        );
         accumulated.extend_from_slice(&buf[..n]);
         if accumulated.windows(9).any(|w| w == b"---END---") {
             break;
@@ -87,8 +96,12 @@ async fn detect_emergence_purpose_writes_a_real_row_via_the_tcp_production_path(
 
     let server = AmtheNativeServer::with_data_path(0, &db_path_str);
 
-    let tcp_listener = listener::create_listener("127.0.0.1:0").await.expect("bind 127.0.0.1:0");
-    let addr = tcp_listener.local_addr().expect("adresse locale du listener");
+    let tcp_listener = listener::create_listener("127.0.0.1:0")
+        .await
+        .expect("bind 127.0.0.1:0");
+    let addr = tcp_listener
+        .local_addr()
+        .expect("adresse locale du listener");
 
     // On garde une reference separee vers le MEME Arc<Mutex<AdnStore>> que le
     // serveur utilise -- pour verifier apres coup sans passer par le socket.
@@ -128,7 +141,8 @@ async fn detect_emergence_purpose_writes_a_real_row_via_the_tcp_production_path(
         server_key: std::sync::Arc::new(amthe_parser::server::server_key::ServerKey::ephemeral()),
     });
 
-    let connection_limits = std::sync::Arc::new(amthe_parser::server::connection_limits::ConnectionLimits::from_env());
+    let connection_limits =
+        std::sync::Arc::new(amthe_parser::server::connection_limits::ConnectionLimits::from_env());
     tokio::spawn(async move {
         let _ = listener::accept_connections(tcp_listener, ctx, None, connection_limits).await;
     });
@@ -141,7 +155,12 @@ async fn detect_emergence_purpose_writes_a_real_row_via_the_tcp_production_path(
         ---END---\n";
     let resp_claude = send_and_receive(addr, solo_claude).await;
     let hash_claude = extract_field(&resp_claude, "hash")
-        .unwrap_or_else(|| panic!("pas de hash AUDIT dans la reponse solo Claude: {}", resp_claude))
+        .unwrap_or_else(|| {
+            panic!(
+                "pas de hash AUDIT dans la reponse solo Claude: {}",
+                resp_claude
+            )
+        })
         .to_string();
 
     // -- 2) Reponse SOLO de Agent_GPT : "option_D" (deja alignee sur le trio) --
@@ -166,7 +185,10 @@ async fn detect_emergence_purpose_writes_a_real_row_via_the_tcp_production_path(
         .unwrap_or_else(|| panic!("pas de hash AUDIT dans la reponse trio: {}", resp_trio))
         .to_string();
 
-    assert_ne!(hash_claude, hash_gpt, "deux payloads de contenu different doivent avoir un hash different");
+    assert_ne!(
+        hash_claude, hash_gpt,
+        "deux payloads de contenu different doivent avoir un hash different"
+    );
     assert_ne!(hash_claude, hash_trio);
     assert_ne!(hash_gpt, hash_trio);
 
@@ -186,8 +208,16 @@ async fn detect_emergence_purpose_writes_a_real_row_via_the_tcp_production_path(
         "reponse inattendue au purpose=detect_emergence: {}",
         resp_detect
     );
-    assert!(resp_detect.contains("agents_compared=2"), "reponse: {}", resp_detect);
-    assert!(resp_detect.contains("revisions_detected=1"), "reponse: {}", resp_detect);
+    assert!(
+        resp_detect.contains("agents_compared=2"),
+        "reponse: {}",
+        resp_detect
+    );
+    assert!(
+        resp_detect.contains("revisions_detected=1"),
+        "reponse: {}",
+        resp_detect
+    );
     assert!(
         resp_detect.contains("EMERGENCE_REPORT [agent=Agent_CLAUDE, revised=true"),
         "Agent_CLAUDE (option_C -> option_D) doit etre signale comme revise: {}",
@@ -207,29 +237,49 @@ async fn detect_emergence_purpose_writes_a_real_row_via_the_tcp_production_path(
         .await
         .get_emergence_proofs()
         .expect("get_emergence_proofs sur le store partage avec le serveur");
-    let matching_live: Vec<_> = proofs_live.iter().filter(|p| p.question == "Q_integration_e2e").collect();
+    let matching_live: Vec<_> = proofs_live
+        .iter()
+        .filter(|p| p.question == "Q_integration_e2e")
+        .collect();
     assert_eq!(
         matching_live.len(),
         1,
         "une seule ligne emergence_proofs attendue pour cette question, questions vues: {:?}",
-        proofs_live.iter().map(|p| p.question.clone()).collect::<Vec<_>>()
+        proofs_live
+            .iter()
+            .map(|p| p.question.clone())
+            .collect::<Vec<_>>()
     );
     let proof = matching_live[0];
     assert_eq!(proof.position_changed_by.as_deref(), Some("Agent_CLAUDE"));
     assert_eq!(proof.changed_to.as_deref(), Some("option_D"));
     assert_eq!(proof.final_decision, "option_D");
-    assert!(proof.solo_answers.contains("option_C"), "solo_answers doit garder la position initiale de Claude: {}", proof.solo_answers);
-    assert!(proof.solo_answers.contains("option_D"), "solo_answers doit garder la position initiale de GPT: {}", proof.solo_answers);
+    assert!(
+        proof.solo_answers.contains("option_C"),
+        "solo_answers doit garder la position initiale de Claude: {}",
+        proof.solo_answers
+    );
+    assert!(
+        proof.solo_answers.contains("option_D"),
+        "solo_answers doit garder la position initiale de GPT: {}",
+        proof.solo_answers
+    );
     assert!(proof.delta_sigma.is_some());
 
     // Libere le lock/l'Arc local avant de rouvrir une connexion independante
     // sur le meme fichier -- exclut l'hypothese "ca ne marche que parce que
     // c'est encore la meme Connection SQLite en memoire".
     drop(adn_store_handle);
-    let reopened = AdnStore::open(&db_path_str).expect("reouverture d'une connexion fraiche sur le meme fichier SQLite");
-    let proofs_reopened = reopened.get_emergence_proofs().expect("get_emergence_proofs apres reouverture du fichier");
+    let reopened = AdnStore::open(&db_path_str)
+        .expect("reouverture d'une connexion fraiche sur le meme fichier SQLite");
+    let proofs_reopened = reopened
+        .get_emergence_proofs()
+        .expect("get_emergence_proofs apres reouverture du fichier");
     assert!(
-        proofs_reopened.iter().any(|p| p.question == "Q_integration_e2e" && p.position_changed_by.as_deref() == Some("Agent_CLAUDE")),
+        proofs_reopened
+            .iter()
+            .any(|p| p.question == "Q_integration_e2e"
+                && p.position_changed_by.as_deref() == Some("Agent_CLAUDE")),
         "la ligne emergence_proofs doit survivre a la fermeture/reouverture du fichier SQLite reel"
     );
 

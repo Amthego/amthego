@@ -33,12 +33,24 @@ pub struct TelegramNotifier {
 const SHORT_ID_LEN: usize = 16;
 
 fn short_id(full_hash: &str) -> String {
-    full_hash.strip_prefix("sha256:").unwrap_or(full_hash).chars().take(SHORT_ID_LEN).collect()
+    full_hash
+        .strip_prefix("sha256:")
+        .unwrap_or(full_hash)
+        .chars()
+        .take(SHORT_ID_LEN)
+        .collect()
 }
 
 enum Update {
-    Text { chat_id: String, text: String },
-    Callback { chat_id: String, callback_id: String, data: String },
+    Text {
+        chat_id: String,
+        text: String,
+    },
+    Callback {
+        chat_id: String,
+        callback_id: String,
+        data: String,
+    },
 }
 
 impl TelegramNotifier {
@@ -48,7 +60,11 @@ impl TelegramNotifier {
     pub fn from_env() -> Option<Self> {
         let token = std::env::var("TELEGRAM_BOT_TOKEN").ok()?;
         let chat_id = std::env::var("TELEGRAM_CHAT_ID").ok()?;
-        Some(Self { client: reqwest::Client::new(), token, chat_id })
+        Some(Self {
+            client: reqwest::Client::new(),
+            token,
+            chat_id,
+        })
     }
 
     pub async fn send_message(&self, text: &str) -> Result<(), reqwest::Error> {
@@ -63,7 +79,13 @@ impl TelegramNotifier {
     }
 
     /// Notification avec boutons ✅ Commit / ❌ Revoke pour un hash donné.
-    pub async fn send_decision_request(&self, full_hash: &str, sigma: f64, consistent: bool, details: &str) -> Result<(), reqwest::Error> {
+    pub async fn send_decision_request(
+        &self,
+        full_hash: &str,
+        sigma: f64,
+        consistent: bool,
+        details: &str,
+    ) -> Result<(), reqwest::Error> {
         let id = short_id(full_hash);
         let text = format!(
             "🔔 Décision requise\nhash: {}\ncohérence: {} (sigma={})\n\nVérification (copiable):\n```\n{}\n```",
@@ -94,7 +116,10 @@ impl TelegramNotifier {
     }
 
     async fn answer_callback(&self, callback_id: &str, text: &str) {
-        let url = format!("https://api.telegram.org/bot{}/answerCallbackQuery", self.token);
+        let url = format!(
+            "https://api.telegram.org/bot{}/answerCallbackQuery",
+            self.token
+        );
         let _ = self
             .client
             .post(&url)
@@ -111,7 +136,10 @@ impl TelegramNotifier {
         let resp = self
             .client
             .get(&url)
-            .query(&[("offset", offset.to_string()), ("timeout", "20".to_string())])
+            .query(&[
+                ("offset", offset.to_string()),
+                ("timeout", "20".to_string()),
+            ])
             .timeout(Duration::from_secs(25))
             .send()
             .await;
@@ -124,7 +152,11 @@ impl TelegramNotifier {
             Err(_) => return (vec![], offset),
         };
 
-        let results = json.get("result").and_then(Value::as_array).cloned().unwrap_or_default();
+        let results = json
+            .get("result")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let mut updates = Vec::new();
         let mut next_offset = offset;
 
@@ -134,17 +166,31 @@ impl TelegramNotifier {
             }
 
             if let Some(cq) = update.get("callback_query") {
-                let chat_id = cq.pointer("/message/chat/id").and_then(Value::as_i64).map(|n| n.to_string());
+                let chat_id = cq
+                    .pointer("/message/chat/id")
+                    .and_then(Value::as_i64)
+                    .map(|n| n.to_string());
                 let callback_id = cq.get("id").and_then(Value::as_str).map(String::from);
                 let data = cq.get("data").and_then(Value::as_str).map(String::from);
-                if let (Some(chat_id), Some(callback_id), Some(data)) = (chat_id, callback_id, data) {
-                    updates.push(Update::Callback { chat_id, callback_id, data });
+                if let (Some(chat_id), Some(callback_id), Some(data)) = (chat_id, callback_id, data)
+                {
+                    updates.push(Update::Callback {
+                        chat_id,
+                        callback_id,
+                        data,
+                    });
                 }
                 continue;
             }
 
-            let chat_id = update.pointer("/message/chat/id").and_then(Value::as_i64).map(|n| n.to_string());
-            let text = update.pointer("/message/text").and_then(Value::as_str).map(String::from);
+            let chat_id = update
+                .pointer("/message/chat/id")
+                .and_then(Value::as_i64)
+                .map(|n| n.to_string());
+            let text = update
+                .pointer("/message/text")
+                .and_then(Value::as_str)
+                .map(String::from);
             if let (Some(chat_id), Some(text)) = (chat_id, text) {
                 updates.push(Update::Text { chat_id, text });
             }
@@ -157,14 +203,26 @@ impl TelegramNotifier {
 /// desormais par le meme quorum 2/3 (Couche 2, gouvernance) que
 /// `purpose=council_decision` recu par TCP -- pas de double-standard entre
 /// les deux entrees. Retourne un message pret a renvoyer au chat.
-fn apply_decision(store_lock: &AdnStore, hash: &str, action: &str, note: Option<&str>, quorum_size: usize) -> Result<String, rusqlite::Error> {
+fn apply_decision(
+    store_lock: &AdnStore,
+    hash: &str,
+    action: &str,
+    note: Option<&str>,
+    quorum_size: usize,
+) -> Result<String, rusqlite::Error> {
     match action {
         "commit" | "c" => {
             let outcome = store_lock.cast_commit_vote(hash, "Olivier", note, quorum_size)?;
             Ok(if outcome.quorum_reached {
-                format!("✅ commit applique sur {} (quorum {}/{})", hash, outcome.distinct_voters, outcome.quorum_size)
+                format!(
+                    "✅ commit applique sur {} (quorum {}/{})",
+                    hash, outcome.distinct_voters, outcome.quorum_size
+                )
             } else {
-                format!("🗳️ vote enregistre sur {} (quorum {}/{}, pas encore atteint)", hash, outcome.distinct_voters, outcome.quorum_size)
+                format!(
+                    "🗳️ vote enregistre sur {} (quorum {}/{}, pas encore atteint)",
+                    hash, outcome.distinct_voters, outcome.quorum_size
+                )
             })
         }
         "revoke" | "r" => {
@@ -191,9 +249,16 @@ pub async fn run_telegram_poller(
 
         for update in updates {
             match update {
-                Update::Callback { chat_id, callback_id, data } => {
+                Update::Callback {
+                    chat_id,
+                    callback_id,
+                    data,
+                } => {
                     if chat_id != notifier.chat_id {
-                        eprintln!("[Telegram] Callback ignore (chat_id non autorise: {})", chat_id);
+                        eprintln!(
+                            "[Telegram] Callback ignore (chat_id non autorise: {})",
+                            chat_id
+                        );
                         continue;
                     }
                     let (action, id) = match data.split_once(':') {
@@ -215,11 +280,19 @@ pub async fn run_telegram_poller(
                             let quorum_size = restricted_council.quorum_size();
                             let outcome = {
                                 let store = adn_store.lock().await;
-                                apply_decision(&store, &entry.hash, full_action, Some("via bouton Telegram"), quorum_size)
+                                apply_decision(
+                                    &store,
+                                    &entry.hash,
+                                    full_action,
+                                    Some("via bouton Telegram"),
+                                    quorum_size,
+                                )
                             };
                             match outcome {
                                 Ok(msg) => msg,
-                                Err(e) => format!("⚠️ Echec {} sur {}: {}", full_action, entry.hash, e),
+                                Err(e) => {
+                                    format!("⚠️ Echec {} sur {}: {}", full_action, entry.hash, e)
+                                }
                             }
                         }
                         Ok(None) => format!("⚠️ Hash court '{}' introuvable dans l'adn_store", id),
@@ -231,7 +304,10 @@ pub async fn run_telegram_poller(
                 }
                 Update::Text { chat_id, text } => {
                     if chat_id != notifier.chat_id {
-                        eprintln!("[Telegram] Message ignore (chat_id non autorise: {})", chat_id);
+                        eprintln!(
+                            "[Telegram] Message ignore (chat_id non autorise: {})",
+                            chat_id
+                        );
                         continue;
                     }
                     let parts: Vec<&str> = text.trim().splitn(3, ' ').collect();

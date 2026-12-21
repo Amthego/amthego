@@ -1,9 +1,9 @@
-/// TCP Listener for AMTHE payloads
-use tokio::net::TcpListener;
-use std::sync::Arc;
+use super::connection_limits::{ConnectionLimits, RejectionReason};
 use super::handler;
 use super::ServerContext;
-use super::connection_limits::{ConnectionLimits, RejectionReason};
+use std::sync::Arc;
+/// TCP Listener for AMTHE payloads
+use tokio::net::TcpListener;
 
 pub async fn create_listener(addr: &str) -> Result<TcpListener, Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(addr).await?;
@@ -64,14 +64,24 @@ pub async fn accept_connections(
                     match acceptor.accept(socket).await {
                         Ok(tls_stream) => {
                             // Identite SPIFFE du certificat client (2026-11-25).
-                            let ids = tls_stream.get_ref().1.peer_certificates()
+                            let ids = tls_stream
+                                .get_ref()
+                                .1
+                                .peer_certificates()
                                 .and_then(|c| c.first())
                                 .map(|c| super::workload_identity::spiffe_ids(c.as_ref()))
                                 .unwrap_or_default();
-                            let peer = super::workload_identity::SpiffePolicy::from_env().identify(&ids);
+                            let peer =
+                                super::workload_identity::SpiffePolicy::from_env().identify(&ids);
                             let ip = addr.ip();
-                            if let Err(e) = super::registration_limit::PEER_IP.scope(ip, handler::handle_connection_as(tls_stream, ctx, peer)).await {
-                                eprintln!("[Server] Error handling TLS connection from {}: {}", addr, e);
+                            if let Err(e) = super::registration_limit::PEER_IP
+                                .scope(ip, handler::handle_connection_as(tls_stream, ctx, peer))
+                                .await
+                            {
+                                eprintln!(
+                                    "[Server] Error handling TLS connection from {}: {}",
+                                    addr, e
+                                );
                             }
                         }
                         Err(e) => {
@@ -83,7 +93,10 @@ pub async fn accept_connections(
             None => {
                 tokio::spawn(async move {
                     let _permit = permit; // garde le permit vivant pour toute la duree de la connexion
-                    if let Err(e) = super::registration_limit::PEER_IP.scope(addr.ip(), handler::handle_connection(socket, ctx)).await {
+                    if let Err(e) = super::registration_limit::PEER_IP
+                        .scope(addr.ip(), handler::handle_connection(socket, ctx))
+                        .await
+                    {
                         eprintln!("[Server] Error handling connection: {}", e);
                     }
                 });

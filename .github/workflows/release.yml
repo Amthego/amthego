@@ -17,9 +17,10 @@
 # - publish_image : l'image Docker sur ghcr.io/<proprietaire>/amthego, avec le
 #   jeton GITHUB_TOKEN du workflow.
 # - publish_maven (2026-12-19) : le SDK Java sur Maven Central
-#   (io.github.oliviergoyette30-commits:amthego), signe GPG. A configurer une
-#   fois : compte central.sonatype.com (connexion GitHub : l'espace de noms
-#   io.github.<proprietaire> est verifie seul), jeton d'utilisateur, cle GPG
+#   (io.github.amthego:amthego), signe GPG. A configurer une
+#   fois : compte central.sonatype.com ; l'espace de noms io.github.amthego
+#   se verifie en creant dans l'organisation Amthego un depot public vide
+#   au nom du code de verification donne par Sonatype (supprimable apres), jeton d'utilisateur, cle GPG
 #   publiee ; secrets de l'environnement `maven` : CENTRAL_USERNAME,
 #   CENTRAL_TOKEN, MAVEN_GPG_PRIVATE_KEY, MAVEN_GPG_PASSPHRASE. La version
 #   attend sur central.sonatype.com (autoPublish=false) ; le proprietaire la
@@ -84,7 +85,7 @@ jobs:
       - name: Test minimal du binaire
         shell: bash
         run: cargo test --release --lib -q
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: amthe_parser-${{ matrix.tag }}
           path: |
@@ -96,7 +97,7 @@ jobs:
         run: |
           rustup target add ${{ matrix.also }}
           cargo build --release --bin amthe_parser --target ${{ matrix.also }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: matrix.also
         with:
           name: amthe_parser-${{ matrix.also_tag }}
@@ -113,7 +114,7 @@ jobs:
           python-version: "3.13"
       - name: Construit la roue
         run: pip wheel ./sdk/python --no-deps -w dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: amthe-python
           path: dist/*.whl
@@ -128,7 +129,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: amthe-python
           path: dist
@@ -143,14 +144,14 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v5
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Nom de l'image en minuscules
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/amthego" >> "$GITHUB_ENV"
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -191,7 +192,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: stable
       - name: Tests du module
@@ -225,7 +226,7 @@ jobs:
         working-directory: sdk/java
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -253,7 +254,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: artefacts
       - name: Une archive par systeme, la roue et SHA256SUMS

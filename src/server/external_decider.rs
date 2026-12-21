@@ -41,8 +41,14 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 pub enum Engine {
-    Opa { url: String, client: reqwest::Client },
-    Cedar { policies: Box<cedar_policy::PolicySet>, entities: Box<cedar_policy::Entities> },
+    Opa {
+        url: String,
+        client: reqwest::Client,
+    },
+    Cedar {
+        policies: Box<cedar_policy::PolicySet>,
+        entities: Box<cedar_policy::Entities>,
+    },
 }
 
 pub struct Decider {
@@ -89,50 +95,85 @@ impl Decider {
         })
     }
 
-    pub fn from_values(spec: &str, actions: Option<&str>, timeout_ms: Option<&str>) -> Result<Decider, String> {
+    pub fn from_values(
+        spec: &str,
+        actions: Option<&str>,
+        timeout_ms: Option<&str>,
+    ) -> Result<Decider, String> {
         let actions: Vec<String> = match actions.map(str::trim).filter(|a| !a.is_empty()) {
             None => vec!["*".to_string()],
-            Some(a) => a.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+            Some(a) => a
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
         };
         for p in &actions {
             let stem = p.strip_suffix('*').unwrap_or(p);
-            if stem.contains('*') || !stem.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c)) {
+            if stem.contains('*')
+                || !stem
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+            {
                 return Err(format!("AMTHE_DECIDER_ACTIONS : motif illisible {p:?}"));
             }
         }
         let timeout = match timeout_ms {
             None | Some("") => 2000,
-            Some(t) => t.parse::<u64>().ok().filter(|t| (1..=60_000).contains(t))
-                .ok_or_else(|| format!("AMTHE_DECIDER_TIMEOUT_MS={t} : entier de 1 a 60000 attendu"))?,
+            Some(t) => t
+                .parse::<u64>()
+                .ok()
+                .filter(|t| (1..=60_000).contains(t))
+                .ok_or_else(|| {
+                    format!("AMTHE_DECIDER_TIMEOUT_MS={t} : entier de 1 a 60000 attendu")
+                })?,
         };
         let engine = if let Some(url) = spec.strip_prefix("opa:") {
-            let local = ["http://127.0.0.1:", "http://127.0.0.1/", "http://localhost:", "http://localhost/", "http://[::1]:"];
+            let local = [
+                "http://127.0.0.1:",
+                "http://127.0.0.1/",
+                "http://localhost:",
+                "http://localhost/",
+                "http://[::1]:",
+            ];
             if !(url.starts_with("https://") || local.iter().any(|p| url.starts_with(p))) {
-                return Err(format!("AMTHE_DECIDER : {url} doit etre en https (sauf vers la machine elle-meme)"));
+                return Err(format!(
+                    "AMTHE_DECIDER : {url} doit etre en https (sauf vers la machine elle-meme)"
+                ));
             }
             let client = reqwest::Client::builder()
                 .timeout(Duration::from_millis(timeout))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .map_err(|e| format!("AMTHE_DECIDER : client HTTP : {e}"))?;
-            Engine::Opa { url: url.to_string(), client }
+            Engine::Opa {
+                url: url.to_string(),
+                client,
+            }
         } else if let Some(paths) = spec.strip_prefix("cedar:") {
             let (pol_path, ent_path) = match paths.split_once(';') {
                 Some((p, e)) => (p, Some(e)),
                 None => (paths, None),
             };
-            let src = std::fs::read_to_string(pol_path).map_err(|e| format!("AMTHE_DECIDER : {pol_path} : {e}"))?;
-            let policies: cedar_policy::PolicySet = src.parse()
-                .map_err(|e: cedar_policy::ParseErrors| format!("AMTHE_DECIDER : {pol_path} illisible : {e}"))?;
+            let src = std::fs::read_to_string(pol_path)
+                .map_err(|e| format!("AMTHE_DECIDER : {pol_path} : {e}"))?;
+            let policies: cedar_policy::PolicySet =
+                src.parse().map_err(|e: cedar_policy::ParseErrors| {
+                    format!("AMTHE_DECIDER : {pol_path} illisible : {e}")
+                })?;
             let entities = match ent_path {
                 None => cedar_policy::Entities::empty(),
                 Some(p) => {
-                    let json = std::fs::read_to_string(p).map_err(|e| format!("AMTHE_DECIDER : {p} : {e}"))?;
+                    let json = std::fs::read_to_string(p)
+                        .map_err(|e| format!("AMTHE_DECIDER : {p} : {e}"))?;
                     cedar_policy::Entities::from_json_str(&json, None)
                         .map_err(|e| format!("AMTHE_DECIDER : {p} illisible : {e}"))?
                 }
             };
-            Engine::Cedar { policies: Box::new(policies), entities: Box::new(entities) }
+            Engine::Cedar {
+                policies: Box::new(policies),
+                entities: Box::new(entities),
+            }
         } else {
             return Err(format!("AMTHE_DECIDER={spec} : attendu opa:<url> ou cedar:<politiques.cedar>[;<entites.json>]"));
         };
@@ -154,7 +195,10 @@ pub fn init() -> Result<Option<&'static Decider>, String> {
     if let Some(d) = DECIDER.get() {
         return Ok(d.as_ref());
     }
-    let d = match std::env::var("AMTHE_DECIDER").ok().filter(|v| !v.trim().is_empty()) {
+    let d = match std::env::var("AMTHE_DECIDER")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+    {
         None => None,
         Some(spec) => Some(Decider::from_values(
             spec.trim(),
@@ -183,7 +227,9 @@ fn opa_input(i: &Input<'_>) -> serde_json::Value {
     let mut m = serde_json::Map::new();
     m.insert("agent".into(), i.agent.into());
     m.insert("action".into(), i.action.into());
-    if let Some(a) = i.amount { m.insert("amount".into(), a.into()); }
+    if let Some(a) = i.amount {
+        m.insert("amount".into(), a.into());
+    }
     if let Some(r) = i.resource {
         m.insert("resource".into(), r.into());
         if let Some((t, id)) = r.split_once(':') {
@@ -191,9 +237,15 @@ fn opa_input(i: &Input<'_>) -> serde_json::Value {
             m.insert("resource_id".into(), id.into());
         }
     }
-    if let Some(a) = &i.args { m.insert("args".into(), a.clone()); }
-    if let Some(r) = i.request_id { m.insert("request_id".into(), r.into()); }
-    if let Some(o) = i.on_behalf_of { m.insert("on_behalf_of".into(), o.into()); }
+    if let Some(a) = &i.args {
+        m.insert("args".into(), a.clone());
+    }
+    if let Some(r) = i.request_id {
+        m.insert("request_id".into(), r.into());
+    }
+    if let Some(o) = i.on_behalf_of {
+        m.insert("on_behalf_of".into(), o.into());
+    }
     serde_json::json!({ "input": m })
 }
 
@@ -235,9 +287,15 @@ async fn opa(client: &reqwest::Client, url: &str, i: &Input<'_>) -> Outcome {
 /// Cedar ne peut pas representer exactement est une erreur, jamais arrondi.
 fn cedar_decimal(amount: &str) -> Option<String> {
     let a = amount.trim();
-    let (neg, digits) = match a.strip_prefix('-') { Some(r) => (true, r), None => (false, a.strip_prefix('+').unwrap_or(a)) };
+    let (neg, digits) = match a.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, a.strip_prefix('+').unwrap_or(a)),
+    };
     let (int, frac) = digits.split_once('.').unwrap_or((digits, ""));
-    if int.is_empty() || !int.chars().all(|c| c.is_ascii_digit()) || !frac.chars().all(|c| c.is_ascii_digit()) {
+    if int.is_empty()
+        || !int.chars().all(|c| c.is_ascii_digit())
+        || !frac.chars().all(|c| c.is_ascii_digit())
+    {
         return None;
     }
     let frac = frac.trim_end_matches('0');
@@ -245,9 +303,16 @@ fn cedar_decimal(amount: &str) -> Option<String> {
         return None;
     }
     let int = int.trim_start_matches('0');
-    let s = format!("{}{}.{}", if neg { "-" } else { "" }, if int.is_empty() { "0" } else { int }, if frac.is_empty() { "0" } else { frac });
+    let s = format!(
+        "{}{}.{}",
+        if neg { "-" } else { "" },
+        if int.is_empty() { "0" } else { int },
+        if frac.is_empty() { "0" } else { frac }
+    );
     // Borne de Cedar : i64 / 10^4.
-    if int.len() > 14 { return None; }
+    if int.len() > 14 {
+        return None;
+    }
     Some(s)
 }
 
@@ -266,17 +331,31 @@ fn cedar_json(v: &serde_json::Value) -> Option<serde_json::Value> {
         V::Object(o) => {
             // `__entity` / `__extn` seraient lus par Cedar comme des
             // references : un argument ne doit pas pouvoir en fabriquer.
-            V::Object(o.iter().filter(|(k, _)| !k.starts_with("__")).filter_map(|(k, x)| cedar_json(x).map(|x| (k.clone(), x))).collect())
+            V::Object(
+                o.iter()
+                    .filter(|(k, _)| !k.starts_with("__"))
+                    .filter_map(|(k, x)| cedar_json(x).map(|x| (k.clone(), x)))
+                    .collect(),
+            )
         }
     })
 }
 
 fn cedar_uid(ty: &str, id: &str) -> Result<cedar_policy::EntityUid, String> {
-    let t: cedar_policy::EntityTypeName = ty.parse().map_err(|_| format!("cedar: type {ty:?} illisible"))?;
-    Ok(cedar_policy::EntityUid::from_type_name_and_id(t, cedar_policy::EntityId::new(id)))
+    let t: cedar_policy::EntityTypeName = ty
+        .parse()
+        .map_err(|_| format!("cedar: type {ty:?} illisible"))?;
+    Ok(cedar_policy::EntityUid::from_type_name_and_id(
+        t,
+        cedar_policy::EntityId::new(id),
+    ))
 }
 
-fn cedar(policies: &cedar_policy::PolicySet, entities: &cedar_policy::Entities, i: &Input<'_>) -> Outcome {
+fn cedar(
+    policies: &cedar_policy::PolicySet,
+    entities: &cedar_policy::Entities,
+    i: &Input<'_>,
+) -> Outcome {
     let build = || -> Result<cedar_policy::Request, String> {
         let principal = cedar_uid("Agent", i.agent)?;
         let action = cedar_uid("Action", i.action)?;
@@ -286,17 +365,26 @@ fn cedar(policies: &cedar_policy::PolicySet, entities: &cedar_policy::Entities, 
         };
         let mut ctx = serde_json::Map::new();
         if let Some(a) = i.amount {
-            let d = cedar_decimal(a).ok_or_else(|| format!("cedar: montant {a} non representable en decimal"))?;
-            ctx.insert("amount".into(), serde_json::json!({"__extn": {"fn": "decimal", "arg": d}}));
+            let d = cedar_decimal(a)
+                .ok_or_else(|| format!("cedar: montant {a} non representable en decimal"))?;
+            ctx.insert(
+                "amount".into(),
+                serde_json::json!({"__extn": {"fn": "decimal", "arg": d}}),
+            );
         }
         if let Some(args) = i.args.as_ref().and_then(cedar_json) {
             ctx.insert("args".into(), args);
         }
-        if let Some(r) = i.request_id { ctx.insert("request_id".into(), r.into()); }
-        if let Some(o) = i.on_behalf_of { ctx.insert("on_behalf_of".into(), o.into()); }
+        if let Some(r) = i.request_id {
+            ctx.insert("request_id".into(), r.into());
+        }
+        if let Some(o) = i.on_behalf_of {
+            ctx.insert("on_behalf_of".into(), o.into());
+        }
         let context = cedar_policy::Context::from_json_value(serde_json::Value::Object(ctx), None)
             .map_err(|e| format!("cedar: contexte : {e}"))?;
-        cedar_policy::Request::new(principal, action, resource, context, None).map_err(|e| format!("cedar: requete : {e}"))
+        cedar_policy::Request::new(principal, action, resource, context, None)
+            .map_err(|e| format!("cedar: requete : {e}"))
     };
     let request = match build() {
         Ok(r) => r,
@@ -325,16 +413,37 @@ pub fn combine(
     // Refus par defaut : aucune regle AMTHE ne s'applique, le decideur tient
     // lieu de politique. Tout autre refus de AMTHE reste un refus.
     let only_default = !d.allowed
-        && matches!(d.reason, "default_deny_no_explicit_permission" | "governed_no_policy" | "conditions_not_met");
+        && matches!(
+            d.reason,
+            "default_deny_no_explicit_permission" | "governed_no_policy" | "conditions_not_met"
+        );
     if !d.allowed && !only_default {
         return d;
     }
-    let rule = match engine { "opa" => "decider:opa", _ => "decider:cedar" };
+    let rule = match engine {
+        "opa" => "decider:opa",
+        _ => "decider:cedar",
+    };
     match outcome {
         Outcome::Allow if d.allowed => d,
-        Outcome::Allow => Decision { allowed: true, reason: "external_permitted", rule: Some(rule.to_string()), ..d },
-        Outcome::Deny => Decision { allowed: false, reason: "external_denied", rule: Some(rule.to_string()), ..d },
-        Outcome::Unavailable(_) => Decision { allowed: false, reason: "decider_unavailable", rule: Some(rule.to_string()), ..d },
+        Outcome::Allow => Decision {
+            allowed: true,
+            reason: "external_permitted",
+            rule: Some(rule.to_string()),
+            ..d
+        },
+        Outcome::Deny => Decision {
+            allowed: false,
+            reason: "external_denied",
+            rule: Some(rule.to_string()),
+            ..d
+        },
+        Outcome::Unavailable(_) => Decision {
+            allowed: false,
+            reason: "decider_unavailable",
+            rule: Some(rule.to_string()),
+            ..d
+        },
     }
 }
 
@@ -355,44 +464,85 @@ fn cli_inner() -> i32 {
     }
     let v: serde_json::Value = match serde_json::from_str(&raw) {
         Ok(v) => v,
-        Err(e) => { eprintln!("entree illisible : {e}"); return 2; }
+        Err(e) => {
+            eprintln!("entree illisible : {e}");
+            return 2;
+        }
     };
     let d = match Decider::from_values(v["decider"].as_str().unwrap_or(""), None, None) {
         Ok(d) => d,
-        Err(e) => { eprintln!("{e}"); return 2; }
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
     };
-    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(_) => return 2,
     };
     let empty = Vec::new();
-    let out: Vec<&str> = v["requests"].as_array().unwrap_or(&empty).iter().map(|r| {
-        let s = |k: &str| r.get(k).and_then(|x| x.as_str());
-        let i = Input {
-            agent: s("agent").unwrap_or(""), action: s("action").unwrap_or(""), amount: s("amount"),
-            resource: s("resource"), args: r.get("args").cloned(), request_id: s("request_id"), on_behalf_of: s("on_behalf_of"),
-        };
-        match rt.block_on(d.decide(&i)) {
-            Outcome::Allow => "allow",
-            Outcome::Deny => "deny",
-            Outcome::Unavailable(_) => "unavailable",
-        }
-    }).collect();
+    let out: Vec<&str> = v["requests"]
+        .as_array()
+        .unwrap_or(&empty)
+        .iter()
+        .map(|r| {
+            let s = |k: &str| r.get(k).and_then(|x| x.as_str());
+            let i = Input {
+                agent: s("agent").unwrap_or(""),
+                action: s("action").unwrap_or(""),
+                amount: s("amount"),
+                resource: s("resource"),
+                args: r.get("args").cloned(),
+                request_id: s("request_id"),
+                on_behalf_of: s("on_behalf_of"),
+            };
+            match rt.block_on(d.decide(&i)) {
+                Outcome::Allow => "allow",
+                Outcome::Deny => "deny",
+                Outcome::Unavailable(_) => "unavailable",
+            }
+        })
+        .collect();
     println!("{}", serde_json::to_string(&out).unwrap_or_default());
     0
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::action_authorization::Decision;
+    use super::*;
 
     fn dec(allowed: bool, reason: &'static str) -> Decision {
-        Decision { allowed, reason, rule: None, conflict: false, superseded: false, ignored: 0, not_applicable: 0, rule_text: None }
+        Decision {
+            allowed,
+            reason,
+            rule: None,
+            conflict: false,
+            superseded: false,
+            ignored: 0,
+            not_applicable: 0,
+            rule_text: None,
+        }
     }
 
-    fn input<'a>(agent: &'a str, action: &'a str, amount: Option<&'a str>, resource: Option<&'a str>) -> Input<'a> {
-        Input { agent, action, amount, resource, args: None, request_id: None, on_behalf_of: None }
+    fn input<'a>(
+        agent: &'a str,
+        action: &'a str,
+        amount: Option<&'a str>,
+        resource: Option<&'a str>,
+    ) -> Input<'a> {
+        Input {
+            agent,
+            action,
+            amount,
+            resource,
+            args: None,
+            request_id: None,
+            on_behalf_of: None,
+        }
     }
 
     fn cedar_decider(src: &str, entities: Option<&str>) -> Decider {
@@ -413,32 +563,59 @@ mod tests {
 
     #[test]
     fn explicit_amthe_denials_always_win() {
-        for r in ["forbidden", "emergency_stop", "identity_not_proven", "invalid_amount"] {
+        for r in [
+            "forbidden",
+            "emergency_stop",
+            "identity_not_proven",
+            "invalid_amount",
+        ] {
             assert_eq!(combine(dec(false, r), &Outcome::Allow, "cedar").reason, r);
         }
     }
 
     #[test]
     fn default_deny_defers_to_the_decider_and_errors_close() {
-        let d = combine(dec(false, "default_deny_no_explicit_permission"), &Outcome::Allow, "opa");
+        let d = combine(
+            dec(false, "default_deny_no_explicit_permission"),
+            &Outcome::Allow,
+            "opa",
+        );
         assert!(d.allowed && d.reason == "external_permitted");
         let d = combine(dec(true, "permitted"), &Outcome::Deny, "opa");
-        assert!(!d.allowed && d.reason == "external_denied" && d.rule.as_deref() == Some("decider:opa"));
-        let d = combine(dec(true, "no_prohibition"), &Outcome::Unavailable("x".into()), "cedar");
+        assert!(
+            !d.allowed && d.reason == "external_denied" && d.rule.as_deref() == Some("decider:opa")
+        );
+        let d = combine(
+            dec(true, "no_prohibition"),
+            &Outcome::Unavailable("x".into()),
+            "cedar",
+        );
         assert!(!d.allowed && d.reason == "decider_unavailable");
-        assert_eq!(combine(dec(true, "permitted"), &Outcome::Allow, "opa").reason, "permitted");
+        assert_eq!(
+            combine(dec(true, "permitted"), &Outcome::Allow, "opa").reason,
+            "permitted"
+        );
     }
 
     #[test]
     fn opa_results() {
         use serde_json::json;
         assert_eq!(opa_result(&json!({"result": true})), Outcome::Allow);
-        assert_eq!(opa_result(&json!({"result": {"allow": true, "x": 1}})), Outcome::Allow);
+        assert_eq!(
+            opa_result(&json!({"result": {"allow": true, "x": 1}})),
+            Outcome::Allow
+        );
         assert_eq!(opa_result(&json!({"result": false})), Outcome::Deny);
         assert_eq!(opa_result(&json!({})), Outcome::Deny);
         assert_eq!(opa_result(&json!({"result": {}})), Outcome::Deny);
-        assert!(matches!(opa_result(&json!({"result": "yes"})), Outcome::Unavailable(_)));
-        assert!(matches!(opa_result(&json!({"result": {"allow": 1}})), Outcome::Unavailable(_)));
+        assert!(matches!(
+            opa_result(&json!({"result": "yes"})),
+            Outcome::Unavailable(_)
+        ));
+        assert!(matches!(
+            opa_result(&json!({"result": {"allow": 1}})),
+            Outcome::Unavailable(_)
+        ));
     }
 
     #[test]
@@ -459,24 +636,54 @@ mod tests {
                permit(principal in Team::"billing", action == Action::"read_invoice", resource is invoice)
                  when { resource.owner == principal.client };
                forbid(principal, action, resource) when { context has args && context.args has iban && context.args.iban like "XX*" };"#,
-            Some(r#"[{"uid": {"type": "Agent", "id": "ann"}, "attrs": {"client": "c42"}, "parents": [{"type": "Team", "id": "billing"}]},
+            Some(
+                r#"[{"uid": {"type": "Agent", "id": "ann"}, "attrs": {"client": "c42"}, "parents": [{"type": "Team", "id": "billing"}]},
                      {"uid": {"type": "Team", "id": "billing"}, "attrs": {}, "parents": []},
                      {"uid": {"type": "invoice", "id": "7"}, "attrs": {"owner": "c42"}, "parents": []},
-                     {"uid": {"type": "invoice", "id": "8"}, "attrs": {"owner": "c99"}, "parents": []}]"#),
+                     {"uid": {"type": "invoice", "id": "8"}, "attrs": {"owner": "c99"}, "parents": []}]"#,
+            ),
         );
-        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
         let run = |i: Input<'_>| rt.block_on(d.decide(&i));
-        assert_eq!(run(input("bot", "refund_order", Some("80"), None)), Outcome::Allow);
-        assert_eq!(run(input("bot", "refund_order", Some("100.00"), None)), Outcome::Allow);
-        assert_eq!(run(input("bot", "refund_order", Some("100.01"), None)), Outcome::Deny);
-        assert_eq!(run(input("eve", "refund_order", Some("1"), None)), Outcome::Deny);
+        assert_eq!(
+            run(input("bot", "refund_order", Some("80"), None)),
+            Outcome::Allow
+        );
+        assert_eq!(
+            run(input("bot", "refund_order", Some("100.00"), None)),
+            Outcome::Allow
+        );
+        assert_eq!(
+            run(input("bot", "refund_order", Some("100.01"), None)),
+            Outcome::Deny
+        );
+        assert_eq!(
+            run(input("eve", "refund_order", Some("1"), None)),
+            Outcome::Deny
+        );
         // Sans montant, `context.amount` manque : erreur d'evaluation -> ferme.
-        assert!(matches!(run(input("bot", "refund_order", None, None)), Outcome::Unavailable(_)));
-        assert!(matches!(run(input("bot", "refund_order", Some("1.00001"), None)), Outcome::Unavailable(_)));
-        assert_eq!(run(input("ann", "read_invoice", None, Some("invoice:7"))), Outcome::Allow);
-        assert_eq!(run(input("ann", "read_invoice", None, Some("invoice:8"))), Outcome::Deny);
+        assert!(matches!(
+            run(input("bot", "refund_order", None, None)),
+            Outcome::Unavailable(_)
+        ));
+        assert!(matches!(
+            run(input("bot", "refund_order", Some("1.00001"), None)),
+            Outcome::Unavailable(_)
+        ));
+        assert_eq!(
+            run(input("ann", "read_invoice", None, Some("invoice:7"))),
+            Outcome::Allow
+        );
+        assert_eq!(
+            run(input("ann", "read_invoice", None, Some("invoice:8"))),
+            Outcome::Deny
+        );
         let mut i = input("bot", "refund_order", Some("5"), None);
-        i.args = Some(serde_json::json!({"iban": "XX0012", "note": null, "rate": 1.5, "__entity": {"type": "Agent", "id": "x"}}));
+        i.args = Some(
+            serde_json::json!({"iban": "XX0012", "note": null, "rate": 1.5, "__entity": {"type": "Agent", "id": "x"}}),
+        );
         assert_eq!(run(i), Outcome::Deny);
         let mut i = input("bot", "refund_order", Some("5"), None);
         i.args = Some(serde_json::json!({"iban": "FR76"}));
@@ -491,11 +698,26 @@ mod tests {
         assert!(Decider::from_values("cedar:/nonexistent.cedar", None, None).is_err());
         assert!(Decider::from_values("opa:https://opa.example/x", Some("a*b"), None).is_err());
         assert!(Decider::from_values("opa:https://opa.example/x", None, Some("0")).is_err());
-        let d = Decider::from_values("opa:https://opa.example/x", Some("refund_*, wipe_db"), None).unwrap();
-        assert!(d.covers("refund_order") && d.covers("wipe_db") && !d.covers("wipe_dbx") && !d.covers("read"));
+        let d = Decider::from_values("opa:https://opa.example/x", Some("refund_*, wipe_db"), None)
+            .unwrap();
+        assert!(
+            d.covers("refund_order")
+                && d.covers("wipe_db")
+                && !d.covers("wipe_dbx")
+                && !d.covers("read")
+        );
         let dir = std::env::temp_dir().join(format!("amthe_cedar_bad_{}", rand::random::<u64>()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("p.cedar"), "permit(principal, action, resource) when { ").unwrap();
-        assert!(Decider::from_values(&format!("cedar:{}", dir.join("p.cedar").display()), None, None).is_err());
+        std::fs::write(
+            dir.join("p.cedar"),
+            "permit(principal, action, resource) when { ",
+        )
+        .unwrap();
+        assert!(Decider::from_values(
+            &format!("cedar:{}", dir.join("p.cedar").display()),
+            None,
+            None
+        )
+        .is_err());
     }
 }

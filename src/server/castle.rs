@@ -224,8 +224,19 @@ fn tokenize_json(input: &str) -> Vec<Token> {
                 let mut literal = String::new();
                 while let Some(&ch) = chars.peek() {
                     match ch {
-                        '0'..='9' | '-' | '.' | 'e' | 'E' | 't' | 'r' | 'u' | 'f' | 'a'
-                        | 'l' | 's' | 'n' => {
+                        '0'..='9'
+                        | '-'
+                        | '.'
+                        | 'e'
+                        | 'E'
+                        | 't'
+                        | 'r'
+                        | 'u'
+                        | 'f'
+                        | 'a'
+                        | 'l'
+                        | 's'
+                        | 'n' => {
                             literal.push(ch);
                             chars.next();
                         }
@@ -371,27 +382,37 @@ fn decode_data_section(data: &[u8], dict: &Dictionary) -> Result<String, DecodeE
             }
             TAG_STRUCTURAL => {
                 if i >= data.len() {
-                    return Err(DecodeError::InvalidData("truncated structural token".to_string()));
+                    return Err(DecodeError::InvalidData(
+                        "truncated structural token".to_string(),
+                    ));
                 }
                 output.push(data[i] as char);
                 i += 1;
             }
             TAG_LITERAL => {
                 if i + 4 > data.len() {
-                    return Err(DecodeError::InvalidData("truncated literal length".to_string()));
+                    return Err(DecodeError::InvalidData(
+                        "truncated literal length".to_string(),
+                    ));
                 }
-                let len = u32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
+                let len =
+                    u32::from_be_bytes([data[i], data[i + 1], data[i + 2], data[i + 3]]) as usize;
                 i += 4;
                 if i + len > data.len() {
-                    return Err(DecodeError::InvalidData("truncated literal body".to_string()));
+                    return Err(DecodeError::InvalidData(
+                        "truncated literal body".to_string(),
+                    ));
                 }
-                let s = std::str::from_utf8(&data[i..i + len])
-                    .map_err(|e| DecodeError::InvalidData(format!("invalid utf-8 in literal: {e}")))?;
+                let s = std::str::from_utf8(&data[i..i + len]).map_err(|e| {
+                    DecodeError::InvalidData(format!("invalid utf-8 in literal: {e}"))
+                })?;
                 output.push_str(s);
                 i += len;
             }
             other => {
-                return Err(DecodeError::InvalidData(format!("unknown token tag byte {other}")));
+                return Err(DecodeError::InvalidData(format!(
+                    "unknown token tag byte {other}"
+                )));
             }
         }
     }
@@ -459,7 +480,11 @@ impl CastleParser {
         }
 
         let prev_version = self.dictionary.version;
-        Ok(encode_json_with_dict(json_input, &mut self.dictionary, prev_version))
+        Ok(encode_json_with_dict(
+            json_input,
+            &mut self.dictionary,
+            prev_version,
+        ))
     }
 
     /// Decode compressed payload back to JSON
@@ -528,7 +553,9 @@ pub fn serialize_encoded_payload(payload: &EncodedPayload) -> Vec<u8> {
 pub fn deserialize_encoded_payload(bytes: &[u8]) -> Result<EncodedPayload, DecodeError> {
     fn need(bytes: &[u8], i: usize, n: usize) -> Result<(), DecodeError> {
         if i + n > bytes.len() {
-            Err(DecodeError::InvalidData("truncated CASTLE wire payload".to_string()))
+            Err(DecodeError::InvalidData(
+                "truncated CASTLE wire payload".to_string(),
+            ))
         } else {
             Ok(())
         }
@@ -540,7 +567,9 @@ pub fn deserialize_encoded_payload(bytes: &[u8]) -> Result<EncodedPayload, Decod
         0 => DictType::Full,
         1 => DictType::Delta,
         other => {
-            return Err(DecodeError::InvalidData(format!("unknown dict_type tag {other}")));
+            return Err(DecodeError::InvalidData(format!(
+                "unknown dict_type tag {other}"
+            )));
         }
     };
     i += 1;
@@ -598,12 +627,8 @@ mod tests {
         let json_input = r#"{"user":"alice","age":30,"active":true}"#;
         let mut parser = CastleParser::new(true);
 
-        let encoded = parser
-            .parse_and_encode(json_input)
-            .expect("encode failed");
-        let decoded = parser
-            .receive_and_decode(&encoded)
-            .expect("decode failed");
+        let encoded = parser.parse_and_encode(json_input).expect("encode failed");
+        let decoded = parser.receive_and_decode(&encoded).expect("decode failed");
 
         assert_eq!(decoded, json_input);
     }
@@ -647,7 +672,10 @@ mod tests {
             .parse_and_encode(r#"{"user":"alice"}"#)
             .expect("encode failed");
         assert_eq!(first.dict_type, DictType::Delta);
-        assert!(!first.dictionary.is_empty(), "first message must introduce symbols");
+        assert!(
+            !first.dictionary.is_empty(),
+            "first message must introduce symbols"
+        );
 
         let second = parser
             .parse_and_encode(r#"{"user":"alice"}"#)
@@ -667,11 +695,8 @@ mod tests {
     #[test]
     fn test_serialize_deserialize_encoded_payload_roundtrips() {
         let mut dict = Dictionary::new();
-        let encoded = encode_json_with_dict(
-            r#"{"user":"alice","note":"hello, world"}"#,
-            &mut dict,
-            0,
-        );
+        let encoded =
+            encode_json_with_dict(r#"{"user":"alice","note":"hello, world"}"#, &mut dict, 0);
 
         let wire_bytes = serialize_encoded_payload(&encoded);
         let restored = deserialize_encoded_payload(&wire_bytes).expect("deserialize failed");
@@ -725,9 +750,7 @@ mod tests {
         let json_5kb = r#"{"data":"{"#.repeat(260); // ~5KB of repeated structure
         let mut parser = CastleParser::new(true);
 
-        let encoded = parser
-            .parse_and_encode(&json_5kb)
-            .expect("encode failed");
+        let encoded = parser.parse_and_encode(&json_5kb).expect("encode failed");
 
         let original_size = json_5kb.len();
         let encoded_size = encoded.encoded_data.len() + encoded.dictionary.len() * 10; // rough estimate

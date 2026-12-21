@@ -23,7 +23,10 @@ pub fn stop_file(server_key_path: Option<&Path>) -> Option<PathBuf> {
         }
     }
     let key = server_key_path?.to_str()?;
-    Some(PathBuf::from(format!("{}.emergency_stop", key.strip_suffix(".server_key").unwrap_or(key))))
+    Some(PathBuf::from(format!(
+        "{}.emergency_stop",
+        key.strip_suffix(".server_key").unwrap_or(key)
+    )))
 }
 
 /// Raison de l'arret de l'operateur (premiere ligne du fichier), s'il existe.
@@ -33,14 +36,26 @@ pub fn operator_stop(file: Option<&Path>) -> Option<String> {
         return None;
     }
     let text = std::fs::read_to_string(file).unwrap_or_default();
-    let first: String = text.lines().next().unwrap_or("").chars()
+    let first: String = text
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ' '))
-        .take(120).collect();
-    Some(if first.trim().is_empty() { "operator".to_string() } else { first.trim().to_string() })
+        .take(120)
+        .collect();
+    Some(if first.trim().is_empty() {
+        "operator".to_string()
+    } else {
+        first.trim().to_string()
+    })
 }
 
 fn valid_name(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+    !s.is_empty()
+        && s.len() <= 128
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
 /// `all`, `agent:<nom>` ou `action:<nom>` / `action:<prefixe>*`.
@@ -59,7 +74,11 @@ pub fn valid_scope(scope: &str) -> bool {
 }
 
 /// Premier arret qui couvre cet agent et cette action.
-pub fn covering<'a>(scopes: impl IntoIterator<Item = &'a str>, agent: &str, action: Option<&str>) -> Option<&'a str> {
+pub fn covering<'a>(
+    scopes: impl IntoIterator<Item = &'a str>,
+    agent: &str,
+    action: Option<&str>,
+) -> Option<&'a str> {
     scopes.into_iter().find(|s| applies(s, agent, action))
 }
 
@@ -86,11 +105,15 @@ pub fn applies(scope: &str, agent: &str, action: Option<&str>) -> bool {
 /// declenchent un arret d'urgence `agent:<nom>`, pose par
 /// `anomaly_detector` et persiste. Seul un auteur de politique le leve.
 pub fn anomaly_max_per_min() -> Option<usize> {
-    std::env::var("AMTHE_ANOMALY_MAX_PER_MIN").ok().and_then(|v| v.parse().ok()).filter(|v: &usize| *v > 0)
+    std::env::var("AMTHE_ANOMALY_MAX_PER_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &usize| *v > 0)
 }
 
-static WINDOWS: std::sync::Mutex<Option<std::collections::HashMap<String, std::collections::VecDeque<i64>>>> =
-    std::sync::Mutex::new(None);
+static WINDOWS: std::sync::Mutex<
+    Option<std::collections::HashMap<String, std::collections::VecDeque<i64>>>,
+> = std::sync::Mutex::new(None);
 
 /// Un auteur leve l'arret de `agent` : son compteur repart de zero (sinon la
 /// demande suivante le redeclencherait aussitot).
@@ -122,28 +145,44 @@ pub fn record_request(agent: &str, now: i64, max: usize) -> bool {
 /// essaie, se fait refuser, essaie autre chose), plus qu'une erreur du
 /// modele. Les demandes d'accord humain ne comptent pas.
 pub fn denial_alert_max() -> Option<usize> {
-    std::env::var("AMTHE_ALERT_DENIALS_PER_MIN").ok().and_then(|v| v.trim().parse().ok()).filter(|v: &usize| *v > 0)
+    std::env::var("AMTHE_ALERT_DENIALS_PER_MIN")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .filter(|v: &usize| *v > 0)
 }
 
 /// Un refus qui compte pour l'alerte : pas une demande d'accord en cours.
 pub fn denial_counts(reason: &str) -> bool {
-    !matches!(reason, "approval_required" | "approval_pending" | "approval_waiting")
+    !matches!(
+        reason,
+        "approval_required" | "approval_pending" | "approval_waiting"
+    )
 }
 
 type DenialWindow = (std::collections::VecDeque<(i64, String)>, i64);
-static DENIALS: std::sync::Mutex<Option<std::collections::HashMap<String, DenialWindow>>> = std::sync::Mutex::new(None);
+static DENIALS: std::sync::Mutex<Option<std::collections::HashMap<String, DenialWindow>>> =
+    std::sync::Mutex::new(None);
 
 /// Compte un refus de `agent` a `now`. Some(raisons de la fenetre, de la
 /// plus frequente a la moins frequente) quand la limite est depassee et
 /// qu'aucune alerte n'est partie pour cet agent depuis 10 minutes.
-pub fn record_denial(agent: &str, reason: &str, now: i64, max: usize) -> Option<Vec<(String, usize)>> {
+pub fn record_denial(
+    agent: &str,
+    reason: &str,
+    now: i64,
+    max: usize,
+) -> Option<Vec<(String, usize)>> {
     let mut guard = DENIALS.lock().unwrap_or_else(|e| e.into_inner());
     let map = guard.get_or_insert_with(Default::default);
     // Borne la memoire : les fenetres mortes sont oubliees.
     if map.len() > 10_000 {
-        map.retain(|_, (w, last)| w.back().is_some_and(|(t, _)| *t > now - 60) || *last > now - 600);
+        map.retain(|_, (w, last)| {
+            w.back().is_some_and(|(t, _)| *t > now - 60) || *last > now - 600
+        });
     }
-    let (w, last) = map.entry(agent.to_string()).or_insert_with(|| (Default::default(), i64::MIN));
+    let (w, last) = map
+        .entry(agent.to_string())
+        .or_insert_with(|| (Default::default(), i64::MIN));
     while w.front().is_some_and(|(t, _)| *t <= now - 60) {
         w.pop_front();
     }
@@ -159,7 +198,10 @@ pub fn record_denial(agent: &str, reason: &str, now: i64, max: usize) -> Option<
     for (_, r) in w.iter() {
         *counts.entry(r.as_str()).or_default() += 1;
     }
-    let mut out: Vec<(String, usize)> = counts.into_iter().map(|(r, n)| (r.to_string(), n)).collect();
+    let mut out: Vec<(String, usize)> = counts
+        .into_iter()
+        .map(|(r, n)| (r.to_string(), n))
+        .collect();
     out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     Some(out)
 }
@@ -175,13 +217,23 @@ mod tests {
         }
         let alert = record_denial(&a, "evidence_mismatch", 1003, 3).expect("4e refus en 60 s");
         assert_eq!(alert[0], ("no_rule".to_string(), 3));
-        assert!(record_denial(&a, "no_rule", 1004, 3).is_none(), "une alerte par 10 minutes");
+        assert!(
+            record_denial(&a, "no_rule", 1004, 3).is_none(),
+            "une alerte par 10 minutes"
+        );
         for i in 0..3 {
             assert!(record_denial(&a, "no_rule", 1700 + i, 3).is_none());
         }
-        assert!(record_denial(&a, "no_rule", 1703, 3).is_some(), "10 minutes plus tard, nouvelle alerte");
+        assert!(
+            record_denial(&a, "no_rule", 1703, 3).is_some(),
+            "10 minutes plus tard, nouvelle alerte"
+        );
         assert!(record_denial("someone_else", "no_rule", 1003, 3).is_none());
-        assert!(!denial_counts("approval_required") && denial_counts("approval_rejected") && denial_counts("no_rule"));
+        assert!(
+            !denial_counts("approval_required")
+                && denial_counts("approval_rejected")
+                && denial_counts("no_rule")
+        );
     }
 
     #[test]
@@ -191,7 +243,10 @@ mod tests {
             assert!(!record_request(&a, 1000 + i, 3));
         }
         assert!(record_request(&a, 1003, 3), "4e demande en 60 s");
-        assert!(!record_request(&a, 2000, 3), "une minute plus tard : fenetre videe");
+        assert!(
+            !record_request(&a, 2000, 3),
+            "une minute plus tard : fenetre videe"
+        );
         assert!(!record_request("someone_else", 1003, 3));
     }
 
@@ -199,10 +254,24 @@ mod tests {
 
     #[test]
     fn scopes_are_validated_and_matched() {
-        for ok in ["all", "agent:bot_1", "action:refund_order", "action:refund_*", "action:*"] {
+        for ok in [
+            "all",
+            "agent:bot_1",
+            "action:refund_order",
+            "action:refund_*",
+            "action:*",
+        ] {
             assert!(valid_scope(ok), "{ok}");
         }
-        for bad in ["", "ALL", "agent:", "agent:a b", "action:", "action:x,y", "role:x"] {
+        for bad in [
+            "",
+            "ALL",
+            "agent:",
+            "agent:a b",
+            "action:",
+            "action:x,y",
+            "role:x",
+        ] {
             assert!(!valid_scope(bad), "{bad}");
         }
         assert!(applies("all", "a", Some("x")));
@@ -210,8 +279,14 @@ mod tests {
         assert!(!applies("agent:a", "b", Some("x")));
         assert!(applies("action:refund_*", "a", Some("refund_order")));
         assert!(!applies("action:refund_*", "a", Some("read_logs")));
-        assert!(applies("action:wipe_db", "a", None), "action inconnue : l'arret s'applique");
-        assert_eq!(covering(["agent:b", "action:wipe_db"], "a", Some("wipe_db")), Some("action:wipe_db"));
+        assert!(
+            applies("action:wipe_db", "a", None),
+            "action inconnue : l'arret s'applique"
+        );
+        assert_eq!(
+            covering(["agent:b", "action:wipe_db"], "a", Some("wipe_db")),
+            Some("action:wipe_db")
+        );
     }
 
     #[test]
@@ -223,7 +298,10 @@ mod tests {
         assert_eq!(file, dir.join("amthe_adn.db.emergency_stop"));
         assert_eq!(operator_stop(Some(&file)), None);
         std::fs::write(&file, "incident_42, \"quote\"]\nautre ligne").unwrap();
-        assert_eq!(operator_stop(Some(&file)).as_deref(), Some("incident_42 quote"));
+        assert_eq!(
+            operator_stop(Some(&file)).as_deref(),
+            Some("incident_42 quote")
+        );
         std::fs::write(&file, "").unwrap();
         assert_eq!(operator_stop(Some(&file)).as_deref(), Some("operator"));
         let _ = std::fs::remove_dir_all(&dir);

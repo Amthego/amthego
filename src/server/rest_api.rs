@@ -2,24 +2,24 @@
 //! Provides HTTP endpoints for ADN store audit trail querying via axum
 //! Runs alongside TCP server on separate port (default 8000)
 
+use crate::adn_store::AdnStore;
+use crate::calibration::SigmaCalibrator;
+use crate::server::audit;
+use crate::server::deontic_orchestration::DeonticOrchestrator;
+use crate::server::graphify_server::GraphifyExporter;
+use crate::server::wai::DictionaryRegistry;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
-    Router, Json,
+    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use crate::adn_store::AdnStore;
-use std::collections::HashMap;
-use crate::server::audit;
-use crate::server::graphify_server::GraphifyExporter;
-use crate::server::deontic_orchestration::DeonticOrchestrator;
-use crate::server::wai::DictionaryRegistry;
-use crate::calibration::SigmaCalibrator;
 
 /// Audit entry for API response
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -334,16 +334,23 @@ async fn get_stats(State(state): State<ApiState>) -> impl IntoResponse {
 /// (2026-11-17). Erreur de lecture -> graphe sans contenu plutot qu'une 500 :
 /// la partie "qui parle a qui" reste servie.
 async fn graph_rows(state: &ApiState) -> Vec<crate::adn_store::GraphRelationRow> {
-    state.adn_store.lock().await.graph_relations().unwrap_or_else(|e| {
-        eprintln!("[REST] graph_relations failed: {}", e);
-        Vec::new()
-    })
+    state
+        .adn_store
+        .lock()
+        .await
+        .graph_relations()
+        .unwrap_or_else(|e| {
+            eprintln!("[REST] graph_relations failed: {}", e);
+            Vec::new()
+        })
 }
 
 /// Entrees de `build_with_crypto` (2026-11-20) : relations, provenance
 /// cryptographique revérifiee et cles enregistrees des agents. Erreur de
 /// lecture -> partie vide plutot qu'une 500.
-async fn graph_inputs(state: &ApiState) -> (
+async fn graph_inputs(
+    state: &ApiState,
+) -> (
     Vec<crate::adn_store::GraphRelationRow>,
     HashMap<String, (String, Option<String>)>,
     HashMap<String, String>,
@@ -354,9 +361,15 @@ async fn graph_inputs(state: &ApiState) -> (
         eprintln!("[REST] crypto_provenance failed: {}", e);
         HashMap::new()
     });
-    let keys = store.load_agents().map(|agents| {
-        agents.into_iter().filter_map(|(name, _, _, _, key)| key.map(|k| (name, k))).collect()
-    }).unwrap_or_default();
+    let keys = store
+        .load_agents()
+        .map(|agents| {
+            agents
+                .into_iter()
+                .filter_map(|(name, _, _, _, key)| key.map(|k| (name, k)))
+                .collect()
+        })
+        .unwrap_or_default();
     (rows, prov, keys)
 }
 
@@ -369,7 +382,10 @@ async fn graph_inputs(state: &ApiState) -> (
 async fn graphify_export(State(state): State<ApiState>) -> impl IntoResponse {
     let chain_snapshot = { state.chain.lock().await.clone() };
     let exporter = GraphifyExporter::new(chain_snapshot);
-    let payload = { let (rows, prov, keys) = graph_inputs(&state).await; exporter.build_with_crypto(&rows, &prov, &keys) };
+    let payload = {
+        let (rows, prov, keys) = graph_inputs(&state).await;
+        exporter.build_with_crypto(&rows, &prov, &keys)
+    };
     Json(payload)
 }
 
@@ -380,7 +396,10 @@ async fn graphify_export(State(state): State<ApiState>) -> impl IntoResponse {
 async fn graphify_stats(State(state): State<ApiState>) -> impl IntoResponse {
     let chain_snapshot = { state.chain.lock().await.clone() };
     let exporter = GraphifyExporter::new(chain_snapshot);
-    let payload = { let (rows, prov, keys) = graph_inputs(&state).await; exporter.build_with_crypto(&rows, &prov, &keys) };
+    let payload = {
+        let (rows, prov, keys) = graph_inputs(&state).await;
+        exporter.build_with_crypto(&rows, &prov, &keys)
+    };
     let stats = exporter.get_graph_stats(&payload);
     Json(stats)
 }
@@ -415,13 +434,25 @@ pub struct GraphifyQueryParams {
 /// jamais appelees" (2026-10-01): `filter_nodes_by_type`/
 /// `filter_edges_by_type` existaient depuis la creation de ce module mais
 /// n'avaient aucune route -- seuls `/export` et `/stats` l'etaient.
-async fn graphify_filter(State(state): State<ApiState>, Query(params): Query<GraphifyQueryParams>) -> impl IntoResponse {
+async fn graphify_filter(
+    State(state): State<ApiState>,
+    Query(params): Query<GraphifyQueryParams>,
+) -> impl IntoResponse {
     let chain_snapshot = { state.chain.lock().await.clone() };
     let exporter = GraphifyExporter::new(chain_snapshot);
-    let payload = { let (rows, prov, keys) = graph_inputs(&state).await; exporter.build_with_crypto(&rows, &prov, &keys) };
+    let payload = {
+        let (rows, prov, keys) = graph_inputs(&state).await;
+        exporter.build_with_crypto(&rows, &prov, &keys)
+    };
 
-    let nodes = params.node_type.as_deref().map(|t| exporter.filter_nodes_by_type(&payload, t));
-    let edges = params.edge_type.as_deref().map(|t| exporter.filter_edges_by_type(&payload, t));
+    let nodes = params
+        .node_type
+        .as_deref()
+        .map(|t| exporter.filter_nodes_by_type(&payload, t));
+    let edges = params
+        .edge_type
+        .as_deref()
+        .map(|t| exporter.filter_edges_by_type(&payload, t));
 
     Json(json!({
         "nodes": nodes.unwrap_or_default(),
@@ -432,31 +463,51 @@ async fn graphify_filter(State(state): State<ApiState>, Query(params): Query<Gra
 /// `GET /graphify/search?q=...` -- recherche texte sur label/id/metadata
 /// des noeuds. Meme trouvaille: `search_nodes` jamais appelee avant ce
 /// commit.
-async fn graphify_search(State(state): State<ApiState>, Query(params): Query<GraphifyQueryParams>) -> impl IntoResponse {
+async fn graphify_search(
+    State(state): State<ApiState>,
+    Query(params): Query<GraphifyQueryParams>,
+) -> impl IntoResponse {
     let chain_snapshot = { state.chain.lock().await.clone() };
     let exporter = GraphifyExporter::new(chain_snapshot);
-    let payload = { let (rows, prov, keys) = graph_inputs(&state).await; exporter.build_with_crypto(&rows, &prov, &keys) };
+    let payload = {
+        let (rows, prov, keys) = graph_inputs(&state).await;
+        exporter.build_with_crypto(&rows, &prov, &keys)
+    };
 
     match params.q {
         Some(q) => Json(json!({ "nodes": exporter.search_nodes(&payload, &q) })).into_response(),
-        None => (StatusCode::BAD_REQUEST, Json(json!({ "error": "missing query param 'q'" }))).into_response(),
+        None => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "missing query param 'q'" })),
+        )
+            .into_response(),
     }
 }
 
 /// `GET /graphify/traverse?start=<node_id>&depth=<n>` -- sous-graphe
 /// atteignable depuis `start` en au plus `depth` sauts (BFS). Meme
 /// trouvaille: `traverse_graph` jamais appelee avant ce commit.
-async fn graphify_traverse(State(state): State<ApiState>, Query(params): Query<GraphifyQueryParams>) -> impl IntoResponse {
+async fn graphify_traverse(
+    State(state): State<ApiState>,
+    Query(params): Query<GraphifyQueryParams>,
+) -> impl IntoResponse {
     let chain_snapshot = { state.chain.lock().await.clone() };
     let exporter = GraphifyExporter::new(chain_snapshot);
-    let payload = { let (rows, prov, keys) = graph_inputs(&state).await; exporter.build_with_crypto(&rows, &prov, &keys) };
+    let payload = {
+        let (rows, prov, keys) = graph_inputs(&state).await;
+        exporter.build_with_crypto(&rows, &prov, &keys)
+    };
 
     match params.start {
         Some(start) => {
             let depth = params.depth.unwrap_or(2);
             Json(exporter.traverse_graph(&payload, &start, depth)).into_response()
         }
-        None => (StatusCode::BAD_REQUEST, Json(json!({ "error": "missing query param 'start'" }))).into_response(),
+        None => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "missing query param 'start'" })),
+        )
+            .into_response(),
     }
 }
 
@@ -475,7 +526,11 @@ async fn wai_list_dictionaries(State(state): State<ApiState>) -> impl IntoRespon
 async fn wai_latest_dictionary(State(state): State<ApiState>) -> impl IntoResponse {
     match state.wai_registry.get_latest() {
         Some(dict) => Json(dict.clone()).into_response(),
-        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "no dictionary version registered" }))).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "no dictionary version registered" })),
+        )
+            .into_response(),
     }
 }
 
@@ -498,11 +553,18 @@ async fn calibration_all(State(state): State<ApiState>) -> impl IntoResponse {
 
 /// `GET /calibration/agents/:agent_name` -- calibration EWMA d'un agent
 /// specifique.
-async fn calibration_for_agent(State(state): State<ApiState>, Path(agent_name): Path<String>) -> impl IntoResponse {
+async fn calibration_for_agent(
+    State(state): State<ApiState>,
+    Path(agent_name): Path<String>,
+) -> impl IntoResponse {
     let calibrator = state.sigma_calibrator.lock().await;
     match calibrator.get_calibration(&agent_name) {
         Some(c) => Json(c.clone()).into_response(),
-        None => (StatusCode::NOT_FOUND, Json(json!({ "error": format!("no calibration recorded for agent '{}'", agent_name) }))).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("no calibration recorded for agent '{}'", agent_name) })),
+        )
+            .into_response(),
     }
 }
 
@@ -544,7 +606,8 @@ async fn root() -> impl IntoResponse {
 /// traitement que tout message AMTHE (signature, politique, audit).
 /// Tableau de bord (2026-11-25, voir dashboard.rs), lecture seule.
 async fn dashboard_state(state: &ApiState) -> serde_json::Value {
-    let key = std::env::var("AMTHE_SERVER_KEY_PATH").unwrap_or_else(|_| "amthe_adn.db.server_key".to_string());
+    let key = std::env::var("AMTHE_SERVER_KEY_PATH")
+        .unwrap_or_else(|_| "amthe_adn.db.server_key".to_string());
     let file = crate::server::emergency::stop_file(Some(std::path::Path::new(&key)));
     let operator = crate::server::emergency::operator_stop(file.as_deref());
     let store = state.adn_store.lock().await;
@@ -557,7 +620,10 @@ async fn dashboard_json(State(state): State<ApiState>) -> impl IntoResponse {
 
 async fn dashboard_html(State(state): State<ApiState>) -> impl IntoResponse {
     let v = dashboard_state(&state).await;
-    ([(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")], crate::server::dashboard::render_html(&v))
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        crate::server::dashboard::render_html(&v),
+    )
 }
 
 /// Copie coherente pour une replique de secours (2026-12-05,
@@ -568,7 +634,8 @@ async fn dashboard_html(State(state): State<ApiState>) -> impl IntoResponse {
 /// requis, comme toute lecture : la copie contient tout l'historique.
 async fn replica_snapshot(State(state): State<ApiState>) -> axum::response::Response {
     use base64::Engine;
-    let key = std::env::var("AMTHE_SERVER_KEY_PATH").unwrap_or_else(|_| "amthe_adn.db.server_key".to_string());
+    let key = std::env::var("AMTHE_SERVER_KEY_PATH")
+        .unwrap_or_else(|_| "amthe_adn.db.server_key".to_string());
     let key = std::path::PathBuf::from(key);
     let mut name = [0u8; 12];
     rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut name);
@@ -576,25 +643,48 @@ async fn replica_snapshot(State(state): State<ApiState>) -> axum::response::Resp
     let read = |p: std::path::PathBuf| std::fs::read(p).ok();
     let taken = {
         let store = state.adn_store.lock().await;
-        store.snapshot_to(&tmp).map(|_| (
-            read(crate::server::server_key::audit_since_path(&key)),
-            read(crate::server::server_key::rotations_path(&key)),
-        ))
+        store.snapshot_to(&tmp).map(|_| {
+            (
+                read(crate::server::server_key::audit_since_path(&key)),
+                read(crate::server::server_key::rotations_path(&key)),
+            )
+        })
     };
-    let body = taken.map_err(|e| e.to_string()).and_then(|m| std::fs::read(&tmp).map(|b| (b, m)).map_err(|e| e.to_string()));
+    let body = taken.map_err(|e| e.to_string()).and_then(|m| {
+        std::fs::read(&tmp)
+            .map(|b| (b, m))
+            .map_err(|e| e.to_string())
+    });
     let _ = std::fs::remove_file(&tmp);
     match body {
         Ok((db, (marker, rotations))) => {
-            let b64 = |v: Option<Vec<u8>>| v.map(|b| base64::engine::general_purpose::STANDARD.encode(b)).unwrap_or_default();
+            let b64 = |v: Option<Vec<u8>>| {
+                v.map(|b| base64::engine::general_purpose::STANDARD.encode(b))
+                    .unwrap_or_default()
+            };
             let mut resp = (StatusCode::OK, db).into_response();
             let h = resp.headers_mut();
-            h.insert(axum::http::header::CONTENT_TYPE, "application/vnd.sqlite3".parse().unwrap());
-            h.insert(axum::http::header::CACHE_CONTROL, "no-store".parse().unwrap());
-            if let Ok(v) = b64(marker).parse() { h.insert("x-amthe-audit-marker", v); }
-            if let Ok(v) = b64(rotations).parse() { h.insert("x-amthe-key-rotations", v); }
+            h.insert(
+                axum::http::header::CONTENT_TYPE,
+                "application/vnd.sqlite3".parse().unwrap(),
+            );
+            h.insert(
+                axum::http::header::CACHE_CONTROL,
+                "no-store".parse().unwrap(),
+            );
+            if let Ok(v) = b64(marker).parse() {
+                h.insert("x-amthe-audit-marker", v);
+            }
+            if let Ok(v) = b64(rotations).parse() {
+                h.insert("x-amthe-key-rotations", v);
+            }
             resp
         }
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "copie_impossible", "detail": e}))).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": "copie_impossible", "detail": e})),
+        )
+            .into_response(),
     }
 }
 
@@ -602,12 +692,23 @@ async fn json_message(Json(msg): Json<serde_json::Value>) -> impl IntoResponse {
     use crate::server::json_gateway;
     let wire = match json_gateway::json_to_wire(&msg) {
         Ok(w) => w,
-        Err(e) => return (StatusCode::BAD_REQUEST, Json(json!({"error": "message_refuse", "detail": e}))),
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "message_refuse", "detail": e})),
+            )
+        }
     };
-    let port = std::env::var("AMTHE_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(5050u16);
+    let port = std::env::var("AMTHE_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5050u16);
     match json_gateway::relay(&wire, port).await {
         Ok(text) => (StatusCode::OK, Json(json_gateway::wire_to_json(&text))),
-        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({"error": "relais_impossible", "detail": e}))),
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"error": "relais_impossible", "detail": e})),
+        ),
     }
 }
 
@@ -619,7 +720,13 @@ pub fn create_router(
     wai_registry: Arc<DictionaryRegistry>,
     sigma_calibrator: Arc<Mutex<SigmaCalibrator>>,
 ) -> Router {
-    let state = ApiState { adn_store, chain, deontic, wai_registry, sigma_calibrator };
+    let state = ApiState {
+        adn_store,
+        chain,
+        deontic,
+        wai_registry,
+        sigma_calibrator,
+    };
 
     Router::new()
         .route("/", get(root))
@@ -637,16 +744,25 @@ pub fn create_router(
         .route("/wai/dictionaries/latest", get(wai_latest_dictionary))
         .route("/wai/stats", get(wai_stats))
         .route("/calibration/agents", get(calibration_all))
-        .route("/calibration/agents/:agent_name", get(calibration_for_agent))
+        .route(
+            "/calibration/agents/:agent_name",
+            get(calibration_for_agent),
+        )
         .route("/v1/message", post(json_message))
         .route("/v1/dashboard", get(dashboard_html))
         .route("/v1/dashboard.json", get(dashboard_json))
         .route("/v1/replica/snapshot", get(replica_snapshot))
         // Cle publique du serveur en JWKS (2026-12-06, oauth.rs) : pour les API
         // qui verifient le JWT d'acces AMTHE. Publique, comme toute cle publique.
-        .route("/.well-known/jwks.json", get(|| async {
-            ([(axum::http::header::CACHE_CONTROL, "max-age=300")], Json(super::oauth::jwks()))
-        }))
+        .route(
+            "/.well-known/jwks.json",
+            get(|| async {
+                (
+                    [(axum::http::header::CACHE_CONTROL, "max-age=300")],
+                    Json(super::oauth::jwks()),
+                )
+            }),
+        )
         .with_state(state)
 }
 
@@ -664,7 +780,8 @@ pub fn rest_token() -> Result<String, String> {
         }
         return Ok(t);
     }
-    let path = std::env::var("AMTHE_REST_TOKEN_PATH").unwrap_or_else(|_| "amthe_adn.db.rest_token".to_string());
+    let path = std::env::var("AMTHE_REST_TOKEN_PATH")
+        .unwrap_or_else(|_| "amthe_adn.db.rest_token".to_string());
     if let Ok(t) = std::fs::read_to_string(&path) {
         let t = t.trim().to_string();
         if t.len() >= 32 {
@@ -686,7 +803,8 @@ pub fn rest_token() -> Result<String, String> {
             opts.mode(0o600);
         }
         let mut f = opts.open(&tmp).map_err(|e| format!("{tmp} : {e}"))?;
-        f.write_all(token.as_bytes()).map_err(|e| format!("{tmp} : {e}"))?;
+        f.write_all(token.as_bytes())
+            .map_err(|e| format!("{tmp} : {e}"))?;
     }
     std::fs::rename(&tmp, &path).map_err(|e| format!("{path} : {e}"))?;
     Ok(token)
@@ -700,7 +818,9 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 /// lui-meme (un cookie vole ne donne pas acces aux autres routes).
 fn dashboard_cookie_value(token: &str) -> String {
     use sha2::{Digest, Sha256};
-    hex::encode(Sha256::digest(format!("amthe-dashboard-v1\n{token}").as_bytes()))
+    hex::encode(Sha256::digest(
+        format!("amthe-dashboard-v1\n{token}").as_bytes(),
+    ))
 }
 
 const DASHBOARD_COOKIE: &str = "amthe_dashboard";
@@ -789,18 +909,17 @@ pub async fn start_rest_api(
     port: u16,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let token = rest_token()?;
-    let router = require_token(create_router(adn_store, chain, deontic, wai_registry, sigma_calibrator), token);
+    let router = require_token(
+        create_router(adn_store, chain, deontic, wai_registry, sigma_calibrator),
+        token,
+    );
     let addr_str = format!("{}:{}", host, port);
     let addr: std::net::SocketAddr = addr_str.parse()?;
 
     eprintln!("✅ REST API server listening on http://{}", addr);
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(
-        listener,
-        router.into_make_service(),
-    )
-    .await?;
+    axum::serve(listener, router.into_make_service()).await?;
 
     Ok(())
 }

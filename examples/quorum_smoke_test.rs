@@ -41,7 +41,9 @@ use tokio::sync::RwLock;
 /// scenario 4/5 plus haut), contrairement a CASTLE qui exige keep_alive sur
 /// UNE connexion.
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -61,7 +63,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -84,7 +90,10 @@ fn make_test_server(port: u16) -> AmtheNativeServer {
     // votants legitimes. `olivier` n'est enregistre qu'au scenario 9, APRES
     // la creation de la proposition -> threshold reste compute_threshold(3)=2.
     server.restricted_council = Arc::new(RestrictedCouncil::new(
-        ["alice", "bob", "carol", "olivier"].iter().map(|s| s.to_string()).collect(),
+        ["alice", "bob", "carol", "olivier"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
     ));
     server
 }
@@ -100,7 +109,13 @@ fn register_payload(name: &str, pubkey_hex: &str, sig_hex: &str) -> String {
 
 /// Construit et signe un payload AMTHE pour `purpose`, avec les champs
 /// INTENT_PAYLOAD supplementaires donnes dans `extra`.
-fn build_signed(sender: &str, pubkey_hex: &str, sk: &SigningKey, purpose: &str, extra: &str) -> String {
+fn build_signed(
+    sender: &str,
+    pubkey_hex: &str,
+    sk: &SigningKey,
+    purpose: &str,
+    extra: &str,
+) -> String {
     let unsigned = format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest, public_key={pubkey_hex}]\n\
@@ -131,7 +146,13 @@ async fn register_agent(port: u16, name: &str) -> (SigningKey, String) {
     let sig_hex = hex::encode(sig.to_bytes());
     let resp = send(port, &register_payload(name, &pubkey_hex, &sig_hex)).await;
     let purpose = extract_field(&resp, "INTENT_PAYLOAD", "purpose");
-    assert_eq!(purpose.as_deref(), Some("agent_register_ack"), "l'enregistrement de '{}' doit reussir: {}", name, resp);
+    assert_eq!(
+        purpose.as_deref(),
+        Some("agent_register_ack"),
+        "l'enregistrement de '{}' doit reussir: {}",
+        name,
+        resp
+    );
     (sk, pubkey_hex)
 }
 
@@ -168,56 +189,111 @@ async fn main() {
 
     // ---- Scenario 3: quorum_propose par alice ----
     println!("[3/9] quorum_propose par alice (threshold attendu = compute_threshold(3) = 2)...");
-    let propose = build_signed("alice", &alice_pub, &alice_sk, "quorum_propose", ", proposal_id=smoke_main, description=live_smoke_test");
+    let propose = build_signed(
+        "alice",
+        &alice_pub,
+        &alice_sk,
+        "quorum_propose",
+        ", proposal_id=smoke_main, description=live_smoke_test",
+    );
     let resp3 = send(port, &propose).await;
     let purpose3 = extract_field(&resp3, "INTENT_PAYLOAD", "purpose");
     let threshold3 = extract_field(&resp3, "INTENT_PAYLOAD", "threshold");
     println!("      purpose={:?} threshold={:?}", purpose3, threshold3);
-    if purpose3.as_deref() != Some("quorum_proposal_created") || threshold3.as_deref() != Some("2") {
+    if purpose3.as_deref() != Some("quorum_proposal_created") || threshold3.as_deref() != Some("2")
+    {
         failures.push("scenario 3: quorum_propose doit creer la proposition avec threshold=2");
     }
 
     // ---- Scenario 4: vote d'alice sur une NOUVELLE connexion ----
     println!("[4/9] quorum_vote (alice, yea) -- NOUVELLE connexion TCP (preuve de persistance inter-connexion)...");
-    let vote_alice = build_signed("alice", &alice_pub, &alice_sk, "quorum_vote", ", proposal_id=smoke_main, decision=yea");
+    let vote_alice = build_signed(
+        "alice",
+        &alice_pub,
+        &alice_sk,
+        "quorum_vote",
+        ", proposal_id=smoke_main, decision=yea",
+    );
     let resp4 = send(port, &vote_alice).await;
     let purpose4 = extract_field(&resp4, "INTENT_PAYLOAD", "purpose");
     let consensus4 = extract_field(&resp4, "INTENT_PAYLOAD", "consensus_reached");
-    println!("      purpose={:?} consensus_reached={:?}", purpose4, consensus4);
-    if purpose4.as_deref() != Some("quorum_vote_recorded") || consensus4.as_deref() != Some("false") {
+    println!(
+        "      purpose={:?} consensus_reached={:?}",
+        purpose4, consensus4
+    );
+    if purpose4.as_deref() != Some("quorum_vote_recorded") || consensus4.as_deref() != Some("false")
+    {
         failures.push("scenario 4: premier vote (1/2) ne doit pas atteindre consensus");
     }
 
     // ---- Scenario 5: vote de bob sur une TROISIEME connexion -> consensus ----
-    println!("[5/9] quorum_vote (bob, yea) -- encore une NOUVELLE connexion -> consensus attendu...");
-    let vote_bob = build_signed("bob", &bob_pub, &bob_sk, "quorum_vote", ", proposal_id=smoke_main, decision=yea");
+    println!(
+        "[5/9] quorum_vote (bob, yea) -- encore une NOUVELLE connexion -> consensus attendu..."
+    );
+    let vote_bob = build_signed(
+        "bob",
+        &bob_pub,
+        &bob_sk,
+        "quorum_vote",
+        ", proposal_id=smoke_main, decision=yea",
+    );
     let resp5 = send(port, &vote_bob).await;
     let purpose5 = extract_field(&resp5, "INTENT_PAYLOAD", "purpose");
     let consensus5 = extract_field(&resp5, "INTENT_PAYLOAD", "consensus_reached");
     let final5 = extract_field(&resp5, "INTENT_PAYLOAD", "final_decision");
-    println!("      purpose={:?} consensus_reached={:?} final_decision={:?}", purpose5, consensus5, final5);
-    if purpose5.as_deref() != Some("quorum_vote_recorded") || consensus5.as_deref() != Some("true") || final5.as_deref() != Some("yea") {
+    println!(
+        "      purpose={:?} consensus_reached={:?} final_decision={:?}",
+        purpose5, consensus5, final5
+    );
+    if purpose5.as_deref() != Some("quorum_vote_recorded")
+        || consensus5.as_deref() != Some("true")
+        || final5.as_deref() != Some("yea")
+    {
         failures.push("scenario 5: deuxieme vote (2/2) doit atteindre consensus=yea -- etat quorum doit avoir survecu a travers 3 connexions TCP distinctes");
     }
 
     // ---- Scenario 6: vote tardif de carol -> rejete ----
     println!("[6/9] quorum_vote (carol) sur une proposition deja decidee...");
-    let vote_carol = build_signed("carol", &carol_pub, &carol_sk, "quorum_vote", ", proposal_id=smoke_main, decision=nay");
+    let vote_carol = build_signed(
+        "carol",
+        &carol_pub,
+        &carol_sk,
+        "quorum_vote",
+        ", proposal_id=smoke_main, decision=nay",
+    );
     let resp6 = send(port, &vote_carol).await;
     let purpose6 = extract_field(&resp6, "INTENT_PAYLOAD", "purpose");
     let reason6 = extract_field(&resp6, "INTENT_PAYLOAD", "reason");
     println!("      purpose={:?} reason={:?}", purpose6, reason6);
-    if purpose6.as_deref() != Some("quorum_rejected") || reason6.as_deref() != Some("proposal_already_decided") {
-        failures.push("scenario 6: un vote apres decision finale doit etre refuse (proposal_already_decided)");
+    if purpose6.as_deref() != Some("quorum_rejected")
+        || reason6.as_deref() != Some("proposal_already_decided")
+    {
+        failures.push(
+            "scenario 6: un vote apres decision finale doit etre refuse (proposal_already_decided)",
+        );
     }
 
     // ---- Scenario 7: usurpation (nouvelle proposition pour isoler le cas) ----
-    println!("[7/9] Usurpation: attaquant signe avec SA PROPRE cle en se faisant passer pour alice...");
-    let propose2 = build_signed("alice", &alice_pub, &alice_sk, "quorum_propose", ", proposal_id=smoke_impersonation");
+    println!(
+        "[7/9] Usurpation: attaquant signe avec SA PROPRE cle en se faisant passer pour alice..."
+    );
+    let propose2 = build_signed(
+        "alice",
+        &alice_pub,
+        &alice_sk,
+        "quorum_propose",
+        ", proposal_id=smoke_impersonation",
+    );
     send(port, &propose2).await;
     let attacker_sk = amthe_parser::signing::generate_signing_key();
     let attacker_pub = hex::encode(attacker_sk.verifying_key().to_bytes());
-    let forged_vote = build_signed("alice", &attacker_pub, &attacker_sk, "quorum_vote", ", proposal_id=smoke_impersonation, decision=yea");
+    let forged_vote = build_signed(
+        "alice",
+        &attacker_pub,
+        &attacker_sk,
+        "quorum_vote",
+        ", proposal_id=smoke_impersonation, decision=yea",
+    );
     let resp7 = send(port, &forged_vote).await;
     let purpose7 = extract_field(&resp7, "INTENT_PAYLOAD", "purpose");
     let reason7 = extract_field(&resp7, "INTENT_PAYLOAD", "reason");
@@ -232,7 +308,8 @@ async fn main() {
     // reste utile en defense en profondeur et pour un sender legacy sans
     // garde globale equivalente, mais n'est jamais celle qui tranche ici.
     if !(reason7.as_deref() == Some("public_key_mismatch")
-        && (purpose7.as_deref() == Some("signature_rejected") || purpose7.as_deref() == Some("quorum_rejected")))
+        && (purpose7.as_deref() == Some("signature_rejected")
+            || purpose7.as_deref() == Some("quorum_rejected")))
     {
         failures.push("scenario 7: usurpation (cle embarquee != cle enregistree pour sender=alice) doit etre detectee");
     }
@@ -240,13 +317,23 @@ async fn main() {
     // ---- Scenario 8: circuit_breaker par un agent non autorise ----
     println!("[8/9] quorum_circuit_breaker par mallory (enregistree, non membre du RestrictedCouncil)...");
     let (mallory_sk, mallory_pub) = register_agent(port, "mallory").await;
-    let cb_unauthorized = build_signed("mallory", &mallory_pub, &mallory_sk, "quorum_circuit_breaker", ", proposal_id=smoke_impersonation, reason=suspected_stall");
+    let cb_unauthorized = build_signed(
+        "mallory",
+        &mallory_pub,
+        &mallory_sk,
+        "quorum_circuit_breaker",
+        ", proposal_id=smoke_impersonation, reason=suspected_stall",
+    );
     let resp8 = send(port, &cb_unauthorized).await;
     let purpose8 = extract_field(&resp8, "INTENT_PAYLOAD", "purpose");
     let reason8 = extract_field(&resp8, "INTENT_PAYLOAD", "reason");
     println!("      purpose={:?} reason={:?}", purpose8, reason8);
-    if purpose8.as_deref() != Some("quorum_rejected") || reason8.as_deref() != Some("not_authorized") {
-        failures.push("scenario 8: circuit_breaker par un agent hors RestrictedCouncil doit etre refuse");
+    if purpose8.as_deref() != Some("quorum_rejected")
+        || reason8.as_deref() != Some("not_authorized")
+    {
+        failures.push(
+            "scenario 8: circuit_breaker par un agent hors RestrictedCouncil doit etre refuse",
+        );
     }
 
     // ---- Scenario 9: circuit_breaker par le membre legitime (olivier) ----
@@ -257,15 +344,29 @@ async fn main() {
     // register_agent genere sa propre cle -- on reutilise cette cle pour signer
     // le circuit_breaker plutot que la cle jetable olivier_sk ci-dessus.
     let _ = (olivier_sk, olivier_pub); // cle jetable non utilisee, juste pour montrer qu'une cle different ne marcherait pas sans enregistrement
-    let cb_authorized = build_signed("olivier", &olivier_pub2, &_olivier_sk2, "quorum_circuit_breaker", ", proposal_id=smoke_impersonation, reason=suspected_stall");
+    let cb_authorized = build_signed(
+        "olivier",
+        &olivier_pub2,
+        &_olivier_sk2,
+        "quorum_circuit_breaker",
+        ", proposal_id=smoke_impersonation, reason=suspected_stall",
+    );
     let resp9 = send(port, &cb_authorized).await;
     let purpose9 = extract_field(&resp9, "INTENT_PAYLOAD", "purpose");
     println!("      purpose={:?}", purpose9);
     if purpose9.as_deref() != Some("quorum_circuit_breaker_activated") {
-        failures.push("scenario 9: circuit_breaker par le membre legitime du RestrictedCouncil doit reussir");
+        failures.push(
+            "scenario 9: circuit_breaker par le membre legitime du RestrictedCouncil doit reussir",
+        );
     }
     // Un vote ulterieur sur cette proposition doit maintenant etre refuse.
-    let vote_after_cb = build_signed("bob", &bob_pub, &bob_sk, "quorum_vote", ", proposal_id=smoke_impersonation, decision=yea");
+    let vote_after_cb = build_signed(
+        "bob",
+        &bob_pub,
+        &bob_sk,
+        "quorum_vote",
+        ", proposal_id=smoke_impersonation, decision=yea",
+    );
     let resp9b = send(port, &vote_after_cb).await;
     let reason9b = extract_field(&resp9b, "INTENT_PAYLOAD", "reason");
     println!("      vote post-circuit-breaker: reason={:?}", reason9b);

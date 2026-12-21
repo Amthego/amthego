@@ -451,7 +451,8 @@ right only if every line is exact.
   The sample is small (8 retries).
   Raw results: `benchmark/results_writing_budget_anthropic__claude-haiku-5.5_reasoning-medium_retry.json`.
 - **Usable outside Python** (2026-11-29). The TypeScript SDK now encodes
-  and decodes the indented tree exactly like Python. Any other language can
+  and decodes the indented tree exactly like Python; Go and Java too since
+  2026-12-21. Any other language can
   use the `amthe tree encode | decode | validate | guide` command, and
   `validate` checks a tree against an existing JSON Schema.
 - **So, across two models:**
@@ -790,7 +791,8 @@ Updated 2026-12-19, for 0.2.17.
   limit, and it speaks for one identity under SPIFFE enforcement.
 - The TypeScript SDK has the indented trees but not the document forms. The
   Go and Java SDKs have the local engine (`LocalPolicy`, `when=` conditions
-  included) but neither trees nor compact Amthe.
+  included), compact Amthe, trees, approvals, mandates, revocation and the
+  emergency stop and the indented tree text.
 - Published: `amthego` 0.2.17 on PyPI, and the GitHub release
   [v0.2.17](https://github.com/Amthego/amthego/releases/tag/v0.2.17)
   with the server for Linux x86_64 and arm64, macOS arm64 and Intel, and
@@ -798,14 +800,15 @@ Updated 2026-12-19, for 0.2.17.
   PyPI. From 0.2.16, the Go SDK is the module
   `github.com/oliviergoyette30-commits/amthego/sdk/go` (tagged `sdk/go/vX.Y.Z`
   at each release) and the Java SDK is
-  `io.github.oliviergoyette30-commits:amthego` on Maven Central. The image `ghcr.io/amthego/amthego` is
+  `io.github.amthego:amthego` on Maven Central (not published yet). The image `ghcr.io/amthego/amthego` is
   published on demand and can lag behind; `docker compose up` builds from
   the current code.
 - The repository moved to the `Amthego` organization (2026-12-19). Old links
-  redirect. The Go module path, the Maven `groupId` and the MCP registry name
+  redirect. The Go module path and the MCP registry name
   keep `oliviergoyette30-commits`: changing them would break existing
   installs, so they change only with a release that says so. Images
-  published from now on are `ghcr.io/amthego/amthego`.
+  published from now on are `ghcr.io/amthego/amthego`. The Java SDK, never
+  published before, takes the organization's `groupId` `io.github.amthego`.
 - With models, Amthe is not yet proven better than a signed, versioned policy
   (see above).
 - Paid access has not been tried against a real Stripe account yet.

@@ -264,7 +264,7 @@ offline, in the language it is written in:
 | Python | `pip install amthego` | `amthe_guard.AmtheGuard` | [`sdk/python`](../sdk/python) |
 | TypeScript (Node 20+) | `npm install amthego` | `AmtheGuard` from `amthego` | [`sdk/typescript/README.md`](../sdk/typescript/README.md) |
 | Go | `go get github.com/oliviergoyette30-commits/amthego/sdk/go` | `amthe.NewGuard` | [`sdk/go/README.md`](../sdk/go/README.md) |
-| Java 17+ | Maven Central `io.github.oliviergoyette30-commits:amthego` (from 0.2.16) | `amthe.Guard` | [`sdk/java/README.md`](../sdk/java/README.md) |
+| Java 17+ | Maven Central `io.github.amthego:amthego` (once published) | `amthe.Guard` | [`sdk/java/README.md`](../sdk/java/README.md) |
 | Rust | this repository (server crate) | `amthe_parser::server::guard` | [`src/server/guard.rs`](../src/server/guard.rs) |
 
 Each checks the server's signature, the action, the amount, the exact

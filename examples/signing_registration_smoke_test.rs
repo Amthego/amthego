@@ -27,7 +27,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -47,7 +49,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -84,7 +90,13 @@ fn make_test_server(port: u16) -> AmtheNativeServer {
     server
 }
 
-fn born_in_payload(sender: &str, subject: &str, city: &str, extra_meta: &str, extra_intent: &str) -> String {
+fn born_in_payload(
+    sender: &str,
+    subject: &str,
+    city: &str,
+    extra_meta: &str,
+    extra_intent: &str,
+) -> String {
     format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=SmokeTest, produced_by=SmokeTest{extra_meta}]\n\
@@ -97,13 +109,25 @@ fn born_in_payload(sender: &str, subject: &str, city: &str, extra_meta: &str, ex
 /// Calcule signing_bytes() sur le MEME texte de payload que celui qui sera
 /// parse et envoye -- reproduit exactement ce qu'un vrai client ferait
 /// (parser son propre brouillon, signer, injecter la signature).
-fn sign_payload(sk: &SigningKey, sender: &str, subject: &str, city: &str, pubkey_hex: &str) -> (String, String) {
+fn sign_payload(
+    sk: &SigningKey,
+    sender: &str,
+    subject: &str,
+    city: &str,
+    pubkey_hex: &str,
+) -> (String, String) {
     let unsigned_extra_meta = format!(", public_key={}", pubkey_hex);
     let unsigned = born_in_payload(sender, subject, city, &unsigned_extra_meta, "");
     let parsed = parse_payload(&unsigned).expect("le brouillon non signe doit parser");
     let sig = sk.sign(&signing_bytes(&parsed));
     let sig_hex = hex::encode(sig.to_bytes());
-    let signed = born_in_payload(sender, subject, city, &unsigned_extra_meta, &format!(", signature={}", sig_hex));
+    let signed = born_in_payload(
+        sender,
+        subject,
+        city,
+        &unsigned_extra_meta,
+        &format!(", signature={}", sig_hex),
+    );
     (signed, sig_hex)
 }
 
@@ -133,11 +157,23 @@ async fn main() {
 
     // ---- Scenario 1: payload non signe, expediteur non enregistre (regression) ----
     println!("[1/6] Payload non signe, expediteur inconnu (regression legacy)...");
-    let resp1 = send(port, &born_in_payload("legacy_agent", "signing_smoke_subject_1", "Varsovie", "", "")).await;
+    let resp1 = send(
+        port,
+        &born_in_payload(
+            "legacy_agent",
+            "signing_smoke_subject_1",
+            "Varsovie",
+            "",
+            "",
+        ),
+    )
+    .await;
     let status1 = extract_field(&resp1, "META", "status");
     println!("      status={:?}", status1);
     if status1.as_deref() != Some("processed") {
-        failures.push("scenario 1: un payload non signe d'un expediteur non enregistre doit toujours passer");
+        failures.push(
+            "scenario 1: un payload non signe d'un expediteur non enregistre doit toujours passer",
+        );
     }
 
     // Prepare une vraie paire de cles Ed25519.
@@ -162,7 +198,9 @@ async fn main() {
     let purpose3 = extract_field(&resp3, "INTENT_PAYLOAD", "purpose");
     let reason3 = extract_field(&resp3, "INTENT_PAYLOAD", "reason");
     println!("      purpose={:?} reason={:?}", purpose3, reason3);
-    if purpose3.as_deref() != Some("agent_register_rejected") || reason3.as_deref() != Some("signature_invalid") {
+    if purpose3.as_deref() != Some("agent_register_rejected")
+        || reason3.as_deref() != Some("signature_invalid")
+    {
         failures.push("scenario 3: agent_register sans signature doit etre rejete (agent_register_rejected/signature_invalid)");
     }
 
@@ -176,7 +214,11 @@ async fn main() {
     )).expect("brouillon agent_register doit parser");
     let register_sig = signing_key.sign(&signing_bytes(&register_unsigned_parsed));
     let register_sig_hex = hex::encode(register_sig.to_bytes());
-    let resp2 = send(port, &agent_register_payload(agent_name, &pubkey_hex, &register_sig_hex)).await;
+    let resp2 = send(
+        port,
+        &agent_register_payload(agent_name, &pubkey_hex, &register_sig_hex),
+    )
+    .await;
     let purpose2 = extract_field(&resp2, "INTENT_PAYLOAD", "purpose");
     println!("      purpose={:?}", purpose2);
     if purpose2.as_deref() != Some("agent_register_ack") {
@@ -184,18 +226,32 @@ async fn main() {
     }
 
     // ---- Scenario 4: payload non signe d'un expediteur MAINTENANT enregistre -> rejete ----
-    println!("[4/6] Payload non signe du meme expediteur, maintenant enregistre avec public_key...");
-    let resp4 = send(port, &born_in_payload(agent_name, "signing_smoke_subject_4", "Berlin", "", "")).await;
+    println!(
+        "[4/6] Payload non signe du meme expediteur, maintenant enregistre avec public_key..."
+    );
+    let resp4 = send(
+        port,
+        &born_in_payload(agent_name, "signing_smoke_subject_4", "Berlin", "", ""),
+    )
+    .await;
     let purpose4 = extract_field(&resp4, "INTENT_PAYLOAD", "purpose");
     let reason4 = extract_field(&resp4, "INTENT_PAYLOAD", "reason");
     println!("      purpose={:?} reason={:?}", purpose4, reason4);
-    if purpose4.as_deref() != Some("signature_rejected") || reason4.as_deref() != Some("missing_signature_for_registered_agent") {
+    if purpose4.as_deref() != Some("signature_rejected")
+        || reason4.as_deref() != Some("missing_signature_for_registered_agent")
+    {
         failures.push("scenario 4: payload non signe d'un expediteur enregistre avec public_key doit etre rejete");
     }
 
     // ---- Scenario 5: meme payload, correctement signe -> flux normal ----
     println!("[5/6] Meme payload, correctement signe...");
-    let (signed5, _sig5) = sign_payload(&signing_key, agent_name, "signing_smoke_subject_5", "Rome", &pubkey_hex);
+    let (signed5, _sig5) = sign_payload(
+        &signing_key,
+        agent_name,
+        "signing_smoke_subject_5",
+        "Rome",
+        &pubkey_hex,
+    );
     let resp5 = send(port, &signed5).await;
     let status5 = extract_field(&resp5, "META", "status");
     let has_audit5 = resp5.contains("AUDIT [hash=");
@@ -206,7 +262,13 @@ async fn main() {
 
     // ---- Scenario 6: signature corrompue -> rejete ----
     println!("[6/6] Signature corrompue (un caractere modifie)...");
-    let (mut signed6, sig6) = sign_payload(&signing_key, agent_name, "signing_smoke_subject_6", "Madrid", &pubkey_hex);
+    let (mut signed6, sig6) = sign_payload(
+        &signing_key,
+        agent_name,
+        "signing_smoke_subject_6",
+        "Madrid",
+        &pubkey_hex,
+    );
     let corrupted_char = if sig6.starts_with('a') { 'b' } else { 'a' };
     let corrupted_sig = format!("{}{}", corrupted_char, &sig6[1..]);
     signed6 = signed6.replace(&sig6, &corrupted_sig);
@@ -214,7 +276,9 @@ async fn main() {
     let purpose6 = extract_field(&resp6, "INTENT_PAYLOAD", "purpose");
     let reason6 = extract_field(&resp6, "INTENT_PAYLOAD", "reason");
     println!("      purpose={:?} reason={:?}", purpose6, reason6);
-    if purpose6.as_deref() != Some("signature_rejected") || reason6.as_deref() != Some("signature_invalid") {
+    if purpose6.as_deref() != Some("signature_rejected")
+        || reason6.as_deref() != Some("signature_invalid")
+    {
         failures.push("scenario 6: signature corrompue doit etre rejetee (signature_invalid)");
     }
 
@@ -229,4 +293,3 @@ async fn main() {
         std::process::exit(1);
     }
 }
-

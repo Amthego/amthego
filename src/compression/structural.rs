@@ -47,10 +47,10 @@
 //! n'est valide contre AUCUNE liste dans `parser.rs`, texte libre) -- va
 //! entierement dans `variable`.
 
-use std::collections::HashMap;
-use super::wai_core::{encode_varint, decode_varint, zigzag_encode, zigzag_decode};
+use super::wai_core::{decode_varint, encode_varint, zigzag_decode, zigzag_encode};
 use crate::semantic::OFFICIAL_OPERATORS;
 use crate::server::parser::{VALID_CONSTRAINT_MODALITIES, VALID_UNCERTAINTY_STATUSES};
+use std::collections::HashMap;
 
 /// Marqueur d'opcode "pas dans le vocabulaire fixe" -- les vocabulaires
 /// reels (33 operateurs, 10 modalites, 4 statuts) tiennent tous largement
@@ -68,7 +68,9 @@ impl std::fmt::Display for StructuralError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             StructuralError::Truncated(ctx) => write!(f, "flux structurel tronque ({ctx})"),
-            StructuralError::BadStringIndex(i) => write!(f, "index de table de chaines invalide: {i}"),
+            StructuralError::BadStringIndex(i) => {
+                write!(f, "index de table de chaines invalide: {i}")
+            }
             StructuralError::BadOpcode(b) => write!(f, "opcode inconnu: {b:#04x}"),
         }
     }
@@ -131,7 +133,10 @@ struct StringTable {
 
 impl StringTable {
     fn new() -> Self {
-        StringTable { strings: Vec::new(), index_of: HashMap::new() }
+        StringTable {
+            strings: Vec::new(),
+            index_of: HashMap::new(),
+        }
     }
 
     fn intern(&mut self, s: &str) -> u32 {
@@ -161,7 +166,12 @@ impl StringTable {
         (lengths, text)
     }
 
-    fn deserialize(lengths: &[u8], lpos: &mut usize, text: &[u8], tpos: &mut usize) -> Result<Vec<String>, StructuralError> {
+    fn deserialize(
+        lengths: &[u8],
+        lpos: &mut usize,
+        text: &[u8],
+        tpos: &mut usize,
+    ) -> Result<Vec<String>, StructuralError> {
         let (count, used) = decode_varint(&lengths[*lpos..])
             .map_err(|_| StructuralError::Truncated("table de chaines: compte"))?;
         *lpos += used;
@@ -183,7 +193,10 @@ impl StringTable {
 }
 
 fn read_string(table: &[String], idx: u32) -> Result<&str, StructuralError> {
-    table.get(idx as usize).map(String::as_str).ok_or(StructuralError::BadStringIndex(idx))
+    table
+        .get(idx as usize)
+        .map(String::as_str)
+        .ok_or(StructuralError::BadStringIndex(idx))
 }
 
 fn read_varint(data: &[u8], pos: &mut usize, ctx: &'static str) -> Result<u32, StructuralError> {
@@ -193,7 +206,9 @@ fn read_varint(data: &[u8], pos: &mut usize, ctx: &'static str) -> Result<u32, S
 }
 
 fn read_byte(data: &[u8], pos: &mut usize, ctx: &'static str) -> Result<u8, StructuralError> {
-    if *pos >= data.len() { return Err(StructuralError::Truncated(ctx)); }
+    if *pos >= data.len() {
+        return Err(StructuralError::Truncated(ctx));
+    }
     let b = data[*pos];
     *pos += 1;
     Ok(b)
@@ -228,7 +243,13 @@ fn try_parse_id(s: &str) -> Option<(&str, u8, u32)> {
 /// Ecrit une entree du flux `ids` : `[len(prefixe)][octets prefixe]
 /// [largeur][delta zigzag-varint vs la derniere valeur vue pour CE
 /// prefixe dans CE message]`. `last` est mis a jour en place.
-fn encode_id_entry(ids: &mut Vec<u8>, last: &mut HashMap<String, i64>, prefix: &str, width: u8, value: u32) {
+fn encode_id_entry(
+    ids: &mut Vec<u8>,
+    last: &mut HashMap<String, i64>,
+    prefix: &str,
+    width: u8,
+    value: u32,
+) {
     let prev = *last.get(prefix).unwrap_or(&0);
     let delta = (value as i64) - prev;
     let delta32 = delta.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
@@ -241,7 +262,11 @@ fn encode_id_entry(ids: &mut Vec<u8>, last: &mut HashMap<String, i64>, prefix: &
 
 /// Inverse de `encode_id_entry` -- reconstruit la chaine ORIGINALE
 /// exactement (zeros de tete inclus, via la largeur transmise).
-fn decode_id_entry(ids: &[u8], pos: &mut usize, last: &mut HashMap<String, i64>) -> Result<String, StructuralError> {
+fn decode_id_entry(
+    ids: &[u8],
+    pos: &mut usize,
+    last: &mut HashMap<String, i64>,
+) -> Result<String, StructuralError> {
     let plen = read_byte(ids, pos, "ids: longueur prefixe")? as usize;
     if *pos + plen > ids.len() {
         return Err(StructuralError::Truncated("ids: octets prefixe"));
@@ -249,13 +274,19 @@ fn decode_id_entry(ids: &[u8], pos: &mut usize, last: &mut HashMap<String, i64>)
     let prefix = String::from_utf8_lossy(&ids[*pos..*pos + plen]).into_owned();
     *pos += plen;
     let width = read_byte(ids, pos, "ids: largeur")?;
-    let (raw_delta, used) = decode_varint(&ids[*pos..]).map_err(|_| StructuralError::Truncated("ids: delta"))?;
+    let (raw_delta, used) =
+        decode_varint(&ids[*pos..]).map_err(|_| StructuralError::Truncated("ids: delta"))?;
     *pos += used;
     let delta = zigzag_decode(raw_delta) as i64;
     let prev = *last.get(&prefix).unwrap_or(&0);
     let value = prev + delta;
     last.insert(prefix.clone(), value);
-    Ok(format!("{}{:0width$}", prefix, value, width = width as usize))
+    Ok(format!(
+        "{}{:0width$}",
+        prefix,
+        value,
+        width = width as usize
+    ))
 }
 
 /// Encode `defines`/`relations`/`uncertainty` en 2 flux (voir
@@ -302,8 +333,11 @@ pub fn encode_structural(
             None => stable.push(0), // has_id_extra
         }
 
-        let mut extras: Vec<(&String, &String)> = d.iter()
-            .filter(|(k, _)| k.as_str() != "name" && k.as_str() != "entity_type" && k.as_str() != "id")
+        let mut extras: Vec<(&String, &String)> = d
+            .iter()
+            .filter(|(k, _)| {
+                k.as_str() != "name" && k.as_str() != "entity_type" && k.as_str() != "id"
+            })
             .collect();
         extras.sort_by(|a, b| a.0.cmp(b.0));
         variable.extend_from_slice(&encode_varint(extras.len() as u32));
@@ -365,15 +399,24 @@ pub fn encode_structural(
             None => stable.push(0),
         }
 
-        let mut extras: Vec<(&str, &str)> = r.iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "type" | "subject" | "object" | "modality" | "id"))
+        let mut extras: Vec<(&str, &str)> = r
+            .iter()
+            .filter(|(k, _)| {
+                !matches!(
+                    k.as_str(),
+                    "type" | "subject" | "object" | "modality" | "id"
+                )
+            })
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
         // Champs de base ABSENTS (2026-11-21) : leur emplacement fixe recoit ""
         // ci-dessus, et cet attribut reserve dit lesquels manquaient, pour que
         // le decodage ne les invente pas. Format binaire inchange : un ancien
         // flux (sans cet attribut) se decode exactement comme avant.
-        let absent: Vec<&str> = ["type", "subject", "object"].into_iter().filter(|k| !r.contains_key(*k)).collect();
+        let absent: Vec<&str> = ["type", "subject", "object"]
+            .into_iter()
+            .filter(|k| !r.contains_key(*k))
+            .collect();
         let absent_joined = absent.join(",");
         if !absent.is_empty() {
             extras.push((ABSENT_CORE_FIELDS, absent_joined.as_str()));
@@ -456,10 +499,19 @@ pub fn encode_structural(
     let mut variable_final = lengths;
     variable_final.extend_from_slice(&variable);
 
-    StructuralStreams { stable, text, ids, variable: variable_final }
+    StructuralStreams {
+        stable,
+        text,
+        ids,
+        variable: variable_final,
+    }
 }
 
-type DecodedTriple = (Vec<HashMap<String, String>>, Vec<HashMap<String, String>>, Vec<HashMap<String, String>>);
+type DecodedTriple = (
+    Vec<HashMap<String, String>>,
+    Vec<HashMap<String, String>>,
+    Vec<HashMap<String, String>>,
+);
 
 /// Inverse de `encode_structural`. Reconstruit exactement les 3 Vec de
 /// HashMap encodes (roundtrip garanti, voir tests) -- pas un `AmthePayload`
@@ -483,8 +535,14 @@ pub fn decode_structural(streams: &StructuralStreams) -> Result<DecodedTriple, S
         let name_idx = read_varint(variable, &mut vpos, "defines: name")?;
         let type_idx = read_varint(variable, &mut vpos, "defines: entity_type")?;
         let mut map = HashMap::new();
-        map.insert("name".to_string(), read_string(&table, name_idx)?.to_string());
-        map.insert("entity_type".to_string(), read_string(&table, type_idx)?.to_string());
+        map.insert(
+            "name".to_string(),
+            read_string(&table, name_idx)?.to_string(),
+        );
+        map.insert(
+            "entity_type".to_string(),
+            read_string(&table, type_idx)?.to_string(),
+        );
 
         let has_id_extra = read_byte(stable, &mut spos, "defines: has_id_extra")?;
         if has_id_extra == 1 {
@@ -502,7 +560,10 @@ pub fn decode_structural(streams: &StructuralStreams) -> Result<DecodedTriple, S
         for _ in 0..extra_count {
             let k_idx = read_varint(variable, &mut vpos, "defines: extra key")?;
             let v_idx = read_varint(variable, &mut vpos, "defines: extra val")?;
-            map.insert(read_string(&table, k_idx)?.to_string(), read_string(&table, v_idx)?.to_string());
+            map.insert(
+                read_string(&table, k_idx)?.to_string(),
+                read_string(&table, v_idx)?.to_string(),
+            );
         }
         defines.push(map);
     }
@@ -515,7 +576,8 @@ pub fn decode_structural(streams: &StructuralStreams) -> Result<DecodedTriple, S
             let idx = read_varint(variable, &mut vpos, "relations: op fallback")?;
             read_string(&table, idx)?.to_string()
         } else {
-            OFFICIAL_OPERATORS.get(op_byte as usize)
+            OFFICIAL_OPERATORS
+                .get(op_byte as usize)
                 .map(|s| s.to_string())
                 .ok_or(StructuralError::BadOpcode(op_byte))?
         };
@@ -524,8 +586,14 @@ pub fn decode_structural(streams: &StructuralStreams) -> Result<DecodedTriple, S
 
         let mut map = HashMap::new();
         map.insert("type".to_string(), op);
-        map.insert("subject".to_string(), read_string(&table, subj_idx)?.to_string());
-        map.insert("object".to_string(), read_string(&table, obj_idx)?.to_string());
+        map.insert(
+            "subject".to_string(),
+            read_string(&table, subj_idx)?.to_string(),
+        );
+        map.insert(
+            "object".to_string(),
+            read_string(&table, obj_idx)?.to_string(),
+        );
 
         let has_modality = read_byte(stable, &mut spos, "relations: has_modality")?;
         if has_modality == 1 {
@@ -534,7 +602,8 @@ pub fn decode_structural(streams: &StructuralStreams) -> Result<DecodedTriple, S
                 let idx = read_varint(variable, &mut vpos, "relations: modality fallback")?;
                 read_string(&table, idx)?.to_string()
             } else {
-                VALID_CONSTRAINT_MODALITIES.get(m_byte as usize)
+                VALID_CONSTRAINT_MODALITIES
+                    .get(m_byte as usize)
                     .map(|s| s.to_string())
                     .ok_or(StructuralError::BadOpcode(m_byte))?
             };
@@ -557,7 +626,10 @@ pub fn decode_structural(streams: &StructuralStreams) -> Result<DecodedTriple, S
         for _ in 0..extra_count {
             let k_idx = read_varint(variable, &mut vpos, "relations: extra key")?;
             let v_idx = read_varint(variable, &mut vpos, "relations: extra val")?;
-            map.insert(read_string(&table, k_idx)?.to_string(), read_string(&table, v_idx)?.to_string());
+            map.insert(
+                read_string(&table, k_idx)?.to_string(),
+                read_string(&table, v_idx)?.to_string(),
+            );
         }
         if let Some(absent) = map.remove(ABSENT_CORE_FIELDS) {
             for k in absent.split(',').filter(|k| !k.is_empty()) {
@@ -570,7 +642,8 @@ pub fn decode_structural(streams: &StructuralStreams) -> Result<DecodedTriple, S
     let uncertainty_count = read_varint(variable, &mut vpos, "uncertainty: compte")?;
     let mut uncertainty = Vec::with_capacity(uncertainty_count as usize);
     for _ in 0..uncertainty_count {
-        let identifier_is_numeric = read_byte(stable, &mut spos, "uncertainty: identifier_is_numeric")?;
+        let identifier_is_numeric =
+            read_byte(stable, &mut spos, "uncertainty: identifier_is_numeric")?;
         let identifier = if identifier_is_numeric == 1 {
             decode_id_entry(ids, &mut ipos, &mut id_last)?
         } else {
@@ -582,7 +655,8 @@ pub fn decode_structural(streams: &StructuralStreams) -> Result<DecodedTriple, S
             let idx = read_varint(variable, &mut vpos, "uncertainty: status fallback")?;
             read_string(&table, idx)?.to_string()
         } else {
-            VALID_UNCERTAINTY_STATUSES.get(s_byte as usize)
+            VALID_UNCERTAINTY_STATUSES
+                .get(s_byte as usize)
                 .map(|s| s.to_string())
                 .ok_or(StructuralError::BadOpcode(s_byte))?
         };
@@ -593,14 +667,20 @@ pub fn decode_structural(streams: &StructuralStreams) -> Result<DecodedTriple, S
         let has_sigma = read_byte(stable, &mut spos, "uncertainty: has_sigma")?;
         if has_sigma == 1 {
             let sigma_idx = read_varint(variable, &mut vpos, "uncertainty: sigma")?;
-            map.insert("sigma".to_string(), read_string(&table, sigma_idx)?.to_string());
+            map.insert(
+                "sigma".to_string(),
+                read_string(&table, sigma_idx)?.to_string(),
+            );
         }
 
         let extra_count = read_varint(variable, &mut vpos, "uncertainty: extras compte")?;
         for _ in 0..extra_count {
             let k_idx = read_varint(variable, &mut vpos, "uncertainty: extra key")?;
             let v_idx = read_varint(variable, &mut vpos, "uncertainty: extra val")?;
-            map.insert(read_string(&table, k_idx)?.to_string(), read_string(&table, v_idx)?.to_string());
+            map.insert(
+                read_string(&table, k_idx)?.to_string(),
+                read_string(&table, v_idx)?.to_string(),
+            );
         }
         uncertainty.push(map);
     }
@@ -612,11 +692,25 @@ pub fn decode_structural(streams: &StructuralStreams) -> Result<DecodedTriple, S
 mod tests {
     #[test]
     fn missing_core_fields_are_not_invented() {
-        let m = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>();
+        let m = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<HashMap<_, _>>()
+        };
         let relations = vec![
-            m(&[("type", "received"), ("subject", "inform"), ("status", "valid")]),
+            m(&[
+                ("type", "received"),
+                ("subject", "inform"),
+                ("status", "valid"),
+            ]),
             m(&[("subject", "x"), ("object", "")]),
-            m(&[("type", "PERFORM"), ("subject", "A"), ("object", "B"), ("modality", "MUST")]),
+            m(&[
+                ("type", "PERFORM"),
+                ("subject", "A"),
+                ("object", "B"),
+                ("modality", "MUST"),
+            ]),
         ];
         let streams = encode_structural(&[], &relations, &[]);
         let (_, back, _) = decode_structural(&streams).unwrap();
@@ -626,7 +720,10 @@ mod tests {
     use super::*;
 
     fn m(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
@@ -647,7 +744,11 @@ mod tests {
             m(&[("name", "Landlord"), ("entity_type", "Party")]),
         ];
         let streams = encode_structural(&defines, &[], &[]);
-        assert_eq!(streams.stable, vec![0u8, 0u8], "un octet has_id_extra=0 par define, rien d'autre");
+        assert_eq!(
+            streams.stable,
+            vec![0u8, 0u8],
+            "un octet has_id_extra=0 par define, rien d'autre"
+        );
         let (d, _, _) = decode_structural(&streams).unwrap();
         assert_eq!(d, defines);
     }
@@ -660,20 +761,37 @@ mod tests {
         // interne comme n'importe quelle autre paire cle/valeur).
         let defines = vec![
             m(&[("name", "Tenant"), ("entity_type", "Party"), ("id", "e001")]),
-            m(&[("name", "Landlord"), ("entity_type", "Party"), ("id", "e002")]),
+            m(&[
+                ("name", "Landlord"),
+                ("entity_type", "Party"),
+                ("id", "e002"),
+            ]),
         ];
         let streams = encode_structural(&defines, &[], &[]);
-        assert!(!streams.ids.is_empty(), "id numerique doit passer par le flux ids");
-        assert!(!streams.stable.is_empty(), "les flags has_id_extra/id_is_numeric vivent dans stable");
+        assert!(
+            !streams.ids.is_empty(),
+            "id numerique doit passer par le flux ids"
+        );
+        assert!(
+            !streams.stable.is_empty(),
+            "les flags has_id_extra/id_is_numeric vivent dans stable"
+        );
         let (d, _, _) = decode_structural(&streams).unwrap();
         assert_eq!(d, defines);
     }
 
     #[test]
     fn test_defines_non_numeric_id_falls_back_to_text_path() {
-        let defines = vec![m(&[("name", "Tenant"), ("entity_type", "Party"), ("id", "not-a-numeric-id")])];
+        let defines = vec![m(&[
+            ("name", "Tenant"),
+            ("entity_type", "Party"),
+            ("id", "not-a-numeric-id"),
+        ])];
         let streams = encode_structural(&defines, &[], &[]);
-        assert!(streams.ids.is_empty(), "id non-numerique ne doit pas toucher le flux ids");
+        assert!(
+            streams.ids.is_empty(),
+            "id non-numerique ne doit pas toucher le flux ids"
+        );
         let (d, _, _) = decode_structural(&streams).unwrap();
         assert_eq!(d, defines);
     }
@@ -691,18 +809,37 @@ mod tests {
     #[test]
     fn test_relations_known_operator_and_modality_roundtrip() {
         let relations = vec![
-            m(&[("type", "PERFORM"), ("subject", "Tenant"), ("object", "Rent"), ("modality", "MUST"), ("id", "r001")]),
-            m(&[("type", "ARR.ACCESS"), ("subject", "Tenant"), ("object", "SecurityDeposit"), ("modality", "MUST_NOT"), ("id", "r002")]),
+            m(&[
+                ("type", "PERFORM"),
+                ("subject", "Tenant"),
+                ("object", "Rent"),
+                ("modality", "MUST"),
+                ("id", "r001"),
+            ]),
+            m(&[
+                ("type", "ARR.ACCESS"),
+                ("subject", "Tenant"),
+                ("object", "SecurityDeposit"),
+                ("modality", "MUST_NOT"),
+                ("id", "r002"),
+            ]),
         ];
         let streams = encode_structural(&[], &relations, &[]);
-        assert!(!streams.stable.is_empty(), "des operateurs/modalites connus doivent produire des octets stables");
+        assert!(
+            !streams.stable.is_empty(),
+            "des operateurs/modalites connus doivent produire des octets stables"
+        );
         let (_, r, _) = decode_structural(&streams).unwrap();
         assert_eq!(r, relations);
     }
 
     #[test]
     fn test_relations_unknown_operator_fallback_roundtrip() {
-        let relations = vec![m(&[("type", "UNE_RELATION_INVENTEE"), ("subject", "A"), ("object", "B")])];
+        let relations = vec![m(&[
+            ("type", "UNE_RELATION_INVENTEE"),
+            ("subject", "A"),
+            ("object", "B"),
+        ])];
         let streams = encode_structural(&[], &relations, &[]);
         let (_, r, _) = decode_structural(&streams).unwrap();
         assert_eq!(r, relations);
@@ -711,7 +848,11 @@ mod tests {
     #[test]
     fn test_uncertainty_roundtrip_with_and_without_sigma() {
         let uncertainty = vec![
-            m(&[("identifier", "e001"), ("status", "ESTIMATED"), ("sigma", "0.7")]),
+            m(&[
+                ("identifier", "e001"),
+                ("status", "ESTIMATED"),
+                ("sigma", "0.7"),
+            ]),
             m(&[("identifier", "r999"), ("status", "UNKNOWN")]),
         ];
         let streams = encode_structural(&[], &[], &uncertainty);
@@ -735,12 +876,19 @@ mod tests {
                 ("status", "MEASURED"),
                 ("sigma", "0.0"),
                 ("target_relation", "r001"),
-                ("justification", "Validation par coordonnees et frontieres physiques."),
+                (
+                    "justification",
+                    "Validation par coordonnees et frontieres physiques.",
+                ),
             ]),
             // Sans sigma, mais avec target_relation quand meme -- les deux
             // mecanismes optionnels (has_sigma, extras) doivent cohabiter
             // independamment l'un de l'autre.
-            m(&[("identifier", "u002"), ("status", "UNKNOWN"), ("target_relation", "r999")]),
+            m(&[
+                ("identifier", "u002"),
+                ("status", "UNKNOWN"),
+                ("target_relation", "r999"),
+            ]),
         ];
         let streams = encode_structural(&[], &[], &uncertainty);
         let (_, _, u) = decode_structural(&streams).unwrap();
@@ -751,14 +899,38 @@ mod tests {
     fn test_full_payload_roundtrip_and_measures_stream_split() {
         let defines = vec![
             m(&[("name", "Tenant"), ("entity_type", "Party"), ("id", "e001")]),
-            m(&[("name", "Landlord"), ("entity_type", "Party"), ("id", "e002")]),
-            m(&[("name", "Rent"), ("entity_type", "Obligation"), ("id", "e003")]),
+            m(&[
+                ("name", "Landlord"),
+                ("entity_type", "Party"),
+                ("id", "e002"),
+            ]),
+            m(&[
+                ("name", "Rent"),
+                ("entity_type", "Obligation"),
+                ("id", "e003"),
+            ]),
         ];
         let relations = vec![
-            m(&[("type", "PERFORM"), ("subject", "Tenant"), ("object", "Rent"), ("modality", "MUST"), ("id", "r001")]),
-            m(&[("type", "ARR.ACCESS"), ("subject", "Tenant"), ("object", "SecurityDeposit"), ("modality", "MUST_NOT"), ("id", "r002")]),
+            m(&[
+                ("type", "PERFORM"),
+                ("subject", "Tenant"),
+                ("object", "Rent"),
+                ("modality", "MUST"),
+                ("id", "r001"),
+            ]),
+            m(&[
+                ("type", "ARR.ACCESS"),
+                ("subject", "Tenant"),
+                ("object", "SecurityDeposit"),
+                ("modality", "MUST_NOT"),
+                ("id", "r002"),
+            ]),
         ];
-        let uncertainty = vec![m(&[("identifier", "e001"), ("status", "ESTIMATED"), ("sigma", "0.7")])];
+        let uncertainty = vec![m(&[
+            ("identifier", "e001"),
+            ("status", "ESTIMATED"),
+            ("sigma", "0.7"),
+        ])];
 
         let streams = encode_structural(&defines, &relations, &uncertainty);
         let (d, r, u) = decode_structural(&streams).unwrap();
@@ -785,9 +957,18 @@ mod tests {
 
     #[test]
     fn test_truncated_stable_stream_errors_cleanly() {
-        let streams = encode_structural(&[], &[m(&[("type", "PERFORM"), ("subject", "A"), ("object", "B")])], &[]);
+        let streams = encode_structural(
+            &[],
+            &[m(&[("type", "PERFORM"), ("subject", "A"), ("object", "B")])],
+            &[],
+        );
         assert!(!streams.stable.is_empty());
-        let truncated = StructuralStreams { stable: Vec::new(), text: streams.text, ids: streams.ids, variable: streams.variable };
+        let truncated = StructuralStreams {
+            stable: Vec::new(),
+            text: streams.text,
+            ids: streams.ids,
+            variable: streams.variable,
+        };
         assert!(decode_structural(&truncated).is_err());
     }
 
@@ -798,15 +979,39 @@ mod tests {
     #[test]
     fn test_relation_ids_use_numeric_fast_path_and_roundtrip_with_leading_zeros() {
         let relations = vec![
-            m(&[("type", "PERFORM"), ("subject", "A"), ("object", "B"), ("id", "r001")]),
-            m(&[("type", "PERFORM"), ("subject", "A"), ("object", "B"), ("id", "r002")]),
-            m(&[("type", "PERFORM"), ("subject", "A"), ("object", "B"), ("id", "r003")]),
+            m(&[
+                ("type", "PERFORM"),
+                ("subject", "A"),
+                ("object", "B"),
+                ("id", "r001"),
+            ]),
+            m(&[
+                ("type", "PERFORM"),
+                ("subject", "A"),
+                ("object", "B"),
+                ("id", "r002"),
+            ]),
+            m(&[
+                ("type", "PERFORM"),
+                ("subject", "A"),
+                ("object", "B"),
+                ("id", "r003"),
+            ]),
         ];
         let streams = encode_structural(&[], &relations, &[]);
         let (_, r, _) = decode_structural(&streams).unwrap();
-        assert_eq!(r, relations, "zeros de tete (r001, pas r1) doivent survivre exactement");
-        assert!(!streams.ids.is_empty(), "des ids au patron reconnu doivent produire des octets dans le flux `ids`");
-        println!("flux ids (3 relations r001/r002/r003): {} octets", streams.ids.len());
+        assert_eq!(
+            r, relations,
+            "zeros de tete (r001, pas r1) doivent survivre exactement"
+        );
+        assert!(
+            !streams.ids.is_empty(),
+            "des ids au patron reconnu doivent produire des octets dans le flux `ids`"
+        );
+        println!(
+            "flux ids (3 relations r001/r002/r003): {} octets",
+            streams.ids.len()
+        );
     }
 
     /// Un id qui NE matche PAS le patron (pas de suffixe numerique, ou
@@ -814,13 +1019,24 @@ mod tests {
     /// d'echec -- verifie explicitement, pas suppose.
     #[test]
     fn test_non_numeric_id_falls_back_to_text_path_cleanly() {
-        let relations = vec![m(&[("type", "PERFORM"), ("subject", "A"), ("object", "B"), ("id", "uuid-not-numeric")])];
-        let uncertainty = vec![m(&[("identifier", "not-an-id-shape"), ("status", "UNKNOWN")])];
+        let relations = vec![m(&[
+            ("type", "PERFORM"),
+            ("subject", "A"),
+            ("object", "B"),
+            ("id", "uuid-not-numeric"),
+        ])];
+        let uncertainty = vec![m(&[
+            ("identifier", "not-an-id-shape"),
+            ("status", "UNKNOWN"),
+        ])];
         let streams = encode_structural(&[], &relations, &uncertainty);
         let (_, r, u) = decode_structural(&streams).unwrap();
         assert_eq!(r, relations);
         assert_eq!(u, uncertainty);
-        assert!(streams.ids.is_empty(), "aucun id ne matche le patron -- le flux `ids` doit rester vide");
+        assert!(
+            streams.ids.is_empty(),
+            "aucun id ne matche le patron -- le flux `ids` doit rester vide"
+        );
     }
 
     /// `uncertainty.identifier` beneficie aussi du chemin numerique --
@@ -828,7 +1044,11 @@ mod tests {
     #[test]
     fn test_uncertainty_identifier_numeric_fast_path_roundtrip() {
         let uncertainty = vec![
-            m(&[("identifier", "e001"), ("status", "ESTIMATED"), ("sigma", "0.7")]),
+            m(&[
+                ("identifier", "e001"),
+                ("status", "ESTIMATED"),
+                ("sigma", "0.7"),
+            ]),
             m(&[("identifier", "e002"), ("status", "UNKNOWN")]),
         ];
         let streams = encode_structural(&[], &[], &uncertainty);

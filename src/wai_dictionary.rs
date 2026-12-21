@@ -14,9 +14,9 @@
 //!
 //! Backward compatibility: non-WAI clients ignore compression, WAI clients decompress transparently.
 
-use sha2::{Sha256, Digest};
-use std::collections::HashMap;
 use lazy_static::lazy_static;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 
 /// WAI Symbol error type
 #[derive(Debug, Clone)]
@@ -42,9 +42,7 @@ impl std::error::Error for WaiDictionaryError {}
 
 lazy_static! {
     pub static ref WAI_SYMBOLS: HashMap<String, u16> = build_symbol_table();
-
     pub static ref WAI_REVERSE: HashMap<u16, String> = build_reverse_table();
-
     pub static ref WAI_VERSION_HASH: String = compute_version_hash();
 }
 
@@ -55,14 +53,43 @@ fn build_symbol_table() -> HashMap<String, u16> {
 
     // 0x0001-0x00FF: Deontic modalities (255 entries)
     let deontic_modalities = vec![
-        "MUST", "MUST_NOT", "MAY", "SHOULD", "SHOULD_NOT",
-        "CAN", "CANNOT", "WILL", "WILL_NOT", "COULD",
-        "FORBIDDEN", "REQUIRED", "PERMITTED", "CONDITIONAL",
-        "OBLIGATION", "PROHIBITION", "PERMISSION", "EXEMPTION",
-        "MANDATE", "RESTRICTION", "ALLOWANCE", "SANCTION",
-        "ENFORCE", "COMPLY", "VIOLATE", "SATISFY", "BREACH",
-        "TRIGGER", "ACTIVATE", "DEACTIVATE", "SUSPEND", "RESUME",
-        "ESCALATE", "RESOLVE", "TIMEOUT", "RETRY", "ABORT",
+        "MUST",
+        "MUST_NOT",
+        "MAY",
+        "SHOULD",
+        "SHOULD_NOT",
+        "CAN",
+        "CANNOT",
+        "WILL",
+        "WILL_NOT",
+        "COULD",
+        "FORBIDDEN",
+        "REQUIRED",
+        "PERMITTED",
+        "CONDITIONAL",
+        "OBLIGATION",
+        "PROHIBITION",
+        "PERMISSION",
+        "EXEMPTION",
+        "MANDATE",
+        "RESTRICTION",
+        "ALLOWANCE",
+        "SANCTION",
+        "ENFORCE",
+        "COMPLY",
+        "VIOLATE",
+        "SATISFY",
+        "BREACH",
+        "TRIGGER",
+        "ACTIVATE",
+        "DEACTIVATE",
+        "SUSPEND",
+        "RESUME",
+        "ESCALATE",
+        "RESOLVE",
+        "TIMEOUT",
+        "RETRY",
+        "ABORT",
     ];
     for symbol in deontic_modalities {
         symbols.insert(symbol.to_string(), next_id);
@@ -71,13 +98,57 @@ fn build_symbol_table() -> HashMap<String, u16> {
 
     // 0x0100-0x01FF: Common agent names (256 entries)
     let agent_names = vec![
-        "alice", "bob", "charlie", "diana", "eve", "frank", "grace", "henry",
-        "iris", "jack", "karen", "liam", "mona", "noah", "olivia", "peter",
-        "quinn", "rachel", "steve", "tina", "urban", "victor", "wendy", "xavier",
-        "yara", "zoe", "admin", "system", "monitor", "arbitrator", "validator",
-        "orchestrator", "gateway", "registry", "consensus", "witness",
-        "agent0", "agent1", "agent2", "agent3", "agent4", "agent5", "agent6", "agent7",
-        "service", "client", "server", "proxy", "broker", "keeper", "guardian",
+        "alice",
+        "bob",
+        "charlie",
+        "diana",
+        "eve",
+        "frank",
+        "grace",
+        "henry",
+        "iris",
+        "jack",
+        "karen",
+        "liam",
+        "mona",
+        "noah",
+        "olivia",
+        "peter",
+        "quinn",
+        "rachel",
+        "steve",
+        "tina",
+        "urban",
+        "victor",
+        "wendy",
+        "xavier",
+        "yara",
+        "zoe",
+        "admin",
+        "system",
+        "monitor",
+        "arbitrator",
+        "validator",
+        "orchestrator",
+        "gateway",
+        "registry",
+        "consensus",
+        "witness",
+        "agent0",
+        "agent1",
+        "agent2",
+        "agent3",
+        "agent4",
+        "agent5",
+        "agent6",
+        "agent7",
+        "service",
+        "client",
+        "server",
+        "proxy",
+        "broker",
+        "keeper",
+        "guardian",
     ];
     next_id = 0x0100;
     for symbol in agent_names {
@@ -87,24 +158,78 @@ fn build_symbol_table() -> HashMap<String, u16> {
 
     // 0x0200-0x02FF: Deontic rule keywords (256 entries)
     let deontic_keywords = vec![
-        "produced_by", "parent_hash", "signature", "timestamp", "version",
-        "payload", "metadata", "header", "trailer", "encoding",
-        "compression", "encryption", "algorithm", "mode", "bits",
-        "salt", "iv", "nonce", "aad", "tag",
-        "agent_id", "agent_type", "agent_role", "agent_status",
-        "transaction_id", "session_id", "request_id", "case_id",
-        "strength", "confidence", "probability", "score",
-        "action", "event", "state", "transition",
-        "rule_type", "rule_priority", "rule_weight",
-        "condition", "consequence", "effect", "result",
-        "temporal_start", "temporal_end", "temporal_duration",
-        "location", "context", "domain", "scope",
-        "status_active", "status_pending", "status_completed", "status_failed",
-        "error_code", "error_message", "warning", "info",
-        "audit_trail", "audit_log", "audit_record",
-        "created_at", "modified_at", "accessed_at", "expired_at",
-        "valid", "verified", "signed", "encrypted",
-        "public_key", "private_key", "shared_key",
+        "produced_by",
+        "parent_hash",
+        "signature",
+        "timestamp",
+        "version",
+        "payload",
+        "metadata",
+        "header",
+        "trailer",
+        "encoding",
+        "compression",
+        "encryption",
+        "algorithm",
+        "mode",
+        "bits",
+        "salt",
+        "iv",
+        "nonce",
+        "aad",
+        "tag",
+        "agent_id",
+        "agent_type",
+        "agent_role",
+        "agent_status",
+        "transaction_id",
+        "session_id",
+        "request_id",
+        "case_id",
+        "strength",
+        "confidence",
+        "probability",
+        "score",
+        "action",
+        "event",
+        "state",
+        "transition",
+        "rule_type",
+        "rule_priority",
+        "rule_weight",
+        "condition",
+        "consequence",
+        "effect",
+        "result",
+        "temporal_start",
+        "temporal_end",
+        "temporal_duration",
+        "location",
+        "context",
+        "domain",
+        "scope",
+        "status_active",
+        "status_pending",
+        "status_completed",
+        "status_failed",
+        "error_code",
+        "error_message",
+        "warning",
+        "info",
+        "audit_trail",
+        "audit_log",
+        "audit_record",
+        "created_at",
+        "modified_at",
+        "accessed_at",
+        "expired_at",
+        "valid",
+        "verified",
+        "signed",
+        "encrypted",
+        "public_key",
+        "private_key",
+        "shared_key",
     ];
     next_id = 0x0200;
     for symbol in deontic_keywords {
@@ -115,62 +240,195 @@ fn build_symbol_table() -> HashMap<String, u16> {
     // 0x0300-0x07FF: Common payload structures & predicates (1280 entries)
     let payload_structures = vec![
         // AMTHE core structures
-        "DEFINE", "RULE", "FACT", "RELATION", "ENTITY",
-        "type", "name", "value", "label", "description",
-        "subject", "predicate", "object", "source", "target",
-        "from_agent", "to_agent", "about_agent",
-        "message_type", "request", "response", "notification",
-        "success", "failure", "pending", "error",
-        "data", "result", "output", "input",
-        "config", "settings", "options", "parameters",
-        "required", "optional", "default", "fallback",
-        "enabled", "disabled", "active", "inactive",
-
+        "DEFINE",
+        "RULE",
+        "FACT",
+        "RELATION",
+        "ENTITY",
+        "type",
+        "name",
+        "value",
+        "label",
+        "description",
+        "subject",
+        "predicate",
+        "object",
+        "source",
+        "target",
+        "from_agent",
+        "to_agent",
+        "about_agent",
+        "message_type",
+        "request",
+        "response",
+        "notification",
+        "success",
+        "failure",
+        "pending",
+        "error",
+        "data",
+        "result",
+        "output",
+        "input",
+        "config",
+        "settings",
+        "options",
+        "parameters",
+        "required",
+        "optional",
+        "default",
+        "fallback",
+        "enabled",
+        "disabled",
+        "active",
+        "inactive",
         // JSON structures
-        "id", "type", "ref", "link", "href", "url",
-        "items", "properties", "attributes", "elements",
-        "array", "object", "string", "number", "boolean",
-        "null", "empty", "count", "total", "limit",
-        "offset", "page", "size", "length", "width", "height",
-
+        "id",
+        "type",
+        "ref",
+        "link",
+        "href",
+        "url",
+        "items",
+        "properties",
+        "attributes",
+        "elements",
+        "array",
+        "object",
+        "string",
+        "number",
+        "boolean",
+        "null",
+        "empty",
+        "count",
+        "total",
+        "limit",
+        "offset",
+        "page",
+        "size",
+        "length",
+        "width",
+        "height",
         // Common predicates
-        "is", "has", "contains", "belongs_to", "related_to",
-        "created", "updated", "deleted", "archived",
-        "approved", "rejected", "reviewed", "pending_review",
-        "published", "unpublished", "visible", "hidden",
-
+        "is",
+        "has",
+        "contains",
+        "belongs_to",
+        "related_to",
+        "created",
+        "updated",
+        "deleted",
+        "archived",
+        "approved",
+        "rejected",
+        "reviewed",
+        "pending_review",
+        "published",
+        "unpublished",
+        "visible",
+        "hidden",
         // Time-related
-        "year", "month", "day", "hour", "minute", "second",
-        "date", "time", "datetime", "timezone", "utc",
-        "today", "tomorrow", "yesterday", "now",
-
+        "year",
+        "month",
+        "day",
+        "hour",
+        "minute",
+        "second",
+        "date",
+        "time",
+        "datetime",
+        "timezone",
+        "utc",
+        "today",
+        "tomorrow",
+        "yesterday",
+        "now",
         // Domain-specific
-        "transaction", "contract", "agreement", "policy",
-        "user", "group", "role", "permission", "access",
-        "resource", "asset", "property", "ownership",
-        "event", "notification", "alert", "warning",
-
+        "transaction",
+        "contract",
+        "agreement",
+        "policy",
+        "user",
+        "group",
+        "role",
+        "permission",
+        "access",
+        "resource",
+        "asset",
+        "property",
+        "ownership",
+        "event",
+        "notification",
+        "alert",
+        "warning",
         // Network/Protocol
-        "protocol", "version", "format", "encoding", "charset",
-        "header", "body", "footer", "content", "payload",
-        "request_id", "correlation_id", "trace_id",
-        "host", "port", "address", "endpoint", "path",
-
+        "protocol",
+        "version",
+        "format",
+        "encoding",
+        "charset",
+        "header",
+        "body",
+        "footer",
+        "content",
+        "payload",
+        "request_id",
+        "correlation_id",
+        "trace_id",
+        "host",
+        "port",
+        "address",
+        "endpoint",
+        "path",
         // Security/Crypto
-        "hash", "checksum", "digest", "hmac", "signature",
-        "certificate", "thumbprint", "fingerprint",
-        "algorithm", "cipher", "key", "secret", "token",
-        "username", "password", "credential", "bearer",
-
+        "hash",
+        "checksum",
+        "digest",
+        "hmac",
+        "signature",
+        "certificate",
+        "thumbprint",
+        "fingerprint",
+        "algorithm",
+        "cipher",
+        "key",
+        "secret",
+        "token",
+        "username",
+        "password",
+        "credential",
+        "bearer",
         // Status/State
-        "ok", "not_found", "forbidden", "unauthorized",
-        "bad_request", "conflict", "invalid", "expired",
-        "processing", "queued", "scheduled", "cancelled",
-
+        "ok",
+        "not_found",
+        "forbidden",
+        "unauthorized",
+        "bad_request",
+        "conflict",
+        "invalid",
+        "expired",
+        "processing",
+        "queued",
+        "scheduled",
+        "cancelled",
         // Common values
-        "true", "false", "yes", "no", "on", "off",
-        "success", "error", "warning", "info", "debug",
-        "high", "medium", "low", "critical", "major", "minor",
+        "true",
+        "false",
+        "yes",
+        "no",
+        "on",
+        "off",
+        "success",
+        "error",
+        "warning",
+        "info",
+        "debug",
+        "high",
+        "medium",
+        "low",
+        "critical",
+        "major",
+        "minor",
     ];
     next_id = 0x0300;
     for symbol in payload_structures {
@@ -181,50 +439,139 @@ fn build_symbol_table() -> HashMap<String, u16> {
     // Fill remaining slots with extended domain terms (0x0800-0x0FFF)
     let extended_terms = vec![
         // Legal/Compliance
-        "article", "clause", "section", "subsection", "paragraph",
-        "statute", "regulation", "compliance", "requirement", "constraint",
-        "liability", "indemnity", "warranty", "disclaimer",
-
+        "article",
+        "clause",
+        "section",
+        "subsection",
+        "paragraph",
+        "statute",
+        "regulation",
+        "compliance",
+        "requirement",
+        "constraint",
+        "liability",
+        "indemnity",
+        "warranty",
+        "disclaimer",
         // Medical/Health
-        "patient", "diagnosis", "treatment", "medication", "prescription",
-        "symptom", "condition", "disease", "therapy", "procedure",
-        "vitals", "test", "result", "normal", "abnormal",
-
+        "patient",
+        "diagnosis",
+        "treatment",
+        "medication",
+        "prescription",
+        "symptom",
+        "condition",
+        "disease",
+        "therapy",
+        "procedure",
+        "vitals",
+        "test",
+        "result",
+        "normal",
+        "abnormal",
         // Financial
-        "account", "balance", "transaction", "payment", "invoice",
-        "currency", "amount", "fee", "interest", "rate",
-        "debit", "credit", "transfer", "deposit", "withdrawal",
-
+        "account",
+        "balance",
+        "transaction",
+        "payment",
+        "invoice",
+        "currency",
+        "amount",
+        "fee",
+        "interest",
+        "rate",
+        "debit",
+        "credit",
+        "transfer",
+        "deposit",
+        "withdrawal",
         // Scientific/Academic
-        "hypothesis", "experiment", "result", "conclusion", "abstract",
-        "methodology", "analysis", "data", "sample", "population",
-        "correlation", "causation", "significance", "p_value",
-
+        "hypothesis",
+        "experiment",
+        "result",
+        "conclusion",
+        "abstract",
+        "methodology",
+        "analysis",
+        "data",
+        "sample",
+        "population",
+        "correlation",
+        "causation",
+        "significance",
+        "p_value",
         // Diplomatic/Political
-        "nation", "embassy", "delegation", "treaty", "agreement",
-        "negotiation", "consensus", "position", "statement", "declaration",
-
+        "nation",
+        "embassy",
+        "delegation",
+        "treaty",
+        "agreement",
+        "negotiation",
+        "consensus",
+        "position",
+        "statement",
+        "declaration",
         // Archaeological/Historical
-        "artifact", "excavation", "site", "period", "era", "epoch",
-        "discovery", "documentation", "preservation", "restoration",
-
+        "artifact",
+        "excavation",
+        "site",
+        "period",
+        "era",
+        "epoch",
+        "discovery",
+        "documentation",
+        "preservation",
+        "restoration",
         // Astronomical
-        "celestial", "object", "coordinate", "observation", "measurement",
-        "redshift", "magnitude", "luminosity", "spectrum",
-
+        "celestial",
+        "object",
+        "coordinate",
+        "observation",
+        "measurement",
+        "redshift",
+        "magnitude",
+        "luminosity",
+        "spectrum",
         // Technical infrastructure
-        "server", "database", "cache", "queue", "topic",
-        "replica", "shard", "partition", "cluster", "node",
-        "latency", "throughput", "availability", "consistency",
-
+        "server",
+        "database",
+        "cache",
+        "queue",
+        "topic",
+        "replica",
+        "shard",
+        "partition",
+        "cluster",
+        "node",
+        "latency",
+        "throughput",
+        "availability",
+        "consistency",
         // Agentic orchestration
-        "task", "subtask", "workflow", "pipeline", "stage",
-        "dependency", "precondition", "postcondition", "invariant",
-        "deadline", "priority", "backoff", "retry_count",
-
+        "task",
+        "subtask",
+        "workflow",
+        "pipeline",
+        "stage",
+        "dependency",
+        "precondition",
+        "postcondition",
+        "invariant",
+        "deadline",
+        "priority",
+        "backoff",
+        "retry_count",
         // Arbitration/Conflict resolution
-        "dispute", "claim", "evidence", "witness", "testimony",
-        "verdict", "appeal", "arbitrator", "mediator", "judge",
+        "dispute",
+        "claim",
+        "evidence",
+        "witness",
+        "testimony",
+        "verdict",
+        "appeal",
+        "arbitrator",
+        "mediator",
+        "judge",
     ];
     next_id = 0x0800;
     for symbol in extended_terms {
@@ -352,10 +699,9 @@ pub fn compress_with_wai(payload: &str) -> Result<Vec<u8>, WaiDictionaryError> {
 ///
 /// Reverses compress_with_wai() by detecting 0x7F markers and hex-encoded symbol IDs.
 pub fn decompress_with_wai(compressed: &[u8]) -> Result<String, WaiDictionaryError> {
-    let payload_str = String::from_utf8(compressed.to_vec())
-        .map_err(|_| WaiDictionaryError::DecodingFailed(
-            "Compressed payload is not valid UTF-8".to_string()
-        ))?;
+    let payload_str = String::from_utf8(compressed.to_vec()).map_err(|_| {
+        WaiDictionaryError::DecodingFailed("Compressed payload is not valid UTF-8".to_string())
+    })?;
 
     let mut result = String::new();
     let mut i = 0;
@@ -374,12 +720,13 @@ pub fn decompress_with_wai(compressed: &[u8]) -> Result<String, WaiDictionaryErr
                         continue;
                     }
                 }
-                return Err(WaiDictionaryError::DecodingFailed(
-                    format!("Invalid symbol encoding at position {}: {}", i, hex_str)
-                ));
+                return Err(WaiDictionaryError::DecodingFailed(format!(
+                    "Invalid symbol encoding at position {}: {}",
+                    i, hex_str
+                )));
             } else {
                 return Err(WaiDictionaryError::DecodingFailed(
-                    "Truncated symbol marker at end of payload".to_string()
+                    "Truncated symbol marker at end of payload".to_string(),
                 ));
             }
         } else {
@@ -404,12 +751,20 @@ mod tests {
 
     #[test]
     fn test_symbol_table_size() {
-        assert_eq!(WAI_SYMBOLS.len(), 4096, "Symbol table must have exactly 4096 entries");
+        assert_eq!(
+            WAI_SYMBOLS.len(),
+            4096,
+            "Symbol table must have exactly 4096 entries"
+        );
     }
 
     #[test]
     fn test_reverse_table_completeness() {
-        assert_eq!(WAI_REVERSE.len(), WAI_SYMBOLS.len(), "Reverse table must match forward table");
+        assert_eq!(
+            WAI_REVERSE.len(),
+            WAI_SYMBOLS.len(),
+            "Reverse table must match forward table"
+        );
         for (symbol, id) in WAI_SYMBOLS.iter() {
             assert_eq!(WAI_REVERSE.get(id).unwrap(), symbol);
         }
@@ -417,7 +772,14 @@ mod tests {
 
     #[test]
     fn test_encode_decode_roundtrip() {
-        let symbols_to_test = vec!["MUST", "alice", "bob", "produced_by", "signature", "strength"];
+        let symbols_to_test = vec![
+            "MUST",
+            "alice",
+            "bob",
+            "produced_by",
+            "signature",
+            "strength",
+        ];
         for symbol in symbols_to_test {
             let encoded = encode_symbol(symbol).expect("Encode should succeed");
             let decoded = decode_symbol(&encoded).expect("Decode should succeed");
@@ -490,7 +852,11 @@ mod tests {
     fn test_deontic_modalities_present() {
         let modalities = vec!["MUST", "MUST_NOT", "MAY", "SHOULD"];
         for m in modalities {
-            assert!(WAI_SYMBOLS.contains_key(m), "Missing deontic modality: {}", m);
+            assert!(
+                WAI_SYMBOLS.contains_key(m),
+                "Missing deontic modality: {}",
+                m
+            );
         }
     }
 

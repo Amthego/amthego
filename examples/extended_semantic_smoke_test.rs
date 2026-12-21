@@ -26,7 +26,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -46,7 +48,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -107,10 +113,14 @@ async fn main() {
     let has_e109 = resp1.contains("E109");
     println!("      status={:?} E109_present={}", status1, has_e109);
     if status1.as_deref() != Some("processed") {
-        failures.push("scenario 1: AMP+INH ne doit PAS etre rejete (avertissement seul)".to_string());
+        failures
+            .push("scenario 1: AMP+INH ne doit PAS etre rejete (avertissement seul)".to_string());
     }
     if !has_e109 {
-        failures.push("scenario 1: AMP+INH sur la meme paire doit produire un SEMANTIC_WARNING E109".to_string());
+        failures.push(
+            "scenario 1: AMP+INH sur la meme paire doit produire un SEMANTIC_WARNING E109"
+                .to_string(),
+        );
     }
 
     // ---- Scenario 2: MAINTAIN avec tau=p -> W502 ----
@@ -121,10 +131,14 @@ async fn main() {
     let has_w502 = resp2.contains("W502");
     println!("      status={:?} W502_present={}", status2, has_w502);
     if status2.as_deref() != Some("processed") {
-        failures.push("scenario 2: MAINTAIN tau=p ne doit PAS etre rejete (avertissement seul)".to_string());
+        failures.push(
+            "scenario 2: MAINTAIN tau=p ne doit PAS etre rejete (avertissement seul)".to_string(),
+        );
     }
     if !has_w502 {
-        failures.push("scenario 2: MAINTAIN avec tau=p doit produire un SEMANTIC_WARNING W502".to_string());
+        failures.push(
+            "scenario 2: MAINTAIN avec tau=p doit produire un SEMANTIC_WARNING W502".to_string(),
+        );
     }
 
     // ---- Scenario 3: payload propre -> aucun de ces warnings ----
@@ -132,15 +146,23 @@ async fn main() {
     let clean_rel = "RELATION [type=born_in, subject=extended_semantic_subject_3, object=Vienne]";
     let resp3 = send(port, &payload("agent_3", clean_rel)).await;
     let status3 = extract_field(&resp3, "META", "status");
-    let has_any_new_warning = ["E108", "E109", "E701", "W502", "W503", "W602", "W603", "W604", "W605"]
-        .iter()
-        .any(|code| resp3.contains(code));
-    println!("      status={:?} any_new_warning_present={}", status3, has_any_new_warning);
+    let has_any_new_warning = [
+        "E108", "E109", "E701", "W502", "W503", "W602", "W603", "W604", "W605",
+    ]
+    .iter()
+    .any(|code| resp3.contains(code));
+    println!(
+        "      status={:?} any_new_warning_present={}",
+        status3, has_any_new_warning
+    );
     if status3.as_deref() != Some("processed") {
         failures.push("scenario 3: un payload propre doit etre traite normalement".to_string());
     }
     if has_any_new_warning {
-        failures.push("scenario 3: un payload propre ne doit declencher AUCUN des 11 nouveaux checks".to_string());
+        failures.push(
+            "scenario 3: un payload propre ne doit declencher AUCUN des 11 nouveaux checks"
+                .to_string(),
+        );
     }
 
     println!();

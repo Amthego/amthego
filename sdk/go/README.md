@@ -46,6 +46,17 @@ Tests: `go test ./...` — the conformance vectors (same bytes and verdicts as
 Python, TypeScript and Rust), then live tests against
 `target/debug/amthe_parser` (skipped if it is not built).
 
-Not in this SDK (use Python or TypeScript): trees, compact Amthe, the local
-decision engine, approvals, revocation, mandates management, encrypted key
-files.
+Also here: the local decision engine (`LocalPolicy`, from a signed bundle),
+compact Amthe (`Encode`, `EncodeSymbols`, `Decode`, `PolicyToSymbols`;
+`agent.PolicyText`, `agent.SendCompact`) and trees (`TreeToRelations`,
+`RelationsToTree`, `TreeHash`; `agent.SendTree`, `agent.CommitTree`,
+`agent.FetchTree`), with the same texts and hashes as Python.
+
+Approvals, mandates, revocation and the emergency stop: `PendingApprovals`,
+`Approve`, `Reject`, `GrantMandate`, `RevokeMandate`, `Sponsor`, `RevokeKey`,
+`EnrollKey`, `EmergencyStop`.
+
+The indented tree text: `EncodeTreeIndented`, `DecodeTreeIndented` (with
+`Lenient` and expected `Headers`) and `TreeHeaders`, the same text as Python.
+
+Not in this SDK (use Python or TypeScript): encrypted key files.

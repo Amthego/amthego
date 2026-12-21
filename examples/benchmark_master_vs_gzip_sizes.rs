@@ -24,7 +24,10 @@ use std::io::Write;
 use std::time::Instant;
 
 fn m(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 fn gzip_bytes(data: &[u8]) -> Vec<u8> {
@@ -41,13 +44,26 @@ type Rows = Vec<HashMap<String, String>>;
 /// grand, moins il y a de redondance (cas defavorable, plus proche d'un
 /// message AMTHE reel avec des entites variees, peu repetees).
 fn build_payload(n_relations: usize, entity_pool: usize) -> (Rows, Rows, String) {
-    let ops = ["PERFORM", "ARR.ACCESS", "MAINTAIN", "TRANSMIT_FAITHFUL", "COMMAND", "ENTAILS", "BEFORE", "OPPOSES"];
+    let ops = [
+        "PERFORM",
+        "ARR.ACCESS",
+        "MAINTAIN",
+        "TRANSMIT_FAITHFUL",
+        "COMMAND",
+        "ENTAILS",
+        "BEFORE",
+        "OPPOSES",
+    ];
     let modalities = ["MUST", "MUST_NOT", "MAY", "SHOULD"];
     let types = ["Party", "Obligation", "Asset", "Document", "Event"];
 
     let mut defines = Vec::new();
     for i in 0..entity_pool {
-        defines.push(m(&[("name", &format!("Entity_{i}")), ("entity_type", types[i % types.len()]), ("id", &format!("e{i:04}"))]));
+        defines.push(m(&[
+            ("name", &format!("Entity_{i}")),
+            ("entity_type", types[i % types.len()]),
+            ("id", &format!("e{i:04}")),
+        ]));
     }
     let mut relations = Vec::new();
     for i in 0..n_relations {
@@ -62,11 +78,17 @@ fn build_payload(n_relations: usize, entity_pool: usize) -> (Rows, Rows, String)
 
     let mut text = String::new();
     for def in &defines {
-        text.push_str(&format!("DEFINE {} AS {} [id={}]\n", def["name"], def["entity_type"], def["id"]));
+        text.push_str(&format!(
+            "DEFINE {} AS {} [id={}]\n",
+            def["name"], def["entity_type"], def["id"]
+        ));
     }
     text.push_str("CONSTRAINTS [\n");
     for rel in &relations {
-        text.push_str(&format!("  ({}) {} {} {} [id={}]\n", rel["modality"], rel["subject"], rel["type"], rel["object"], rel["id"]));
+        text.push_str(&format!(
+            "  ({}) {} {} {} [id={}]\n",
+            rel["modality"], rel["subject"], rel["type"], rel["object"], rel["id"]
+        ));
     }
     text.push_str("]\n---END---\n");
 
@@ -113,10 +135,30 @@ fn main() {
     bench_one("3 relations, pool=3 (petit message typique)", 3, 3, 2000);
     bench_one("10 relations, pool=10 (aucune repetition)", 10, 10, 1000);
     bench_one("10 relations, pool=3 (repetition moderee)", 10, 3, 1000);
-    bench_one("20 relations, pool=20 (aucune repetition, realiste varie)", 20, 20, 500);
-    bench_one("20 relations, pool=4 (forte repetition, cas du README)", 20, 4, 500);
+    bench_one(
+        "20 relations, pool=20 (aucune repetition, realiste varie)",
+        20,
+        20,
+        500,
+    );
+    bench_one(
+        "20 relations, pool=4 (forte repetition, cas du README)",
+        20,
+        4,
+        500,
+    );
     bench_one("50 relations, pool=50 (grand message, varie)", 50, 50, 200);
-    bench_one("50 relations, pool=5 (grand message, tres repetitif)", 50, 5, 200);
+    bench_one(
+        "50 relations, pool=5 (grand message, tres repetitif)",
+        50,
+        5,
+        200,
+    );
     bench_one("200 relations, pool=200 (tres grand, varie)", 200, 200, 50);
-    bench_one("200 relations, pool=10 (tres grand, tres repetitif)", 200, 10, 50);
+    bench_one(
+        "200 relations, pool=10 (tres grand, tres repetitif)",
+        200,
+        10,
+        50,
+    );
 }

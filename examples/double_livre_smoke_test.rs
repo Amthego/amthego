@@ -41,7 +41,10 @@ fn main() {
             ewma.update(false);
         }
         if ewma.score() < 0.15 {
-            println!("✅ PASSED: After 10 failures, score dropped to {}", ewma.score());
+            println!(
+                "✅ PASSED: After 10 failures, score dropped to {}",
+                ewma.score()
+            );
             passed += 1;
         } else {
             println!("❌ FAILED: Expected score < 0.15, got {}", ewma.score());
@@ -56,7 +59,10 @@ fn main() {
         let mut calibrator = SigmaCalibrator::new(0.2);
         let sigma = calibrator.compute_effective_sigma("unknown_agent", 0.8);
         if (sigma - 0.5).abs() < 0.01 {
-            println!("✅ PASSED: Unknown agent produces neutral sigma = {}", sigma);
+            println!(
+                "✅ PASSED: Unknown agent produces neutral sigma = {}",
+                sigma
+            );
             passed += 1;
         } else {
             println!("❌ FAILED: Expected sigma ≈ 0.5, got {}", sigma);
@@ -82,10 +88,16 @@ fn main() {
         }
         let sigma = calibrator.compute_effective_sigma("trusted_agent", 0.9);
         if !(0.5..0.85).contains(&sigma_10) {
-            println!("❌ FAILED: 10 samples should stay attenuated in [0.5, 0.85), got {}", sigma_10);
+            println!(
+                "❌ FAILED: 10 samples should stay attenuated in [0.5, 0.85), got {}",
+                sigma_10
+            );
             failed += 1;
         } else if sigma > 0.85 {
-            println!("✅ PASSED: High accuracy agent's high sigma trusted = {}", sigma);
+            println!(
+                "✅ PASSED: High accuracy agent's high sigma trusted = {}",
+                sigma
+            );
             passed += 1;
         } else {
             println!("❌ FAILED: Expected sigma > 0.85, got {}", sigma);
@@ -104,7 +116,10 @@ fn main() {
         }
         let sigma = calibrator.compute_effective_sigma("bad_agent", 0.9);
         if sigma < 0.2 {
-            println!("✅ PASSED: Low accuracy agent's high sigma inverted = {}", sigma);
+            println!(
+                "✅ PASSED: Low accuracy agent's high sigma inverted = {}",
+                sigma
+            );
             passed += 1;
         } else {
             println!("❌ FAILED: Expected sigma < 0.2, got {}", sigma);
@@ -117,12 +132,8 @@ fn main() {
     println!("Test 6: EvaluatedPayload immutability...");
     {
         let payload = AmthePayload::default();
-        let evaluated = EvaluatedPayload::new(
-            payload.clone(),
-            "abc123def456".to_string(),
-            0.75,
-            0.85,
-        );
+        let evaluated =
+            EvaluatedPayload::new(payload.clone(), "abc123def456".to_string(), 0.75, 0.85);
 
         if evaluated.server_sigma_effective == 0.75 && evaluated.agent_trust_snapshot == 0.85 {
             println!("✅ PASSED: Layer 1 immutable, Layer 2 metadata separate");
@@ -150,7 +161,9 @@ fn main() {
         let evaluated = EvaluatedPayload::new(payload, "hash123".to_string(), 0.6, 0.7)
             .with_governance_snapshot(governance);
 
-        if evaluated.is_complete() && evaluated.governance_state_snapshot.unwrap().breaker_trips == 2 {
+        if evaluated.is_complete()
+            && evaluated.governance_state_snapshot.unwrap().breaker_trips == 2
+        {
             println!("✅ PASSED: Governance snapshot attached and complete");
             passed += 1;
         } else {
@@ -172,7 +185,10 @@ fn main() {
 
         if let Some((is_correct, _avg_confidence, count)) = evaluated.compute_verdict_consensus() {
             if is_correct && count == 3 {
-                println!("✅ PASSED: Verdict consensus: {} verdicts, majority correct", count);
+                println!(
+                    "✅ PASSED: Verdict consensus: {} verdicts, majority correct",
+                    count
+                );
                 passed += 1;
             } else {
                 println!("❌ FAILED: Consensus computation incorrect");
@@ -189,7 +205,9 @@ fn main() {
     println!("Test 9: Double Livre separation principle...");
     {
         let mut payload = AmthePayload::default();
-        payload.intent.insert("sigma".to_string(), "0.95".to_string());
+        payload
+            .intent
+            .insert("sigma".to_string(), "0.95".to_string());
 
         let evaluated = EvaluatedPayload::new(payload, "hash123".to_string(), 0.45, 0.3);
 

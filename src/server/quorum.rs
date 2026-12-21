@@ -16,9 +16,9 @@
 //! - Immutable vote ledger persisted to SQLite + audit trail
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-use sha2::{Sha256, Digest};
 use hex;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 // ============================================================================
 // STRUCTS
@@ -66,7 +66,11 @@ impl QuorumMember {
     pub fn update_health(&mut self, score: f64) {
         // `f64::clamp` propagerait un NaN ; l'ancien `max(0.0).min(1.0)`
         // le ramenait a 0.0 -- comportement conserve explicitement.
-        self.health_score = if score.is_nan() { 0.0 } else { score.clamp(0.0, 1.0) };
+        self.health_score = if score.is_nan() {
+            0.0
+        } else {
+            score.clamp(0.0, 1.0)
+        };
         self.last_verified = Utc::now();
 
         // Auto-transition status based on health
@@ -110,8 +114,19 @@ impl VoteMessage {
         sequence_number: u64,
     ) -> Self {
         let timestamp = Utc::now();
-        let vote_id = format!("vote_{}_{}_{}", proposal_id, voter_id, timestamp.timestamp());
-        let content_hash = Self::compute_content_hash(&proposal_id, &voter_id, &decision, &timestamp, sequence_number);
+        let vote_id = format!(
+            "vote_{}_{}_{}",
+            proposal_id,
+            voter_id,
+            timestamp.timestamp()
+        );
+        let content_hash = Self::compute_content_hash(
+            &proposal_id,
+            &voter_id,
+            &decision,
+            &timestamp,
+            sequence_number,
+        );
 
         Self {
             vote_id,
@@ -128,7 +143,10 @@ impl VoteMessage {
     /// Sets the signature and validates format
     pub fn set_signature(&mut self, signature: String) -> Result<(), String> {
         if signature.len() != 128 {
-            return Err(format!("Invalid signature length: expected 128, got {}", signature.len()));
+            return Err(format!(
+                "Invalid signature length: expected 128, got {}",
+                signature.len()
+            ));
         }
         if !signature.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err("Signature must be valid hex".to_string());
@@ -147,7 +165,11 @@ impl VoteMessage {
     ) -> String {
         let content = format!(
             "{}|{}|{}|{}|{}",
-            proposal_id, voter_id, decision, timestamp.to_rfc3339(), sequence
+            proposal_id,
+            voter_id,
+            decision,
+            timestamp.to_rfc3339(),
+            sequence
         );
         let mut hasher = Sha256::new();
         hasher.update(content.as_bytes());
@@ -168,7 +190,7 @@ impl VoteMessage {
 
     /// Verifies Ed25519 signature against a public key (hex-encoded 64-char string)
     pub fn verify_signature(&self, public_key_hex: &str) -> Result<bool, String> {
-        use ed25519_dalek::{VerifyingKey, Signature, Verifier};
+        use ed25519_dalek::{Signature, Verifier, VerifyingKey};
         use std::convert::TryInto;
 
         // Validate public key format (64 hex chars = 32 bytes)
@@ -179,8 +201,8 @@ impl VoteMessage {
             ));
         }
 
-        let public_key_bytes = hex::decode(public_key_hex)
-            .map_err(|e| format!("Invalid public key hex: {}", e))?;
+        let public_key_bytes =
+            hex::decode(public_key_hex).map_err(|e| format!("Invalid public key hex: {}", e))?;
 
         if public_key_bytes.len() != 32 {
             return Err(format!(
@@ -197,8 +219,8 @@ impl VoteMessage {
             ));
         }
 
-        let signature_bytes = hex::decode(&self.signature)
-            .map_err(|e| format!("Invalid signature hex: {}", e))?;
+        let signature_bytes =
+            hex::decode(&self.signature).map_err(|e| format!("Invalid signature hex: {}", e))?;
 
         if signature_bytes.len() != 64 {
             return Err(format!(
@@ -208,14 +230,16 @@ impl VoteMessage {
         }
 
         // Construct verifying key
-        let public_key_array: [u8; 32] = public_key_bytes.as_slice()
+        let public_key_array: [u8; 32] = public_key_bytes
+            .as_slice()
             .try_into()
             .map_err(|_| "Failed to convert public key bytes".to_string())?;
 
         let verifying_key = VerifyingKey::from_bytes(&public_key_array)
             .map_err(|e| format!("Invalid verifying key: {}", e))?;
 
-        let signature_array: [u8; 64] = signature_bytes.as_slice()
+        let signature_array: [u8; 64] = signature_bytes
+            .as_slice()
             .try_into()
             .map_err(|_| "Failed to convert signature bytes".to_string())?;
 
@@ -224,8 +248,11 @@ impl VoteMessage {
         // Message to verify: same format as compute_content_hash
         let message = format!(
             "{}|{}|{}|{}|{}",
-            self.proposal_id, self.voter_id, self.decision,
-            self.timestamp.to_rfc3339(), self.sequence_number
+            self.proposal_id,
+            self.voter_id,
+            self.decision,
+            self.timestamp.to_rfc3339(),
+            self.sequence_number
         );
 
         // Verify the signature using the Verifier trait
@@ -342,11 +369,17 @@ pub fn should_activate_circuit_breaker(
     average_member_health: f64,
 ) -> (bool, String) {
     if failed_round_count > 2 {
-        return (true, format!("Failed rounds exceeded threshold: {}", failed_round_count));
+        return (
+            true,
+            format!("Failed rounds exceeded threshold: {}", failed_round_count),
+        );
     }
 
     if average_member_health < 0.7 {
-        return (true, format!("Cluster health critical: {:.2}", average_member_health));
+        return (
+            true,
+            format!("Cluster health critical: {:.2}", average_member_health),
+        );
     }
 
     (false, String::new())
@@ -435,14 +468,11 @@ mod tests {
 
     #[test]
     fn test_aggregate_health() {
-        let members = vec![
-            create_test_member("m1", "a1"),
-            {
-                let mut m = create_test_member("m2", "a2");
-                m.update_health(0.5);
-                m
-            },
-        ];
+        let members = vec![create_test_member("m1", "a1"), {
+            let mut m = create_test_member("m2", "a2");
+            m.update_health(0.5);
+            m
+        }];
         let avg = aggregate_health_score(&members);
         assert!((avg - 0.75).abs() < 0.01);
     }

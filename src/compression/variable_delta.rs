@@ -49,7 +49,9 @@ pub enum VariableDeltaError {
 impl std::fmt::Display for VariableDeltaError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            VariableDeltaError::Truncated => write!(f, "flux variable (delta): tronque ou corrompu"),
+            VariableDeltaError::Truncated => {
+                write!(f, "flux variable (delta): tronque ou corrompu")
+            }
         }
     }
 }
@@ -134,7 +136,10 @@ mod tests {
         }
         let encoded = encode_variable(&raw).unwrap();
         let decoded = decode_variable(&encoded).unwrap();
-        assert_eq!(decoded, raw, "doit reconstruire EXACTEMENT les octets varint bruts d'origine");
+        assert_eq!(
+            decoded, raw,
+            "doit reconstruire EXACTEMENT les octets varint bruts d'origine"
+        );
     }
 
     #[test]
@@ -151,9 +156,13 @@ mod tests {
         assert_eq!(decode_variable(&encoded).unwrap(), raw);
         println!(
             "variable brut: {} octets | via delta zigzag: {} octets",
-            raw.len(), encoded.len()
+            raw.len(),
+            encoded.len()
         );
-        assert!(encoded.len() <= raw.len(), "sequence localement previsible: le delta ne doit jamais faire pire");
+        assert!(
+            encoded.len() <= raw.len(),
+            "sequence localement previsible: le delta ne doit jamais faire pire"
+        );
     }
 
     #[test]

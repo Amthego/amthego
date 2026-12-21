@@ -1,4 +1,4 @@
-use crate::wai_dictionary::{WAI_SYMBOLS, WAI_REVERSE, WAI_VERSION_HASH};
+use crate::wai_dictionary::{WAI_REVERSE, WAI_SYMBOLS, WAI_VERSION_HASH};
 use std::error::Error;
 use std::fmt;
 
@@ -68,8 +68,12 @@ impl WaiEncoder {
         output.push(WAI_VERSION);
 
         let mut flags = 0u8;
-        if self.delta_enabled { flags |= 0x01; }
-        if self.zigzag_enabled { flags |= 0x02; }
+        if self.delta_enabled {
+            flags |= 0x01;
+        }
+        if self.zigzag_enabled {
+            flags |= 0x02;
+        }
         output.push(flags);
 
         output.extend_from_slice(WAI_VERSION_HASH.as_bytes());
@@ -87,7 +91,15 @@ impl WaiEncoder {
         let mut current_token = String::new();
 
         for ch in payload.chars() {
-            if ch.is_whitespace() || ch == '"' || ch == ':' || ch == '{' || ch == '}' || ch == '[' || ch == ']' || ch == ',' {
+            if ch.is_whitespace()
+                || ch == '"'
+                || ch == ':'
+                || ch == '{'
+                || ch == '}'
+                || ch == '['
+                || ch == ']'
+                || ch == ','
+            {
                 if !current_token.is_empty() {
                     if let Some(&id) = WAI_SYMBOLS.get(&current_token) {
                         symbols.push(id);
@@ -125,9 +137,10 @@ impl WaiEncoder {
 
         for &symbol in symbols {
             if symbol > 0x0FFF {
-                return Err(WaiCoreError::BitUnpackError(
-                    format!("Symbol 0x{:04X} exceeds 12-bit limit", symbol)
-                ));
+                return Err(WaiCoreError::BitUnpackError(format!(
+                    "Symbol 0x{:04X} exceeds 12-bit limit",
+                    symbol
+                )));
             }
 
             bit_buffer = (bit_buffer << 12) | (symbol as u64);
@@ -192,9 +205,10 @@ impl WaiDecoder {
             .map_err(|_| WaiCoreError::DictionaryMismatch("Invalid UTF-8 hash".into()))?;
 
         if dict_hash != *WAI_VERSION_HASH {
-            return Err(WaiCoreError::DictionaryMismatch(
-                format!("Expected {}, got {}", *WAI_VERSION_HASH, dict_hash)
-            ));
+            return Err(WaiCoreError::DictionaryMismatch(format!(
+                "Expected {}, got {}",
+                *WAI_VERSION_HASH, dict_hash
+            )));
         }
 
         if data.len() < 70 {
@@ -244,7 +258,9 @@ pub fn decode_varint(bytes: &[u8]) -> Result<(u32, usize), WaiCoreError> {
 
     loop {
         if pos >= bytes.len() {
-            return Err(WaiCoreError::VarintDecodeError("Unexpected end of data".into()));
+            return Err(WaiCoreError::VarintDecodeError(
+                "Unexpected end of data".into(),
+            ));
         }
 
         let byte = bytes[pos];
@@ -314,7 +330,9 @@ fn unpack_symbols(data: &[u8], expected_count: usize) -> Result<Vec<u16>, WaiCor
 
     while result.len() < expected_count {
         if byte_pos >= data.len() && bit_count < 12 {
-            return Err(WaiCoreError::BitUnpackError("Incomplete symbol data".into()));
+            return Err(WaiCoreError::BitUnpackError(
+                "Incomplete symbol data".into(),
+            ));
         }
 
         if bit_count < 12 && byte_pos < data.len() {
@@ -407,12 +425,18 @@ mod tests {
     fn test_decode_invalid_version() {
         let mut data = vec![b'W', b'A', b'I', 0xFF];
         data.resize(71, 0);
-        assert!(matches!(WaiDecoder::decode(&data), Err(WaiCoreError::InvalidVersion)));
+        assert!(matches!(
+            WaiDecoder::decode(&data),
+            Err(WaiCoreError::InvalidVersion)
+        ));
     }
 
     #[test]
     fn test_decode_short_data() {
         let data = b"WAI";
-        assert!(matches!(WaiDecoder::decode(data), Err(WaiCoreError::InsufficientData)));
+        assert!(matches!(
+            WaiDecoder::decode(data),
+            Err(WaiCoreError::InsufficientData)
+        ));
     }
 }

@@ -28,9 +28,9 @@
 //! peut pas se signer) et `PARENT_HASH`, et inclut `public_key` (lie la
 //! signature à la clé revendiquée).
 
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-use crate::server::parser::AmthePayload;
 use crate::server::audit::signing_bytes;
+use crate::server::parser::AmthePayload;
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignatureCheck {
@@ -59,7 +59,11 @@ fn decode_hex_fixed<const N: usize>(hex_str: &str) -> Result<[u8; N], &'static s
 /// Ed25519 elle-meme sont identiques, pas de raison d'en ecrire une
 /// troisieme implementation (la premiere etait `quorum.rs`, deja
 /// independante de celle-ci et jamais appelee en production).
-pub(crate) fn verify_raw(message: &[u8], public_key_hex: &str, signature_hex: &str) -> SignatureCheck {
+pub(crate) fn verify_raw(
+    message: &[u8],
+    public_key_hex: &str,
+    signature_hex: &str,
+) -> SignatureCheck {
     let public_key_bytes: [u8; 32] = match decode_hex_fixed(public_key_hex) {
         Ok(b) => b,
         Err("invalid_hex") => return SignatureCheck::Invalid("invalid_hex".to_string()),
@@ -124,12 +128,19 @@ pub fn check_signature(payload: &AmthePayload) -> SignatureCheck {
 /// la possession simultanée de l'ancienne ET de la nouvelle clé -- une
 /// vraie rotation, pas juste une revendication. `old_public_key_hex` vient
 /// TOUJOURS du registre (jamais du message lui-même, qui pourrait mentir).
-pub fn check_rotation_signature(payload: &AmthePayload, old_public_key_hex: &str) -> SignatureCheck {
+pub fn check_rotation_signature(
+    payload: &AmthePayload,
+    old_public_key_hex: &str,
+) -> SignatureCheck {
     let rotation_signature_hex = match payload.intent.get("rotation_signature") {
         Some(sig) => sig,
         None => return SignatureCheck::NotPresent,
     };
-    verify_raw(&signing_bytes(payload), old_public_key_hex, rotation_signature_hex)
+    verify_raw(
+        &signing_bytes(payload),
+        old_public_key_hex,
+        rotation_signature_hex,
+    )
 }
 
 /// Nouvelle cle de signature Ed25519, tiree de l'aleatoire du systeme
@@ -188,7 +199,10 @@ mod tests {
         // (le client ne connait pas la signature avant de l'avoir calculee).
         let unsigned = mk_payload(&[("public_key", pubkey_hex)], &[]);
         let signature = signing_key.sign(&signing_bytes(&unsigned));
-        mk_payload(&[("public_key", pubkey_hex)], &[("signature", &hex::encode(signature.to_bytes()))])
+        mk_payload(
+            &[("public_key", pubkey_hex)],
+            &[("signature", &hex::encode(signature.to_bytes()))],
+        )
     }
 
     #[test]
@@ -200,13 +214,19 @@ mod tests {
     #[test]
     fn test_only_public_key_no_signature_is_invalid() {
         let payload = mk_payload(&[("public_key", &"aa".repeat(32))], &[]);
-        assert_eq!(check_signature(&payload), SignatureCheck::Invalid("incomplete_signature_fields".to_string()));
+        assert_eq!(
+            check_signature(&payload),
+            SignatureCheck::Invalid("incomplete_signature_fields".to_string())
+        );
     }
 
     #[test]
     fn test_only_signature_no_public_key_is_invalid() {
         let payload = mk_payload(&[], &[("signature", &"aa".repeat(64))]);
-        assert_eq!(check_signature(&payload), SignatureCheck::Invalid("incomplete_signature_fields".to_string()));
+        assert_eq!(
+            check_signature(&payload),
+            SignatureCheck::Invalid("incomplete_signature_fields".to_string())
+        );
     }
 
     #[test]
@@ -222,8 +242,13 @@ mod tests {
         let signing_key = crate::signing::generate_signing_key();
         let pubkey_hex = hex::encode(signing_key.verifying_key().to_bytes());
         let mut payload = signed_payload(&signing_key, &pubkey_hex);
-        payload.intent.insert("purpose".to_string(), "tampered".to_string());
-        assert_eq!(check_signature(&payload), SignatureCheck::Invalid("verification_failed".to_string()));
+        payload
+            .intent
+            .insert("purpose".to_string(), "tampered".to_string());
+        assert_eq!(
+            check_signature(&payload),
+            SignatureCheck::Invalid("verification_failed".to_string())
+        );
     }
 
     #[test]
@@ -238,34 +263,61 @@ mod tests {
             &[("public_key", &claimed_pubkey_hex)],
             &[("signature", &hex::encode(bad_signature.to_bytes()))],
         );
-        assert_eq!(check_signature(&payload), SignatureCheck::Invalid("verification_failed".to_string()));
+        assert_eq!(
+            check_signature(&payload),
+            SignatureCheck::Invalid("verification_failed".to_string())
+        );
     }
 
     #[test]
     fn test_invalid_hex_public_key() {
-        let payload = mk_payload(&[("public_key", "not_hex_zzz")], &[("signature", &"aa".repeat(64))]);
-        assert_eq!(check_signature(&payload), SignatureCheck::Invalid("invalid_hex".to_string()));
+        let payload = mk_payload(
+            &[("public_key", "not_hex_zzz")],
+            &[("signature", &"aa".repeat(64))],
+        );
+        assert_eq!(
+            check_signature(&payload),
+            SignatureCheck::Invalid("invalid_hex".to_string())
+        );
     }
 
     #[test]
     fn test_wrong_length_public_key() {
-        let payload = mk_payload(&[("public_key", "aabb")], &[("signature", &"aa".repeat(64))]);
-        assert_eq!(check_signature(&payload), SignatureCheck::Invalid("bad_public_key_length".to_string()));
+        let payload = mk_payload(
+            &[("public_key", "aabb")],
+            &[("signature", &"aa".repeat(64))],
+        );
+        assert_eq!(
+            check_signature(&payload),
+            SignatureCheck::Invalid("bad_public_key_length".to_string())
+        );
     }
 
     #[test]
     fn test_wrong_length_signature() {
-        let payload = mk_payload(&[("public_key", &"aa".repeat(32))], &[("signature", "aabb")]);
-        assert_eq!(check_signature(&payload), SignatureCheck::Invalid("bad_signature_length".to_string()));
+        let payload = mk_payload(
+            &[("public_key", &"aa".repeat(32))],
+            &[("signature", "aabb")],
+        );
+        assert_eq!(
+            check_signature(&payload),
+            SignatureCheck::Invalid("bad_signature_length".to_string())
+        );
     }
 
     // ── check_rotation_signature (Couche 7, item #1) ──
 
     #[test]
     fn test_rotation_signature_absent_is_not_present() {
-        let payload = mk_payload(&[("public_key", &"bb".repeat(32))], &[("signature", &"aa".repeat(64))]);
+        let payload = mk_payload(
+            &[("public_key", &"bb".repeat(32))],
+            &[("signature", &"aa".repeat(64))],
+        );
         let old_key = "cc".repeat(32);
-        assert_eq!(check_rotation_signature(&payload, &old_key), SignatureCheck::NotPresent);
+        assert_eq!(
+            check_rotation_signature(&payload, &old_key),
+            SignatureCheck::NotPresent
+        );
     }
 
     #[test]
@@ -292,7 +344,10 @@ mod tests {
         );
 
         assert_eq!(check_signature(&payload), SignatureCheck::Valid);
-        assert_eq!(check_rotation_signature(&payload, &old_pubkey_hex), SignatureCheck::Valid);
+        assert_eq!(
+            check_rotation_signature(&payload, &old_pubkey_hex),
+            SignatureCheck::Valid
+        );
     }
 
     #[test]
@@ -311,7 +366,10 @@ mod tests {
         let fake_rotation_sig = impostor_key.sign(&message);
         let payload = mk_payload(
             &[("public_key", &new_pubkey_hex)],
-            &[("rotation_signature", &hex::encode(fake_rotation_sig.to_bytes()))],
+            &[(
+                "rotation_signature",
+                &hex::encode(fake_rotation_sig.to_bytes()),
+            )],
         );
 
         assert_eq!(
@@ -333,12 +391,13 @@ mod tests {
             &[("public_key", &new_pubkey_hex)],
             &[("rotation_signature", &hex::encode(rotation_sig.to_bytes()))],
         );
-        payload.intent.insert("name".to_string(), "tampered_after_signing".to_string());
+        payload
+            .intent
+            .insert("name".to_string(), "tampered_after_signing".to_string());
 
         assert_eq!(
             check_rotation_signature(&payload, &old_pubkey_hex),
             SignatureCheck::Invalid("verification_failed".to_string())
         );
     }
-
 }

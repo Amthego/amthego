@@ -55,7 +55,9 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 
 async fn send(port: u16, payload: &str) -> String {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.expect("connect");
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
     stream.write_all(payload.as_bytes()).await.expect("send");
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -75,7 +77,11 @@ async fn send(port: u16, payload: &str) -> String {
 fn extract_field(response: &str, block: &str, key: &str) -> Option<String> {
     for line in response.lines() {
         if line.starts_with(block) {
-            let inner = line.split_once('[')?.1.trim_end_matches(']').trim_end_matches("]\n");
+            let inner = line
+                .split_once('[')?
+                .1
+                .trim_end_matches(']')
+                .trim_end_matches("]\n");
             for part in inner.split(',') {
                 let part = part.trim();
                 if let Some((k, v)) = part.split_once('=') {
@@ -105,7 +111,9 @@ fn make_test_server(tcp_port: u16) -> AmtheNativeServer {
 }
 
 fn arbitrage_channel_payload(action: &str, case_id: Option<&str>, extra: &str) -> String {
-    let case_field = case_id.map(|c| format!(", case_id={c}")).unwrap_or_default();
+    let case_field = case_id
+        .map(|c| format!(", case_id={c}"))
+        .unwrap_or_default();
     format!(
         "#!AMTHE v5.0.0 MODE=A\n\
          META [encoder=DeonticSmokeTest, produced_by=DeonticSmokeTest]\n\
@@ -137,33 +145,54 @@ async fn main() {
         server.start().await.expect("TCP server start");
     });
     tokio::spawn(async move {
-        amthe_parser::server::rest_api::start_rest_api(adn_store_for_rest, chain_for_rest, deontic_for_rest, wai_registry_for_rest, sigma_calibrator_for_rest, "127.0.0.1", rest_port)
-            .await
-            .expect("REST API start");
+        amthe_parser::server::rest_api::start_rest_api(
+            adn_store_for_rest,
+            chain_for_rest,
+            deontic_for_rest,
+            wai_registry_for_rest,
+            sigma_calibrator_for_rest,
+            "127.0.0.1",
+            rest_port,
+        )
+        .await
+        .expect("REST API start");
     });
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
     let mut failures = Vec::new();
     let http = reqwest::Client::builder()
-        .default_headers(std::iter::once((reqwest::header::AUTHORIZATION,
-            reqwest::header::HeaderValue::from_str(&format!("Bearer {REST_TOKEN}")).unwrap())).collect())
+        .default_headers(
+            std::iter::once((
+                reqwest::header::AUTHORIZATION,
+                reqwest::header::HeaderValue::from_str(&format!("Bearer {REST_TOKEN}")).unwrap(),
+            ))
+            .collect(),
+        )
         .build()
         .unwrap();
     let deontic_url = format!("http://127.0.0.1:{}/deontic/executions", rest_port);
 
     // ---- Scenario 1: 3 regles par defaut, 0 execution avant tout trafic ----
-    println!("[1/3] /deontic/executions avant tout trafic -- regles enregistrees, aucune execution...");
+    println!(
+        "[1/3] /deontic/executions avant tout trafic -- regles enregistrees, aucune execution..."
+    );
     match http.get(&deontic_url).send().await {
         Ok(resp) => {
             let body: serde_json::Value = resp.json().await.expect("JSON valide");
             let rules_count = body["rules_count"].as_u64();
             let execution_count = body["execution_count"].as_u64();
-            println!("      rules_count={:?} execution_count={:?}", rules_count, execution_count);
+            println!(
+                "      rules_count={:?} execution_count={:?}",
+                rules_count, execution_count
+            );
             if rules_count != Some(3) {
                 failures.push(format!("scenario 1: 3 regles par defaut attendues (agent_register/arbitration_ruling/governance_breach), recu {:?}", rules_count));
             }
             if execution_count != Some(0) {
-                failures.push(format!("scenario 1: 0 execution attendue avant tout trafic, recu {:?}", execution_count));
+                failures.push(format!(
+                    "scenario 1: 0 execution attendue avant tout trafic, recu {:?}",
+                    execution_count
+                ));
             }
         }
         Err(e) => failures.push(format!("scenario 1: requete HTTP echouee: {e}")),
@@ -193,7 +222,10 @@ async fn main() {
     let purpose_register = extract_field(&resp_register, "INTENT_PAYLOAD", "purpose");
     println!("      purpose={:?}", purpose_register);
     if purpose_register.as_deref() != Some("agent_register_ack") {
-        failures.push(format!("scenario 2: agent_register aurait du reussir (agent_register_ack), recu purpose={:?}", purpose_register));
+        failures.push(format!(
+            "scenario 2: agent_register aurait du reussir (agent_register_ack), recu purpose={:?}",
+            purpose_register
+        ));
     }
 
     match http.get(&deontic_url).send().await {
@@ -206,7 +238,10 @@ async fn main() {
                     && e["modality"] == "Must"
                     && e["result"] == "Success"
             });
-            println!("      execution_count={:?} agent_register_execution_found={}", execution_count, found);
+            println!(
+                "      execution_count={:?} agent_register_execution_found={}",
+                execution_count, found
+            );
             if !found {
                 failures.push("scenario 2: /deontic/executions doit contenir une execution Must/log_agent_registration/Success apres l'agent_register reel".to_string());
             }
@@ -229,7 +264,8 @@ async fn main() {
          INTENT_PAYLOAD [purpose=arbiter_register, sender=deontic_smoke_opener, receiver=server, arbiter_id={arbiter_id}, authority_level=senior, stake_amount=100]\n\
          ---END---\n"
     );
-    let arbiter_parsed = parse_payload(&arbiter_draft).expect("brouillon arbiter_register doit parser");
+    let arbiter_parsed =
+        parse_payload(&arbiter_draft).expect("brouillon arbiter_register doit parser");
     let arbiter_sig = arbiter_key.sign(&signing_bytes(&arbiter_parsed));
     let arbiter_sig_hex = hex::encode(arbiter_sig.to_bytes());
     let arbiter_register_payload = format!(
@@ -252,7 +288,11 @@ async fn main() {
     println!("      case_id={:?}", case_id);
 
     if let Some(cid) = &case_id {
-        let resp_assign = send(tcp_port, &arbitrage_channel_payload("assign_arbiters", Some(cid), ", arbiter_count=1")).await;
+        let resp_assign = send(
+            tcp_port,
+            &arbitrage_channel_payload("assign_arbiters", Some(cid), ", arbiter_count=1"),
+        )
+        .await;
         let assigned = extract_field(&resp_assign, "INTENT_PAYLOAD", "assigned_arbiters");
         println!("      assigned_arbiters={:?}", assigned);
         if assigned.as_deref() != Some(arbiter_id) {
@@ -300,7 +340,10 @@ async fn main() {
                     && e["modality"] == "Must"
                     && e["result"] == "Success"
             });
-            println!("      execution_count={:?} ruling_execution_found={}", execution_count, found);
+            println!(
+                "      execution_count={:?} ruling_execution_found={}",
+                execution_count, found
+            );
             if execution_count != Some(2) {
                 failures.push(format!("scenario 3: 2 executions totales attendues (agent_register + ruling), recu {:?}", execution_count));
             }

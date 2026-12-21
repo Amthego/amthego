@@ -6,24 +6,34 @@
 use std::collections::{HashMap, HashSet};
 
 use amthe_parser::server::action_authorization::{
-    decide, govern, Conditions, Decision, DefaultPolicy, GovernedActions, PolicyAuthors, RequestContext, Rule,
+    decide, govern, Conditions, Decision, DefaultPolicy, GovernedActions, PolicyAuthors,
+    RequestContext, Rule,
 };
 use amthe_parser::server::emergency;
 use proptest::prelude::*;
 
 const ME: &str = "bot";
 const ACTIONS: &[&str] = &["refund_order", "wipe_db", "read_logs"];
-const MODALITIES: &[&str] = &["MAY", "PERMIT", "MUST", "REQUIRE", "MUST_NOT", "FORBID", "SHOULD"];
+const MODALITIES: &[&str] = &[
+    "MAY", "PERMIT", "MUST", "REQUIRE", "MUST_NOT", "FORBID", "SHOULD",
+];
 
 fn attrs() -> impl Strategy<Value = HashMap<String, String>> {
     let entry = prop_oneof![
-        prop::sample::select(vec!["0", "50", "100", "abc", "-5"]).prop_map(|v| ("amount_above".to_string(), v.to_string())),
-        prop::sample::select(vec!["0", "50", "100", "abc"]).prop_map(|v| ("amount_at_most".to_string(), v.to_string())),
-        prop::sample::select(vec!["incident_open", "consent"]).prop_map(|v| ("if_fact".to_string(), v.to_string())),
-        prop::sample::select(vec!["incident_open", "consent"]).prop_map(|v| ("unless_fact".to_string(), v.to_string())),
-        prop::sample::select(vec!["1000", "3000", "bad"]).prop_map(|v| ("valid_from".to_string(), v.to_string())),
-        prop::sample::select(vec!["1000", "3000", "bad"]).prop_map(|v| ("valid_until".to_string(), v.to_string())),
-        prop::sample::select(vec!["0", "5", "-3", "x"]).prop_map(|v| ("priority".to_string(), v.to_string())),
+        prop::sample::select(vec!["0", "50", "100", "abc", "-5"])
+            .prop_map(|v| ("amount_above".to_string(), v.to_string())),
+        prop::sample::select(vec!["0", "50", "100", "abc"])
+            .prop_map(|v| ("amount_at_most".to_string(), v.to_string())),
+        prop::sample::select(vec!["incident_open", "consent"])
+            .prop_map(|v| ("if_fact".to_string(), v.to_string())),
+        prop::sample::select(vec!["incident_open", "consent"])
+            .prop_map(|v| ("unless_fact".to_string(), v.to_string())),
+        prop::sample::select(vec!["1000", "3000", "bad"])
+            .prop_map(|v| ("valid_from".to_string(), v.to_string())),
+        prop::sample::select(vec!["1000", "3000", "bad"])
+            .prop_map(|v| ("valid_until".to_string(), v.to_string())),
+        prop::sample::select(vec!["0", "5", "-3", "x"])
+            .prop_map(|v| ("priority".to_string(), v.to_string())),
     ];
     prop::collection::vec(entry, 0..3).prop_map(|v| v.into_iter().collect())
 }
@@ -39,7 +49,13 @@ fn rule_strategy() -> impl Strategy<Value = Rule> {
         .prop_map(|(s, o, m, authorized, a)| rule(s, o, m, authorized, a))
 }
 
-fn rule(subject: &str, object: &str, modality: &str, authorized: bool, attrs: HashMap<String, String>) -> Rule {
+fn rule(
+    subject: &str,
+    object: &str,
+    modality: &str,
+    authorized: bool,
+    attrs: HashMap<String, String>,
+) -> Rule {
     Rule {
         subject: subject.into(),
         object: object.into(),
@@ -47,7 +63,11 @@ fn rule(subject: &str, object: &str, modality: &str, authorized: bool, attrs: Ha
         authorized,
         author: Some(if authorized { "owner" } else { "intruder" }.into()),
         reason: None,
-        why_ignored: if authorized { None } else { Some("author_not_in_policy_authors") },
+        why_ignored: if authorized {
+            None
+        } else {
+            Some("author_not_in_policy_authors")
+        },
         conditions: Conditions::from_attrs(&attrs),
     }
 }
@@ -55,7 +75,9 @@ fn rule(subject: &str, object: &str, modality: &str, authorized: bool, attrs: Ha
 fn ctx_strategy() -> impl Strategy<Value = RequestContext> {
     (
         prop::sample::select(vec![500u64, 2000, 4000]),
-        prop::option::of(prop::sample::select(vec![0.0f64, 50.0, 99.99, 100.0, 5000.0])),
+        prop::option::of(prop::sample::select(vec![
+            0.0f64, 50.0, 99.99, 100.0, 5000.0,
+        ])),
         prop::sample::select(vec![0u8, 1, 2]),
         prop::sample::select(vec![0u8, 1, 2]),
         any::<bool>(),
@@ -66,8 +88,12 @@ fn ctx_strategy() -> impl Strategy<Value = RequestContext> {
             let mut false_facts = HashSet::new();
             for (name, state) in [("incident_open", f1), ("consent", f2)] {
                 match state {
-                    1 => { facts.insert(name.to_string()); }
-                    2 => { false_facts.insert(name.to_string()); }
+                    1 => {
+                        facts.insert(name.to_string());
+                    }
+                    2 => {
+                        false_facts.insert(name.to_string());
+                    }
                     _ => {}
                 }
             }
@@ -76,27 +102,53 @@ fn ctx_strategy() -> impl Strategy<Value = RequestContext> {
                 amount,
                 facts,
                 false_facts,
-                roles: if ops { ["ops".to_string()].into() } else { HashSet::new() },
-                groups: if team { ["team".to_string()].into() } else { HashSet::new() },
+                roles: if ops {
+                    ["ops".to_string()].into()
+                } else {
+                    HashSet::new()
+                },
+                groups: if team {
+                    ["team".to_string()].into()
+                } else {
+                    HashSet::new()
+                },
                 ..Default::default()
             }
         })
 }
 
 fn authors_strategy() -> impl Strategy<Value = PolicyAuthors> {
-    prop_oneof![Just(PolicyAuthors::Anyone), Just(PolicyAuthors::Only(vec!["owner".into()]))]
+    prop_oneof![
+        Just(PolicyAuthors::Anyone),
+        Just(PolicyAuthors::Only(vec!["owner".into()]))
+    ]
 }
 
 fn default_strategy() -> impl Strategy<Value = DefaultPolicy> {
     prop_oneof![Just(DefaultPolicy::Allow), Just(DefaultPolicy::Deny)]
 }
 
-fn run(rules: &[Rule], action: &str, default: DefaultPolicy, authors: &PolicyAuthors, ctx: &RequestContext) -> Decision {
+fn run(
+    rules: &[Rule],
+    action: &str,
+    default: DefaultPolicy,
+    authors: &PolicyAuthors,
+    ctx: &RequestContext,
+) -> Decision {
     decide(ME, Some(action), true, true, rules, default, authors, ctx)
 }
 
 fn forbid(attrs: &[(&str, &str)]) -> Rule {
-    rule(ME, "wipe_db", "MUST_NOT", true, attrs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+    rule(
+        ME,
+        "wipe_db",
+        "MUST_NOT",
+        true,
+        attrs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    )
 }
 
 proptest! {

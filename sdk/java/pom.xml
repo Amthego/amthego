@@ -6,7 +6,7 @@
   <!-- Maven Central (2026-12-19) : espace de noms GitHub du proprietaire,
        verifie par central.sonatype.com. La version suit le paquet Python
        (sdk/python/test_docs_links.py le verifie). -->
-  <groupId>io.github.oliviergoyette30-commits</groupId>
+  <groupId>io.github.amthego</groupId>
   <artifactId>amthego</artifactId>
   <version>0.2.17</version>
   <packaging>jar</packaging>

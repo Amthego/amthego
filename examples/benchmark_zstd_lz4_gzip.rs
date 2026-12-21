@@ -13,16 +13,32 @@ use std::io::Write;
 use std::time::Instant;
 
 fn m(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 fn build(n_relations: usize, entity_pool: usize) -> Vec<u8> {
-    let ops = ["PERFORM", "ARR.ACCESS", "MAINTAIN", "TRANSMIT_FAITHFUL", "COMMAND", "ENTAILS", "BEFORE", "OPPOSES"];
+    let ops = [
+        "PERFORM",
+        "ARR.ACCESS",
+        "MAINTAIN",
+        "TRANSMIT_FAITHFUL",
+        "COMMAND",
+        "ENTAILS",
+        "BEFORE",
+        "OPPOSES",
+    ];
     let modalities = ["MUST", "MUST_NOT", "MAY", "SHOULD"];
     let types = ["Party", "Obligation", "Asset", "Document", "Event"];
     let mut defines = Vec::new();
     for i in 0..entity_pool {
-        defines.push(m(&[("name", &format!("Entity_{i}")), ("entity_type", types[i % types.len()]), ("id", &format!("e{i:04}"))]));
+        defines.push(m(&[
+            ("name", &format!("Entity_{i}")),
+            ("entity_type", types[i % types.len()]),
+            ("id", &format!("e{i:04}")),
+        ]));
     }
     let mut relations = Vec::new();
     for i in 0..n_relations {
@@ -98,5 +114,10 @@ fn main() {
     bench("20 relations, pool=20 (realiste varie)", 20, 20, 1000);
     bench("50 relations, pool=5 (grand, tres repetitif)", 50, 5, 500);
     bench("200 relations, pool=200 (tres grand, varie)", 200, 200, 100);
-    bench("200 relations, pool=10 (tres grand, tres repetitif)", 200, 10, 100);
+    bench(
+        "200 relations, pool=10 (tres grand, tres repetitif)",
+        200,
+        10,
+        100,
+    );
 }

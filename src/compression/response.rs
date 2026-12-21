@@ -47,7 +47,9 @@ impl std::fmt::Display for ResponseCompressionError {
             ResponseCompressionError::VariableDelta(e) => write!(f, "flux structure (delta): {e}"),
             ResponseCompressionError::TextDict(e) => write!(f, "flux texte: {e}"),
             ResponseCompressionError::Truncated(ctx) => write!(f, "response: flux tronque ({ctx})"),
-            ResponseCompressionError::BadStringIndex(idx) => write!(f, "response: index de chaine invalide ({idx})"),
+            ResponseCompressionError::BadStringIndex(idx) => {
+                write!(f, "response: index de chaine invalide ({idx})")
+            }
         }
     }
 }
@@ -67,7 +69,10 @@ struct StringTable {
 
 impl StringTable {
     fn new() -> Self {
-        StringTable { strings: Vec::new(), index_of: std::collections::HashMap::new() }
+        StringTable {
+            strings: Vec::new(),
+            index_of: std::collections::HashMap::new(),
+        }
     }
 
     fn intern(&mut self, s: &str) -> u32 {
@@ -95,8 +100,13 @@ impl StringTable {
     }
 }
 
-fn read_varint_at(buf: &[u8], pos: &mut usize, ctx: &'static str) -> Result<u32, ResponseCompressionError> {
-    let (v, used) = decode_varint(&buf[*pos..]).map_err(|_| ResponseCompressionError::Truncated(ctx))?;
+fn read_varint_at(
+    buf: &[u8],
+    pos: &mut usize,
+    ctx: &'static str,
+) -> Result<u32, ResponseCompressionError> {
+    let (v, used) =
+        decode_varint(&buf[*pos..]).map_err(|_| ResponseCompressionError::Truncated(ctx))?;
     *pos += used;
     Ok(v)
 }
@@ -147,7 +157,9 @@ pub fn compress_response_blocks(blocks: &[ResponseBlock]) -> Vec<u8> {
 
 /// Inverse de `compress_response_blocks`. `Ok(Vec::new())` pour une entree
 /// vide (symetrique avec le cas `blocks.is_empty()` de la compression).
-pub fn decompress_response_blocks(bytes: &[u8]) -> Result<Vec<ResponseBlock>, ResponseCompressionError> {
+pub fn decompress_response_blocks(
+    bytes: &[u8],
+) -> Result<Vec<ResponseBlock>, ResponseCompressionError> {
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
@@ -162,23 +174,30 @@ pub fn decompress_response_blocks(bytes: &[u8]) -> Result<Vec<ResponseBlock>, Re
     let text_raw = decode_text(text_encoded).map_err(ResponseCompressionError::TextDict)?;
 
     let structure_compressed = &bytes[pos..];
-    let combined_raw = decode_variable(structure_compressed).map_err(ResponseCompressionError::VariableDelta)?;
+    let combined_raw =
+        decode_variable(structure_compressed).map_err(ResponseCompressionError::VariableDelta)?;
 
     let mut cpos = 0usize;
-    let string_count = read_varint_at(&combined_raw, &mut cpos, "table de chaines: compte")? as usize;
+    let string_count =
+        read_varint_at(&combined_raw, &mut cpos, "table de chaines: compte")? as usize;
     let mut strings: Vec<String> = Vec::with_capacity(string_count);
     let mut tpos = 0usize;
     for _ in 0..string_count {
         let len = read_varint_at(&combined_raw, &mut cpos, "table de chaines: longueur")? as usize;
         if tpos + len > text_raw.len() {
-            return Err(ResponseCompressionError::Truncated("table de chaines: octets texte"));
+            return Err(ResponseCompressionError::Truncated(
+                "table de chaines: octets texte",
+            ));
         }
         strings.push(String::from_utf8_lossy(&text_raw[tpos..tpos + len]).into_owned());
         tpos += len;
     }
 
     let lookup = |idx: u32| -> Result<String, ResponseCompressionError> {
-        strings.get(idx as usize).cloned().ok_or(ResponseCompressionError::BadStringIndex(idx))
+        strings
+            .get(idx as usize)
+            .cloned()
+            .ok_or(ResponseCompressionError::BadStringIndex(idx))
     };
 
     let num_blocks = read_varint_at(&combined_raw, &mut cpos, "compte de blocs")? as usize;
@@ -204,7 +223,13 @@ mod tests {
     use super::*;
 
     fn b(name: &str, fields: &[(&str, &str)]) -> ResponseBlock {
-        (name.to_string(), fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())
+        (
+            name.to_string(),
+            fields
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        )
     }
 
     #[test]
@@ -217,7 +242,14 @@ mod tests {
 
     #[test]
     fn test_single_block_roundtrip() {
-        let blocks = vec![b("AUDIT", &[("hash", "sha256:abc"), ("parent_hash", "root"), ("seq", "0")])];
+        let blocks = vec![b(
+            "AUDIT",
+            &[
+                ("hash", "sha256:abc"),
+                ("parent_hash", "root"),
+                ("seq", "0"),
+            ],
+        )];
         let compressed = compress_response_blocks(&blocks);
         let decompressed = decompress_response_blocks(&compressed).unwrap();
         assert_eq!(decompressed, blocks);
@@ -228,11 +260,46 @@ mod tests {
         // Reponse realiste: plusieurs blocs, vocabulaire de cles partage
         // (status apparait 2x, devrait n'etre interne qu'une fois).
         let blocks = vec![
-            b("META", &[("encoder", "AmtheNativeServer"), ("produced_by", "Server"), ("status", "processed")]),
-            b("INTENT_PAYLOAD", &[("purpose", "acknowledgement"), ("sender", "server"), ("receiver", "alice")]),
-            b("RELATION", &[("type", "received"), ("subject", "test"), ("status", "valid")]),
-            b("GOVERNANCE", &[("sender", "alice"), ("circuit", "closed"), ("breaker_trips", "0")]),
-            b("AUDIT", &[("hash", "sha256:03d86bf1"), ("parent_hash", "root"), ("seq", "0")]),
+            b(
+                "META",
+                &[
+                    ("encoder", "AmtheNativeServer"),
+                    ("produced_by", "Server"),
+                    ("status", "processed"),
+                ],
+            ),
+            b(
+                "INTENT_PAYLOAD",
+                &[
+                    ("purpose", "acknowledgement"),
+                    ("sender", "server"),
+                    ("receiver", "alice"),
+                ],
+            ),
+            b(
+                "RELATION",
+                &[
+                    ("type", "received"),
+                    ("subject", "test"),
+                    ("status", "valid"),
+                ],
+            ),
+            b(
+                "GOVERNANCE",
+                &[
+                    ("sender", "alice"),
+                    ("circuit", "closed"),
+                    ("breaker_trips", "0"),
+                ],
+            ),
+            b(
+                "AUDIT",
+                &[
+                    ("hash", "sha256:03d86bf1"),
+                    ("parent_hash", "root"),
+                    ("seq", "0"),
+                ],
+            ),
         ];
         let compressed = compress_response_blocks(&blocks);
         let decompressed = decompress_response_blocks(&compressed).unwrap();
@@ -262,6 +329,9 @@ mod tests {
 
     #[test]
     fn test_decompress_empty_bytes_is_empty_blocks() {
-        assert_eq!(decompress_response_blocks(&[]).unwrap(), Vec::<ResponseBlock>::new());
+        assert_eq!(
+            decompress_response_blocks(&[]).unwrap(),
+            Vec::<ResponseBlock>::new()
+        );
     }
 }

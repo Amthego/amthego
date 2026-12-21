@@ -34,19 +34,18 @@
 
 #[derive(Debug, Clone)]
 pub struct Field {
-    pub name:      String,
+    pub name: String,
     pub type_hint: Option<String>,
-    pub value:     String,
-    pub line:      usize,
+    pub value: String,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone)]
 pub struct Relation {
-    pub subject:  String,
+    pub subject: String,
     pub operator: String,
-    pub object:   String,
-    pub attrs:    Vec<Field>,
+    pub object: String,
+    pub attrs: Vec<Field>,
     pub modality: Option<String>,
-    pub line:     usize,
+    pub line: usize,
 }
-

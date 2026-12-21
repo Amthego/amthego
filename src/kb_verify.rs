@@ -3,12 +3,12 @@
 //! Port de orchestrator/amthe_verify_public_kb.py — même logique, même mapping,
 //! mêmes bornes BFS, mêmes corrections empiriques (2026-08-06 / 08-10 / 08-12).
 
+use crate::hypothesis_engine::{overlap_coefficient, EntanglementHypothesis};
+use serde::Serialize;
+use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 use std::time::Duration;
-use serde::Serialize;
-use serde_json::Value;
-use crate::hypothesis_engine::{EntanglementHypothesis, overlap_coefficient};
 
 const WIKIDATA_SEARCH_API: &str = "https://www.wikidata.org/w/api.php";
 const WIKIDATA_SPARQL_ENDPOINT: &str = "https://query.wikidata.org/sparql";
@@ -88,7 +88,9 @@ pub struct KbVerifier {
 /// la machine sans que l'operateur l'ait demande. `AMTHE_KB_VERIFY=on` (ou `1`,
 /// `true`) la remet en marche, explicitement.
 fn kb_verify_disabled_from_env() -> bool {
-    !std::env::var("AMTHE_KB_VERIFY").map(|v| v.eq_ignore_ascii_case("on") || v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false)
+    !std::env::var("AMTHE_KB_VERIFY")
+        .map(|v| v.eq_ignore_ascii_case("on") || v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
 }
 
 /// (libelle normalise, langue) -> (QID eventuel, libelle trouve ou raison).
@@ -132,7 +134,10 @@ impl KbVerifier {
     /// appelle) contre un serveur mock local plutot que le vrai wikidata.org.
     /// `new()` n'est pas modifie et continue a viser les vraies URLs de
     /// production -- ce constructeur est strictement additif.
-    pub fn with_endpoints(search_api: impl Into<String>, sparql_endpoint: impl Into<String>) -> Self {
+    pub fn with_endpoints(
+        search_api: impl Into<String>,
+        sparql_endpoint: impl Into<String>,
+    ) -> Self {
         let client = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .build()
@@ -159,15 +164,25 @@ impl KbVerifier {
         const MAX_RETRIES: u32 = 2;
         let mut attempt = 0;
         loop {
-            let this_try = req.try_clone().ok_or_else(|| "request_not_cloneable".to_string())?;
-            let resp = this_try.send().await.map_err(|e| format!("network_error: {e}"))?;
+            let this_try = req
+                .try_clone()
+                .ok_or_else(|| "request_not_cloneable".to_string())?;
+            let resp = this_try
+                .send()
+                .await
+                .map_err(|e| format!("network_error: {e}"))?;
             let status = resp.status();
             if status.is_success() {
-                return resp.json::<Value>().await.map_err(|e| format!("invalid_json: {e}"));
+                return resp
+                    .json::<Value>()
+                    .await
+                    .map_err(|e| format!("invalid_json: {e}"));
             }
             let code = status.as_u16();
             if (code == 429 || code == 503) && attempt < MAX_RETRIES {
-                let wait = resp.headers().get(reqwest::header::RETRY_AFTER)
+                let wait = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.parse::<u64>().ok())
                     .unwrap_or(1)
@@ -186,7 +201,9 @@ impl KbVerifier {
 
     async fn is_disambiguation_page(&self, qid: &str) -> bool {
         let query = format!("ASK {{ wd:{qid} wdt:P31 wd:{DISAMBIGUATION_PAGE_QID} . }}");
-        let resp = self.client.get(&self.sparql_endpoint)
+        let resp = self
+            .client
+            .get(&self.sparql_endpoint)
             .query(&[("query", query.as_str()), ("format", "json")])
             .timeout(Duration::from_secs(10));
         match self.fetch_json(resp).await {
@@ -199,13 +216,26 @@ impl KbVerifier {
     /// Retourne (qid, label_trouve_ou_raison). L'anglais est essayé EN PREMIER,
     /// indépendamment de `lang` (correction du 2026-08-10 : la recherche
     /// anglaise résout mieux les entités communes sur l'index Wikidata).
-    async fn search_entity(&self, label: &str, lang: &str, max_candidates: usize) -> (Option<String>, String) {
+    async fn search_entity(
+        &self,
+        label: &str,
+        lang: &str,
+        max_candidates: usize,
+    ) -> (Option<String>, String) {
         let key = (label.trim().to_lowercase(), lang.to_string());
-        if let Some(hit) = self.entity_cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        if let Some(hit) = self
+            .entity_cache
+            .lock()
+            .ok()
+            .and_then(|c| c.get(&key).cloned())
+        {
             return hit;
         }
-        let result = self.search_entity_uncached(label, lang, max_candidates).await;
-        let definitive = result.0.is_some() || result.1 == "no_valid_non_disambiguation_entity_found";
+        let result = self
+            .search_entity_uncached(label, lang, max_candidates)
+            .await;
+        let definitive =
+            result.0.is_some() || result.1 == "no_valid_non_disambiguation_entity_found";
         if definitive {
             if let Ok(mut cache) = self.entity_cache.lock() {
                 if cache.len() >= ENTITY_CACHE_MAX {
@@ -222,14 +252,21 @@ impl KbVerifier {
         self.entity_cache.lock().map(|c| c.len()).unwrap_or(0)
     }
 
-    async fn search_entity_uncached(&self, label: &str, lang: &str, max_candidates: usize) -> (Option<String>, String) {
+    async fn search_entity_uncached(
+        &self,
+        label: &str,
+        lang: &str,
+        max_candidates: usize,
+    ) -> (Option<String>, String) {
         let mut languages_to_try = vec!["en"];
         if lang != "en" {
             languages_to_try.push(lang);
         }
 
         for language in languages_to_try {
-            let resp = self.client.get(&self.search_api)
+            let resp = self
+                .client
+                .get(&self.search_api)
                 .query(&[
                     ("action", "wbsearchentities"),
                     ("search", label),
@@ -243,50 +280,86 @@ impl KbVerifier {
                 Err(e) => return (None, e),
             };
 
-            let results = json.get("search").and_then(Value::as_array).cloned().unwrap_or_default();
+            let results = json
+                .get("search")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
             let mut had_results = false;
             for candidate in &results {
                 had_results = true;
-                let qid = candidate.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-                if qid.is_empty() { continue; }
+                let qid = candidate
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if qid.is_empty() {
+                    continue;
+                }
                 if !self.is_disambiguation_page(&qid).await {
-                    let found_label = candidate.get("label").and_then(Value::as_str)
-                        .unwrap_or(label).to_string();
+                    let found_label = candidate
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .unwrap_or(label)
+                        .to_string();
                     return (Some(qid), found_label);
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
             }
-            if had_results { continue; }
+            if had_results {
+                continue;
+            }
         }
         (None, "no_valid_non_disambiguation_entity_found".to_string())
     }
 
-    async fn query_specific_property(&self, subject_qid: &str, object_qid: &str, property_id: &str)
-        -> (Option<bool>, Option<String>)
-    {
+    async fn query_specific_property(
+        &self,
+        subject_qid: &str,
+        object_qid: &str,
+        property_id: &str,
+    ) -> (Option<bool>, Option<String>) {
         let query = format!(
             "ASK {{ {{ wd:{subject_qid} wdt:{property_id} wd:{object_qid} . }} UNION \
              {{ wd:{object_qid} wdt:{property_id} wd:{subject_qid} . }} }}"
         );
-        let resp = self.client.get(&self.sparql_endpoint)
+        let resp = self
+            .client
+            .get(&self.sparql_endpoint)
             .query(&[("query", query.as_str()), ("format", "json")])
             .timeout(Duration::from_secs(15));
         match self.fetch_json(resp).await {
-            Ok(j) => (Some(j.get("boolean").and_then(Value::as_bool).unwrap_or(false)), None),
+            Ok(j) => (
+                Some(j.get("boolean").and_then(Value::as_bool).unwrap_or(false)),
+                None,
+            ),
             Err(e) => (None, Some(e)),
         }
     }
 
-    async fn query_property_neighbors(&self, qid: &str, property_id: &str, limit: usize) -> Vec<String> {
+    async fn query_property_neighbors(
+        &self,
+        qid: &str,
+        property_id: &str,
+        limit: usize,
+    ) -> Vec<String> {
         let query = format!(
             "SELECT DISTINCT ?n WHERE {{ {{ wd:{qid} wdt:{property_id} ?n . }} UNION \
              {{ ?n wdt:{property_id} wd:{qid} . }} }} LIMIT {limit}"
         );
-        let resp = self.client.get(&self.sparql_endpoint)
+        let resp = self
+            .client
+            .get(&self.sparql_endpoint)
             .query(&[("query", query.as_str()), ("format", "json")])
             .timeout(Duration::from_secs(15));
-        let json: Value = match self.fetch_json(resp).await { Ok(j) => j, Err(_) => return vec![] };
-        json.pointer("/results/bindings").and_then(Value::as_array).cloned().unwrap_or_default()
+        let json: Value = match self.fetch_json(resp).await {
+            Ok(j) => j,
+            Err(_) => return vec![],
+        };
+        json.pointer("/results/bindings")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
             .iter()
             .filter_map(|b| b.pointer("/n/value").and_then(Value::as_str))
             .filter_map(|uri| uri.rsplit('/').next())
@@ -299,9 +372,14 @@ impl KbVerifier {
     /// donc appels SPARQL) — deux caps indépendants, exactement comme l'original.
     /// Retourne (chemin, exhausted). exhausted=false => résultat NON CONCLUANT,
     /// jamais à traiter comme une preuve d'absence de chaîne.
-    async fn find_property_chain(&self, subject_qid: &str, object_qid: &str, property_id: &str,
-        max_hops: usize, max_expansions: usize) -> (Option<Vec<(String, String)>>, bool)
-    {
+    async fn find_property_chain(
+        &self,
+        subject_qid: &str,
+        object_qid: &str,
+        property_id: &str,
+        max_hops: usize,
+        max_expansions: usize,
+    ) -> (Option<Vec<(String, String)>>, bool) {
         if subject_qid == object_qid {
             return (Some(vec![]), true);
         }
@@ -319,7 +397,10 @@ impl KbVerifier {
                 continue;
             }
             expansions += 1;
-            for neighbor_qid in self.query_property_neighbors(&current_qid, property_id, 50).await {
+            for neighbor_qid in self
+                .query_property_neighbors(&current_qid, property_id, 50)
+                .await
+            {
                 if neighbor_qid == object_qid {
                     let mut full_path = path.clone();
                     full_path.push((current_qid.clone(), neighbor_qid));
@@ -337,23 +418,35 @@ impl KbVerifier {
         (None, true) // queue vidée naturellement : recherche complète
     }
 
-    async fn query_any_relation_exists(&self, subject_qid: &str, object_qid: &str)
-        -> (Option<bool>, Option<String>)
-    {
+    async fn query_any_relation_exists(
+        &self,
+        subject_qid: &str,
+        object_qid: &str,
+    ) -> (Option<bool>, Option<String>) {
         let query = format!(
             "SELECT ?prop WHERE {{ {{ wd:{subject_qid} ?prop wd:{object_qid} . }} UNION \
              {{ wd:{object_qid} ?prop wd:{subject_qid} . }} }} LIMIT 5"
         );
-        let resp = self.client.get(&self.sparql_endpoint)
+        let resp = self
+            .client
+            .get(&self.sparql_endpoint)
             .query(&[("query", query.as_str()), ("format", "json")])
             .timeout(Duration::from_secs(15));
         match self.fetch_json(resp).await {
             Ok(j) => {
-                let bindings = j.pointer("/results/bindings").and_then(Value::as_array)
-                    .cloned().unwrap_or_default();
+                let bindings = j
+                    .pointer("/results/bindings")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
                 match bindings.first() {
-                    Some(first) => (Some(true),
-                        first.pointer("/prop/value").and_then(Value::as_str).map(String::from)),
+                    Some(first) => (
+                        Some(true),
+                        first
+                            .pointer("/prop/value")
+                            .and_then(Value::as_str)
+                            .map(String::from),
+                    ),
                     None => (Some(false), None),
                 }
             }
@@ -361,8 +454,14 @@ impl KbVerifier {
         }
     }
 
-    fn build_result(&self, found: bool, subject_qid: &str, object_qid: &str,
-        check_method: &str, chain: Option<Vec<(String, String)>>, property_id: Option<&str>
+    fn build_result(
+        &self,
+        found: bool,
+        subject_qid: &str,
+        object_qid: &str,
+        check_method: &str,
+        chain: Option<Vec<(String, String)>>,
+        property_id: Option<&str>,
     ) -> VerificationResult {
         let property_id = property_id.map(String::from);
         if found {
@@ -373,7 +472,8 @@ impl KbVerifier {
                 subject_qid: Some(subject_qid.into()),
                 object_qid: Some(object_qid.into()),
                 check_method: Some(check_method.into()),
-                chain, property_id,
+                chain,
+                property_id,
             }
         } else {
             VerificationResult {
@@ -383,7 +483,8 @@ impl KbVerifier {
                 subject_qid: Some(subject_qid.into()),
                 object_qid: Some(object_qid.into()),
                 check_method: Some(check_method.into()),
-                chain: None, property_id,
+                chain: None,
+                property_id,
             }
         }
     }
@@ -398,11 +499,19 @@ impl KbVerifier {
             "SELECT DISTINCT ?n WHERE {{ {{ wd:{qid} ?p ?n . }} UNION {{ ?n ?p wd:{qid} . }} \
              FILTER(STRSTARTS(STR(?n), \"http://www.wikidata.org/entity/Q\")) }} LIMIT {limit}"
         );
-        let resp = self.client.get(&self.sparql_endpoint)
+        let resp = self
+            .client
+            .get(&self.sparql_endpoint)
             .query(&[("query", query.as_str()), ("format", "json")])
             .timeout(Duration::from_secs(15));
-        let json: Value = match self.fetch_json(resp).await { Ok(j) => j, Err(_) => return HashSet::new() };
-        json.pointer("/results/bindings").and_then(Value::as_array).cloned().unwrap_or_default()
+        let json: Value = match self.fetch_json(resp).await {
+            Ok(j) => j,
+            Err(_) => return HashSet::new(),
+        };
+        json.pointer("/results/bindings")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
             .iter()
             .filter_map(|b| b.pointer("/n/value").and_then(Value::as_str))
             .filter_map(|uri| uri.rsplit('/').next())
@@ -419,11 +528,15 @@ impl KbVerifier {
             "SELECT ?label WHERE {{ wd:{qid} rdfs:label ?label . \
              FILTER(lang(?label) = \"{lang}\" || lang(?label) = \"en\") }} LIMIT 1"
         );
-        let resp = self.client.get(&self.sparql_endpoint)
+        let resp = self
+            .client
+            .get(&self.sparql_endpoint)
             .query(&[("query", query.as_str()), ("format", "json")])
             .timeout(Duration::from_secs(10));
         let json: Value = self.fetch_json(resp).await.ok()?;
-        json.pointer("/results/bindings/0/label/value").and_then(Value::as_str).map(String::from)
+        json.pointer("/results/bindings/0/label/value")
+            .and_then(Value::as_str)
+            .map(String::from)
     }
 
     /// `Some(true)`/`Some(false)` si une relation directe (n'importe quelle
@@ -466,7 +579,9 @@ impl KbVerifier {
         min_common_neighbors: usize,
         lang: &str,
     ) -> Vec<EntanglementHypothesis> {
-        let subject_neighbors = self.query_generic_neighbors(subject_qid, neighbor_limit).await;
+        let subject_neighbors = self
+            .query_generic_neighbors(subject_qid, neighbor_limit)
+            .await;
         if subject_neighbors.is_empty() {
             return Vec::new();
         }
@@ -479,7 +594,9 @@ impl KbVerifier {
                 Some(false) => {}
                 Some(true) | None => continue, // deja lie, ou incertitude reseau -- rien a proposer
             }
-            let object_neighbors = self.query_generic_neighbors(object_qid, neighbor_limit).await;
+            let object_neighbors = self
+                .query_generic_neighbors(object_qid, neighbor_limit)
+                .await;
             if object_neighbors.is_empty() {
                 continue;
             }
@@ -491,7 +608,12 @@ impl KbVerifier {
             let subject_label = self.resolve_label(subject_qid, lang).await;
             let object_label = self.resolve_label(object_qid, lang).await;
             hypotheses.push(EntanglementHypothesis::new(
-                subject_qid, object_qid.as_str(), subject_label, object_label, common, overlap,
+                subject_qid,
+                object_qid.as_str(),
+                subject_label,
+                object_label,
+                common,
+                overlap,
             ));
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -499,9 +621,15 @@ impl KbVerifier {
     }
 
     /// Point d'entrée principal — couche 3a.
-    pub async fn verify_relation(&self, subject: &str, predicate: &str, object: &str,
-        lang: &str, max_hops: usize, max_expansions: usize) -> VerificationResult
-    {
+    pub async fn verify_relation(
+        &self,
+        subject: &str,
+        predicate: &str,
+        object: &str,
+        lang: &str,
+        max_hops: usize,
+        max_expansions: usize,
+    ) -> VerificationResult {
         if self.disabled {
             return VerificationResult {
                 verified: "unchallenged_unproven".into(),
@@ -535,15 +663,17 @@ impl KbVerifier {
         let property_id = predicate_to_property(predicate);
 
         let (found, error, check_method, chain) = if let Some(pid) = property_id {
-            let (f, e) = self.query_specific_property(&subject_qid, &object_qid, pid).await;
+            let (f, e) = self
+                .query_specific_property(&subject_qid, &object_qid, pid)
+                .await;
             let mut method = format!("targeted_property_{pid}");
             let mut chain = None;
             let mut found = f;
 
             if found == Some(false) && is_chainable(pid) {
-                let (chain_hops, exhausted) = self.find_property_chain(
-                    &subject_qid, &object_qid, pid, max_hops, max_expansions
-                ).await;
+                let (chain_hops, exhausted) = self
+                    .find_property_chain(&subject_qid, &object_qid, pid, max_hops, max_expansions)
+                    .await;
                 if let Some(hops) = chain_hops {
                     method = format!("transitive_chain_{pid}_{}_hops", hops.len());
                     chain = Some(hops);
@@ -554,8 +684,15 @@ impl KbVerifier {
             }
             (found, e, method, chain)
         } else {
-            let (f, e) = self.query_any_relation_exists(&subject_qid, &object_qid).await;
-            (f, e, "generic_fallback_any_property_less_reliable".to_string(), None)
+            let (f, e) = self
+                .query_any_relation_exists(&subject_qid, &object_qid)
+                .await;
+            (
+                f,
+                e,
+                "generic_fallback_any_property_less_reliable".to_string(),
+                None,
+            )
         };
 
         match found {
@@ -563,11 +700,20 @@ impl KbVerifier {
                 verified: "unchallenged_unproven".into(),
                 source_url: None,
                 reason: format!("sparql_query_failed: {}", error.unwrap_or_default()),
-                subject_qid: Some(subject_qid), object_qid: Some(object_qid),
-                check_method: Some(check_method), chain: None,
+                subject_qid: Some(subject_qid),
+                object_qid: Some(object_qid),
+                check_method: Some(check_method),
+                chain: None,
                 property_id: property_id.map(String::from),
             },
-            Some(b) => self.build_result(b, &subject_qid, &object_qid, &check_method, chain, property_id),
+            Some(b) => self.build_result(
+                b,
+                &subject_qid,
+                &object_qid,
+                &check_method,
+                chain,
+                property_id,
+            ),
         }
     }
 }
@@ -577,9 +723,12 @@ mod tests {
     #[tokio::test]
     async fn disabled_verifier_makes_no_request() {
         // Endpoint injoignable : si une requete partait, elle echouerait.
-        let mut v = KbVerifier::with_endpoints("http://127.0.0.1:9/search", "http://127.0.0.1:9/sparql");
+        let mut v =
+            KbVerifier::with_endpoints("http://127.0.0.1:9/search", "http://127.0.0.1:9/sparql");
         v.disabled = true;
-        let r = v.verify_relation("Paris", "EQUALS", "France", "fr", 4, 40).await;
+        let r = v
+            .verify_relation("Paris", "EQUALS", "France", "fr", 4, 40)
+            .await;
         assert_eq!(r.verified, "unchallenged_unproven");
         assert!(r.reason.contains("kb_verify_disabled"), "{}", r.reason);
     }

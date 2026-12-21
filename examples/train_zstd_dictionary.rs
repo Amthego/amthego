@@ -19,10 +19,16 @@ use std::collections::HashMap;
 use std::fs;
 
 fn m(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
-fn flat_streams(defines: &[HashMap<String, String>], relations: &[HashMap<String, String>]) -> Vec<u8> {
+fn flat_streams(
+    defines: &[HashMap<String, String>],
+    relations: &[HashMap<String, String>],
+) -> Vec<u8> {
     let streams = encode_structural(defines, relations, &[]);
     let mut flat = Vec::new();
     flat.extend_from_slice(&encode_varint(streams.stable.len() as u32));
@@ -38,23 +44,66 @@ fn flat_streams(defines: &[HashMap<String, String>], relations: &[HashMap<String
 
 type Rows = Vec<HashMap<String, String>>;
 
-
 fn build(n_relations: usize, entity_pool: usize, seed: usize) -> (Rows, Rows) {
-    let ops = ["PERFORM", "ARR.ACCESS", "MAINTAIN", "TRANSMIT_FAITHFUL", "COMMAND", "ENTAILS", "BEFORE", "OPPOSES"];
+    let ops = [
+        "PERFORM",
+        "ARR.ACCESS",
+        "MAINTAIN",
+        "TRANSMIT_FAITHFUL",
+        "COMMAND",
+        "ENTAILS",
+        "BEFORE",
+        "OPPOSES",
+    ];
     let modalities = ["MUST", "MUST_NOT", "MAY", "SHOULD"];
     let types = ["Party", "Obligation", "Asset", "Document", "Event"];
-    let names = ["Tenant", "Landlord", "Rent", "SecurityDeposit", "LeaseAgreement", "Property", "PaymentSchedule", "Inspector", "Buyer", "Seller", "Contract", "Invoice", "Vendor", "Client", "Auditor", "Regulator"];
+    let names = [
+        "Tenant",
+        "Landlord",
+        "Rent",
+        "SecurityDeposit",
+        "LeaseAgreement",
+        "Property",
+        "PaymentSchedule",
+        "Inspector",
+        "Buyer",
+        "Seller",
+        "Contract",
+        "Invoice",
+        "Vendor",
+        "Client",
+        "Auditor",
+        "Regulator",
+    ];
     let mut defines = Vec::new();
     for i in 0..entity_pool {
         let base_name = names[(i + seed) % names.len()];
-        defines.push(m(&[("name", &format!("{base_name}_{seed}_{i}")), ("entity_type", types[(i + seed) % types.len()]), ("id", &format!("e{seed:03}{i:03}"))]));
+        defines.push(m(&[
+            ("name", &format!("{base_name}_{seed}_{i}")),
+            ("entity_type", types[(i + seed) % types.len()]),
+            ("id", &format!("e{seed:03}{i:03}")),
+        ]));
     }
     let mut relations = Vec::new();
     for i in 0..n_relations {
         relations.push(m(&[
             ("type", ops[(i + seed) % ops.len()]),
-            ("subject", &format!("{}_{seed}_{}", names[(i + seed) % names.len()], i % entity_pool.max(1))),
-            ("object", &format!("{}_{seed}_{}", names[(i + seed + 3) % names.len()], (i + 3) % entity_pool.max(1))),
+            (
+                "subject",
+                &format!(
+                    "{}_{seed}_{}",
+                    names[(i + seed) % names.len()],
+                    i % entity_pool.max(1)
+                ),
+            ),
+            (
+                "object",
+                &format!(
+                    "{}_{seed}_{}",
+                    names[(i + seed + 3) % names.len()],
+                    (i + 3) % entity_pool.max(1)
+                ),
+            ),
             ("modality", modalities[(i + seed) % modalities.len()]),
             ("id", &format!("r{seed:03}{i:03}")),
         ]));
@@ -72,7 +121,9 @@ fn main() {
     let mut seed = 0usize;
     for n_rel in [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50] {
         for pool in [1, 2, 3, 5, 8, 12, 20] {
-            if pool > n_rel + 5 { continue; } // eviter des pools absurdement plus grands que le besoin reel
+            if pool > n_rel + 5 {
+                continue;
+            } // eviter des pools absurdement plus grands que le besoin reel
             for _rep in 0..3 {
                 let (defines, relations) = build(n_rel, pool, seed);
                 samples.push(flat_streams(&defines, &relations));
@@ -81,9 +132,13 @@ fn main() {
         }
     }
 
-    println!("Corpus d'entrainement: {} echantillons (seeds 0..{seed})", samples.len());
+    println!(
+        "Corpus d'entrainement: {} echantillons (seeds 0..{seed})",
+        samples.len()
+    );
 
-    let dict_bytes = zstd::dict::from_samples(&samples, 8192).expect("entrainement dictionnaire zstd");
+    let dict_bytes =
+        zstd::dict::from_samples(&samples, 8192).expect("entrainement dictionnaire zstd");
     println!("Dictionnaire genere: {} octets", dict_bytes.len());
 
     let out_path = "src/compression/zstd_amthe_dict.bin";
