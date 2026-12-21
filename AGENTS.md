@@ -356,8 +356,14 @@ Python on 545 documents and 1,655 damaged or hand-written texts
 (`test/auto_vectors.json`, produced by `scripts/make_auto_vectors.py`; also
 checked once on 5,000 documents and 15,000 texts, where the only difference
 was a `serie` date format that JavaScript does not read, `%#m`).
-Go and Java do not have them; from those languages, use the `amthe tree`
-command (below).
+Since 2026-12-21, Go and Java have the eight document forms too, with
+`Diff`/`Apply`: in Go `EncodeSerie`/`DecodeSerie` ... `EncodeRelationnel`
+(and `FormEncoders`/`FormDecoders`, `Forms`, `PyEqual`); in Java
+`Formes.encode(form, data)` / `Formes.decode(form, text)`, `Formes.diff`,
+`Formes.apply`. Same texts, values and refusals as Python on the same vectors
+(`test/formes_vectors.json`; also checked once on 6,000 documents, with no
+difference). They do not have the polymorphic AMTHE (`encode_auto`) yet;
+from those languages, use the `amthe tree` command (below) for that.
 
 Since 2026-12-05, TypeScript also has `verifyPolicy`, `simulatePolicy`,
 `policyBundle` and the local decision engine `LocalPolicy` (embedded mode,

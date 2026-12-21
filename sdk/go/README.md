@@ -60,5 +60,12 @@ Approvals, mandates, revocation and the emergency stop: `PendingApprovals`,
 The indented tree text: `EncodeTreeIndented`, `DecodeTreeIndented` (with
 `Lenient` and expected `Headers`) and `TreeHeaders`, the same text as Python.
 
+The document forms (2026-12-21): `EncodeSerie`, `EncodeGraphe`,
+`EncodeConversation`, `EncodeAppels`, `EncodeMatrice`, `EncodeMixte`,
+`EncodeChangements`, `EncodeRelationnel`, each with its `Decode...`
+(`FormEncoders` / `FormDecoders` by name), and `Diff` / `Apply` (JSON Patch).
+Same texts, values and refusals as Python (`formes_test.go`, on the shared
+vectors).
+
 Encrypted key files (2026-12-21): `ReadPrivateKeyFile`, `EncryptPrivateKey`,
 `DecryptPrivateKey`, the same PEM PKCS#8 as Python, TypeScript and OpenSSL.
