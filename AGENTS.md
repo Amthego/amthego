@@ -354,8 +354,12 @@ TypeScript also has the polymorphic AMTHE: `encodeAuto`/`decodeAuto`,
 text, same token estimates and same `decodeAuto` readings and refusals as
 Python on 545 documents and 1,655 damaged or hand-written texts
 (`test/auto_vectors.json`, produced by `scripts/make_auto_vectors.py`; also
-checked once on 5,000 documents and 15,000 texts, where the only difference
-was a `serie` date format that JavaScript does not read, `%#m`).
+checked on 5,000 documents and 18,000 texts with no difference). Since
+2026-12-21 the `serie` date formats read and write like Python 3.13 and
+glibc in TypeScript, Go and Java: `%Y %m %d %e %H %M %S %%` with the flags
+`-`, `_`, `0`, `#` (`%#m`, `%-d`, `%_3H`...), a width, and `%Om`-style
+modifiers; `^` is refused, as Python refuses it. Checked on 3,000
+hand-written date formats (`scripts/make_formes_vectors.py`).
 Since 2026-12-21, Go and Java have the eight document forms too, with
 `Diff`/`Apply`: in Go `EncodeSerie`/`DecodeSerie` ... `EncodeRelationnel`
 (and `FormEncoders`/`FormDecoders`, `Forms`, `PyEqual`); in Java

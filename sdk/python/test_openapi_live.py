@@ -107,7 +107,7 @@ def test_the_signed_examples_really_verify():
 
 def test_the_document_lists_exactly_the_routes_of_the_router():
     src = ROUTER.read_text()
-    routes = {re.sub(r":(\w+)", r"{\1}", r) for r in re.findall(r'\.route\("([^"]+)"', src)}
+    routes = {re.sub(r":(\w+)", r"{\1}", r) for r in re.findall(r'\.route\(\s*"([^"]+)"', src)}
     # Servie par la couche d'authentification (require_token), pas par le routeur.
     assert '"/v1/dashboard/session"' in src
     routes.add("/v1/dashboard/session")
