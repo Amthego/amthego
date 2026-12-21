@@ -41,6 +41,12 @@ Tests: `mvn test` — the conformance vectors (same bytes and verdicts as
 Python, TypeScript, Go and Rust), then live tests against
 `target/debug/amthe_parser` (skipped if it is not built), TLS included.
 
-Not in this SDK (use Python or TypeScript): mutual TLS, trees, compact Amthe,
-the local decision engine, approvals, revocation, mandates management,
-encrypted key files.
+Also here: the local decision engine (`LocalPolicy`, from a signed bundle),
+compact Amthe (`Compact.encode`, `encodeSymbols`, `decode`,
+`policyToSymbols`; `agent.policyText`, `agent.sendCompact`) and trees
+(`Tree.toRelations`, `fromRelations`, `hash`; `agent.sendTree`,
+`agent.commitTree`, `agent.fetchTree`), with the same texts and hashes as
+Python.
+
+Not in this SDK (use Python or TypeScript): mutual TLS, the indented tree
+text, approvals, revocation, mandates management, encrypted key files.

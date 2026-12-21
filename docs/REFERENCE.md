@@ -790,7 +790,8 @@ Updated 2026-12-19, for 0.2.17.
   limit, and it speaks for one identity under SPIFFE enforcement.
 - The TypeScript SDK has the indented trees but not the document forms. The
   Go and Java SDKs have the local engine (`LocalPolicy`, `when=` conditions
-  included) but neither trees nor compact Amthe.
+  included), compact Amthe and trees, but not the indented tree text,
+  approvals, revocation or mandate management.
 - Published: `amthego` 0.2.17 on PyPI, and the GitHub release
   [v0.2.17](https://github.com/Amthego/amthego/releases/tag/v0.2.17)
   with the server for Linux x86_64 and arm64, macOS arm64 and Intel, and

@@ -381,10 +381,22 @@ guard.run(token, "refund_order", () -> doIt(),
 
 Tests: `cd sdk/go && go test ./...`, `cd sdk/java && mvn test` (vectors,
 then live tests against `target/debug/amthe_parser`, TLS included). Not in
-these SDKs: trees, compact Amthe, approvals, revocation, mandate management,
-encrypted key files. Since 2026-12-19 both have the local engine
+these SDKs: the indented tree text, approvals, revocation, mandate
+management, encrypted key files. Since 2026-12-19 both have the local engine
 (`LocalPolicy`, `when=` conditions included) and `PolicyBundle` /
-`policyBundle`.
+`policyBundle`. Since 2026-12-21 both have compact Amthe and trees, tested
+against the shared vectors (`sdk/typescript/test/compact_vectors.json`,
+`tree_vectors.json`: the same texts, relations, hashes and refusals as
+Python) and live against the server:
+- Go: `Encode`, `EncodeSymbols`, `Decode`, `DecodeReport`,
+  `PolicyToCompact`, `PolicyToSymbols`; `TreeToRelations`,
+  `RelationsToTree`, `TreeHash`, `ParseJSON`; on `Agent`: `SendTree`,
+  `CommitTree`, `FetchTree`, `PolicyView`, `PolicyText`, `SendCompact`.
+  `Rel` and `Object` keep their key order, as the text depends on it.
+- Java: `Compact` and `Tree` (the same functions); on `Agent`: `sendTree`,
+  `commitTree`, `fetchTree`, `policyView`, `policyText`, `sendCompact`.
+  `Tree.parseJson` keeps whole numbers (Long, BigInteger) apart from
+  decimals (Double), as Python does.
 
 ## Public benchmark — attacked policy channel
 
@@ -3093,9 +3105,9 @@ itself. What blocks a tool call before the MCP server runs it is
   by this environment's permissions;
 - a Lean proof of prudence and monotony in author mode for any number of
   rules (Z3 covers up to 8), and of the condition evaluator itself;
-- in Go and Java: trees, compact Amthe, approvals, revocation, mandate
+- in Go and Java: the indented tree text, approvals, revocation, mandate
   management (the local engine, `when` and resources are there since
-  2026-12-19);
+  2026-12-19; compact Amthe and trees since 2026-12-21);
 - a test against the real OPA binary here (download refused in this
   environment; it runs in CI);
 - receipts, OAuth and the framework guards in TypeScript, Go and Java;
