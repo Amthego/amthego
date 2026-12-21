@@ -205,4 +205,39 @@ class LiveTest {
             server.destroy();
         }
     }
+
+    @Test
+    void treeAndCompactAgainstTheServer() throws Exception {
+        assumeTrue(Files.exists(BINARY), "cargo build --bin amthe_parser requis");
+        Path dir = Files.createTempDirectory("amthe_java_tree_");
+        int port = freePort();
+        Process server = start(dir, port);
+        try {
+            Agent owner = agent(dir, "owner_ops", port), src = agent(dir, "shared_src", port), relay = agent(dir, "bot_relay", port);
+            assertTrue(owner.register());
+            assertTrue(src.register());
+            assertTrue(relay.register());
+            // Tree: the source commits, a relay sends it, a changed copy is refused, it reads back the same.
+            Object doc = Tree.parseJson("{\"client\":\"c_7\",\"orders\":[{\"id\":\"o1\",\"total\":80.5,\"lines\":[{\"item\":\"gpu\",\"qty\":2},{\"item\":\"lic\",\"qty\":1}]}]}");
+            String tid = "tree_java_1";
+            String salt = src.commitTree(doc, tid);
+            Response ok = (Response) relay.sendTree("server", doc, tid, src.name, salt)[1];
+            assertFalse("tree_rejected".equals(ok.intent.get("purpose")), ok.raw);
+            Object changed = Tree.parseJson("{\"client\":\"c_7\",\"orders\":[{\"id\":\"o1\",\"total\":8,\"lines\":[{\"item\":\"gpu\",\"qty\":2},{\"item\":\"lic\",\"qty\":1}]}]}");
+            Response bad = (Response) relay.sendTree("server", changed, tid, src.name, salt)[1];
+            assertEquals("tree_rejected", bad.intent.get("purpose"), bad.raw);
+            assertEquals(Tree.pyJson(doc), Tree.pyJson(relay.fetchTree(tid, src.name)));
+            // Compact: rules written in compact Amthe, applied, policy read back in symbols.
+            Response r = owner.sendCompact("server", "bot_relay !wipe_db \"production\"\nbot_relay ?refund_order <=100");
+            assertFalse("error".equals(r.meta.get("status")), r.raw);
+            String text = relay.policyText("symboles");
+            assertTrue(text.contains("!wipe_db \"production\""), text);
+            assertTrue(text.contains("?refund_order <=100"), text);
+            assertThrows(ActionDenied.class, () -> relay.authorize("wipe_db"));
+            relay.authorize("refund_order", new Agent.Options().amount("50"));
+            assertThrows(ActionDenied.class, () -> relay.authorize("refund_order", new Agent.Options().amount("500")));
+        } finally {
+            server.destroyForcibly().waitFor();
+        }
+    }
 }

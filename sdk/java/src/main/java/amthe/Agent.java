@@ -250,4 +250,77 @@ public final class Agent {
         for (Wire.Block b : r.blocks) if (b.name().equals("POLICY_RULE")) rules.add(b.fields());
         return rules;
     }
+
+    // ---- trees and compact Amthe (2026-12-21) ----
+
+    private Response sendTo(String receiver, List<Map<String, String>> rels) throws Exception {
+        Map<String, String> in = new LinkedHashMap<>();
+        if (receiver != null && !receiver.isEmpty()) in.put("receiver", receiver);
+        return send("inform", rels, in);
+    }
+
+    /** Sends a nested JSON document (see {@link Tree#toRelations}); returns {treeId, response}. treeId null picks a fresh one. */
+    public Object[] sendTree(String receiver, Object tree, String treeId, String source, String nonce) throws Exception {
+        String id = treeId != null ? treeId : "tree_" + newId().substring(0, 12);
+        return new Object[] {id, sendTo(receiver, Tree.toRelations(tree, id, source, nonce))};
+    }
+
+    /** The SOURCE commits to a tree (a signed hash, with a salt); returns the nonce the sender must pass. */
+    public String commitTree(Object tree, String treeId) throws Exception {
+        byte[] b = new byte[16];
+        new java.security.SecureRandom().nextBytes(b);
+        String nonce = java.util.HexFormat.of().formatHex(b);
+        String digest = Tree.hash(Tree.toRelations(tree, treeId, name, nonce), treeId);
+        Map<String, String> rel = new LinkedHashMap<>();
+        rel.put("type", "tree_commit");
+        rel.put("subject", treeId);
+        rel.put("object", digest);
+        Response r = sendRelations(List.of(rel));
+        if ("error".equals(r.meta.get("status"))) throw new IllegalStateException("tree_commit refuse : " + r.raw);
+        return nonce;
+    }
+
+    /** Reads a tree back (its last version, or the one that claims {@code source}, if not null). */
+    public Object fetchTree(String treeId, String source) throws Exception {
+        Map<String, String> in = new LinkedHashMap<>();
+        in.put("tree", treeId);
+        in.put("request_id", newId());
+        if (source != null && !source.isEmpty()) in.put("source", source);
+        Response r = send("tree_query", null, in);
+        if (!"tree".equals(r.intent.get("purpose"))) {
+            throw new IllegalStateException("arbre refuse : " + r.intent.getOrDefault("reason", r.intent.get("purpose")));
+        }
+        List<Map<String, String>> rels = new ArrayList<>();
+        for (Wire.Block b : r.blocks) if (b.name().equals("RELATION")) rels.add(b.fields());
+        return Tree.fromRelations(rels, treeId);
+    }
+
+    /** The effective policy as {@link Compact#policyToCompact} and {@link Compact#policyToSymbols} read it. */
+    public Compact.PolicyView policyView() throws Exception {
+        Response r = send("policy_query", null, Map.of("request_id", newId()));
+        if (!"policy".equals(r.intent.get("purpose"))) {
+            throw new IllegalStateException("policy_query refuse : " + r.intent.getOrDefault("reason", r.intent.get("purpose")));
+        }
+        Compact.PolicyView v = new Compact.PolicyView();
+        v.defaultDecision = r.intent.getOrDefault("default", "allow");
+        for (Wire.Block b : r.blocks) {
+            if (b.name().equals("POLICY_IGNORED")) v.ignored.add(b.fields());
+            if (!b.name().equals("POLICY_RULE")) continue;
+            Map<String, String> e = new LinkedHashMap<>(b.fields());
+            String d = e.remove("decision");
+            ("required".equals(d) ? v.required : "permitted".equals(d) ? v.permitted : v.forbidden).add(e);
+        }
+        return v;
+    }
+
+    /** The effective policy written for a model: "compact", or "symboles" (the shortest, and the default). */
+    public String policyText(String fmt) throws Exception {
+        Compact.PolicyView v = policyView();
+        return "compact".equals(fmt) ? Compact.policyToCompact(v) : Compact.policyToSymbols(v);
+    }
+
+    /** Relations written in compact Amthe (by a model), read back without guessing, signed and sent. */
+    public Response sendCompact(String receiver, String text) throws Exception {
+        return sendTo(receiver, Compact.decode(text));
+    }
 }
