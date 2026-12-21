@@ -125,6 +125,10 @@ refusé. Pour désactiver une vérification, il faut le dire :
   `policyBundle`, et le moteur local `LocalPolicy`, qui décide en environ
   1 µs à partir d'un paquet signé par le serveur (mêmes décisions que le
   serveur ; voir `AGENTS.md`, « Embedded mode »).
+- **Rejeu d'une décision (2026-12-21) :** `replayDecision({ seq })` redécide
+  une décision inscrite avec la politique d'alors et celle d'aujourd'hui, et
+  dit si l'agent, un changement de politique ou une ambiguïté est en cause
+  (spec 8.2.1).
 - Pas encore en TypeScript : les reçus d'exécution, le pont OAuth et les
   gardes pour LangChain ou l'OpenAI Agents SDK (en Python seulement).
 - Même fichier de clé que le SDK Python (`~/.amthe/agent_<nom>.key`, en

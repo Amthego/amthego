@@ -2817,7 +2817,10 @@ amthe audit replay 42                        # or: amthe audit replay sha256:...
 # VERDICT : agent_misbehaved (explicit_forbidden) -- ...
 ```
 
-Python: `owner.replay_decision(seq)` or `replay_decision(audit_hash=...)`.
+Python: `owner.replay_decision(seq)` or `replay_decision(audit_hash=...)`;
+TypeScript: `replayDecision({ seq })` / `({ auditHash })`; Go:
+`ReplayDecision(seq, "")` / `(-1, auditHash)`; Java: `replayDecision(seq, null)` /
+`(null, auditHash)`.
 The server decides the recorded request again, at its recorded time and
 with the totals authorized before it, once with the policy as it was before
 that audit link (relations are never deleted) and once with today's. Verdict:

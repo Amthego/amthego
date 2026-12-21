@@ -341,6 +341,63 @@ func (a *Agent) Policy() (Fields, []Fields, error) {
 	return r.Intent, rules, nil
 }
 
+// DecisionReplay is the answer of ReplayDecision (spec 8.2.1).
+type DecisionReplay struct {
+	Verdict, Why, Seq, AuditHash, Agent, Action, Amount, At string
+	// Recorded, Then and Today: allowed, reason, rule, rule_text, conflict,
+	// superseded, policy_hash (Recorded: allowed, reason, rule).
+	Recorded, Then, Today Fields
+}
+
+// ReplayDecision decides an old action request again (audit link `seq`, or
+// `auditHash` when seq is negative), once with the policy as it was before
+// that link and once with today's: same request, same moment, same totals.
+// Nothing is stored. An author replays any decision; an agent, its own.
+// Verdict: agent_misbehaved, policy_changed, ambiguous, consistent,
+// outside_policy or not_reproduced.
+func (a *Agent) ReplayDecision(seq int64, auditHash string) (*DecisionReplay, error) {
+	intent := Fields{"request_id": newID()}
+	switch {
+	case seq >= 0 && auditHash == "":
+		intent["seq"] = strconv.FormatInt(seq, 10)
+	case seq < 0 && auditHash != "":
+		intent["audit_hash"] = auditHash
+	default:
+		return nil, fmt.Errorf("give seq (>= 0) OR auditHash")
+	}
+	r, err := a.Send("decision_replay", nil, intent)
+	if err != nil {
+		return nil, err
+	}
+	if r.Intent["purpose"] != "decision_replayed" {
+		reason := r.Intent["reason"]
+		if reason == "" {
+			reason = r.Intent["purpose"]
+		}
+		return nil, &ControlDenied{"decision_replay", reason, r}
+	}
+	when := func(w string) Fields {
+		out := Fields{}
+		for _, b := range r.Blocks {
+			if b.Name == "REPLAY" && b.Fields["when"] == w {
+				for k, v := range b.Fields {
+					if k != "when" {
+						out[k] = v
+					}
+				}
+				break
+			}
+		}
+		return out
+	}
+	i := r.Intent
+	return &DecisionReplay{
+		Verdict: i["verdict"], Why: i["why"], Seq: i["seq"], AuditHash: i["audit_hash"],
+		Agent: i["agent"], Action: i["action"], Amount: i["amount"], At: i["at"],
+		Recorded: when("recorded"), Then: when("then"), Today: when("today"),
+	}, nil
+}
+
 // PolicyBundle asks the server for the signed policy bundle of this agent
 // (or of `agent`, if the server allows it), for LocalPolicy.Load:
 //

@@ -241,6 +241,59 @@ public final class Agent {
         return new String[] {b, r.intent.getOrDefault("bundle_sig", "")};
     }
 
+    /**
+     * Answer of {@link #replayDecision} (spec 8.2.1). {@code recorded}, {@code then} and
+     * {@code today}: allowed, reason, rule, rule_text, conflict, superseded, policy_hash.
+     */
+    public record DecisionReplay(
+            String verdict,
+            String why,
+            String seq,
+            String auditHash,
+            String agent,
+            String action,
+            String amount,
+            String at,
+            Map<String, String> recorded,
+            Map<String, String> then,
+            Map<String, String> today) {}
+
+    /**
+     * Decides an old action request again (audit link {@code seq}, or {@code auditHash} when seq
+     * is null), once with the policy as it was before that link and once with today's: same
+     * request, same moment, same totals. Nothing is stored. An author replays any decision; an
+     * agent, its own. Verdict: agent_misbehaved, policy_changed, ambiguous, consistent,
+     * outside_policy or not_reproduced.
+     */
+    public DecisionReplay replayDecision(Long seq, String auditHash) throws Exception {
+        Map<String, String> intent = new java.util.LinkedHashMap<>();
+        intent.put("request_id", newId());
+        if (seq != null && seq >= 0 && auditHash == null) intent.put("seq", Long.toString(seq));
+        else if (seq == null && auditHash != null && !auditHash.isEmpty()) intent.put("audit_hash", auditHash);
+        else throw new IllegalArgumentException("give seq (>= 0) OR auditHash");
+        Response r = send("decision_replay", null, intent);
+        if (!"decision_replayed".equals(r.intent.get("purpose"))) {
+            throw new ControlDenied("decision_replay", r.intent.getOrDefault("reason", r.intent.getOrDefault("purpose", "refuse")), r);
+        }
+        java.util.function.Function<String, Map<String, String>> when = w -> {
+            Map<String, String> out = new java.util.LinkedHashMap<>();
+            for (Wire.Block b : r.blocks) {
+                if (b.name().equals("REPLAY") && w.equals(b.fields().get("when"))) {
+                    out.putAll(b.fields());
+                    out.remove("when");
+                    break;
+                }
+            }
+            return out;
+        };
+        Map<String, String> i = r.intent;
+        return new DecisionReplay(
+                i.getOrDefault("verdict", ""), i.getOrDefault("why", ""), i.getOrDefault("seq", ""),
+                i.getOrDefault("audit_hash", ""), i.getOrDefault("agent", ""), i.getOrDefault("action", ""),
+                i.getOrDefault("amount", "none"), i.getOrDefault("at", ""),
+                when.apply("recorded"), when.apply("then"), when.apply("today"));
+    }
+
     /** Effective policy (section 8): the POLICY_RULE blocks. */
     public List<Map<String, String>> policy() throws Exception {
         Response r = send("policy_query", null, Map.of("request_id", newId()));
