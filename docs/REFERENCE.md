@@ -792,7 +792,7 @@ Updated 2026-12-19, for 0.2.17.
 - The TypeScript SDK has the indented trees but not the document forms. The
   Go and Java SDKs have the local engine (`LocalPolicy`, `when=` conditions
   included), compact Amthe, trees, approvals, mandates, revocation and the
-  emergency stop, but not the indented tree text.
+  emergency stop and the indented tree text.
 - Published: `amthego` 0.2.17 on PyPI, and the GitHub release
   [v0.2.17](https://github.com/Amthego/amthego/releases/tag/v0.2.17)
   with the server for Linux x86_64 and arm64, macOS arm64 and Intel, and
