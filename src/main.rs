@@ -6,6 +6,8 @@ use amthe_parser::server::AmtheNativeServer;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // AMTHE_TEST_PG_URL ne vaut que pour les tests de la bibliotheque.
+    amthe_parser::db::disable_test_database();
     // Backend reel pour log::info!/warn!/error! (arbitrage.rs, quorum_wire.rs,
     // handler.rs) -- sans ca ces appels ne vont nulle part (trouvaille de
     // l'audit du 15 octobre 2026, Cargo.toml 2026-10-29). RUST_LOG=info par
@@ -47,10 +49,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "🔀 AMTHE_SHARED_DATABASE=1 : d'autres serveurs partages peuvent utiliser cette base"
         );
     }
-    let _db_lock = match amthe_parser::server::server_lock("amthe_adn.db", shared) {
+    let _db_lock = match amthe_parser::server::lock_database("amthe_adn.db", shared) {
         Ok(f) => f,
         Err(msg) => {
-            eprintln!("❌ Demarrage impossible : {msg} (AMTHE_SHARED_DATABASE=1 sur chaque serveur pour plusieurs serveurs sur une machine)");
+            eprintln!("❌ Demarrage impossible : {msg} (AMTHE_SHARED_DATABASE=1 sur chaque serveur pour plusieurs serveurs sur une meme base)");
             std::process::exit(1);
         }
     };

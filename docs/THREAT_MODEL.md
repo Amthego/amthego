@@ -254,7 +254,8 @@ must be configured, and the evidence.
   `AMTHE_SHARED_DATABASE=1` (since 2026-12-22): one audit chain, caps,
   single use and mandates hold across servers, tested with real processes
   racing (`sdk/python/test_shared_database_live.py`). Several machines still
-  need PostgreSQL (not done). Without `AMTHE_SHARED_DATABASE`, a second server
+  use PostgreSQL (`AMTHE_DATABASE_URL`, `--features postgres`, same tests run
+  against it, TLS required to a remote database). Without `AMTHE_SHARED_DATABASE`, a second server
   on the same database refuses to start (since 2026-12-22).
   Before, it started, and its decisions were missing from the audit chain
   while its tokens were issued (confirmed by experiment,

@@ -3397,3 +3397,16 @@ something is unused.
   totals to recording the amount; `!write_tx.ok()` refuses with `store_busy`.
 - Tests: `sdk/python/test_shared_database_live.py`. Report:
   `docs/RED_TEAM_2026-12-22_MULTI.md`.
+
+## PostgreSQL (2026-12-22)
+
+- `src/db.rs`: `db::Conn` is SQLite or PostgreSQL (feature `postgres`).
+  `AdnStore` writes SQLite SQL only; `db::pg::translate` converts it. New SQL
+  must work on both: run `AMTHE_TEST_PG_URL=postgres://... cargo test
+  --features postgres`. Avoid scalar `MAX(a,b)`, booleans summed, an untyped
+  `? IS NULL` (write `CAST(? AS INTEGER) IS NULL`), and `rowid` on a table not
+  listed in `AdnStore::init_schema`.
+- The PostgreSQL client runs on its own thread per connection (the sync
+  `postgres` crate cannot run inside tokio).
+- A throwaway PostgreSQL for tests: `initdb -U amthe --auth=trust`, then
+  `pg_ctl -o "-p 55432 -c listen_addresses=127.0.0.1"` (as a non-root user).

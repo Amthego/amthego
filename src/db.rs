@@ -1,0 +1,1543 @@
+//! Connexion a la base du serveur (2026-12-22) : SQLite par defaut,
+//! PostgreSQL avec la feature `postgres` (plusieurs serveurs sur plusieurs
+//! machines, `docs/MULTI_SERVER_PLAN.md`).
+//!
+//! `AdnStore` ecrit son SQL une seule fois, dans le dialecte SQLite. Ici :
+//! - SQLite : passe tel quel a rusqlite ;
+//! - PostgreSQL : chaque requete est traduite (`pg::translate`) : `?N` en
+//!   `$N`, types (`INTEGER` en `BIGINT`, `REAL`, `BLOB`), `INSERT OR IGNORE`,
+//!   `INSERT OR REPLACE` (selon la cle primaire), `LIKE` (insensible a la
+//!   casse, comme SQLite), `IS ?` (egalite qui accepte NULL), declencheurs.
+//!   Les valeurs passent par les types de rusqlite (`Value`) : la meme
+//!   conversion que SQLite a la lecture (un entier lu en `bool`, etc.).
+//!
+//! Transactions : `BEGIN` prend, en plus, un verrou consultatif PostgreSQL
+//! (`pg_advisory_xact_lock`) : un seul ecrivain a la fois entre tous les
+//! serveurs, comme le verrou d'ecriture de SQLite. Dans une transaction,
+//! chaque requete est dans un point de sauvegarde : une erreur annule la
+//! requete seule, pas la transaction (comme SQLite).
+//!
+//! Les erreurs restent des `rusqlite::Error` (`SqliteFailure` avec le code
+//! SQLite equivalent : contrainte, occupe, erreur), pour ne rien changer aux
+//! appelants.
+
+use rusqlite::types::{FromSql, FromSqlError, ToSqlOutput, Value, ValueRef};
+use rusqlite::ToSql;
+
+pub type Result<T> = std::result::Result<T, rusqlite::Error>;
+
+fn owned(v: ValueRef<'_>) -> Value {
+    match v {
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(i) => Value::Integer(i),
+        ValueRef::Real(f) => Value::Real(f),
+        ValueRef::Text(t) => Value::Text(String::from_utf8_lossy(t).into_owned()),
+        ValueRef::Blob(b) => Value::Blob(b.to_vec()),
+    }
+}
+
+fn value_of<T: ToSql + ?Sized>(p: &T) -> Result<Value> {
+    Ok(match p.to_sql()? {
+        ToSqlOutput::Borrowed(v) => owned(v),
+        ToSqlOutput::Owned(v) => v,
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    })
+}
+
+/// Parametres d'une requete : les memes formes que rusqlite (`params![..]`,
+/// `[a, b]`, `[]`, `&[&dyn ToSql]`), plus `Vec<Value>`.
+pub trait Params {
+    fn into_values(self) -> Result<Vec<Value>>;
+}
+
+impl Params for [&(dyn ToSql + Send + Sync); 0] {
+    fn into_values(self) -> Result<Vec<Value>> {
+        Ok(Vec::new())
+    }
+}
+
+impl Params for () {
+    fn into_values(self) -> Result<Vec<Value>> {
+        Ok(Vec::new())
+    }
+}
+
+impl Params for &[&dyn ToSql] {
+    fn into_values(self) -> Result<Vec<Value>> {
+        self.iter().map(|p| value_of(*p)).collect()
+    }
+}
+
+impl Params for Vec<Value> {
+    fn into_values(self) -> Result<Vec<Value>> {
+        Ok(self)
+    }
+}
+
+impl Params for &[Value] {
+    fn into_values(self) -> Result<Vec<Value>> {
+        Ok(self.to_vec())
+    }
+}
+
+macro_rules! params_for_arrays {
+    ($($N:literal)+) => {$(
+        impl<T: ToSql + ?Sized> Params for &[&T; $N] {
+            fn into_values(self) -> Result<Vec<Value>> {
+                self.iter().map(|p| value_of(*p)).collect()
+            }
+        }
+        impl<T: ToSql> Params for [T; $N] {
+            fn into_values(self) -> Result<Vec<Value>> {
+                self.iter().map(|p| value_of(p)).collect()
+            }
+        }
+    )+};
+}
+
+params_for_arrays!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32);
+
+/// Index d'une colonne : position ou nom.
+pub trait ColIndex {
+    fn index(&self, names: &[String]) -> Result<usize>;
+}
+
+impl ColIndex for usize {
+    fn index(&self, names: &[String]) -> Result<usize> {
+        if *self < names.len() {
+            Ok(*self)
+        } else {
+            Err(rusqlite::Error::InvalidColumnIndex(*self))
+        }
+    }
+}
+
+impl ColIndex for &str {
+    fn index(&self, names: &[String]) -> Result<usize> {
+        names
+            .iter()
+            .position(|n| n.eq_ignore_ascii_case(self))
+            .ok_or_else(|| rusqlite::Error::InvalidColumnName(self.to_string()))
+    }
+}
+
+/// Une ligne de resultat (valeurs deja lues).
+pub struct Row<'a> {
+    vals: &'a [Value],
+    names: &'a [String],
+}
+
+impl Row<'_> {
+    pub fn get<I: ColIndex, T: FromSql>(&self, idx: I) -> Result<T> {
+        let i = idx.index(self.names)?;
+        let v = ValueRef::from(&self.vals[i]);
+        T::column_result(v).map_err(|e| match e {
+            FromSqlError::InvalidType => {
+                rusqlite::Error::InvalidColumnType(i, self.names[i].clone(), v.data_type())
+            }
+            FromSqlError::OutOfRange(n) => rusqlite::Error::IntegralValueOutOfRange(i, n),
+            other => rusqlite::Error::FromSqlConversionFailure(i, v.data_type(), Box::new(other)),
+        })
+    }
+
+    pub fn get_ref<I: ColIndex>(&self, idx: I) -> Result<ValueRef<'_>> {
+        let i = idx.index(self.names)?;
+        Ok(ValueRef::from(&self.vals[i]))
+    }
+}
+
+fn sqlite_rows(
+    stmt: &mut rusqlite::Statement<'_>,
+    vals: Vec<Value>,
+) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
+    let names: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
+    let n = names.len();
+    let mut rows = stmt.query(rusqlite::params_from_iter(vals.iter()))?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        let mut v = Vec::with_capacity(n);
+        for i in 0..n {
+            v.push(owned(r.get_ref(i)?));
+        }
+        out.push(v);
+    }
+    Ok((names, out))
+}
+
+fn map_rows<T, F>(names: &[String], rows: &[Vec<Value>], mut f: F) -> Vec<Result<T>>
+where
+    F: FnMut(&Row<'_>) -> Result<T>,
+{
+    rows.iter().map(|vals| f(&Row { vals, names })).collect()
+}
+
+pub enum Conn {
+    Sqlite(rusqlite::Connection),
+    #[cfg(feature = "postgres")]
+    Pg(pg::PgConn),
+}
+
+enum StmtInner<'c> {
+    Sqlite(rusqlite::Statement<'c>),
+    SqliteCached(rusqlite::CachedStatement<'c>),
+    #[cfg(feature = "postgres")]
+    Pg(&'c pg::PgConn, String),
+}
+
+pub struct Statement<'c> {
+    inner: StmtInner<'c>,
+}
+
+impl Statement<'_> {
+    fn rows<P: Params>(&mut self, params: P) -> Result<(Vec<String>, Vec<Vec<Value>>)> {
+        let vals = params.into_values()?;
+        match &mut self.inner {
+            StmtInner::Sqlite(s) => sqlite_rows(s, vals),
+            StmtInner::SqliteCached(s) => sqlite_rows(s, vals),
+            #[cfg(feature = "postgres")]
+            StmtInner::Pg(c, sql) => c.query(sql, vals),
+        }
+    }
+
+    /// Toutes les lignes, lues d'avance, puis `f` sur chacune.
+    pub fn query_map<P: Params, T, F>(
+        &mut self,
+        params: P,
+        f: F,
+    ) -> Result<std::vec::IntoIter<Result<T>>>
+    where
+        F: FnMut(&Row<'_>) -> Result<T>,
+    {
+        let (names, rows) = self.rows(params)?;
+        Ok(map_rows(&names, &rows, f).into_iter())
+    }
+
+    pub fn query_row<P: Params, T, F>(&mut self, params: P, f: F) -> Result<T>
+    where
+        F: FnOnce(&Row<'_>) -> Result<T>,
+    {
+        let (names, rows) = self.rows(params)?;
+        match rows.first() {
+            Some(vals) => f(&Row {
+                vals,
+                names: &names,
+            }),
+            None => Err(rusqlite::Error::QueryReturnedNoRows),
+        }
+    }
+
+    pub fn execute<P: Params>(&mut self, params: P) -> Result<usize> {
+        let vals = params.into_values()?;
+        match &mut self.inner {
+            StmtInner::Sqlite(s) => s.execute(rusqlite::params_from_iter(vals.iter())),
+            StmtInner::SqliteCached(s) => s.execute(rusqlite::params_from_iter(vals.iter())),
+            #[cfg(feature = "postgres")]
+            StmtInner::Pg(c, sql) => c.execute(sql, vals),
+        }
+    }
+}
+
+pub struct Transaction<'c> {
+    conn: &'c Conn,
+    done: bool,
+}
+
+impl Transaction<'_> {
+    pub fn commit(mut self) -> Result<()> {
+        self.done = true;
+        self.conn.execute_batch("COMMIT")
+    }
+}
+
+impl std::ops::Deref for Transaction<'_> {
+    type Target = Conn;
+    fn deref(&self) -> &Conn {
+        self.conn
+    }
+}
+
+impl Drop for Transaction<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+    }
+}
+
+static NO_TEST_HOOK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Le serveur (main.rs) l'appelle au demarrage : AMTHE_TEST_PG_URL ne vaut
+/// que pour les tests de la bibliotheque, jamais pour un vrai serveur.
+pub fn disable_test_database() {
+    NO_TEST_HOOK.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(feature = "postgres")]
+fn test_pg_url() -> Option<String> {
+    if NO_TEST_HOOK.load(std::sync::atomic::Ordering::SeqCst) {
+        return None;
+    }
+    std::env::var("AMTHE_TEST_PG_URL")
+        .ok()
+        .filter(|u| !u.trim().is_empty())
+}
+
+/// `postgres://` ou `postgresql://`.
+pub fn is_postgres_url(location: &str) -> bool {
+    let l = location.trim_start().to_ascii_lowercase();
+    l.starts_with("postgres://") || l.starts_with("postgresql://")
+}
+
+impl Conn {
+    /// Chemin SQLite (ou ":memory:"), ou URL PostgreSQL.
+    pub fn open(location: &str) -> Result<Conn> {
+        if is_postgres_url(location) {
+            // AMTHE_DATABASE_SCHEMA : un schema a soi dans une base partagee
+            // (cree s'il manque).
+            #[cfg(feature = "postgres")]
+            return Ok(Conn::Pg(pg::PgConn::connect(
+                location,
+                std::env::var("AMTHE_DATABASE_SCHEMA")
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+            )?));
+            #[cfg(not(feature = "postgres"))]
+            return Err(rusqlite::Error::InvalidParameterName(
+                "base PostgreSQL demandee, mais ce binaire est compile sans la feature `postgres`"
+                    .into(),
+            ));
+        }
+        // Tests contre PostgreSQL (feature `postgres` seulement) :
+        // AMTHE_TEST_PG_URL fait ouvrir chaque base SQLite des tests comme un
+        // schema PostgreSQL propre a son chemin (":memory:" : un schema neuf).
+        #[cfg(feature = "postgres")]
+        if let Some(url) = test_pg_url() {
+            return Ok(Conn::Pg(pg::PgConn::connect(
+                &url,
+                Some(pg::test_schema_for(location)),
+            )?));
+        }
+        Ok(Conn::Sqlite(rusqlite::Connection::open(location)?))
+    }
+
+    pub fn from_sqlite(c: rusqlite::Connection) -> Conn {
+        Conn::Sqlite(c)
+    }
+
+    pub fn is_postgres(&self) -> bool {
+        !matches!(self, Conn::Sqlite(_))
+    }
+
+    /// La connexion SQLite, pour ce qui n'existe qu'en SQLite (`VACUUM INTO`).
+    pub fn sqlite(&self) -> Option<&rusqlite::Connection> {
+        match self {
+            Conn::Sqlite(c) => Some(c),
+            #[cfg(feature = "postgres")]
+            _ => None,
+        }
+    }
+
+    pub fn execute<P: Params>(&self, sql: &str, params: P) -> Result<usize> {
+        let vals = params.into_values()?;
+        match self {
+            Conn::Sqlite(c) => c.execute(sql, rusqlite::params_from_iter(vals.iter())),
+            #[cfg(feature = "postgres")]
+            Conn::Pg(c) => c.execute(sql, vals),
+        }
+    }
+
+    pub fn execute_batch(&self, sql: &str) -> Result<()> {
+        match self {
+            Conn::Sqlite(c) => c.execute_batch(sql),
+            #[cfg(feature = "postgres")]
+            Conn::Pg(c) => c.batch(sql),
+        }
+    }
+
+    pub fn query_row<P: Params, T, F>(&self, sql: &str, params: P, f: F) -> Result<T>
+    where
+        F: FnOnce(&Row<'_>) -> Result<T>,
+    {
+        self.prepare(sql)?.query_row(params, f)
+    }
+
+    pub fn prepare(&self, sql: &str) -> Result<Statement<'_>> {
+        Ok(Statement {
+            inner: match self {
+                Conn::Sqlite(c) => StmtInner::Sqlite(c.prepare(sql)?),
+                #[cfg(feature = "postgres")]
+                Conn::Pg(c) => StmtInner::Pg(c, sql.to_string()),
+            },
+        })
+    }
+
+    pub fn prepare_cached(&self, sql: &str) -> Result<Statement<'_>> {
+        Ok(Statement {
+            inner: match self {
+                Conn::Sqlite(c) => StmtInner::SqliteCached(c.prepare_cached(sql)?),
+                #[cfg(feature = "postgres")]
+                Conn::Pg(c) => StmtInner::Pg(c, sql.to_string()),
+            },
+        })
+    }
+
+    /// Transaction annulee si elle n'est pas validee (`commit`), comme
+    /// `rusqlite::Connection::unchecked_transaction`.
+    pub fn transaction(&self) -> Result<Transaction<'_>> {
+        self.execute_batch("BEGIN DEFERRED")?;
+        Ok(Transaction {
+            conn: self,
+            done: false,
+        })
+    }
+
+    pub fn is_autocommit(&self) -> bool {
+        match self {
+            Conn::Sqlite(c) => c.is_autocommit(),
+            #[cfg(feature = "postgres")]
+            Conn::Pg(c) => !c.in_transaction(),
+        }
+    }
+
+    pub fn last_insert_rowid(&self) -> i64 {
+        match self {
+            Conn::Sqlite(c) => c.last_insert_rowid(),
+            #[cfg(feature = "postgres")]
+            Conn::Pg(c) => c
+                .query("SELECT lastval()", Vec::new())
+                .ok()
+                .and_then(|(_, rows)| rows.first().and_then(|r| r.first().cloned()))
+                .and_then(|v| match v {
+                    Value::Integer(i) => Some(i),
+                    _ => None,
+                })
+                .unwrap_or(0),
+        }
+    }
+
+    /// Change quand la base a ete ecrite (par un autre serveur, ou -- en
+    /// PostgreSQL -- par n'importe qui, ce serveur compris : on relit alors
+    /// pour rien, jamais trop peu).
+    pub fn data_version(&self) -> Result<String> {
+        match self {
+            Conn::Sqlite(c) => c
+                .query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
+                .map(|v| v.to_string()),
+            #[cfg(feature = "postgres")]
+            Conn::Pg(c) => {
+                let (_, rows) = c.query("SELECT pg_current_wal_lsn()::text", Vec::new())?;
+                match rows.first().and_then(|r| r.first()) {
+                    Some(Value::Text(s)) => Ok(s.clone()),
+                    _ => Err(rusqlite::Error::QueryReturnedNoRows),
+                }
+            }
+        }
+    }
+
+    /// Verrou du serveur sur la base, tenu tant que la connexion vit :
+    /// exclusif (un seul serveur) ou partage (AMTHE_SHARED_DATABASE=1).
+    /// PostgreSQL seulement (SQLite : fichier `<db>.server.lock`).
+    #[cfg_attr(not(feature = "postgres"), allow(unused_variables))]
+    pub fn try_server_lock(&self, shared: bool) -> Result<bool> {
+        match self {
+            Conn::Sqlite(_) => Err(rusqlite::Error::InvalidQuery),
+            #[cfg(feature = "postgres")]
+            Conn::Pg(c) => {
+                let f = if shared {
+                    "pg_try_advisory_lock_shared"
+                } else {
+                    "pg_try_advisory_lock"
+                };
+                let (_, rows) = c.query(
+                    &format!("SELECT {f}(hashtext(current_schema() || ':amthe_server'))"),
+                    Vec::new(),
+                )?;
+                Ok(matches!(
+                    rows.first().and_then(|r| r.first()),
+                    Some(Value::Integer(1))
+                ))
+            }
+        }
+    }
+
+    /// Creation du schema : un serveur a la fois (PostgreSQL ; rien en SQLite).
+    #[cfg_attr(not(feature = "postgres"), allow(unused_variables))]
+    pub fn schema_lock(&self, on: bool) -> Result<()> {
+        match self {
+            Conn::Sqlite(_) => Ok(()),
+            #[cfg(feature = "postgres")]
+            Conn::Pg(c) => {
+                let f = if on {
+                    "pg_advisory_lock"
+                } else {
+                    "pg_advisory_unlock"
+                };
+                c.query(
+                    &format!("SELECT {f}(hashtext(current_schema() || ':amthe_schema'))::text"),
+                    Vec::new(),
+                )
+                .map(|_| ())
+            }
+        }
+    }
+}
+
+#[cfg(feature = "postgres")]
+pub mod pg {
+    //! PostgreSQL. Le client `postgres` (synchrone) cree son propre moteur
+    //! tokio : il ne peut pas tourner sur un fil du serveur (deja dans tokio).
+    //! Chaque connexion a donc son fil ; les requetes y passent par un canal.
+
+    use super::Result;
+    use postgres::types::{to_sql_checked, FromSql, IsNull, ToSql, Type};
+    use regex::Regex;
+    use rusqlite::types::Value;
+    use std::cell::Cell;
+    use std::collections::HashMap;
+    use std::sync::mpsc;
+    use std::sync::OnceLock;
+
+    type BoxErr = Box<dyn std::error::Error + Sync + Send>;
+
+    fn failure(code: i32, msg: String) -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), Some(msg))
+    }
+
+    fn map_err(e: postgres::Error) -> rusqlite::Error {
+        match e.as_db_error() {
+            Some(db) => {
+                let code = db.code().code();
+                let msg = db.message().to_string();
+                let sqlite = if code.starts_with("23") || code == "P0001" {
+                    rusqlite::ffi::SQLITE_CONSTRAINT
+                } else if code == "55P03" || code == "40P01" || code == "40001" {
+                    rusqlite::ffi::SQLITE_BUSY
+                } else {
+                    rusqlite::ffi::SQLITE_ERROR
+                };
+                let msg = match code {
+                    "42P01" => format!("no such table: {msg}"),
+                    "42701" => format!("duplicate column name: {msg}"),
+                    _ => format!("{msg} (postgres {code})"),
+                };
+                failure(sqlite, msg)
+            }
+            None => {
+                let mut msg = format!("postgres: {e}");
+                let mut src = std::error::Error::source(&e);
+                while let Some(s) = src {
+                    msg.push_str(&format!(" : {s}"));
+                    src = s.source();
+                }
+                failure(rusqlite::ffi::SQLITE_IOERR, msg)
+            }
+        }
+    }
+
+    fn pg_code(e: &postgres::Error) -> Option<String> {
+        e.as_db_error().map(|d| d.code().code().to_string())
+    }
+
+    /// Schema des tests (AMTHE_TEST_PG_URL) pour un chemin SQLite.
+    pub fn test_schema_for(location: &str) -> String {
+        use std::hash::{Hash, Hasher};
+        if location == ":memory:" || location.is_empty() {
+            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let t = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            return format!("tmem_{}_{}_{}", std::process::id(), n, t % 1_000_000_000);
+        }
+        // Chemin absolu : "amthe_adn.db" dans deux dossiers = deux bases.
+        let abs = std::env::current_dir()
+            .map(|d| d.join(location))
+            .unwrap_or_else(|_| std::path::PathBuf::from(location));
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        abs.hash(&mut h);
+        format!("tfile_{:016x}", h.finish())
+    }
+
+    // ── Valeurs : rusqlite `Value` <-> format binaire PostgreSQL ─────────
+
+    struct In<'a>(&'a Value);
+
+    fn as_i64(v: &Value) -> std::result::Result<i64, BoxErr> {
+        match v {
+            Value::Integer(i) => Ok(*i),
+            Value::Real(f) if f.fract() == 0.0 && f.abs() < 9.2e18 => Ok(*f as i64),
+            Value::Text(s) => Ok(s.trim().parse::<i64>()?),
+            other => Err(format!("entier attendu, recu {other:?}").into()),
+        }
+    }
+
+    fn as_f64(v: &Value) -> std::result::Result<f64, BoxErr> {
+        match v {
+            Value::Integer(i) => Ok(*i as f64),
+            Value::Real(f) => Ok(*f),
+            Value::Text(s) => Ok(s.trim().parse::<f64>()?),
+            other => Err(format!("nombre attendu, recu {other:?}").into()),
+        }
+    }
+
+    fn as_text(v: &Value) -> String {
+        match v {
+            Value::Integer(i) => i.to_string(),
+            Value::Real(f) => format!("{f:?}"),
+            Value::Text(s) => s.clone(),
+            Value::Blob(b) => String::from_utf8_lossy(b).into_owned(),
+            Value::Null => String::new(),
+        }
+    }
+
+    impl std::fmt::Debug for In<'_> {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            self.0.fmt(f)
+        }
+    }
+
+    impl ToSql for In<'_> {
+        fn to_sql(
+            &self,
+            ty: &Type,
+            out: &mut postgres::types::private::BytesMut,
+        ) -> std::result::Result<IsNull, BoxErr> {
+            let v = self.0;
+            if matches!(v, Value::Null) {
+                return Ok(IsNull::Yes);
+            }
+            match *ty {
+                Type::INT8 => as_i64(v)?.to_sql(ty, out),
+                Type::INT4 => i32::try_from(as_i64(v)?)?.to_sql(ty, out),
+                Type::INT2 => i16::try_from(as_i64(v)?)?.to_sql(ty, out),
+                Type::OID => u32::try_from(as_i64(v)?)?.to_sql(ty, out),
+                Type::FLOAT8 => as_f64(v)?.to_sql(ty, out),
+                Type::FLOAT4 => (as_f64(v)? as f32).to_sql(ty, out),
+                Type::BOOL => (as_i64(v)? != 0).to_sql(ty, out),
+                Type::BYTEA => match v {
+                    Value::Blob(b) => b.to_sql(ty, out),
+                    other => as_text(other).as_bytes().to_sql(ty, out),
+                },
+                Type::NUMERIC => {
+                    let s = match v {
+                        Value::Real(f) => format!("{f}"),
+                        other => as_text(other),
+                    };
+                    encode_numeric(s.trim(), out)?;
+                    Ok(IsNull::No)
+                }
+                Type::TEXT | Type::VARCHAR | Type::BPCHAR | Type::NAME | Type::UNKNOWN => {
+                    as_text(v).to_sql(&Type::TEXT, out)
+                }
+                ref other => Err(format!("type de parametre non pris en charge : {other}").into()),
+            }
+        }
+
+        fn accepts(_: &Type) -> bool {
+            true
+        }
+
+        to_sql_checked!();
+    }
+
+    struct Out(Value);
+
+    impl<'a> FromSql<'a> for Out {
+        fn from_sql(ty: &Type, raw: &'a [u8]) -> std::result::Result<Self, BoxErr> {
+            Ok(Out(match *ty {
+                Type::INT8 => Value::Integer(i64::from_sql(ty, raw)?),
+                Type::INT4 => Value::Integer(i32::from_sql(ty, raw)? as i64),
+                Type::INT2 => Value::Integer(i16::from_sql(ty, raw)? as i64),
+                Type::OID => Value::Integer(u32::from_sql(ty, raw)? as i64),
+                Type::FLOAT8 => Value::Real(f64::from_sql(ty, raw)?),
+                Type::FLOAT4 => Value::Real(f32::from_sql(ty, raw)? as f64),
+                Type::BOOL => Value::Integer(bool::from_sql(ty, raw)? as i64),
+                Type::BYTEA => Value::Blob(raw.to_vec()),
+                Type::NUMERIC => decode_numeric(raw)?,
+                Type::TEXT | Type::VARCHAR | Type::BPCHAR | Type::NAME | Type::UNKNOWN => {
+                    Value::Text(std::str::from_utf8(raw)?.to_string())
+                }
+                ref other => {
+                    return Err(format!("type de colonne non pris en charge : {other}").into())
+                }
+            }))
+        }
+
+        fn from_sql_null(_: &Type) -> std::result::Result<Self, BoxErr> {
+            Ok(Out(Value::Null))
+        }
+
+        fn accepts(_: &Type) -> bool {
+            true
+        }
+    }
+
+    /// NUMERIC binaire : nombre de groupes, poids, signe, echelle, groupes
+    /// de 4 chiffres decimaux. Entier si la partie decimale est nulle.
+    fn decode_numeric(raw: &[u8]) -> std::result::Result<Value, BoxErr> {
+        if raw.len() < 8 {
+            return Err("numeric trop court".into());
+        }
+        let rd = |i: usize| i16::from_be_bytes([raw[i], raw[i + 1]]);
+        let ndigits = rd(0) as usize;
+        let weight = rd(2) as i64;
+        let sign = u16::from_be_bytes([raw[4], raw[5]]);
+        let dscale = u16::from_be_bytes([raw[6], raw[7]]) as usize;
+        if sign == 0xC000 {
+            return Ok(Value::Real(f64::NAN));
+        }
+        if raw.len() < 8 + 2 * ndigits {
+            return Err("numeric tronque".into());
+        }
+        let digit = |i: i64| -> i16 {
+            if i >= 0 && (i as usize) < ndigits {
+                rd(8 + 2 * i as usize)
+            } else {
+                0
+            }
+        };
+        let mut int = String::new();
+        if weight < 0 {
+            int.push('0');
+        } else {
+            for p in (0..=weight).rev() {
+                let d = digit(weight - p);
+                if int.is_empty() {
+                    int.push_str(&d.to_string());
+                } else {
+                    int.push_str(&format!("{d:04}"));
+                }
+            }
+        }
+        let mut frac = String::new();
+        let groups = dscale.div_ceil(4) as i64;
+        for p in 1..=groups {
+            frac.push_str(&format!("{:04}", digit(weight + p)));
+        }
+        frac.truncate(dscale);
+        let neg = sign == 0x4000;
+        if frac.chars().all(|c| c == '0') {
+            if let Ok(i) = int.parse::<i64>() {
+                return Ok(Value::Integer(if neg { -i } else { i }));
+            }
+        }
+        let s = format!(
+            "{}{}.{}",
+            if neg { "-" } else { "" },
+            int,
+            if frac.is_empty() { "0" } else { &frac }
+        );
+        Ok(Value::Real(s.parse::<f64>()?))
+    }
+
+    fn encode_numeric(
+        s: &str,
+        out: &mut postgres::types::private::BytesMut,
+    ) -> std::result::Result<(), BoxErr> {
+        let (neg, body) = match s.strip_prefix('-') {
+            Some(b) => (true, b),
+            None => (false, s.strip_prefix('+').unwrap_or(s)),
+        };
+        if body.contains(['e', 'E']) {
+            return encode_numeric(
+                &format!("{}", body.parse::<f64>()? * if neg { -1.0 } else { 1.0 }),
+                out,
+            );
+        }
+        let (ip, fp) = body.split_once('.').unwrap_or((body, ""));
+        if !ip.chars().chain(fp.chars()).all(|c| c.is_ascii_digit())
+            || (ip.is_empty() && fp.is_empty())
+        {
+            return Err(format!("nombre invalide : {s}").into());
+        }
+        let ip = ip.trim_start_matches('0');
+        let dscale = fp.len();
+        // Groupes de 4 alignes sur la virgule.
+        let pad_left = (4 - ip.len() % 4) % 4;
+        let ints = format!("{}{}", "0".repeat(pad_left), ip);
+        let pad_right = (4 - fp.len() % 4) % 4;
+        let fracs = format!("{}{}", fp, "0".repeat(pad_right));
+        let mut groups: Vec<i16> = Vec::new();
+        for c in ints.as_bytes().chunks(4).chain(fracs.as_bytes().chunks(4)) {
+            groups.push(std::str::from_utf8(c)?.parse::<i16>()?);
+        }
+        let mut weight = (ints.len() / 4) as i16 - 1;
+        while groups.first() == Some(&0) {
+            groups.remove(0);
+            weight -= 1;
+        }
+        while groups.last() == Some(&0) {
+            groups.pop();
+        }
+        if groups.is_empty() {
+            weight = 0;
+        }
+        out.extend_from_slice(&(groups.len() as i16).to_be_bytes());
+        out.extend_from_slice(&weight.to_be_bytes());
+        out.extend_from_slice(
+            &(if neg && !groups.is_empty() {
+                0x4000u16
+            } else {
+                0
+            })
+            .to_be_bytes(),
+        );
+        out.extend_from_slice(&(dscale as u16).to_be_bytes());
+        for g in groups {
+            out.extend_from_slice(&g.to_be_bytes());
+        }
+        Ok(())
+    }
+
+    // ── Traduction du SQL ────────────────────────────────────────────────
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Kind {
+        /// Requete ordinaire.
+        Plain(String),
+        /// Plusieurs requetes sans parametre (declencheur).
+        Script(String),
+        Begin,
+        Commit,
+        Rollback,
+        /// Rien a faire (PRAGMA).
+        Nothing,
+    }
+
+    /// Coupe un script en requetes : `;` hors chaines et hors corps de
+    /// declencheur (`CREATE TRIGGER ... BEGIN ... END;`).
+    pub fn split_statements(sql: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        let mut quote: Option<char> = None;
+        let mut chars = sql.chars().peekable();
+        while let Some(c) = chars.next() {
+            if let Some(q) = quote {
+                cur.push(c);
+                if c == q {
+                    if chars.peek() == Some(&q) {
+                        cur.push(chars.next().unwrap_or(q));
+                    } else {
+                        quote = None;
+                    }
+                }
+                continue;
+            }
+            match c {
+                '\'' | '"' => {
+                    quote = Some(c);
+                    cur.push(c);
+                }
+                '-' if chars.peek() == Some(&'-') => {
+                    // Commentaire jusqu'a la fin de la ligne.
+                    for d in chars.by_ref() {
+                        if d == '\n' {
+                            cur.push('\n');
+                            break;
+                        }
+                    }
+                }
+                ';' => {
+                    let up = cur.trim_start().to_ascii_uppercase();
+                    let in_trigger =
+                        up.starts_with("CREATE TRIGGER") && !up.trim_end().ends_with("END");
+                    if in_trigger {
+                        cur.push(c);
+                    } else {
+                        if !cur.trim().is_empty() {
+                            out.push(cur.trim().to_string());
+                        }
+                        cur.clear();
+                    }
+                }
+                _ => cur.push(c),
+            }
+        }
+        if !cur.trim().is_empty() {
+            out.push(cur.trim().to_string());
+        }
+        out
+    }
+
+    /// Morceaux de code et chaines (`'...'`, `"..."`), dans l'ordre.
+    fn segments(sql: &str) -> Vec<(bool, String)> {
+        let mut out: Vec<(bool, String)> = Vec::new();
+        let mut cur = String::new();
+        let mut quote: Option<char> = None;
+        let mut chars = sql.chars().peekable();
+        while let Some(c) = chars.next() {
+            match quote {
+                Some(q) => {
+                    cur.push(c);
+                    if c == q {
+                        if chars.peek() == Some(&q) {
+                            cur.push(chars.next().unwrap_or(q));
+                        } else {
+                            quote = None;
+                            out.push((true, std::mem::take(&mut cur)));
+                        }
+                    }
+                }
+                None => {
+                    if c == '\'' || c == '"' {
+                        if !cur.is_empty() {
+                            out.push((false, std::mem::take(&mut cur)));
+                        }
+                        quote = Some(c);
+                    }
+                    cur.push(c);
+                }
+            }
+        }
+        if !cur.is_empty() {
+            out.push((quote.is_some(), cur));
+        }
+        out
+    }
+
+    fn re(p: &str) -> Regex {
+        Regex::new(p).expect("regex")
+    }
+
+    struct Rules {
+        autoinc: Regex,
+        integer: Regex,
+        real: Regex,
+        blob: Regex,
+        add_column: Regex,
+        like: Regex,
+        is_not_param: Regex,
+        is_param: Regex,
+        or_ignore: Regex,
+        or_replace: Regex,
+        returning: Regex,
+        trigger: Regex,
+        placeholder: Regex,
+    }
+
+    fn rules() -> &'static Rules {
+        static R: OnceLock<Rules> = OnceLock::new();
+        R.get_or_init(|| Rules {
+            autoinc: re(r"(?i)\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b"),
+            integer: re(r"(?i)\bINTEGER\b"),
+            real: re(r"(?i)\bREAL\b"),
+            blob: re(r"(?i)\bBLOB\b"),
+            add_column: re(r"(?i)\bADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?"),
+            like: re(r"(?i)\bLIKE\b"),
+            is_not_param: re(r"(?i)\bIS\s+NOT\s+\?"),
+            is_param: re(r"(?i)\bIS\s+\?"),
+            or_ignore: re(r"(?i)^\s*INSERT\s+OR\s+IGNORE\s+INTO\b"),
+            or_replace: re(r"(?i)^\s*INSERT\s+OR\s+REPLACE\s+INTO\s+(\w+)\s*\(([^)]*)\)"),
+            returning: re(r"(?i)\bRETURNING\b"),
+            trigger: re(
+                r"(?is)^\s*CREATE\s+TRIGGER\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)\s+(BEFORE|AFTER)\s+(DELETE|UPDATE|INSERT)\s+ON\s+(\w+)\s+BEGIN\s+SELECT\s+RAISE\s*\(\s*ABORT\s*,\s*'((?:[^']|'')*)'\s*\)\s*;\s*END\s*;?\s*$",
+            ),
+            placeholder: re(r"\?(\d*)"),
+        })
+    }
+
+    /// Traduit une requete SQLite. `primary_key(table)` donne la cle
+    /// primaire (pour `INSERT OR REPLACE`).
+    pub fn translate(
+        stmt: &str,
+        primary_key: &mut dyn FnMut(&str) -> Result<Vec<String>>,
+    ) -> Result<Kind> {
+        let r = rules();
+        let s = stmt.trim().trim_end_matches(';').trim();
+        let up = s.to_ascii_uppercase();
+        let first = up.split_whitespace().next().unwrap_or("");
+        match first {
+            "" | "PRAGMA" => return Ok(Kind::Nothing),
+            "BEGIN" => return Ok(Kind::Begin),
+            "COMMIT" | "END" => return Ok(Kind::Commit),
+            "ROLLBACK" if !up.contains(" TO ") => return Ok(Kind::Rollback),
+            _ => {}
+        }
+        if let Some(c) = r.trigger.captures(s) {
+            let (name, when, op, table, msg) = (&c[1], &c[2], &c[3], &c[4], &c[5]);
+            return Ok(Kind::Script(format!(
+                "CREATE OR REPLACE FUNCTION {name}_fn() RETURNS trigger LANGUAGE plpgsql AS $amthe$ \
+                 BEGIN RAISE EXCEPTION '%', '{msg}'; END $amthe$; \
+                 CREATE OR REPLACE TRIGGER {name} {when} {op} ON {table} FOR EACH ROW EXECUTE FUNCTION {name}_fn()"
+            )));
+        }
+        let mut conflict: Option<String> = None;
+        let mut body = s.to_string();
+        if r.or_ignore.is_match(&body) {
+            body = r.or_ignore.replace(&body, "INSERT INTO").into_owned();
+            conflict = Some("ON CONFLICT DO NOTHING".into());
+        } else if let Some(c) = r.or_replace.captures(&body) {
+            let table = c[1].to_string();
+            let cols: Vec<String> = c[2].split(',').map(|x| x.trim().to_string()).collect();
+            let pk = primary_key(&table)?;
+            if pk.is_empty() {
+                return Err(failure(
+                    rusqlite::ffi::SQLITE_ERROR,
+                    format!("INSERT OR REPLACE : la table {table} n'a pas de cle primaire"),
+                ));
+            }
+            let sets: Vec<String> = cols
+                .iter()
+                .filter(|c| !pk.iter().any(|p| p.eq_ignore_ascii_case(c)))
+                .map(|c| format!("{c} = EXCLUDED.{c}"))
+                .collect();
+            conflict = Some(if sets.is_empty() {
+                format!("ON CONFLICT ({}) DO NOTHING", pk.join(", "))
+            } else {
+                format!(
+                    "ON CONFLICT ({}) DO UPDATE SET {}",
+                    pk.join(", "),
+                    sets.join(", ")
+                )
+            });
+            body = re(r"(?i)^\s*INSERT\s+OR\s+REPLACE\s+INTO")
+                .replace(&body, "INSERT INTO")
+                .into_owned();
+        }
+        let mut n = 0usize;
+        let mut out = String::new();
+        for (lit, seg) in segments(&body) {
+            if lit {
+                out.push_str(&seg);
+                continue;
+            }
+            let mut t = r
+                .autoinc
+                .replace_all(&seg, "BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY")
+                .into_owned();
+            t = r.integer.replace_all(&t, "BIGINT").into_owned();
+            t = r.real.replace_all(&t, "DOUBLE PRECISION").into_owned();
+            t = r.blob.replace_all(&t, "BYTEA").into_owned();
+            t = r
+                .add_column
+                .replace_all(&t, "ADD COLUMN IF NOT EXISTS ")
+                .into_owned();
+            t = r.like.replace_all(&t, "ILIKE").into_owned();
+            t = r
+                .is_not_param
+                .replace_all(&t, "IS DISTINCT FROM ?")
+                .into_owned();
+            t = r
+                .is_param
+                .replace_all(&t, "IS NOT DISTINCT FROM ?")
+                .into_owned();
+            t = r
+                .placeholder
+                .replace_all(&t, |c: &regex::Captures| {
+                    if c[1].is_empty() {
+                        n += 1;
+                        format!("${n}")
+                    } else {
+                        let k: usize = c[1].parse().unwrap_or(0);
+                        n = n.max(k);
+                        format!("${k}")
+                    }
+                })
+                .into_owned();
+            out.push_str(&t);
+        }
+        if let Some(c) = conflict {
+            match r.returning.find(&out) {
+                Some(m) => out.insert_str(m.start(), &format!("{c} ")),
+                None => {
+                    out.push(' ');
+                    out.push_str(&c);
+                }
+            }
+        }
+        Ok(Kind::Plain(out))
+    }
+
+    // ── Fil de la connexion ──────────────────────────────────────────────
+
+    struct State {
+        client: postgres::Client,
+        stmts: HashMap<String, postgres::Statement>,
+        translated: HashMap<String, Vec<Kind>>,
+        pks: HashMap<String, Vec<String>>,
+        in_tx: bool,
+    }
+
+    type Job = Box<dyn FnOnce(&mut State) + Send>;
+
+    pub struct PgConn {
+        jobs: mpsc::Sender<Job>,
+        in_tx: Cell<bool>,
+    }
+
+    type Rows = (Vec<String>, Vec<Vec<Value>>);
+
+    impl PgConn {
+        pub fn connect(url: &str, schema: Option<String>) -> Result<PgConn> {
+            let (jobs, rx) = mpsc::channel::<Job>();
+            let (ready_tx, ready_rx) = mpsc::sync_channel::<Result<()>>(1);
+            let url = url.to_string();
+            std::thread::Builder::new()
+                .name("amthe-postgres".into())
+                .spawn(move || {
+                    let client = match connect_client(&url, schema.as_deref()) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(e));
+                            return;
+                        }
+                    };
+                    let _ = ready_tx.send(Ok(()));
+                    let mut st = State {
+                        client,
+                        stmts: HashMap::new(),
+                        translated: HashMap::new(),
+                        pks: HashMap::new(),
+                        in_tx: false,
+                    };
+                    while let Ok(job) = rx.recv() {
+                        job(&mut st);
+                    }
+                })
+                .map_err(|e| {
+                    failure(rusqlite::ffi::SQLITE_IOERR, format!("postgres: fil : {e}"))
+                })?;
+            ready_rx.recv().map_err(|_| {
+                failure(
+                    rusqlite::ffi::SQLITE_IOERR,
+                    "postgres: connexion perdue".into(),
+                )
+            })??;
+            Ok(PgConn {
+                jobs,
+                in_tx: Cell::new(false),
+            })
+        }
+
+        fn call<R: Send + 'static>(
+            &self,
+            f: impl FnOnce(&mut State) -> R + Send + 'static,
+        ) -> Result<R> {
+            let (tx, rx) = mpsc::sync_channel(1);
+            self.jobs
+                .send(Box::new(move |st| {
+                    let _ = tx.send(f(st));
+                }))
+                .map_err(|_| {
+                    failure(
+                        rusqlite::ffi::SQLITE_IOERR,
+                        "postgres: connexion fermee".into(),
+                    )
+                })?;
+            rx.recv().map_err(|_| {
+                failure(
+                    rusqlite::ffi::SQLITE_IOERR,
+                    "postgres: connexion perdue".into(),
+                )
+            })
+        }
+
+        fn run(&self, sql: &str, vals: Vec<Value>, want_rows: bool) -> Result<(Rows, u64)> {
+            let sql = sql.to_string();
+            let (res, in_tx) = self.call(move |st| {
+                let r = st.run_sql(&sql, &vals, want_rows);
+                (r, st.in_tx)
+            })?;
+            self.in_tx.set(in_tx);
+            res
+        }
+
+        pub fn query(&self, sql: &str, vals: Vec<Value>) -> Result<Rows> {
+            self.run(sql, vals, true).map(|(r, _)| r)
+        }
+
+        pub fn execute(&self, sql: &str, vals: Vec<Value>) -> Result<usize> {
+            self.run(sql, vals, false).map(|(_, n)| n as usize)
+        }
+
+        pub fn batch(&self, sql: &str) -> Result<()> {
+            for s in split_statements(sql) {
+                self.run(&s, Vec::new(), false)?;
+            }
+            Ok(())
+        }
+
+        pub fn in_transaction(&self) -> bool {
+            self.in_tx.get()
+        }
+    }
+
+    fn env_file(name: &str) -> Result<Option<Vec<u8>>> {
+        match std::env::var(name) {
+            Ok(p) if !p.trim().is_empty() => std::fs::read(p.trim()).map(Some).map_err(|e| {
+                failure(
+                    rusqlite::ffi::SQLITE_CANTOPEN,
+                    format!("{name} : {p} illisible : {e}"),
+                )
+            }),
+            _ => Ok(None),
+        }
+    }
+
+    /// TLS (2026-12-22) : obligatoire des que la base n'est pas sur cette
+    /// machine. `AMTHE_DATABASE_CA` (PEM) : l'autorite qui signe le
+    /// certificat de PostgreSQL ; `AMTHE_DATABASE_CERT`/`_KEY` : certificat
+    /// client si PostgreSQL l'exige. Sans CA, une base distante est refusee :
+    /// les regles, les jetons et l'audit y passent en clair sinon.
+    /// AMTHE_DATABASE_INSECURE=1 : reseau prive, en connaissance de cause.
+    fn connect_client(url: &str, schema: Option<&str>) -> Result<postgres::Client> {
+        use std::str::FromStr;
+        let mut config = postgres::Config::from_str(url).map_err(map_err)?;
+        let local = config.get_hosts().iter().all(|h| match h {
+            postgres::config::Host::Tcp(n) => {
+                matches!(n.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]")
+            }
+            #[cfg(unix)]
+            postgres::config::Host::Unix(_) => true,
+        });
+        if let Some(sc) = schema {
+            if sc.is_empty() || !sc.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err(failure(
+                    rusqlite::ffi::SQLITE_MISUSE,
+                    format!("schema invalide : {sc}"),
+                ));
+            }
+        }
+        let ca = env_file("AMTHE_DATABASE_CA")?;
+        let mut client = match ca {
+            Some(ca) => {
+                let cert = env_file("AMTHE_DATABASE_CERT")?;
+                let key = env_file("AMTHE_DATABASE_KEY")?;
+                let tls = crate::server::tls::client_config(&ca, cert.as_deref(), key.as_deref())
+                    .map_err(|e| {
+                    failure(
+                        rusqlite::ffi::SQLITE_CANTOPEN,
+                        format!("TLS PostgreSQL : {e}"),
+                    )
+                })?;
+                config.ssl_mode(postgres::config::SslMode::Require);
+                let tls = tokio_postgres_rustls::MakeRustlsConnect::new((*tls).clone());
+                config.connect(tls).map_err(map_err)?
+            }
+            None => {
+                let insecure =
+                    std::env::var("AMTHE_DATABASE_INSECURE").is_ok_and(|v| v.trim() == "1");
+                if !local && !insecure {
+                    return Err(failure(
+                        rusqlite::ffi::SQLITE_CANTOPEN,
+                        "PostgreSQL sur une autre machine sans TLS : donner AMTHE_DATABASE_CA=<ca.pem> \
+                         (ou AMTHE_DATABASE_INSECURE=1 sur un reseau prive, en connaissance de cause)"
+                            .into(),
+                    ));
+                }
+                config.connect(postgres::NoTls).map_err(map_err)?
+            }
+        };
+        // Attente d'un verrou (un autre serveur ecrit) : 5 s au plus, comme
+        // le delai de SQLite ; au-dela, refus (`store_busy`), jamais d'attente
+        // sans fin.
+        let mut setup = String::from("SET lock_timeout = '5s'; SET client_min_messages = warning;");
+        if let Some(s) = schema {
+            if !s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err(failure(
+                    rusqlite::ffi::SQLITE_MISUSE,
+                    format!("schema invalide : {s}"),
+                ));
+            }
+            setup.push_str(&format!(
+                "CREATE SCHEMA IF NOT EXISTS {s}; SET search_path TO {s};"
+            ));
+        }
+        client.batch_execute(&setup).map_err(map_err)?;
+        Ok(client)
+    }
+
+    impl State {
+        fn primary_key(&mut self, table: &str) -> Result<Vec<String>> {
+            if let Some(pk) = self.pks.get(table) {
+                return Ok(pk.clone());
+            }
+            let rows = self
+                .client
+                .query(
+                    "SELECT a.attname::text FROM pg_index i \
+                     JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey) \
+                     WHERE i.indrelid = to_regclass($1) AND i.indisprimary",
+                    &[&table.to_ascii_lowercase()],
+                )
+                .map_err(map_err)?;
+            let pk: Vec<String> = rows.iter().map(|r| r.get::<_, String>(0)).collect();
+            self.pks.insert(table.to_string(), pk.clone());
+            Ok(pk)
+        }
+
+        fn translate_all(&mut self, sql: &str) -> Result<Vec<Kind>> {
+            if let Some(k) = self.translated.get(sql) {
+                return Ok(k.clone());
+            }
+            let mut kinds = Vec::new();
+            for s in split_statements(sql) {
+                let mut pk = |t: &str| self.primary_key(t);
+                kinds.push(translate(&s, &mut pk)?);
+            }
+            if self.translated.len() > 4096 {
+                self.translated.clear();
+            }
+            self.translated.insert(sql.to_string(), kinds.clone());
+            Ok(kinds)
+        }
+
+        fn run_sql(&mut self, sql: &str, vals: &[Value], want_rows: bool) -> Result<(Rows, u64)> {
+            let kinds = self.translate_all(sql)?;
+            let mut last: (Rows, u64) = ((Vec::new(), Vec::new()), 0);
+            for k in kinds {
+                last = self.run_kind(&k, vals, want_rows)?;
+            }
+            Ok(last)
+        }
+
+        fn run_kind(&mut self, k: &Kind, vals: &[Value], want_rows: bool) -> Result<(Rows, u64)> {
+            let none = ((Vec::new(), Vec::new()), 0);
+            match k {
+                Kind::Nothing => Ok(none),
+                Kind::Begin => {
+                    if self.in_tx {
+                        return Err(failure(
+                            rusqlite::ffi::SQLITE_ERROR,
+                            "cannot start a transaction within a transaction".into(),
+                        ));
+                    }
+                    self.client.batch_execute("BEGIN").map_err(map_err)?;
+                    self.in_tx = true;
+                    // Un seul ecrivain a la fois, tous serveurs confondus.
+                    if let Err(e) = self
+                        .client
+                        .batch_execute("SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':amthe_write'))")
+                    {
+                        let _ = self.client.batch_execute("ROLLBACK");
+                        self.in_tx = false;
+                        return Err(map_err(e));
+                    }
+                    Ok(none)
+                }
+                Kind::Commit => {
+                    if !self.in_tx {
+                        return Err(failure(
+                            rusqlite::ffi::SQLITE_ERROR,
+                            "cannot commit - no transaction is active".into(),
+                        ));
+                    }
+                    let r = self.client.batch_execute("COMMIT").map_err(map_err);
+                    self.in_tx = false;
+                    r.map(|_| none)
+                }
+                Kind::Rollback => {
+                    if !self.in_tx {
+                        return Err(failure(
+                            rusqlite::ffi::SQLITE_ERROR,
+                            "cannot rollback - no transaction is active".into(),
+                        ));
+                    }
+                    let r = self.client.batch_execute("ROLLBACK").map_err(map_err);
+                    self.in_tx = false;
+                    r.map(|_| none)
+                }
+                Kind::Script(s) => self.guarded(|st| st.client.batch_execute(s).map(|_| none)),
+                Kind::Plain(s) => {
+                    let s = s.clone();
+                    self.guarded(|st| st.plain(&s, vals, want_rows))
+                }
+            }
+        }
+
+        /// Dans une transaction : la requete seule est annulee si elle
+        /// echoue (point de sauvegarde), comme en SQLite.
+        fn guarded<T>(
+            &mut self,
+            f: impl FnOnce(&mut State) -> std::result::Result<T, postgres::Error>,
+        ) -> Result<T> {
+            if !self.in_tx {
+                return f(self).map_err(map_err);
+            }
+            self.client
+                .batch_execute("SAVEPOINT amthe_sp")
+                .map_err(map_err)?;
+            match f(self) {
+                Ok(v) => {
+                    self.client
+                        .batch_execute("RELEASE SAVEPOINT amthe_sp")
+                        .map_err(map_err)?;
+                    Ok(v)
+                }
+                Err(e) => {
+                    let _ = self.client.batch_execute(
+                        "ROLLBACK TO SAVEPOINT amthe_sp; RELEASE SAVEPOINT amthe_sp",
+                    );
+                    Err(map_err(e))
+                }
+            }
+        }
+
+        fn statement(
+            &mut self,
+            sql: &str,
+            vals: &[Value],
+        ) -> std::result::Result<postgres::Statement, postgres::Error> {
+            if let Some(s) = self.stmts.get(sql) {
+                return Ok(s.clone());
+            }
+            let st = match self.client.prepare(sql) {
+                Ok(s) => s,
+                // Type d'un parametre indeterminable (`SELECT ?1`) : on le
+                // deduit de la valeur.
+                Err(e) if pg_code(&e).as_deref() == Some("42P18") => {
+                    let types: Vec<Type> = vals
+                        .iter()
+                        .map(|v| match v {
+                            Value::Integer(_) => Type::INT8,
+                            Value::Real(_) => Type::FLOAT8,
+                            Value::Blob(_) => Type::BYTEA,
+                            _ => Type::TEXT,
+                        })
+                        .collect();
+                    return self.client.prepare_typed(sql, &types);
+                }
+                Err(e) => return Err(e),
+            };
+            if self.stmts.len() > 1024 {
+                self.stmts.clear();
+            }
+            self.stmts.insert(sql.to_string(), st.clone());
+            Ok(st)
+        }
+
+        fn plain(
+            &mut self,
+            sql: &str,
+            vals: &[Value],
+            want_rows: bool,
+        ) -> std::result::Result<(Rows, u64), postgres::Error> {
+            let st = self.statement(sql, vals)?;
+            let ins: Vec<In<'_>> = vals.iter().map(In).collect();
+            let refs: Vec<&(dyn ToSql + Sync)> =
+                ins.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
+            let n = st.params().len();
+            let refs = &refs[..n.min(refs.len())];
+            if want_rows {
+                let names: Vec<String> =
+                    st.columns().iter().map(|c| c.name().to_string()).collect();
+                let rows = self.client.query(&st, refs)?;
+                let mut out = Vec::with_capacity(rows.len());
+                for r in &rows {
+                    let mut v = Vec::with_capacity(names.len());
+                    for i in 0..names.len() {
+                        v.push(r.try_get::<_, Out>(i)?.0);
+                    }
+                    out.push(v);
+                }
+                Ok(((names, out), 0))
+            } else {
+                let k = self.client.execute(&st, refs)?;
+                Ok(((Vec::new(), Vec::new()), k))
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn t(s: &str) -> Kind {
+            translate(s, &mut |_t: &str| Ok(vec!["id".to_string()])).unwrap()
+        }
+
+        #[test]
+        fn translation() {
+            assert_eq!(
+                t("SELECT a FROM x WHERE b = ?1 AND c LIKE 'role:?%' AND d = ?"),
+                Kind::Plain("SELECT a FROM x WHERE b = $1 AND c ILIKE 'role:?%' AND d = $2".into())
+            );
+            assert_eq!(
+                t("INSERT OR IGNORE INTO t (a) VALUES (?1)"),
+                Kind::Plain("INSERT INTO t (a) VALUES ($1) ON CONFLICT DO NOTHING".into())
+            );
+            assert_eq!(
+                t("INSERT OR REPLACE INTO t (id, a, b) VALUES (?1, ?2, ?3)"),
+                Kind::Plain("INSERT INTO t (id, a, b) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET a = EXCLUDED.a, b = EXCLUDED.b".into())
+            );
+            assert_eq!(
+                t("CREATE TABLE x (id INTEGER PRIMARY KEY AUTOINCREMENT, v REAL, b BLOB, n INTEGER)"),
+                Kind::Plain("CREATE TABLE x (id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY, v DOUBLE PRECISION, b BYTEA, n BIGINT)".into())
+            );
+            assert_eq!(t("PRAGMA foreign_keys = ON"), Kind::Nothing);
+            assert_eq!(t("BEGIN IMMEDIATE"), Kind::Begin);
+            assert_eq!(
+                t("SELECT SUM(d IS NOT ?5) FROM x WHERE e IS ?5"),
+                Kind::Plain(
+                    "SELECT SUM(d IS DISTINCT FROM $5) FROM x WHERE e IS NOT DISTINCT FROM $5"
+                        .into()
+                )
+            );
+            assert_eq!(
+                t("ALTER TABLE x ADD COLUMN y TEXT"),
+                Kind::Plain("ALTER TABLE x ADD COLUMN IF NOT EXISTS y TEXT".into())
+            );
+            assert_eq!(
+                split_statements("CREATE TABLE a (x TEXT); -- c;\nCREATE TRIGGER t BEFORE DELETE ON a BEGIN SELECT RAISE(ABORT, 'no; way'); END; SELECT 1"),
+                vec![
+                    "CREATE TABLE a (x TEXT)".to_string(),
+                    "CREATE TRIGGER t BEFORE DELETE ON a BEGIN SELECT RAISE(ABORT, 'no; way'); END".to_string(),
+                    "SELECT 1".to_string()
+                ]
+            );
+            assert!(matches!(
+                t("CREATE TRIGGER IF NOT EXISTS t BEFORE DELETE ON a BEGIN SELECT RAISE(ABORT, 'no way'); END;"),
+                Kind::Script(_)
+            ));
+        }
+
+        /// Red team (2026-12-22) : une base sur une autre machine, sans CA,
+        /// est refusee avant toute connexion ; un nom de schema qui
+        /// glisserait du SQL aussi.
+        #[test]
+        fn remote_without_tls_and_hostile_schema_are_refused() {
+            std::env::remove_var("AMTHE_DATABASE_INSECURE");
+            std::env::remove_var("AMTHE_DATABASE_CA");
+            let e = PgConn::connect("postgres://u@db.example.invalid:5432/x", None)
+                .err()
+                .expect("refus")
+                .to_string();
+            assert!(e.contains("sans TLS"), "{e}");
+            let e = PgConn::connect(
+                "postgres://u@127.0.0.1:1/x",
+                Some("x; DROP SCHEMA public CASCADE".into()),
+            )
+            .err()
+            .expect("refus")
+            .to_string();
+            assert!(e.contains("schema invalide"), "{e}");
+            assert!(connect_client("postgres://u@127.0.0.1:1/x", Some("a;b")).is_err());
+        }
+
+        #[test]
+        fn numeric_round_trip() {
+            for s in [
+                "0",
+                "1",
+                "-1",
+                "10000",
+                "123456789.25",
+                "-0.0001",
+                "0.5",
+                "99999999999",
+            ] {
+                let mut b = postgres::types::private::BytesMut::new();
+                encode_numeric(s, &mut b).unwrap();
+                let v = decode_numeric(&b).unwrap();
+                let want: f64 = s.parse().unwrap();
+                match v {
+                    Value::Integer(i) => assert_eq!(i as f64, want, "{s}"),
+                    Value::Real(f) => assert!((f - want).abs() < 1e-9, "{s}: {f}"),
+                    other => panic!("{s}: {other:?}"),
+                }
+            }
+        }
+    }
+}

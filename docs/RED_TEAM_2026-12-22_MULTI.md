@@ -32,8 +32,27 @@ Tests: `sdk/python/test_shared_database_live.py` (4 tests, real processes),
 - Write transaction around caps removed: 16 tokens on a cap of 15 in a race
   run (the test run uses the same 16-process race).
 
+## PostgreSQL round (same night)
+
+Two server directories standing for two machines, one PostgreSQL 16
+database (`AMTHE_TEST_PG_URL`). M1 to M7 above were run again on it: same
+results.
+
+| # | Attack | Result |
+|---|---|---|
+| P1 | Remove the advisory write lock (mutation) | **Detected**: 13 tokens instead of 15 and connections closed (`chain_conflict`): entries refused, no token without its audit entry. Restored: 15, three runs out of three. |
+| P2 | Hold the servers' write lock from outside for 9 s | The request is refused within the 5 s limit, no token; the next one passes once the lock is released. |
+| P3 | Kill a server (`kill -9`) holding the database alone | The lock goes with its session: another server starts. Same with SQLite (file lock). |
+| P4 | A second machine without the server key, or with the copied audit marker but not the key | Refuses to start (marker missing, or marker not signed by its key): it cannot add entries the others would reject. |
+| P5 | PostgreSQL on another host, no CA | Refused before connecting (`sans TLS`); `AMTHE_DATABASE_INSECURE=1` to allow it knowingly. |
+| P6 | SQL in the schema name (`AMTHE_DATABASE_SCHEMA="x; DROP ..."`) | Refused (letters, digits and `_` only). |
+| P7 | Tamper with the audit trail directly in PostgreSQL (rewrite, delete, strip signatures) | Detected at start-up: the 15 tests of `tests/audit_integrity_test.rs` run against PostgreSQL too. |
+
+| P8 | PostgreSQL with TLS (certificate from a throwaway CA), server given the right CA, then another CA | Right CA: every server connection is encrypted (`pg_stat_ssl`). Other CA: refused at start (`invalid peer certificate: UnknownIssuer`). Test `test_postgres_tls_with_the_right_authority_only`, run when `AMTHE_TEST_PG_TLS_CA` and `AMTHE_TEST_PG_OTHER_CA` are given (not in CI: its PostgreSQL has no TLS). |
+
 ## Not done
 
-- Several machines (PostgreSQL). See `docs/MULTI_SERVER_PLAN.md`.
+- Tested against PostgreSQL 16 only, on one machine (two directories stand
+  for two machines; the network between them is not exercised).
 - Per-minute anomaly and alert counters are per server: with two servers an
   agent can make twice as many requests before the anomaly stop.
