@@ -102,6 +102,11 @@ pub struct Guard {
     /// offline guard still accepts a token after a revocation or a stop.
     max_age: Option<u64>,
     used: Mutex<UsedTokens>,
+    /// Heure la plus recente a laquelle un jeton a ete accepte (2026-12-22).
+    /// Une horloge revenue plus loin en arriere que `skew` est refusee
+    /// (`clock_went_back`) : sinon, apres un saut en avant, le menage du
+    /// registre oubliait des jetons qui redevenaient valides au retour.
+    latest: Mutex<u64>,
     replay: Option<Mutex<rusqlite::Connection>>,
     online: Option<(String, u16)>,
     online_timeout: Duration,
@@ -124,6 +129,7 @@ impl Guard {
             step_memory: 86_400,
             max_age: None,
             used: Mutex::new(UsedTokens::new()),
+            latest: Mutex::new(0),
             replay: None,
             online: None,
             online_timeout: Duration::from_secs(5),
@@ -168,7 +174,8 @@ impl Guard {
         c.busy_timeout(Duration::from_secs(5))
             .map_err(|_| AuthzError::Live("replay_db_unavailable"))?;
         c.execute_batch(
-            "CREATE TABLE IF NOT EXISTS used_tokens_v2 (key TEXT PRIMARY KEY, expires_at INTEGER)",
+            "CREATE TABLE IF NOT EXISTS used_tokens_v2 (key TEXT PRIMARY KEY, expires_at INTEGER);
+             CREATE TABLE IF NOT EXISTS guard_clock (id INTEGER PRIMARY KEY CHECK (id = 1), latest INTEGER NOT NULL);",
         )
         .map_err(|_| AuthzError::Live("replay_db_unavailable"))?;
         self.replay = Some(Mutex::new(c));
@@ -308,19 +315,45 @@ impl Guard {
     /// Verifie puis consomme le jeton (usage unique), a l'instant `now`.
     pub fn admit_at(&self, t: &Token, call: &Call, now: u64) -> Result<(), AuthzError> {
         self.check_at(t, call, now)?;
-        self.used
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .consume(&t.auth, now, self.skew)?;
+        let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        if now.saturating_add(self.skew) < *latest {
+            return Err(AuthzError::Live("clock_went_back"));
+        }
         if let Some(db) = &self.replay {
-            let db = db.lock().unwrap_or_else(|e| e.into_inner());
+            let mut db = db.lock().unwrap_or_else(|e| e.into_inner());
             let key = format!("{}\n{}", t.auth.agent, t.auth.request_id);
             let keep = t.auth.expires_at.max(now.saturating_add(self.step_memory)) as i64;
-            let _ = db.execute(
+            // Heure la plus recente, menage et inscription : une seule
+            // transaction, partagee par tous les processus du fichier. Une
+            // erreur annule tout (rollback a la sortie).
+            let unavailable = |_| AuthzError::Live("replay_db_unavailable");
+            let tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(unavailable)?;
+            let stored: Option<i64> = tx
+                .query_row("SELECT latest FROM guard_clock WHERE id = 1", [], |r| {
+                    r.get(0)
+                })
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    e => Err(e),
+                })
+                .map_err(unavailable)?;
+            if stored.is_some_and(|l| (now.saturating_add(self.skew) as i64) < l) {
+                return Err(AuthzError::Live("clock_went_back"));
+            }
+            tx.execute(
+                "INSERT INTO guard_clock VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET latest = MAX(latest, excluded.latest)",
+                [now as i64],
+            )
+            .map_err(unavailable)?;
+            tx.execute(
                 "DELETE FROM used_tokens_v2 WHERE expires_at < ?1",
                 [now.saturating_sub(self.skew) as i64],
-            );
-            match db.execute(
+            )
+            .map_err(unavailable)?;
+            match tx.execute(
                 "INSERT INTO used_tokens_v2 VALUES (?1, ?2)",
                 rusqlite::params![key, keep],
             ) {
@@ -332,7 +365,14 @@ impl Guard {
                 }
                 Err(_) => return Err(AuthzError::Live("replay_db_unavailable")),
             }
+            tx.commit().map_err(unavailable)?;
         }
+        self.used
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .consume(&t.auth, now, self.skew)?;
+        *latest = (*latest).max(now);
+        drop(latest);
         if self.online.is_some() {
             match self.live_status(t, true) {
                 "valid" => {}
@@ -1220,6 +1260,58 @@ mod tests {
             "status_unavailable",
             "serveur muet : ferme"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // -- Horloge manipulee (2026-12-22, menace T6) ---------------------------
+
+    fn timed(fx: &Fixture, rid: &str, issued: u64) -> Token {
+        let mut t = fx.token(rid, None, false);
+        t.auth.issued_at = issued;
+        t.auth.expires_at = issued + 60;
+        t.signature = hex::encode(fx.server.sign(t.auth.message().as_bytes()).to_bytes());
+        t
+    }
+
+    fn verdict(g: &Guard, t: &Token, now: u64) -> &'static str {
+        let call = Call::new("refund_order").agent("bot").amount("80");
+        match g.admit_at(t, &call, now) {
+            Ok(()) => "ok",
+            Err(e) => e.as_str(),
+        }
+    }
+
+    #[test]
+    fn a_manipulated_clock_never_runs_a_token_twice() {
+        let fx = Fixture::new();
+        let open = || fx.guard().allow_unbound_tokens().allow_unbound_args().skew(5);
+        let g = open();
+        assert_eq!(verdict(&g, &timed(&fx, "r", 1000), 1066), "expired");
+        assert_eq!(verdict(&g, &timed(&fx, "r", 1000), 994), "not_yet_valid");
+        assert_eq!(verdict(&g, &timed(&fx, "A", 1000), 1050), "ok");
+        assert_eq!(verdict(&g, &timed(&fx, "A", 1000), 1046), "already_used");
+        assert_eq!(verdict(&g, &timed(&fx, "B", 1000), 1046), "ok");
+
+        // Le serveur et le garde sautent de deux jours en avant (jeton F signe
+        // la-bas), puis reviennent : un garde sur le meme fichier refuse.
+        let dir = std::env::temp_dir().join(format!("amthe_clock_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("replay.db");
+        let _ = std::fs::remove_file(&db);
+        let db = db.to_str().unwrap();
+        let g1 = open().replay_db(db).unwrap();
+        assert_eq!(verdict(&g1, &timed(&fx, "A", 1000), 1010), "ok");
+        let far = 1010 + 2 * 86_400;
+        assert_eq!(verdict(&g1, &timed(&fx, "F", far - 10), far), "ok");
+        let g2 = open().replay_db(db).unwrap();
+        assert_eq!(verdict(&g2, &timed(&fx, "A", 1000), 1020), "clock_went_back");
+        assert_eq!(verdict(&g1, &timed(&fx, "C", 1000), 1020), "clock_went_back");
+        // Le fichier est celui du garde Python : meme table, meme regle.
+        let c = rusqlite::Connection::open(db).unwrap();
+        let latest: i64 = c
+            .query_row("SELECT latest FROM guard_clock WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(latest, far as i64);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

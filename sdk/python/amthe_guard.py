@@ -527,6 +527,11 @@ class AmtheGuard:
         self._lock = threading.Lock()
         # (agent, request_id) -> expires_at ; les jetons expires sont oublies.
         self._used: dict[str, int] = {}
+        # Heure la plus recente a laquelle un jeton a ete accepte (2026-12-22).
+        # Une horloge revenue plus loin en arriere que `skew` est refusee
+        # (`clock_went_back`) : sinon, apres un saut en avant, le menage de la
+        # memoire oubliait des jetons qui redevenaient valides au retour.
+        self._latest = 0
         self._db = None
         if replay_db is None:
             # 2026-12-03 : AMTHE_REPLAY_DB rend le registre durable sans toucher au code.
@@ -537,6 +542,7 @@ class AmtheGuard:
             self._db = sqlite3.connect(replay_db, check_same_thread=False)
             self._db.execute("CREATE TABLE IF NOT EXISTS used_authorizations (request_id TEXT PRIMARY KEY, action TEXT, used_at INTEGER)")
             self._db.execute("CREATE TABLE IF NOT EXISTS used_tokens_v2 (key TEXT PRIMARY KEY, expires_at INTEGER)")
+            self._db.execute("CREATE TABLE IF NOT EXISTS guard_clock (id INTEGER PRIMARY KEY CHECK (id = 1), latest INTEGER NOT NULL)")
             self._db.commit()
 
     def check(self, token: Optional[AuthorizationToken], action: str, agent: Optional[str] = None,
@@ -656,17 +662,37 @@ class AmtheGuard:
                 self._used = {k: e for k, e in self._used.items() if e + self.skew >= now}
             if key in self._used:
                 raise Unauthorized("already_used")
+            if now < self._latest - self.skew:
+                raise Unauthorized("clock_went_back")
             # Souvenir de l'etape : au moins jusqu'a l'expiration du jeton, et
             # `step_memory` secondes apres l'usage (2026-12-15).
             keep_until = max(int(token.expires_at), now + self.step_memory)
             if self._db is not None:
                 try:
+                    # Lire l'heure la plus recente, menage et inscription : une
+                    # seule transaction, pour tous les processus du fichier.
+                    self._db.execute("BEGIN IMMEDIATE")
+                    row = self._db.execute("SELECT latest FROM guard_clock WHERE id = 1").fetchone()
+                    if row is not None and now < int(row[0]) - self.skew:
+                        self._db.rollback()
+                        raise Unauthorized("clock_went_back")
+                    self._db.execute("INSERT INTO guard_clock VALUES (1, ?) ON CONFLICT(id) DO UPDATE "
+                                     "SET latest = MAX(latest, excluded.latest)", (now,))
                     self._db.execute("DELETE FROM used_tokens_v2 WHERE expires_at < ?", (now - self.skew,))
                     self._db.execute("INSERT INTO used_tokens_v2 VALUES (?, ?)", (key, keep_until))
                     self._db.commit()
                 except sqlite3.IntegrityError:
-                    raise Unauthorized("already_used")
+                    # 2026-12-22 : sans rollback, la transaction ouverte par le
+                    # DELETE gardait le verrou d'ecriture ; un seul rejeu refuse
+                    # bloquait 5 s puis faisait planter (database is locked)
+                    # tous les autres gardes du meme fichier.
+                    self._db.rollback()
+                    raise Unauthorized("already_used") from None
+                except sqlite3.Error:
+                    self._db.rollback()
+                    raise Unauthorized("replay_store_unavailable") from None
             self._used[key] = keep_until
+            self._latest = max(self._latest, now)
 
     def forget(self, agent: str, request_id: str) -> None:
         """Oublie une etape executee (2026-12-15) : un nouveau jeton pour ce

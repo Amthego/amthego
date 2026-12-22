@@ -436,6 +436,10 @@ type Guard struct {
 	mu        sync.Mutex
 	used      map[string]int64
 	runs      int
+	// latest is the latest time a token was accepted (2026-12-22): a clock
+	// back further than Skew is refused (clock_went_back). Otherwise, after a
+	// jump forward, pruning forgot tokens that became valid again on return.
+	latest float64
 }
 
 // envFlag: 1/true/yes/on -> true, 0/false/no/off -> false, otherwise dflt.
@@ -528,6 +532,35 @@ func (g *Guard) claimStep(key string, keep int64, now float64) string {
 		_ = os.Remove(path)
 	}
 	return "already_used"
+}
+
+// readClock reads ReplayDir/clock, the latest accepted time shared with the
+// TypeScript and Java guards: 0 if absent, false if unreadable (refused).
+func readClock(dir string) (int64, bool) {
+	b, err := os.ReadFile(filepath.Join(dir, "clock"))
+	if os.IsNotExist(err) {
+		return 0, true
+	}
+	text := strings.TrimSpace(string(b))
+	if err != nil || len(text) == 0 || len(text) > 16 || strings.Trim(text, "0123456789") != "" {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(text, 10, 64)
+	return v, err == nil
+}
+
+// writeClock replaces ReplayDir/clock whole (write then rename): a reader
+// never sees half a number.
+func writeClock(dir string, now int64) {
+	f, err := os.CreateTemp(dir, ".clock.")
+	if err != nil {
+		return
+	}
+	_, werr := f.WriteString(strconv.FormatInt(now, 10))
+	cerr := f.Close()
+	if werr != nil || cerr != nil || os.Rename(f.Name(), filepath.Join(dir, "clock")) != nil {
+		_ = os.Remove(f.Name())
+	}
 }
 
 // pruneReplayDir drops step files whose memory has run out.
@@ -641,11 +674,24 @@ func (g *Guard) Run(t *Token, action string, fn func() error, o CheckOptions) er
 		g.mu.Unlock()
 		return &Unauthorized{"already_used"}
 	}
+	if now < g.latest-g.Skew {
+		g.mu.Unlock()
+		return &Unauthorized{"clock_went_back"}
+	}
 	keep := t.ExpiresAt
 	if m := int64(now + g.StepMemory); m > keep {
 		keep = m
 	}
 	if g.ReplayDir != "" {
+		stored, ok := readClock(g.ReplayDir)
+		if !ok {
+			g.mu.Unlock()
+			return &Unauthorized{"replay_store_unavailable"}
+		}
+		if now < float64(stored)-g.Skew {
+			g.mu.Unlock()
+			return &Unauthorized{"clock_went_back"}
+		}
 		if g.runs++; g.runs%1024 == 0 {
 			g.pruneReplayDir(now)
 		}
@@ -653,8 +699,14 @@ func (g *Guard) Run(t *Token, action string, fn func() error, o CheckOptions) er
 			g.mu.Unlock()
 			return &Unauthorized{r}
 		}
+		if int64(now) > stored {
+			writeClock(g.ReplayDir, int64(now))
+		}
 	}
 	g.used[key] = keep
+	if now > g.latest {
+		g.latest = now
+	}
 	g.mu.Unlock()
 	if g.Online != nil {
 		// Also consumed on the server: single use shared by every guard.

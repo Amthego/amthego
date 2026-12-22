@@ -3,7 +3,7 @@
 import { verifyHex, publicKeyFromHex } from "./signing.js";
 import { openConnection } from "./agent.js";
 import { randomBytes, createHash } from "node:crypto";
-import { existsSync, readFileSync, mkdirSync, openSync, writeSync, closeSync, unlinkSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, openSync, writeSync, closeSync, unlinkSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 
 /** Preuve qu'un garde detient le jeton (2026-12-18, audit 2) : sha256 hex de sa
@@ -46,6 +46,8 @@ export type Verdict =
   | "bad_token" | "bad_body" | "missing_amount"
   // Memoire d'usage sur disque (2026-12-22) :
   | "replay_store_unavailable"
+  // Horloge revenue en arriere apres un jeton accepte (2026-12-22) :
+  | "clock_went_back"
   // Objet reference fige (2026-12-13) :
   | "snapshot_malformed" | "snapshot_not_checked"
   | `snapshot_${"changed" | "missing" | "unavailable" | "unexpected" | "arg_missing"}:${string}`;
@@ -400,6 +402,10 @@ export class AmtheGuard {
   private readonly online?: { host: string; port: number; timeoutMs?: number };
   private readonly replayDir: string;
   private runs = 0;
+  /** Heure la plus recente a laquelle un jeton a ete accepte (2026-12-22) : une horloge revenue
+   *  plus loin en arriere que `skew` est refusee (`clock_went_back`). Sinon, apres un saut en
+   *  avant, le menage de la memoire oubliait des jetons qui redevenaient valides au retour. */
+  private latest = 0;
 
   /** `serverPublicKeyHex` : cle publique du serveur, obtenue HORS BANDE (<base>.server_key.pub). */
   constructor(serverPublicKeyHex: string, opts: GuardOptions = {}) {
@@ -463,6 +469,29 @@ export class AmtheGuard {
       return "";
     }
     return "already_used";
+  }
+
+  /** The latest accepted time stored in `replayDir/clock` (0 if none yet), shared with the Go and
+   *  Java guards; null if unreadable (refused). */
+  private readClock(): number | null {
+    let text: string;
+    try {
+      text = readFileSync(join(this.replayDir, "clock"), "utf8").trim();
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "ENOENT" ? 0 : null;
+    }
+    return /^[0-9]{1,16}$/.test(text) ? Number(text) : null;
+  }
+
+  /** Replaces `replayDir/clock` whole (write then rename): a reader never sees half a number. */
+  private writeClock(now: number): void {
+    const tmp = join(this.replayDir, `.clock.${process.pid}.${randomBytes(6).toString("hex")}`);
+    try {
+      writeFileSync(tmp, String(now), { mode: 0o600 });
+      renameSync(tmp, join(this.replayDir, "clock"));
+    } catch {
+      try { unlinkSync(tmp); } catch { /* absent */ }
+    }
   }
 
   /** Drops step files whose memory has run out. */
@@ -563,15 +592,21 @@ export class AmtheGuard {
       this.used = new Map([...this.used].filter(([, exp]) => exp + this.skew >= now));
     }
     if (this.used.has(key)) throw new Unauthorized("already_used");
+    if (now < this.latest - this.skew) throw new Unauthorized("clock_went_back");
     // Souvenir de l'etape : une reponse perdue puis un nouvel essai apres
     // l'expiration ne doit pas executer l'action une seconde fois (2026-12-15).
     const keep = Math.max(t!.expires_at, now + this.stepMemory);
     if (this.replayDir) {
+      const stored = this.readClock();
+      if (stored === null) throw new Unauthorized("replay_store_unavailable");
+      if (now < stored - this.skew) throw new Unauthorized("clock_went_back");
       if (++this.runs % 1024 === 0) this.pruneReplayDir(now);
       const r = this.claimStep(key, keep, now);
       if (r) throw new Unauthorized(r);
+      if (Math.floor(now) > stored) this.writeClock(Math.floor(now));
     }
     this.used.set(key, keep);
+    this.latest = Math.max(this.latest, now);
     if (this.online) {
       // Consomme aussi aupres du serveur : usage unique partage (2026-12-05).
       const status = await this.liveStatus(t!, true);

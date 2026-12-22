@@ -3208,14 +3208,34 @@ itself. What blocks a tool call before the MCP server runs it is
   rules (Z3 covers up to 8), and of the condition evaluator itself;
 - a test against the real OPA binary here (download refused in this
   environment; it runs in CI);
-- a test of the replay directory shared between languages, and of a Go or
-  Java guard under a manipulated clock;
 - receipts, OAuth and the framework guards in Go and Java (TypeScript has
   them since 2026-12-21);
 - certifications and production maturity.
 
 **Not code:** recognition by others (an independent audit, a listing in
 public benchmarks, users) cannot be written here.
+
+## Manipulated clock and replay shared between languages (2026-12-22)
+
+- Every guard keeps the latest time it accepted a token, in memory and with
+  its replay store (table `guard_clock` of the SQLite file in Python and
+  Rust; file `clock` of the replay directory in TypeScript, Go and Java). A
+  clock back further than `skew` is refused: `clock_went_back`. Before,
+  when the server and a guard were both pushed two days ahead, the guard's
+  cleanup forgot the tokens it had run, and one ran again when the clocks
+  came back (confirmed in Python with SQLite).
+- Python: a refused replay left the SQLite write transaction open, so every
+  other guard on the file waited 5 s, then crashed (`database is locked`).
+  Now it rolls back, and any SQLite error is `replay_store_unavailable`.
+- Tests: `sdk/python/test_guard_clock.py` (the online guard against the
+  real server included), the clock tests of each SDK, and
+  `sdk/python/test_replay_cross_language.py`. That last one runs a real
+  process per language (`tests/cross_replay/`): TypeScript, Go and Java on
+  one directory, Python and Rust on one SQLite file, racing for one token.
+  Report: `docs/RED_TEAM_2026-12-22_CLOCK.md`.
+- Known limit: a fresh offline guard with no replay store, whose clock is
+  set back, accepts an expired token it never saw. The online guard refuses
+  it.
 
 ## Shorter window for offline guards (2026-12-19)
 

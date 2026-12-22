@@ -33,7 +33,7 @@ test("un redemarrage du garde n'oublie plus les jetons deja executes", async () 
   assert.equal(await reason(new AmtheGuard(serverHex, { ...opts, replayDir: d }).run(t, "pay", () => 1)), "already_used");
   // Sans repertoire, le meme cas passait : c'est l'ecart corrige.
   assert.equal(await reason(new AmtheGuard(serverHex, { ...opts, replayDir: "" }).run(t, "pay", () => 1)), "ok");
-  assert.equal(readdirSync(d).length, 1);
+  assert.equal(readdirSync(d).filter((n) => /^[0-9a-f]{64}$/.test(n)).length, 1);
 });
 
 test("forget efface aussi l'etape sur disque ; une memoire echue est reprise", async () => {
@@ -43,7 +43,7 @@ test("forget efface aussi l'etape sur disque ; une memoire echue est reprise", a
   const t = token();
   await g.run(t, "pay", () => 1);
   g.forget("bot", "r1");
-  assert.deepEqual(readdirSync(d), []);
+  assert.deepEqual(readdirSync(d).filter((n) => /^[0-9a-f]{64}$/.test(n)), []);
   await new AmtheGuard(serverHex, { ...opts, replayDir: d, stepMemory: 0 }).run(t, "pay", () => 1);
   // Bien apres l'expiration, un nouveau jeton pour la meme etape reprend le fichier echu.
   now += 3600;

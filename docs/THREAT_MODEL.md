@@ -98,7 +98,10 @@ must be configured, and the evidence.
 - **Evidence:** `test_redteam_live.py::test_a_stolen_bound_token_is_useless`,
   `::test_guard_replay_is_per_agent_and_amounts_are_exact`,
   `test_replay_reissue_live.py`, `test_retry_idempotency_live.py`,
-  `sdk/go/live_test.go::TestLiveReplayDirAcrossGuards`.
+  `sdk/go/live_test.go::TestLiveReplayDirAcrossGuards`,
+  `sdk/python/test_replay_cross_language.py` (TypeScript, Go and Java
+  processes on one directory; Python and Rust processes on one SQLite file;
+  one token, one run).
 
 ### T5. A stolen agent key
 
@@ -115,12 +118,32 @@ must be configured, and the evidence.
 ### T6. A wrong or manipulated clock
 
 - **Server clock:** the server stamps `issued_at` / `expires_at` itself.
-- **Guard clock:** an offline guard whose clock is set back accepts expired
-  tokens. Its replay memory still refuses a second use of a token it has
-  already run, but not a token it never saw. An online guard asks the
-  server, whose clock decides.
-- **Not covered:** no test simulates a guard with a clock set back by hand.
-  This is a reasoned limit, not a measured one.
+- **Blocked (tested 2026-12-22, five SDKs):**
+  - a clock ahead refuses tokens that are still valid (`expired`), and a
+    clock behind refuses tokens from the future beyond `skew`
+    (`not_yet_valid`);
+  - a token already run stays refused when the clock goes back;
+  - once a guard has accepted a token, a clock back further than `skew` is
+    refused (`clock_went_back`). The latest accepted time is kept with the
+    replay store (table `guard_clock` in the SQLite file, file `clock` in
+    the replay directory), so it holds across processes, restarts and
+    languages. Before this, if the server and the guard were both pushed
+    two days ahead, the guard's cleanup forgot the tokens it had run, and
+    one ran a second time when the clocks came back. This was confirmed in
+    Python with SQLite and is now fixed.
+- **Not blocked:** a fresh offline guard with no replay store, whose clock
+  is set back, accepts an expired token it never saw: nothing in it knows
+  the real time. The online guard refuses it (the server's clock decides,
+  tested live); so does a guard whose replay store has seen a later time.
+- **Recovery:** after a real clock incident, guards refuse with
+  `clock_went_back` until the time catches up with the stored one. Fix the
+  clock, wait for tokens to expire (60 s by default), then delete the
+  `clock` file or the `guard_clock` row.
+- **Evidence:** `sdk/python/test_guard_clock.py` (live test included),
+  `sdk/typescript/test/guard_clock.test.ts`, `sdk/go/guard_clock_test.go`,
+  `sdk/java/.../GuardClockTest.java`,
+  `src/server/guard.rs::a_manipulated_clock_never_runs_a_token_twice`,
+  `docs/RED_TEAM_2026-12-22_CLOCK.md`.
 
 ### T7. A compromised server machine
 
@@ -227,6 +250,8 @@ option set.
 | `max_age` (shorter offline window) | yes | yes | yes | yes | yes |
 | Step memory after expiry (24 h) | yes | yes | yes | yes | yes |
 | Replay memory survives a restart / shared by several copies | SQLite (`AMTHE_REPLAY_DB`) | SQLite (`AMTHE_REPLAY_DB`) | directory (`AMTHE_REPLAY_DIR`, since 2026-12-22) | directory (`AMTHE_REPLAY_DIR`) | directory (`AMTHE_REPLAY_DIR`, since 2026-12-22) |
+| Replay store shared between languages, tested (since 2026-12-22) | with Python | with Rust | with Go, Java | with TypeScript, Java | with TypeScript, Go |
+| Clock sent back after an accepted token refused (`clock_went_back`, since 2026-12-22) | yes | yes | yes | yes | yes |
 | Online guard (server consumes the token, revocation at once) | yes | yes | yes | yes | yes |
 | Online guard set by environment (`AMTHE_GUARD_ONLINE`) | yes | yes | yes (since 2026-12-22) | yes | yes (since 2026-12-22) |
 | Token vectors shared with the others (`conformance/vectors.json`) | yes | yes | yes | yes | yes |
@@ -246,8 +271,11 @@ What this means in practice:
   `AMTHE_REPLAY_DB` (Rust, Python) or `AMTHE_REPLAY_DIR` (TypeScript, Go,
   Java); across machines, `AMTHE_GUARD_ONLINE`. The TypeScript, Go and Java
   directories use the same file names and contents, by construction (one
-  file per step named by the sha256 of `agent` newline `request_id`); this
-  sharing between languages is not tested.
+  file per step named by the sha256 of `agent` newline `request_id`, and a
+  `clock` file). Since 2026-12-22 this sharing is tested with a real
+  process per language, racing for the same token
+  (`sdk/python/test_replay_cross_language.py`); so is the SQLite file shared
+  by Python and Rust.
   Tests: `sdk/typescript/test/guard_replay_dir.test.ts` (8 processes, one
   token: one run), `sdk/java/.../GuardReplayDirTest.java` (16 guards at
   once), `sdk/go/live_test.go::TestLiveReplayDirAcrossGuards`.
@@ -283,7 +311,6 @@ see `SECURITY.md`.
 - No independent security review. Every result above is internal.
 - No test against a real HashiCorp Vault or the real OPA binary here (OPA
   runs in CI).
-- No test of a guard with a manipulated clock (T6).
 - Receipts, OAuth and framework guards in Go and Java.
 - The binary checksum is not independently signed.
 - No post-quantum signature.
