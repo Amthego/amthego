@@ -63,8 +63,15 @@ must be configured, and the evidence.
 - **Not blocked:** anything the policy allows. If the rule says "refund up
   to 100", an injected model can refund 100 to the wrong order. Amthego
   limits the damage to what the policy allows; it does not judge intent.
+- **Arguments read the same everywhere (2026-12-22):** a body is read with
+  the SDK's strict reader (`strict_json_loads`, `strictJsonCheck`,
+  `ParseArgs`, `Json.parseArgs`, `parse_args`). A repeated key, an integer
+  beyond 2^53, a lone UTF-16 surrogate, invalid JSON or more than 100
+  levels of nesting is refused, so the guard never hashes a value other
+  than the one the tool runs with. 240,210 bodies give the same hash or
+  refusal in the five SDKs (`tests/differential/run.sh`).
 - **Evidence:** `test_no_self_validation_live.py` (9 tests),
-  `test_args_binding_live.py`, `test_competitor_gaps_live.py` (mandates),
+  `docs/RED_TEAM_2026-12-22.md`, `test_args_binding_live.py`, `test_competitor_gaps_live.py` (mandates),
   `test_mcp_proxy_live.py::test_values_from_an_untrusted_result_cannot_flow_into_an_action`.
 
 ### T3. Splitting an amount to stay under a cap
@@ -185,7 +192,10 @@ must be configured, and the evidence.
 - **Tested:** `cargo-fuzz` targets for the wire parser and token checks,
   including runs of several hours per target, with no open crash; a
   malformed MCP message no longer crashes the proxy.
-- **Evidence:** `fuzz/`, `docs/RED_TEAM_2026-12-05.md`,
+- **Nesting is bounded (2026-12-22):** before, 5,000,000 nested arrays
+  stopped a Go process and 10,000 overflowed the Java stack; both readers
+  now stop at 1000 levels, and argument readers at 100 in every SDK.
+- **Evidence:** `fuzz/`, `docs/RED_TEAM_2026-12-05.md`, `docs/RED_TEAM_2026-12-22.md`,
   `test_mcp_proxy_live.py::test_malformed_messages_are_refused_without_stopping_the_proxy`.
 
 ### T13. Cryptography
@@ -220,10 +230,12 @@ option set.
 | Online guard (server consumes the token, revocation at once) | yes | yes | yes | yes | yes |
 | Online guard set by environment (`AMTHE_GUARD_ONLINE`) | yes | yes | yes (since 2026-12-22) | yes | yes (since 2026-12-22) |
 | Token vectors shared with the others (`conformance/vectors.json`) | yes | yes | yes | yes | yes |
+| Key proof and argument binding vectors shared (since 2026-12-22) | yes | yes | yes | yes | yes |
+| Strict argument reader, same hash or refusal as the others | `parse_args` | `strict_json_loads` | `strictJsonCheck` | `ParseArgs` | `Json.parseArgs` |
 | Execution receipts, ledger, evidence | server | yes | yes | **no** | **no** |
 | OAuth / JWT bridge | server | yes | yes | **no** | **no** |
 | Framework guards | — | LangChain, OpenAI Agents, CrewAI, MCP, A2A… | LangChain.js, OpenAI Agents, Vercel AI SDK | **no** | **no** |
-| Attacked by the internal red team | yes | yes (most) | partly | little | little |
+| Attacked by the internal red team | yes | yes (most) | partly | partly (2026-12-22) | partly (2026-12-22) |
 
 What this means in practice:
 
@@ -239,11 +251,14 @@ What this means in practice:
   Tests: `sdk/typescript/test/guard_replay_dir.test.ts` (8 processes, one
   token: one run), `sdk/java/.../GuardReplayDirTest.java` (16 guards at
   once), `sdk/go/live_test.go::TestLiveReplayDirAcrossGuards`.
-- The shared vectors check the token checks only (signature, action, agent,
-  amount, expiry). The key proof and argument binding are tested in each
-  SDK's own tests, not against shared vectors.
-- The red team concentrated on the server, the Python guard and the Rust
-  guard. The Go and Java guards are tested, but have been attacked less.
+- The shared vectors check the token checks (signature, action, agent,
+  amount, expiry), the key proof and the argument binding (11 cases), 92
+  argument bodies and 68 amount pairs, in the five SDKs.
+- The red team of 2026-12-22 (`docs/RED_TEAM_2026-12-22.md`) attacked how
+  the Go and Java guards read arguments and amounts: 11 findings, all
+  fixed, none of which bypassed the signature, the action, the expiry or
+  the key proof. Their replay directory and online mode have been tested,
+  not attacked.
 
 ## 5. Rerun the attacks
 
@@ -256,6 +271,7 @@ python3 -m pytest -q sdk/python/test_redteam_live.py sdk/python/test_break_me_li
     sdk/python/test_witness_rollback_live.py sdk/python/test_secure_defaults_live.py
 cargo test --test audit_integrity_test
 (cd sdk/go && go test -run 'TestLive' ./...)
+tests/differential/run.sh 20261222 20000   # argument and amount readers, five SDKs
 ```
 
 Each test starts its own server on free ports, in a temporary directory.

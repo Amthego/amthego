@@ -574,6 +574,7 @@ fn es_number(f: f64) -> Result<String, ArgsError> {
     let (mant, exp) = e.split_once('e').expect("format {:e}");
     let digits = mant.replace('.', "");
     let exp: i64 = exp.parse().expect("exposant");
+    let digits = ties_to_even(f, digits, exp);
     let (n, k) = (exp + 1, digits.len() as i64);
     Ok(if k <= n && n <= 21 {
         format!("{sign}{digits}{}", "0".repeat((n - k) as usize))
@@ -593,6 +594,44 @@ fn es_number(f: f64) -> Result<String, ArgsError> {
             (n - 1).abs()
         )
     })
+}
+
+/// Ecart avec ECMAScript trouve au red team du 2026-12-22 : quand deux
+/// ecritures les plus courtes relisent le meme double et sont a egale distance
+/// de sa valeur exacte, ECMAScript (et Python, Go, Java) prend celle dont le
+/// dernier chiffre est pair ; `format!("{:e}")` prenait celle du dessus
+/// (`-1397524057064040.25` donnait `...040.3` au lieu de `...040.2`), donc une
+/// autre empreinte que les autres SDK.
+fn ties_to_even(f: f64, digits: String, exp: i64) -> String {
+    let b = digits.as_bytes();
+    let last = b[b.len() - 1] - b'0';
+    if last.is_multiple_of(2) {
+        return digits;
+    }
+    // Valeur exacte du double : au plus 767 chiffres significatifs.
+    let exact = format!("{f:.1100e}");
+    let (m, e) = exact.split_once('e').expect("format {:e}");
+    if e.parse::<i64>().ok() != Some(exp) {
+        return digits;
+    }
+    let exact_digits = m.replace('.', "");
+    let exact_digits = exact_digits.trim_end_matches('0');
+    let head = &digits[..digits.len() - 1];
+    for alt in [last - 1, last + 1] {
+        if alt > 9 {
+            continue;
+        }
+        let low = last.min(alt);
+        // Milieu exact entre les deux ecritures : le plus petit suivi d'un 5.
+        if exact_digits == format!("{head}{low}5") {
+            let cand = format!("{head}{alt}");
+            let text = format!("{}.{}e{exp}", &cand[..1], &cand[1..]);
+            if text.parse::<f64>().ok() == Some(f) {
+                return cand;
+            }
+        }
+    }
+    digits
 }
 
 fn json_string(s: &str, out: &mut String) {
@@ -677,6 +716,108 @@ pub fn canonical_args(v: &serde_json::Value) -> Result<String, ArgsError> {
     let mut s = String::new();
     canon(v, &mut s)?;
     Ok(s)
+}
+
+/// Lecture stricte du corps d'un appel (2026-12-22, red team) : refuse une
+/// cle repetee (serde_json garde la derniere, d'autres lecteurs la premiere),
+/// une cle reservee de serde_json (`{"$serde_json::private::RawValue":"1"}` se
+/// lisait `1`, avant meme que `canonical_args` ne la voie), un entier au-dela
+/// de 2^53, un demi-caractere UTF-16 isole et un texte qui n'est pas de
+/// l'UTF-8 ; comme `strict_json_loads` (Python), `strictJsonCheck`
+/// (TypeScript), `ParseArgs` (Go) et `Json.parseArgs` (Java). Donner la meme
+/// valeur au garde (`Call::args`) et a l'outil.
+/// Imbrication maximale d'un corps d'arguments : 100 tableaux ou objets, la
+/// meme limite dans les cinq SDK (2026-12-22, red team).
+pub const MAX_ARGS_DEPTH: usize = 100;
+
+pub fn parse_args(body: &[u8]) -> Result<serde_json::Value, ArgsError> {
+    use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+    use serde_json::{Map, Value};
+
+    struct Strict(Value);
+    struct V;
+    impl<'de> Visitor<'de> for V {
+        type Value = Strict;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("une valeur JSON")
+        }
+        fn visit_bool<E>(self, b: bool) -> Result<Strict, E> {
+            Ok(Strict(Value::Bool(b)))
+        }
+        fn visit_i64<E>(self, n: i64) -> Result<Strict, E> {
+            Ok(Strict(Value::from(n)))
+        }
+        fn visit_u64<E>(self, n: u64) -> Result<Strict, E> {
+            Ok(Strict(Value::from(n)))
+        }
+        fn visit_f64<E: serde::de::Error>(self, n: f64) -> Result<Strict, E> {
+            serde_json::Number::from_f64(n)
+                .map(|n| Strict(Value::Number(n)))
+                .ok_or_else(|| E::custom("nombre non fini"))
+        }
+        fn visit_str<E>(self, s: &str) -> Result<Strict, E> {
+            Ok(Strict(Value::String(s.to_owned())))
+        }
+        fn visit_string<E>(self, s: String) -> Result<Strict, E> {
+            Ok(Strict(Value::String(s)))
+        }
+        fn visit_unit<E>(self) -> Result<Strict, E> {
+            Ok(Strict(Value::Null))
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Strict, A::Error> {
+            let mut out = Vec::new();
+            while let Some(Strict(v)) = a.next_element()? {
+                out.push(v);
+            }
+            Ok(Strict(Value::Array(out)))
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Strict, A::Error> {
+            use serde::de::Error;
+            let mut out = Map::new();
+            while let Some(k) = a.next_key::<String>()? {
+                if k.starts_with("$serde_json::private::") {
+                    return Err(A::Error::custom("cle reservee"));
+                }
+                if out.contains_key(&k) {
+                    return Err(A::Error::custom(format!("cle repetee : {k}")));
+                }
+                let Strict(v) = a.next_value()?;
+                out.insert(k, v);
+            }
+            Ok(Strict(Value::Object(out)))
+        }
+    }
+    impl<'de> Deserialize<'de> for Strict {
+        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            d.deserialize_any(V)
+        }
+    }
+
+    let text = std::str::from_utf8(body)
+        .map_err(|_| ArgsError("corps qui n'est pas de l'UTF-8 valide".into()))?;
+    let mut de = serde_json::Deserializer::from_str(text);
+    let Strict(v) =
+        Strict::deserialize(&mut de).map_err(|e| ArgsError(format!("JSON illisible : {e}")))?;
+    de.end()
+        .map_err(|_| ArgsError("texte apres la valeur JSON".into()))?;
+    // 100 tableaux ou objets au plus, comme les autres SDK (serde_json
+    // refusait des 128, Go acceptait 1001).
+    let mut todo = vec![(&v, 1usize)];
+    while let Some((x, d)) = todo.pop() {
+        let kids: Vec<&Value> = match x {
+            Value::Array(a) => a.iter().collect(),
+            Value::Object(o) => o.values().collect(),
+            _ => continue,
+        };
+        if d > MAX_ARGS_DEPTH {
+            return Err(ArgsError(format!(
+                "arguments imbriques sur plus de {MAX_ARGS_DEPTH} niveaux"
+            )));
+        }
+        todo.extend(kids.into_iter().map(|k| (k, d + 1)));
+    }
+    canonical_args(&v)?;
+    Ok(v)
 }
 
 /// Empreinte des arguments exacts : sha256 hex de leur JSON canonique.

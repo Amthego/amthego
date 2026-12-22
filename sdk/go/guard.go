@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -109,7 +110,9 @@ var decimalRe = regexp.MustCompile(`^(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$`)
 // Decimal normalizes an amount to an exact decimal: "80" = "80.0" = "8e1".
 // ok is false for an unreadable amount.
 func Decimal(x string) (string, bool) {
-	s := strings.TrimSpace(x)
+	// ASCII spaces only (2026-12-22, red team): the five SDKs used to trim
+	// different sets (no-break space in some, not in others).
+	s := strings.Trim(x, " \t\n\r")
 	neg := false
 	if strings.HasPrefix(s, "-") {
 		neg, s = true, s[1:]
@@ -259,6 +262,17 @@ func canonJSON(b *strings.Builder, v any) error {
 			return err
 		}
 		b.WriteString(s)
+	case json.Number:
+		return canonNumber(b, string(x))
+	case Object:
+		m := make(map[string]any, len(x))
+		for _, kv := range x {
+			if _, dup := m[kv.Key]; dup {
+				return &ArgsError{"cle repetee : " + kv.Key}
+			}
+			m[kv.Key] = kv.Value
+		}
+		return canonJSON(b, m)
 	case float64:
 		s, err := esNumber(x)
 		if err != nil {

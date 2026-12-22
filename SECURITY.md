@@ -34,7 +34,7 @@ Known limits are written down and are not vulnerabilities: see
 not block, threat by threat, and the guarantees of each SDK's guard),
 "Still not done" in `AGENTS.md`, and the attack reviews already published
 (`docs/RED_TEAM_2026-11-27.md`, `docs/RED_TEAM_2026-12-02.md`,
-`docs/RED_TEAM_2026-12-05.md`).
+`docs/RED_TEAM_2026-12-05.md`, `docs/RED_TEAM_2026-12-22.md`).
 
 ## Automated checks
 

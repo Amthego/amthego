@@ -35,6 +35,18 @@ err = guard.Run(tok, "refund_order", doIt, amthe.CheckOptions{Amount: "80",
     Args: args, HasArgs: true, Proof: bot.Prove(tok, body), Body: body})   // body: the request sent
 ```
 
+On the executing side, read the request body with `amthe.ParseArgs(body)` and
+run the tool with what it returns, the very value the guard hashes
+(2026-12-22). It refuses a repeated key, an integer beyond 2^53, a lone UTF-16
+surrogate, invalid JSON and more than 100 levels of nesting: `encoding/json`
+accepts all of these, and reads some of them differently from the server
+(the last of two keys wins, `\ud800` becomes U+FFFD, `9007199254740993`
+becomes `...992`).
+
+```go
+args, err := amthe.ParseArgs(body)   // *amthe.ArgsError: refuse the call
+```
+
 Single use beyond one process (2026-12-18): by default the guard remembers
 used tokens in memory, so another process, or a restart, would accept the same
 token again. Set `guard.ReplayDir` (or `AMTHE_REPLAY_DIR`) to a directory to

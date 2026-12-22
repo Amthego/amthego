@@ -27,6 +27,9 @@ public final class Guard {
         public Call amount(String a) { amount = a; return this; }
         public Call proof(String p, byte[] b) { proof = p; body = b; return this; }
         public Call body(byte[] b) { body = b; return this; }
+        /** The body of the call and the arguments read from it strictly ({@link Json#parseArgs(byte[])},
+         *  2026-12-22): run the tool with {@code args}, the very object the guard hashed. */
+        public Call argsFromBody(byte[] b) { body = b; args = Json.parseArgs(b); hasArgs = true; return this; }
         public Call args(Object a) { args = a; hasArgs = true; return this; }
         public Call resolvers(Map<String, Snapshot.Resolver> r) { resolvers = r; return this; }
     }
@@ -216,7 +219,12 @@ public final class Guard {
     /** Exact decimal: "80" = "80.0" = "8e1". Null if unreadable. */
     public static String decimal(String x) {
         if (x == null) return null;
-        String s = x.strip();
+        // ASCII spaces only (2026-12-22, red team): strip() kept a no-break space
+        // that the other SDKs removed.
+        int a = 0, z = x.length();
+        while (a < z && " \t\n\r".indexOf(x.charAt(a)) >= 0) a++;
+        while (z > a && " \t\n\r".indexOf(x.charAt(z - 1)) >= 0) z--;
+        String s = x.substring(a, z);
         boolean neg = false;
         if (s.startsWith("-")) { neg = true; s = s.substring(1); } else if (s.startsWith("+")) s = s.substring(1);
         Matcher m = DEC.matcher(s);

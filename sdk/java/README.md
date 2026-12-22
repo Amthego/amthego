@@ -43,6 +43,14 @@ guard.run(token, "refund_order", () -> doIt(),   // Unauthorized otherwise; body
     new Guard.Call().amount("80").args(args).proof(bot.prove(token, body), body));
 ```
 
+On the executing side, read the request body with `Json.parseArgs(body)`, or
+`new Guard.Call().argsFromBody(body)`, and run the tool with what it returns:
+the very value the guard hashes (2026-12-22). It refuses a repeated key, an
+integer beyond 2^53 (`Json.parse` reads every number as a `double`, so
+`9007199254740993` had the hash of `...992`), a lone UTF-16 surrogate,
+invalid UTF-8 or JSON, and more than 100 levels of nesting
+(`Json.ArgsException`).
+
 Tests: `mvn test` — the conformance vectors (same bytes and verdicts as
 Python, TypeScript, Go and Rust), then live tests against
 `target/debug/amthe_parser` (skipped if it is not built), TLS included.

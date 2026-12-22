@@ -28,7 +28,52 @@ public final class Json {
 
     // --- parser ---
     public static Object parse(String text) {
-        Json.Parser p = new Json.Parser(text);
+        return parse(text, false);
+    }
+
+    /**
+     * Strict reading of an action's arguments (2026-12-22, red team): on top of the strict JSON
+     * grammar and the depth limit of {@link #parse}, refuses a repeated key (this parser kept the
+     * last value, others keep the first), an integer beyond 2^53 (9007199254740993 read as
+     * 9007199254740992, with the same hash) and a lone UTF-16 surrogate, as Python's
+     * strict_json_loads and TypeScript's strictJsonCheck do. Pass its result both to the guard
+     * ({@code Guard.Call.args}) and to the tool. Throws {@link ArgsException}.
+     */
+    public static Object parseArgs(String body) {
+        Object v;
+        try {
+            v = parse(body, true);
+        } catch (ArgsException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new ArgsException("JSON illisible : " + e.getMessage());
+        }
+        canonicalArgs(v); // lone surrogates, non-finite numbers
+        return v;
+    }
+
+    /** {@link #parseArgs(String)} from the bytes of a body, refused unless they are valid UTF-8. */
+    public static Object parseArgs(byte[] body) {
+        try {
+            String text = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(body)).toString();
+            return parseArgs(text);
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new ArgsException("corps qui n'est pas de l'UTF-8 valide");
+        }
+    }
+
+    /** Nesting limit of a JSON document (2026-12-22): deeper input overflowed the stack. */
+    public static final int MAX_DEPTH = 1000;
+
+    /** Nesting limit of an argument body read by {@link #parseArgs}: 100 arrays or objects,
+     *  the same in the five SDKs (2026-12-22, red team). */
+    public static final int MAX_ARGS_DEPTH = 100;
+
+    private static Object parse(String text, boolean args) {
+        Json.Parser p = new Json.Parser(text, args);
         p.ws();
         Object v = p.value();
         p.ws();
@@ -40,14 +85,37 @@ public final class Json {
         final String s;
         int i;
 
-        Parser(String s) { this.s = s; }
+        final boolean args;
+        int depth;
 
-        void ws() { while (i < s.length() && " \t\r\n".indexOf(s.charAt(i)) >= 0) i++; }
+        Parser(String s, boolean args) { this.s = s; this.args = args; }
+
+        void ws() {
+            while (i < s.length()) {
+                char c = s.charAt(i);
+                if (c != ' ' && c != '\t' && c != '\r' && c != '\n') return;
+                i++;
+            }
+        }
 
         IllegalArgumentException err() { return new IllegalArgumentException("JSON illisible a la position " + i); }
 
         Object value() {
+            if (++depth > MAX_DEPTH) throw new IllegalArgumentException("JSON nested deeper than " + MAX_DEPTH + " levels");
+            try {
+                return value1();
+            } finally {
+                depth--;
+            }
+        }
+
+        Object value1() {
             if (i >= s.length()) throw err();
+            char open = s.charAt(i);
+            // depth counts this value: a container at depth 101 is the 101st level
+            if (args && (open == '{' || open == '[') && depth > MAX_ARGS_DEPTH) {
+                throw new ArgsException("arguments imbriques sur plus de " + MAX_ARGS_DEPTH + " niveaux");
+            }
             char c = s.charAt(i);
             switch (c) {
                 case '{': {
@@ -58,6 +126,7 @@ public final class Json {
                     while (true) {
                         ws();
                         String k = string();
+                        if (args && m.containsKey(k)) throw new ArgsException("cle repetee : " + k);
                         ws();
                         expect(':');
                         ws();
@@ -96,15 +165,36 @@ public final class Json {
 
         void word(String w) { if (!s.startsWith(w, i)) throw err(); i += w.length(); }
 
+        /** RFC 8259 number (2026-12-22): no leading zero, no "+", no ".5" or "5.". */
         Double number() {
             int start = i;
-            while (i < s.length() && "+-0123456789.eE".indexOf(s.charAt(i)) >= 0) i++;
-            if (start == i) throw err();
-            try {
-                return Double.parseDouble(s.substring(start, i));
-            } catch (NumberFormatException e) {
-                throw err();
+            if (peek('-')) i++;
+            if (peek('0')) i++;
+            else if (i < s.length() && s.charAt(i) >= '1' && s.charAt(i) <= '9') digits();
+            else throw err();
+            boolean integer = true;
+            if (peek('.')) {
+                i++;
+                integer = false;
+                if (digits() == 0) throw err();
             }
+            if (peek('e') || peek('E')) {
+                i++;
+                integer = false;
+                if (peek('+') || peek('-')) i++;
+                if (digits() == 0) throw err();
+            }
+            String lit = s.substring(start, i);
+            if (args && integer && new java.math.BigInteger(lit).abs().compareTo(java.math.BigInteger.ONE.shiftLeft(53)) > 0) {
+                throw new ArgsException("entier au-dela de 2^53 : " + lit);
+            }
+            return Double.parseDouble(lit);
+        }
+
+        int digits() {
+            int n = 0;
+            while (i < s.length() && s.charAt(i) >= '0' && s.charAt(i) <= '9') { i++; n++; }
+            return n;
         }
 
         String string() {
@@ -114,7 +204,9 @@ public final class Json {
                 if (i >= s.length()) throw err();
                 char c = s.charAt(i++);
                 if (c == '"') return b.toString();
+                if (c < 0x20) throw err(); // a raw control character is not JSON (2026-12-22)
                 if (c != '\\') { b.append(c); continue; }
+                if (i >= s.length()) throw err();
                 char e = s.charAt(i++);
                 switch (e) {
                     case 'n' -> b.append('\n');
@@ -122,8 +214,19 @@ public final class Json {
                     case 'r' -> b.append('\r');
                     case 'b' -> b.append('\b');
                     case 'f' -> b.append('\f');
-                    case 'u' -> { b.append((char) Integer.parseInt(s.substring(i, i + 4), 16)); i += 4; }
-                    default -> b.append(e);
+                    case '"', '\\', '/' -> b.append(e);
+                    case 'u' -> {
+                        if (i + 4 > s.length()) throw err();
+                        int u = 0;
+                        for (int k = 0; k < 4; k++) {
+                            int d = Character.digit(s.charAt(i + k), 16);
+                            if (d < 0 || s.charAt(i + k) > 'f') throw err();
+                            u = u * 16 + d;
+                        }
+                        b.append((char) u);
+                        i += 4;
+                    }
+                    default -> throw err(); // "\x41" is not JSON
                 }
             }
         }
