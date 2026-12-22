@@ -110,6 +110,10 @@ pub struct Guard {
     replay: Option<Mutex<rusqlite::Connection>>,
     online: Option<(String, u16)>,
     online_timeout: Duration,
+    /// TLS vers le serveur en direct (2026-12-22) : `AMTHE_TLS_CA_PATH`, comme
+    /// les gardes TypeScript, Go et Java. Avant, le garde Rust ne parlait que
+    /// TCP en clair, et refusait tout face a un serveur en TLS.
+    online_tls: Option<(std::sync::Arc<rustls::ClientConfig>, String)>,
 }
 
 impl Guard {
@@ -133,6 +137,7 @@ impl Guard {
             replay: None,
             online: None,
             online_timeout: Duration::from_secs(5),
+            online_tls: None,
         };
         if let Ok(v) = std::env::var("AMTHE_TOKEN_MAX_AGE_SECS") {
             if !v.trim().is_empty() {
@@ -162,7 +167,45 @@ impl Guard {
                 g = g.online(if host.is_empty() { "127.0.0.1" } else { host }, port);
             }
         }
+        if let Ok(ca) = std::env::var("AMTHE_TLS_CA_PATH") {
+            if !ca.trim().is_empty() {
+                let read = |k: &str| {
+                    std::env::var(k)
+                        .ok()
+                        .filter(|p| !p.is_empty())
+                        .map(std::fs::read)
+                        .transpose()
+                };
+                let bad = |_| AuthzError::Live("bad_tls_config");
+                let trust = std::fs::read(ca.trim()).map_err(bad)?;
+                let cert = read("AMTHE_TLS_CLIENT_CERT_PATH").map_err(bad)?;
+                let key = read("AMTHE_TLS_CLIENT_KEY_PATH").map_err(bad)?;
+                let name = std::env::var("AMTHE_TLS_SERVER_NAME")
+                    .ok()
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| "localhost".into());
+                g = g.online_tls(&trust, cert.as_deref(), key.as_deref(), &name)?;
+            }
+        }
         Ok(g)
+    }
+
+    /// Parler TLS au serveur en direct : `trust_pem` (la CA, ou le certificat
+    /// du serveur), certificat client pour le TLS mutuel, nom attendu dans le
+    /// certificat. Configuration illisible : `bad_tls_config`.
+    pub fn online_tls(
+        mut self,
+        trust_pem: &[u8],
+        client_cert_pem: Option<&[u8]>,
+        client_key_pem: Option<&[u8]>,
+        server_name: &str,
+    ) -> Result<Self, AuthzError> {
+        let cfg = super::tls::client_config(trust_pem, client_cert_pem, client_key_pem)
+            .map_err(|_| AuthzError::Live("bad_tls_config"))?;
+        rustls::pki_types::ServerName::try_from(server_name.to_string())
+            .map_err(|_| AuthzError::Live("bad_tls_config"))?;
+        self.online_tls = Some((cfg, server_name.to_string()));
+        Ok(self)
     }
 
     /// Registre durable des jetons executes (fichier SQLite, table
@@ -401,7 +444,13 @@ impl Guard {
         let text = format!("#!AMTHE v5.0.0 MODE=A\nMETA [encoder=amthe_guard, produced_by=amthe_guard]\n\
                             INTENT_PAYLOAD [purpose=token_status, sender=amthe_guard, receiver=server, audit_hash={}, nonce={nonce}{extra}]\n---END---\n",
                            t.auth.audit_hash);
-        let Some(raw) = send_raw(host, *port, &text, self.online_timeout) else {
+        let Some(raw) = send_raw(
+            host,
+            *port,
+            &text,
+            self.online_timeout,
+            self.online_tls.as_ref(),
+        ) else {
             return "status_unavailable";
         };
         let Some(line) = raw.lines().find(|l| l.starts_with("INTENT_PAYLOAD [")) else {
@@ -466,20 +515,64 @@ impl Guard {
 /// Red team 2026-12-22: `timeout` bounds the WHOLE exchange (before, each
 /// read: a hostile server sending one byte at a time held the guard
 /// forever), and a token status answer is at most 64 KiB.
-fn send_raw(host: &str, port: u16, text: &str, timeout: Duration) -> Option<String> {
-    let deadline = std::time::Instant::now() + timeout;
+fn send_raw(
+    host: &str,
+    port: u16,
+    text: &str,
+    timeout: Duration,
+    tls: Option<&(std::sync::Arc<rustls::ClientConfig>, String)>,
+) -> Option<String> {
+    /// Le socket, avec l'echeance de tout l'echange : chaque lecture ou
+    /// ecriture recoit le temps qui reste, et echoue une fois l'echeance
+    /// passee. Sous TLS aussi : rustls peut lire plusieurs fois le socket pour
+    /// un seul enregistrement, qu'un faux serveur enverrait octet par octet.
+    struct Deadline {
+        tcp: TcpStream,
+        until: std::time::Instant,
+    }
+    impl Deadline {
+        fn left(&self) -> std::io::Result<Duration> {
+            match self.until.checked_duration_since(std::time::Instant::now()) {
+                Some(d) if !d.is_zero() => Ok(d),
+                _ => Err(std::io::ErrorKind::TimedOut.into()),
+            }
+        }
+    }
+    impl Read for Deadline {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            let left = self.left()?;
+            self.tcp.set_read_timeout(Some(left))?;
+            self.tcp.read(b)
+        }
+    }
+    impl Write for Deadline {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            let left = self.left()?;
+            self.tcp.set_write_timeout(Some(left))?;
+            self.tcp.write(b)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.tcp.flush()
+        }
+    }
+
+    let until = std::time::Instant::now() + timeout;
     let addr = (host, port).to_socket_addrs().ok()?.next()?;
-    let mut s = TcpStream::connect_timeout(&addr, timeout).ok()?;
-    s.set_write_timeout(Some(timeout)).ok()?;
+    let tcp = TcpStream::connect_timeout(&addr, timeout).ok()?;
+    let raw = Deadline { tcp, until };
+    let mut s: Box<dyn ReadWrite> = match tls {
+        None => Box::new(raw),
+        Some((cfg, name)) => {
+            let name = rustls::pki_types::ServerName::try_from(name.clone()).ok()?;
+            let conn = rustls::ClientConnection::new(cfg.clone(), name).ok()?;
+            Box::new(rustls::StreamOwned::new(conn, raw))
+        }
+    };
     s.write_all(text.as_bytes()).ok()?;
+    s.flush().ok()?;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 16384];
     loop {
-        let left = deadline.checked_duration_since(std::time::Instant::now())?;
-        if left.is_zero() {
-            return None;
-        }
-        s.set_read_timeout(Some(left)).ok()?;
         let n = s.read(&mut chunk).ok()?;
         if n == 0 {
             return None;
@@ -494,6 +587,9 @@ fn send_raw(host: &str, port: u16, text: &str, timeout: Duration) -> Option<Stri
         }
     }
 }
+
+trait ReadWrite: Read + Write {}
+impl<T: Read + Write> ReadWrite for T {}
 
 fn unix_now() -> u64 {
     SystemTime::now()
@@ -1322,6 +1418,24 @@ mod tests {
         // 100 ms tenait le garde sans fin.
         let fx = Fixture::new();
         let t = fx.token("r1", None, false);
+        // Muet : accepte, ne lit rien, ne repond rien.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let silent_port = silent.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let _kept: Vec<_> = silent.incoming().take(1).collect();
+            std::thread::sleep(Duration::from_secs(10));
+        });
+        let g = fx
+            .guard()
+            .online("127.0.0.1", silent_port)
+            .online_timeout(Duration::from_secs(2));
+        let start = std::time::Instant::now();
+        assert_eq!(g.live_status(&t, true), "status_unavailable");
+        assert!(
+            start.elapsed() < Duration::from_secs(4),
+            "silent : {:?}",
+            start.elapsed()
+        );
         for drip in [true, false] {
             let g = fx
                 .guard()
@@ -1335,6 +1449,146 @@ mod tests {
                 start.elapsed()
             );
         }
+    }
+
+    /// Faux serveur TLS (2026-12-22). `mode` : `honest` (reponse signee),
+    /// `drip` (un octet en clair toutes les 100 ms, chacun dans son
+    /// enregistrement TLS), `slow_record` (UNE reponse signee, dont les octets
+    /// chiffres partent un par un toutes les 100 ms : rustls lit le socket
+    /// plusieurs fois pour un seul enregistrement).
+    fn tls_server(key: SigningKey, pki: &super::super::tls::TestPki, mode: &'static str) -> u16 {
+        use std::io::{Read, Write};
+        let certs: Vec<_> = rustls_pemfile::certs(&mut &pki.server_cert_pem[..])
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let k = rustls_pemfile::private_key(&mut &pki.server_key_pem[..])
+            .unwrap()
+            .unwrap();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let cfg = std::sync::Arc::new(
+            rustls::ServerConfig::builder()
+                .with_no_client_auth()
+                .with_single_cert(certs, k)
+                .unwrap(),
+        );
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                let (cfg, key) = (cfg.clone(), key.clone());
+                std::thread::spawn(move || {
+                    let mut tcp = c;
+                    let mut conn = rustls::ServerConnection::new(cfg).unwrap();
+                    let mut req = Vec::new();
+                    // Poignee de main, puis la requete jusqu'a ---END---.
+                    while !req.windows(9).any(|w| w == b"---END---") {
+                        if conn.complete_io(&mut tcp).is_err() {
+                            return;
+                        }
+                        let mut b = [0u8; 4096];
+                        match conn.reader().read(&mut b) {
+                            Ok(n) => req.extend_from_slice(&b[..n]),
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                            Err(_) => return,
+                        }
+                    }
+                    let req = String::from_utf8_lossy(&req).to_string();
+                    let field = |k: &str| {
+                        req.split(&format!("{k}="))
+                            .nth(1)
+                            .map(|r| r.split([',', ']']).next().unwrap().to_string())
+                            .unwrap_or_default()
+                    };
+                    let (ah, nonce) = (field("audit_hash"), field("nonce"));
+                    let msg = format!("amthe-token-status-v1\naudit_hash={ah}\nstatus=valid\nnonce={nonce}\nchecked_at=1010\nconsume=true");
+                    let sig = hex::encode(key.sign(msg.as_bytes()).to_bytes());
+                    let answer = format!("INTENT_PAYLOAD [purpose=token_status, sender=server, audit_hash={ah}, status=valid, \
+                                          nonce={nonce}, checked_at=1010, consume=true, signature={sig}]\n---END---\n");
+                    match mode {
+                        "honest" => {
+                            let _ = conn.writer().write_all(answer.as_bytes());
+                            let _ = conn.complete_io(&mut tcp);
+                        }
+                        "drip" => {
+                            for _ in 0..600 {
+                                if conn.writer().write_all(b"x").is_err()
+                                    || conn.complete_io(&mut tcp).is_err()
+                                {
+                                    return;
+                                }
+                                std::thread::sleep(Duration::from_millis(100));
+                            }
+                        }
+                        _ => {
+                            let _ = conn.writer().write_all(answer.as_bytes());
+                            let mut wire = Vec::new();
+                            while conn.wants_write() {
+                                conn.write_tls(&mut wire).unwrap();
+                            }
+                            for b in wire {
+                                if tcp.write_all(&[b]).is_err() {
+                                    return;
+                                }
+                                std::thread::sleep(Duration::from_millis(100));
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn the_online_guard_speaks_tls_and_keeps_its_timeout_under_tls() {
+        let fx = Fixture::new();
+        let t = fx.token("r1", None, false);
+        let pki = super::super::tls::generate_test_pki(vec!["localhost".into()], "guard").unwrap();
+        let guard = |port| {
+            fx.guard()
+                .online("127.0.0.1", port)
+                .online_timeout(Duration::from_secs(2))
+                .online_tls(&pki.ca_cert_pem, None, None, "localhost")
+                .unwrap()
+        };
+        let server = || SigningKey::from_bytes(&[7; 32]);
+        assert_eq!(
+            guard(tls_server(server(), &pki, "honest")).live_status(&t, true),
+            "valid"
+        );
+        // Un autre nom que celui du certificat : refuse.
+        let other = fx
+            .guard()
+            .online("127.0.0.1", tls_server(server(), &pki, "honest"))
+            .online_tls(&pki.ca_cert_pem, None, None, "example.com")
+            .unwrap();
+        assert_eq!(other.live_status(&t, true), "status_unavailable");
+        // Sans TLS face a un serveur TLS : refuse, sans attendre.
+        let plain = fx
+            .guard()
+            .online("127.0.0.1", tls_server(server(), &pki, "honest"))
+            .online_timeout(Duration::from_secs(2));
+        assert_eq!(plain.live_status(&t, true), "status_unavailable");
+        for mode in ["drip", "slow_record"] {
+            let start = std::time::Instant::now();
+            assert_eq!(
+                guard(tls_server(server(), &pki, mode)).live_status(&t, true),
+                "status_unavailable",
+                "{mode}"
+            );
+            assert!(
+                start.elapsed() < Duration::from_secs(4),
+                "{mode} : {:?}",
+                start.elapsed()
+            );
+        }
+        assert_eq!(
+            fx.guard()
+                .online_tls(b"pas un certificat", None, None, "localhost")
+                .err()
+                .map(|e| e.as_str()),
+            Some("bad_tls_config")
+        );
     }
 
     // -- Horloge manipulee (2026-12-22, menace T6) ---------------------------

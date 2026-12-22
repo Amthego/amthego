@@ -11,6 +11,7 @@ nothing crashes.
 | `token_fields` | a signed token with fields changed | the guard accepts the token only as it was signed |
 | `token_message` | any token fields | the signed text gives back one set of fields, and one only |
 | `canonical_args` | action arguments (JSON) | the canonical form is stable when read again |
+| `parse_args` | an argument body (bytes) | the strict reader accepts only what `serde_json` reads the same way, and its canonical form reads back to the same canonical form |
 | `policy_expr` | a `when` condition | parsing and type checking end without a panic |
 | `rule_conditions` | rule attributes | the rule text shown in a refusal stays on one line, with no separator |
 
@@ -62,3 +63,8 @@ Each finding below was fixed, with a test in every language it touched
   args hashes, and a call was refused as `wrong_args`. This was a refusal,
   not a bypass. `serde_json` now reads floats correctly rounded (feature
   `float_roundtrip`); the shared vectors carry this number.
+- **2026-12-22, `parse_args`.** The input `-0` reads as `-0.0`, and its
+  canonical form is `0`. So the value read back is not the same value, but
+  the canonical form is. This is not a defect: all five SDKs give the same
+  hash to `-0`, `-0.0` and `0`. The property was changed to compare canonical
+  forms. The shared vectors now carry `-0`.

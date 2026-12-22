@@ -74,3 +74,23 @@ test("un fichier clock illisible ferme le garde", async () => {
   clock.now = 1010;
   assert.equal(await verdict(guard(d), token("A", 1000)), "replay_store_unavailable");
 });
+
+test("une horloge qui saute pendant une execution n'execute jamais un jeton deux fois", async () => {
+  // 2026-12-22 : l'heure change entre la verification du jeton et son
+  // inscription (deux jours en arriere, en avant, ou un aller-retour).
+  for (const jumps of [[1010, 1010 - 2 * DAY], [1010, 1010 + 2 * DAY], [1010, 900, 1010]]) {
+    for (const dir of ["", mkdtempSync(join(tmpdir(), "amthe_jump_"))]) {
+      const seq = [...jumps];
+      const jumpy = () => (seq.length > 1 ? seq.shift()! : seq[0]);
+      let runs = 0;
+      const t = token("move", 1000);
+      const g = new AmtheGuard(serverHex, { requireProof: false, requireArgs: false, skew: 5, clock: jumpy, replayDir: dir });
+      for (let i = 0; i < 3; i++) await g.run(t, "pay", () => runs++).catch(() => undefined);
+      if (dir) {
+        clock.now = 1010;
+        for (let i = 0; i < 3; i++) await guard(dir).run(t, "pay", () => runs++).catch(() => undefined);
+      }
+      assert.ok(runs <= 1, `${jumps} ${dir ? "dir" : "mem"} : ${runs} executions`);
+    }
+  }
+});

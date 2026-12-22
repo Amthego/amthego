@@ -63,6 +63,10 @@ func requestFields(c net.Conn) Fields {
 
 func (h *hostileServer) serve(c net.Conn) {
 	defer c.Close()
+	if h.mode == "silent" { // accepts, reads nothing, answers nothing
+		time.Sleep(10 * time.Second)
+		return
+	}
 	req := requestFields(c)
 	status, nonce, hash, consume := "valid", req["nonce"], req["audit_hash"], req["consume"] == "true"
 	signer := h.key
@@ -140,6 +144,7 @@ func TestOnlineGuardAgainstAHostileServer(t *testing.T) {
 		{"reflect", "status_unavailable"},
 		{"drip", "status_unavailable"},
 		{"flood", "status_unavailable"},
+		{"silent", "status_unavailable"},
 	} {
 		t.Run(c.mode, func(t *testing.T) {
 			h := startHostile(t, key, c.mode)

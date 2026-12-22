@@ -132,6 +132,42 @@ def test_rewinding_to_run_an_old_unused_token_is_refused_after_a_later_run(tmp_p
     assert verdict(guard(c, replay_db=db), old) == "clock_went_back"
 
 
+class Jumpy:
+    """Une horloge qui saute a chaque lecture, dans l'ordre donne, puis reste :
+    l'heure change ENTRE la verification du jeton et son inscription."""
+
+    def __init__(self, *times):
+        self.times = list(times)
+
+    def __call__(self):
+        return self.times.pop(0) if len(self.times) > 1 else self.times[0]
+
+
+@pytest.mark.parametrize("durable", [False, True])
+@pytest.mark.parametrize("jumps", [(1010, 1010 - 2 * 86400), (1010, 1010 + 2 * 86400), (1010, 900, 1010)])
+def test_a_clock_that_moves_during_a_run_never_runs_a_token_twice(durable, jumps, tmp_path):
+    # 2026-12-22 : l'horloge saute (deux jours en arriere, en avant, ou fait
+    # un aller-retour) pendant un `run`, entre la verification et
+    # l'inscription. Quel que soit le verdict de ce run, le jeton ne
+    # s'execute jamais deux fois, ni dans ce garde ni dans un autre.
+    db = str(tmp_path / "replay.db") if durable else None
+    runs = []
+    g = guard(Jumpy(*jumps), replay_db=db)
+    t = token("move", 1000)
+
+    def once(gd):
+        try:
+            gd.run(t, "refund_order", lambda: runs.append(1), agent="bot", amount="80")
+        except Unauthorized:
+            pass
+    for _ in range(3):
+        once(g)
+    if durable:
+        for _ in range(3):
+            once(guard(Clock(1010), replay_db=db))
+    assert len(runs) <= 1
+
+
 def test_without_memory_a_rewound_offline_guard_accepts_an_expired_unused_token():
     # Known limit, kept visible: nothing in a fresh offline guard knows the
     # real time. AMTHE_REPLAY_DB (which remembers the latest time) or the

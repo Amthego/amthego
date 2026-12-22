@@ -122,11 +122,45 @@ AMTHE_CROSS_STRICT=1 python3 -m pytest -q sdk/python/test_replay_cross_language.
 tests/differential/run.sh "$RANDOM$RANDOM" 20000
 ```
 
+## Suite du même jour : TLS et serveur muet
+
+Ces deux cas étaient restés « non faits » dans la première version de ce
+rapport. Ils sont maintenant faits.
+
+**O3 — Les gardes Python et Rust ne parlaient pas TLS en mode en ligne.**
+- C'est un manque, pas une faille : face à un serveur exposé en TLS, ils
+  refusaient tout (`status_unavailable`).
+- TypeScript, Go et Java lisaient déjà `AMTHE_TLS_CA_PATH`. Python et Rust le
+  lisent maintenant aussi, avec `AMTHE_TLS_SERVER_NAME` et les certificats
+  client du TLS mutuel. En Rust, il y a aussi `Guard::online_tls(...)`.
+
+**Le même faux serveur, derrière TLS** (Python et Rust). Quatre cas :
+- réponse honnête : `valid` ;
+- autre nom que celui du certificat : refus ;
+- garde en clair face au serveur TLS : refus ;
+- `drip` (un octet chiffré toutes les 100 ms) et `slow_record` (une réponse
+  signée dont les octets chiffrés partent un par un) : refus en moins de 4 s,
+  pour un délai de 2 s.
+
+Le cas `slow_record` a attrapé ma première version de TLS en Rust, avant
+tout commit. rustls lit le socket plusieurs fois pour un seul
+enregistrement, et chaque lecture recevait le délai entier : le garde a
+attendu 60 s. L'échéance est maintenant portée par le socket lui-même, sous
+la couche TLS.
+
+Python avait déjà le bon comportement : CPython applique le délai du socket
+à toute une lecture TLS. Il a reçu en plus une minuterie qui coupe la
+connexion à l'échéance, pour borner aussi la poignée de main et l'envoi.
+
+**Java** reçoit la même coupure, par prudence, pendant la poignée de main
+puis pendant l'échange. Je n'ai pas démontré de faille en Java sous TLS : le
+même cas n'y est pas testé avec un faux serveur. Go est couvert par
+`SetDeadline`, et TypeScript par sa minuterie globale.
+
+**Serveur muet.** Il accepte la connexion, ne lit rien et ne répond rien.
+Ce treizième cas est ajouté au faux serveur des cinq SDK. Tous refusent dans
+le délai : aucun défaut.
+
 ## Non fait
 
-- Le même faux serveur derrière TLS. Les délais et la limite de taille
-  valent aussi en TLS, puisque la lecture passe par le même code, mais ce
-  n'est pas testé.
-- Un faux serveur qui accepte la connexion et ne lit jamais la requête,
-  pour tester l'écriture bloquée. L'écriture a son propre délai dans chaque
-  SDK, mais ce n'est pas testé.
+- Le faux serveur TLS contre les gardes TypeScript, Go et Java.

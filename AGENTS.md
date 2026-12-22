@@ -3316,3 +3316,21 @@ then reports "no affected nodes" although callers exist. Calls inside the
 same file, symbol locations and structure are reliable. For cross-file
 callers, complete with a targeted `grep -rn "name(" src` before concluding
 something is unused.
+
+## Online guard over TLS, silent server, Sigstore, `parse_args` fuzzing (2026-12-22)
+
+- The Python and Rust online guards now speak TLS, like TypeScript, Go and
+  Java. They read `AMTHE_TLS_CA_PATH`, `AMTHE_TLS_SERVER_NAME` (default
+  `localhost`) and, for mutual TLS, `AMTHE_TLS_CLIENT_CERT_PATH` /
+  `AMTHE_TLS_CLIENT_KEY_PATH`. Rust also has `Guard::online_tls(...)`.
+- In Rust the deadline sits on the socket under rustls, because one TLS read
+  can read the socket many times. Do not move it back to a per-read timeout:
+  the `slow_record` case in `the_online_guard_speaks_tls_and_keeps_its_timeout_under_tls`
+  catches that.
+- Python and Java close the connection at the deadline from a timer, which
+  also bounds the TLS handshake.
+- The hostile-server tests in all five SDKs include a `silent` server: it
+  accepts and never reads.
+- The release workflow signs `SHA256SUMS` with cosign (keyless) and attests
+  build provenance. See SECURITY.md, "Verifying a release".
+- Fuzz target `parse_args`: `-0` is not a defect; compare canonical forms.

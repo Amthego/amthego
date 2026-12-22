@@ -109,6 +109,14 @@ public final class Agent {
         return v != null ? v : System.getenv(name);
     }
 
+    /** Starts a daemon thread (the cut at a deadline). */
+    private static Thread daemon(Runnable r) {
+        Thread t = new Thread(r, "amthe-deadline");
+        t.setDaemon(true);
+        t.start();
+        return t;
+    }
+
     private static Socket open(String host, int port, int timeoutMs) throws Exception {
         Socket plain = new Socket();
         plain.connect(new InetSocketAddress(host, port), timeoutMs);
@@ -131,7 +139,26 @@ public final class Agent {
         params.setServerNames(List.of(new SNIHostName(serverName)));
         params.setProtocols(new String[] {"TLSv1.3", "TLSv1.2"});
         s.setSSLParameters(params);
-        s.startHandshake();
+        // The handshake too is bounded as a whole (2026-12-22): a fake server
+        // could send its handshake one byte at a time, each read within soTimeout.
+        java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread cut = daemon(() -> {
+            try {
+                Thread.sleep(timeoutMs);
+                if (!done.get()) plain.close();
+            } catch (InterruptedException | IOException finished) {
+                // handshake finished in time, or socket already closed
+            }
+        });
+        try {
+            s.startHandshake();
+        } catch (Exception e) {
+            s.close();
+            throw e;
+        } finally {
+            done.set(true);
+            cut.interrupt();
+        }
         return s;
     }
 
@@ -149,30 +176,50 @@ public final class Agent {
      *  and at most maxBytes; IOException otherwise. */
     public static String sendRaw(String text, String host, int port, int timeoutMs, int maxBytes) throws Exception {
         long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
-        byte[] end = "---END---".getBytes(StandardCharsets.UTF_8);
         try (Socket s = open(host, port, timeoutMs)) {
-            OutputStream out = s.getOutputStream();
-            out.write(text.getBytes(StandardCharsets.UTF_8));
-            out.flush();
-            InputStream in = s.getInputStream();
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            byte[] chunk = new byte[16384];
-            byte[] tail = new byte[0];
-            while (true) {
-                long left = (deadline - System.nanoTime()) / 1_000_000L;
-                if (left <= 0) throw new java.net.SocketTimeoutException("pas de ---END--- dans le delai");
-                s.setSoTimeout((int) Math.max(1, left));
-                int n = in.read(chunk);
-                if (n < 0) throw new IOException("connexion fermee sans ---END---");
-                // Look for the marker in the new bytes only, plus the few before them.
-                byte[] window = new byte[tail.length + n];
-                System.arraycopy(tail, 0, window, 0, tail.length);
-                System.arraycopy(chunk, 0, window, tail.length, n);
-                buf.write(chunk, 0, n);
-                if (contains(window, 0, end)) return buf.toString(StandardCharsets.UTF_8);
-                tail = java.util.Arrays.copyOfRange(window, Math.max(0, window.length - end.length + 1), window.length);
-                if (buf.size() > maxBytes) throw new IOException("reponse de plus de " + maxBytes + " octets sans ---END---");
+            // At the deadline the connection is closed whatever happens: under
+            // TLS one read can wait on the socket several times for a single
+            // record, which a fake server would send one byte at a time.
+            Thread cut = daemon(() -> {
+                try {
+                    long ms = (deadline - System.nanoTime()) / 1_000_000L;
+                    if (ms > 0) Thread.sleep(ms);
+                    s.close();
+                } catch (InterruptedException | IOException done) {
+                    // finished in time, or already closed
+                }
+            });
+            try {
+                return readAnswer(s, text, deadline, maxBytes);
+            } finally {
+                cut.interrupt();
             }
+        }
+    }
+
+    private static String readAnswer(Socket s, String text, long deadline, int maxBytes) throws Exception {
+        byte[] end = "---END---".getBytes(StandardCharsets.UTF_8);
+        OutputStream out = s.getOutputStream();
+        out.write(text.getBytes(StandardCharsets.UTF_8));
+        out.flush();
+        InputStream in = s.getInputStream();
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        byte[] chunk = new byte[16384];
+        byte[] tail = new byte[0];
+        while (true) {
+            long left = (deadline - System.nanoTime()) / 1_000_000L;
+            if (left <= 0) throw new java.net.SocketTimeoutException("pas de ---END--- dans le delai");
+            s.setSoTimeout((int) Math.max(1, left));
+            int n = in.read(chunk);
+            if (n < 0) throw new IOException("connexion fermee sans ---END---");
+            // Look for the marker in the new bytes only, plus the few before them.
+            byte[] window = new byte[tail.length + n];
+            System.arraycopy(tail, 0, window, 0, tail.length);
+            System.arraycopy(chunk, 0, window, tail.length, n);
+            buf.write(chunk, 0, n);
+            if (contains(window, 0, end)) return buf.toString(StandardCharsets.UTF_8);
+            tail = java.util.Arrays.copyOfRange(window, Math.max(0, window.length - end.length + 1), window.length);
+            if (buf.size() > maxBytes) throw new IOException("reponse de plus de " + maxBytes + " octets sans ---END---");
         }
     }
 

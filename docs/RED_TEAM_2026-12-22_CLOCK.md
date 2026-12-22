@@ -149,10 +149,20 @@ python3 -m pytest -q sdk/python/test_guard_clock.py sdk/python/test_replay_cross
 cargo test --lib a_manipulated_clock
 ```
 
+## Horloge qui saute pendant une exécution
+
+Testé le même jour en Python (en mémoire et SQLite) et en TypeScript (en
+mémoire et répertoire). L'horloge change entre la vérification du jeton et
+son inscription, de trois façons :
+- deux jours en arrière ;
+- deux jours en avant ;
+- un aller-retour.
+
+Le jeton est présenté trois fois, puis trois fois à un autre garde sur la
+même mémoire. Il ne s'exécute jamais plus d'une fois.
+
 ## Non fait
 
-- Une horloge qui recule *pendant* une exécution, entre la vérification et
-  l'inscription. Tout se fait sous un même verrou, mais ce n'est pas testé
-  avec une vraie horloge système.
+- Ce même test en Go, en Java et en Rust.
 - Un répertoire anti-rejeu sur un système de fichiers réseau (NFS) : la
   création exclusive et le renommage atomique y dépendent du montage.

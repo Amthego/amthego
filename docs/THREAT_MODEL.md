@@ -31,7 +31,7 @@ go through a guard (an SDK guard, the gate, the MCP proxy, an executor).
 | The policy authors (`AMTHE_POLICY_AUTHORS`) | They write the rules | Payment rules and roles need **two** different authors once payments are protected (T10) |
 | The guard's copy of the server public key | It is pinned out of band (`<db>.server_key.pub`) | Someone who swaps that file can issue tokens the guard accepts |
 | The guard's clock, within `skew` (5 s by default) | Token expiry is checked against it | See T6 |
-| The released binary | `amthego.start()` downloads it | The checksum comes from the same GitHub release as the binary; there is no independent signature yet |
+| The released binary | `amthego.start()` downloads it | `amthego.start()` checks it against `SHA256SUMS` from the same release. From 0.2.18, each file and `SHA256SUMS` are signed with Sigstore by the release workflow, to verify by hand (`SECURITY.md`) |
 | Ed25519 | Every signature | It is not post-quantum (T13) |
 
 ## 3. Threats
@@ -267,6 +267,7 @@ option set.
 | Online guard (server consumes the token, revocation at once) | yes | yes | yes | yes | yes |
 | Online guard set by environment (`AMTHE_GUARD_ONLINE`) | yes | yes | yes (since 2026-12-22) | yes | yes (since 2026-12-22) |
 | Online guard: timeout bounds the whole exchange, answer at most 64 KiB (since 2026-12-22) | yes | yes | yes | yes | yes |
+| Online guard over TLS (`AMTHE_TLS_CA_PATH`) | yes (since 2026-12-22) | yes (since 2026-12-22) | yes | yes | yes |
 | Token vectors shared with the others (`conformance/vectors.json`) | yes | yes | yes | yes | yes |
 | Key proof and argument binding vectors shared (since 2026-12-22) | yes | yes | yes | yes | yes |
 | Strict argument reader, same hash or refusal as the others | `parse_args` | `strict_json_loads` | `strictJsonCheck` | `ParseArgs` | `Json.parseArgs` |
@@ -332,5 +333,7 @@ see `SECURITY.md`.
 - No test against a real HashiCorp Vault or the real OPA binary here (OPA
   runs in CI).
 - Receipts, OAuth and framework guards in Go and Java.
-- The binary checksum is not independently signed.
+- `amthego.start()` does not verify the Sigstore signature of the server it
+  downloads; it checks `SHA256SUMS` only. The signature is verified by hand
+  (`SECURITY.md`), and has not run on a real release yet.
 - No post-quantum signature.
