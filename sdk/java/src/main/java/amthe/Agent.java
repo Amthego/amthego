@@ -50,6 +50,12 @@ public final class Agent {
         public Options mandate(String m) { mandate = m; return this; }
         public Options approvalId(String id) { approvalId = id; return this; }
         public Options bindPolicy(boolean b) { bindPolicy = b; return this; }
+        /** The same token as an OAuth access JWT too, for {@code audience} (spec 7.12). */
+        public boolean jwt;
+        public String audience, resource, requestId;
+        public Options resource(String r) { resource = r; return this; }
+        /** Replaces the random request id (idempotent retries). */
+        public Options requestId(String id) { requestId = id; return this; }
     }
 
     /** ~/.amthe/agent_<name>.key, shared with the Python, TypeScript and Go SDKs. */
@@ -269,7 +275,13 @@ public final class Agent {
         if (o == null) o = new Options();
         Map<String, String> in = new LinkedHashMap<>();
         in.put("action", action);
-        in.put("request_id", newId());
+        in.put("request_id", o.requestId != null ? o.requestId : newId());
+        if (o.requestId != null) in.put("msg_id", newId());
+        if (o.jwt) {
+            in.put("jwt", "true");
+            if (o.audience != null) in.put("audience", o.audience);
+        }
+        if (o.resource != null) in.put("resource", o.resource);
         if (o.amount != null) in.put("amount", o.amount);
         if (o.approvalId != null) in.put("approval_id", o.approvalId);
         if (o.bindKey) in.put("bind_key", "true");
@@ -530,7 +542,8 @@ public final class Agent {
 
     private static final Map<String, String> CONTROL_DONE = Map.of("key_revoke", "key_revoked", "key_enroll", "key_enrolled",
             "emergency_stop", "emergency_stop_set", "approval_decision", "approval_recorded", "mandate_grant", "mandate_recorded",
-            "mandate_revoke", "mandate_revoked", "agent_sponsor", "agent_sponsored");
+            "mandate_revoke", "mandate_revoked", "agent_sponsor", "agent_sponsored", "execution_receipt", "execution_recorded",
+            "ledger_entry", "ledger_recorded", "evidence", "evidence_recorded");
 
     /** A signed control request; null values are left out. */
     private Map<String, String> control(String purpose, String... kv) throws Exception {
@@ -542,6 +555,115 @@ public final class Agent {
             throw new ControlDenied(purpose, r.intent.getOrDefault("reason", r.intent.getOrDefault("purpose", "refuse")), r);
         }
         return r.intent;
+    }
+
+    /**
+     * Execution receipt (spec 7.11), by the system that EXECUTED the action (a gate, a proxy, named
+     * in AMTHE_EXECUTORS), never the agent itself. {@code status}: ok, failed or unknown; of
+     * {@code result} (may be null) only the sha256 is sent. With {@code serverKey} (may be null),
+     * the server's signature on the receipt is checked. Throws ControlDenied when refused.
+     */
+    public Map<String, String> reportExecution(String auditHash, String status, Object result, String detail, String serverKey)
+            throws Exception {
+        Map<String, String> out = control("execution_receipt", "audit_hash", auditHash, "status", status, "detail", detail,
+            "result_sha256", result == null ? null : Receipts.resultSha256(result));
+        if (serverKey != null) Receipts.verifyExecutionReceipt(out, serverKey);
+        return out;
+    }
+
+    /**
+     * Ledger entry (docs/GRAND_LIVRE_SPEC.md), by a source named in AMTHE_LEDGER_SOURCES (the
+     * bank's webhook relay), never the agent or the executor. {@code auditHash}: the token the
+     * payment carried (null: verdict ghost). {@code status}: settled, failed or reversed. {@code payee}
+     * is compared with the token's argument {@code payeeArg} ("payee" if null). Every optional part
+     * may be null. Returns the signed verdict ({@code verdict}).
+     */
+    public Map<String, String> reportLedger(String ledgerRef, String action, String status, String auditHash, String amount,
+            String currency, String payeeArg, String payee, String serverKey) throws Exception {
+        String pa = null, pb = null;
+        if (payee != null) {
+            pa = payeeArg != null ? payeeArg : "payee";
+            pb = Base64.getUrlEncoder().withoutPadding().encodeToString(payee.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        Map<String, String> out = control("ledger_entry", "ledger_ref", ledgerRef, "action", action, "status", status,
+            "audit_hash", auditHash, "amount", amount == null ? null : Receipts.ledgerAmount(amount), "currency", currency,
+            "payee_arg", pa, "payee_b64", pb);
+        if (serverKey != null) Receipts.verifyLedgerEntry(out, serverKey);
+        return out;
+    }
+
+    /**
+     * Evidence of {@code kind} and {@code evidenceId}, from a source named in AMTHE_EVIDENCE_SOURCES.
+     * The server then requires it before any action listed in AMTHE_EVIDENCE_REQUIRED.
+     */
+    public Map<String, String> submitEvidence(String kind, String evidenceId, Map<String, ?> fields, String status, String reason)
+            throws Exception {
+        byte[] c = Json.canonicalArgs(fields == null ? Map.of() : fields);
+        return control("evidence", "kind", kind, "evidence_id", evidenceId, "status", status == null ? "valid" : status,
+            "reason", reason, "fields_b64", Base64.getUrlEncoder().withoutPadding().encodeToString(c));
+    }
+
+    /** Cancels evidence: no payment passes with it any more. */
+    public Map<String, String> voidEvidence(String kind, String evidenceId, String reason) throws Exception {
+        return submitEvidence(kind, evidenceId, null, "void", reason == null ? "void" : reason);
+    }
+
+    /**
+     * Execution status signed by the server: pending (token issued, no receipt), ok, failed or
+     * unknown. By token audit hash, or (auditHash null) by request id for one's own requests. With
+     * {@code serverKey}, the signature and the nonce are checked.
+     */
+    public Map<String, String> executionStatus(String auditHash, String requestId, String serverKey) throws Exception {
+        byte[] nb = new byte[16];
+        new java.security.SecureRandom().nextBytes(nb);
+        String nonce = java.util.HexFormat.of().formatHex(nb);
+        Map<String, String> in = new LinkedHashMap<>();
+        in.put("nonce", nonce);
+        if (auditHash != null) in.put("audit_hash", auditHash);
+        else if (requestId != null) in.put("request_id", requestId);
+        else throw new IllegalArgumentException("auditHash ou requestId");
+        Response r = send("execution_status", null, in);
+        Map<String, String> f = r.intent;
+        if (!"execution_status".equals(f.get("purpose"))) {
+            throw new ControlDenied("execution_status", f.getOrDefault("reason", f.getOrDefault("purpose", "?")), r);
+        }
+        if (serverKey != null) {
+            if (!nonce.equals(f.get("nonce"))) throw new ControlDenied("execution_status", "bad_nonce", r);
+            StringBuilder m = new StringBuilder("amthe-execution-status-v1\naudit_hash=").append(f.get("audit_hash"))
+                .append("\nagent=").append(f.get("agent")).append("\naction=").append(f.get("action")).append("\nstatus=").append(f.get("status"));
+            if (f.containsKey("executor")) {
+                m.append("\nexecutor=").append(f.get("executor")).append("\nrecorded_at=").append(f.get("recorded_at"))
+                    .append("\nreceipt_hash=").append(f.get("receipt_hash"));
+            }
+            if (f.containsKey("ledger")) m.append("\nledger=").append(f.get("ledger"));
+            m.append("\nnonce=").append(nonce).append("\nchecked_at=").append(f.get("checked_at"));
+            if (!Signing.verifyHex(m.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8), f.get("signature"), serverKey.strip())) {
+                throw new ControlDenied("execution_status", "bad_server_signature", r);
+            }
+        }
+        return f;
+    }
+
+    /** A token and its OAuth access JWT. */
+    public record OAuthGrant(Token token, String accessToken) {}
+
+    /**
+     * The AMTHE token AND an OAuth access JWT (spec 7.12) for an API that can only check a JWT. The
+     * JWT is signed by the server key (EdDSA), for {@code audience}, with authorization_details
+     * (RFC 9396). Check it with {@link OAuth#verifyAmtheAccessToken}. Throws ActionDenied if refused.
+     */
+    public OAuthGrant authorizeOAuth(String action, String audience, Options o) throws Exception {
+        if (o == null) o = new Options();
+        o.jwt = true;
+        o.audience = audience;
+        Response r = requestAction(action, o);
+        Token t = "allowed".equals(r.intent.get("decision")) && r.intent.get("authorization") != null ? Token.fromFields(r.intent) : null;
+        String jwt = r.intent.get("access_token");
+        if (t == null || jwt == null) {
+            throw new ActionDenied(action, r.intent.getOrDefault("reason", r.intent.getOrDefault("purpose", "refuse")),
+                r.intent.get("rule"), r.intent.get("rule_text"), r.intent.get("approval_id"), r);
+        }
+        return new OAuthGrant(t, jwt);
     }
 
     /** Approver: the requests waiting for a human decision. */

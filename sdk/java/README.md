@@ -96,3 +96,20 @@ Encrypted key files and mutual TLS (2026-12-21): `KeyFile.read`, `encrypt`,
 `AMTHE_KEY_PASSPHRASE_FILE` for a non-ASCII passphrase if the JVM does not
 run in a UTF-8 locale), and `AMTHE_TLS_CLIENT_CERT_PATH` /
 `AMTHE_TLS_CLIENT_KEY_PATH` (PEM key in PKCS#8, SEC1 or PKCS#1).
+
+## Receipts, ledger, OAuth and tool guards (since 0.2.18)
+
+- `gate.reportExecution(auditHash, "ok", result, detail, serverKey)`: an
+  execution receipt, from a system named in `AMTHE_EXECUTORS`.
+- `bank.reportLedger(ref, action, "settled", auditHash, amount, ...)`: a ledger
+  entry, from a source named in `AMTHE_LEDGER_SOURCES`. It returns the signed
+  verdict (`verified`, `mismatch_amount`, `ghost`...).
+- `bot.executionStatus(auditHash, null, serverKey)`: the signed status.
+- `bot.authorizeOAuth(action, audience, options)`: the token and an OAuth
+  access JWT. An API checks it with `OAuth.verifyAmtheAccessToken`.
+  `OAuth.verifyJwt` and `OAuth.JwksCache` check the JWTs of an OAuth 2.1
+  server (RS256, ES256, EdDSA).
+- `new ToolGuard(bot, guard).guard("refund_order", "amount", tool)`: a tool
+  that takes JSON arguments and runs only with a verified token. Use it in a
+  LangChain4j `ToolExecutor` (`(request, memoryId) -> tool.call(request.arguments())`)
+  or a Spring AI `ToolCallback`.

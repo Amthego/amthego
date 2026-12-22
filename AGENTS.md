@@ -3334,3 +3334,16 @@ something is unused.
 - The release workflow signs `SHA256SUMS` with cosign (keyless) and attests
   build provenance. See SECURITY.md, "Verifying a release".
 - Fuzz target `parse_args`: `-0` is not a defect; compare canonical forms.
+
+## Go and Java: receipts, ledger, OAuth, tool guards (2026-12-22)
+
+- Go: `receipts.go`, `oauth.go`, `frameworks.go`; Java: `Receipts.java`,
+  `OAuth.java`, `ToolGuard.java`, and the new `Agent` methods. Tests:
+  `receipts_oauth_test.go`, `ReceiptsOAuthTest.java` (against the real server).
+- A ledger mismatch puts the agent in emergency stop, on purpose. A test that
+  goes on after `mismatch_amount` must use another agent.
+- The tool guards bind the token to the agent's key and prove the canonical
+  arguments, so they work with the guard's default settings
+  (`requireProof`, `requireArgs`).
+- JWT headers and claims are read with the strict argument reader:
+  duplicate keys give `malformed`. Java checks that an EC point is on P-256.

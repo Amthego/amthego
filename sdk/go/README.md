@@ -98,3 +98,19 @@ vectors).
 
 Encrypted key files (2026-12-21): `ReadPrivateKeyFile`, `EncryptPrivateKey`,
 `DecryptPrivateKey`, the same PEM PKCS#8 as Python, TypeScript and OpenSSL.
+
+## Receipts, ledger, OAuth and tool guards (since 0.2.18)
+
+- `gate.ReportExecution(auditHash, "ok", amthe.ExecutionOptions{...})`: an
+  execution receipt, from a system named in `AMTHE_EXECUTORS`.
+- `bank.ReportLedger(ref, action, "settled", amthe.LedgerOptions{...})`: a
+  ledger entry, from a source named in `AMTHE_LEDGER_SOURCES`. It returns the
+  signed verdict (`verified`, `mismatch_amount`, `ghost`...).
+- `bot.ExecutionStatus(auditHash, "", serverKey)`: the signed status.
+- `bot.AuthorizeOAuth(action, audience, opts)`: the token and an OAuth access
+  JWT. An API checks it with `amthe.VerifyAmtheAccessToken`.
+  `amthe.VerifyJWT` and `amthe.JwksCache` check the JWTs of an OAuth 2.1
+  server (RS256, ES256, EdDSA).
+- `amthe.GuardTool(tool, &amthe.ToolGate{Agent: bot, Guard: guard}, opts)`: a
+  LangChainGo tool that runs only with a verified token. `amthe.GuardFunc`
+  does the same for any tool called with JSON arguments.

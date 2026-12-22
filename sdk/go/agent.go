@@ -273,11 +273,31 @@ type AuthorizeOptions struct {
 	HasArgs    bool
 	Mandate    string
 	BindPolicy bool
+	// JWT asks for the same token as an OAuth access JWT too, for Audience
+	// (spec 7.12). See AuthorizeOAuth.
+	JWT      bool
+	Audience string
+	// Resource is copied into the JWT's authorization_details.
+	Resource string
+	// RequestID replaces the random request id (idempotent retries).
+	RequestID string
 }
 
 // RequestAction asks the server, BEFORE acting, whether action is allowed.
 func (a *Agent) RequestAction(action string, o AuthorizeOptions) (bool, *Response, error) {
-	intent := Fields{"action": action, "request_id": newID()}
+	intent := Fields{"action": action, "request_id": orDefault(o.RequestID, newID())}
+	if o.RequestID != "" {
+		intent["msg_id"] = newID()
+	}
+	if o.JWT {
+		intent["jwt"] = "true"
+		if o.Audience != "" {
+			intent["audience"] = o.Audience
+		}
+	}
+	if o.Resource != "" {
+		intent["resource"] = o.Resource
+	}
 	if o.Amount != "" {
 		intent["amount"] = o.Amount
 	}

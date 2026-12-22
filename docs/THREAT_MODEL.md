@@ -220,6 +220,8 @@ must be configured, and the evidence.
   (`mismatch_amount`, a payment with no token) is an incident that stops
   the agent.
 - **Evidence:** `test_execution_receipts_live.py`, `test_ledger_live.py`,
+  `sdk/typescript/test/receipts_live.test.ts`, `sdk/go/receipts_oauth_test.go`,
+  `sdk/java/src/test/java/amthe/ReceiptsOAuthTest.java`,
   `docs/GRAND_LIVRE_SPEC.md` ("Limites connues").
 
 ### T12. Malformed input to the parsers
@@ -271,9 +273,9 @@ option set.
 | Token vectors shared with the others (`conformance/vectors.json`) | yes | yes | yes | yes | yes |
 | Key proof and argument binding vectors shared (since 2026-12-22) | yes | yes | yes | yes | yes |
 | Strict argument reader, same hash or refusal as the others | `parse_args` | `strict_json_loads` | `strictJsonCheck` | `ParseArgs` | `Json.parseArgs` |
-| Execution receipts, ledger, evidence | server | yes | yes | **no** | **no** |
-| OAuth / JWT bridge | server | yes | yes | **no** | **no** |
-| Framework guards | — | LangChain, OpenAI Agents, CrewAI, MCP, A2A… | LangChain.js, OpenAI Agents, Vercel AI SDK | **no** | **no** |
+| Execution receipts, ledger, evidence | server | yes | yes | yes (since 2026-12-22) | yes (since 2026-12-22) |
+| OAuth / JWT bridge | server | yes | yes | yes (since 2026-12-22) | yes (since 2026-12-22) |
+| Framework guards | — | LangChain, OpenAI Agents, CrewAI, MCP, A2A… | LangChain.js, OpenAI Agents, Vercel AI SDK | LangChainGo, any JSON function call (since 2026-12-22) | LangChain4j, Spring AI, any JSON function call (since 2026-12-22) |
 | Attacked by the internal red team | yes | yes (most) | partly | partly (2026-12-22) | partly (2026-12-22) |
 
 What this means in practice:
@@ -332,7 +334,8 @@ see `SECURITY.md`.
 - No independent security review. Every result above is internal.
 - No test against a real HashiCorp Vault or the real OPA binary here (OPA
   runs in CI).
-- Receipts, OAuth and framework guards in Go and Java.
+- The Java and Go framework guards are tested with a tool of the same shape,
+  not inside LangChainGo, LangChain4j or Spring AI themselves.
 - `amthego.start()` does not verify the Sigstore signature of the server it
   downloads; it checks `SHA256SUMS` only. The signature is verified by hand
   (`SECURITY.md`), and has not run on a real release yet.
