@@ -623,15 +623,30 @@ class AmtheGuard:
                 # Audit 2 (2026-12-18) : consommer demande l'empreinte de la signature
                 # du jeton ; l'audit_hash seul (dans le journal) ne suffit plus.
                 f"{', token_proof=' + consume_proof(token.signature) if consume else ''}]\n---END---\n")
+        # Red team 2026-12-22 : `online_timeout` borne l'echange ENTIER (avant,
+        # chaque lecture : un serveur hostile qui envoie un octet a la fois
+        # bloquait le garde sans fin), et la reponse fait au plus 64 Kio.
+        import time as _time
+        deadline = _time.monotonic() + self.online_timeout
         try:
             with socket.create_connection(self.online, timeout=self.online_timeout) as s:
                 s.sendall(text.encode())
-                buf = b""
-                while b"---END---" not in buf:
+                buf = bytearray()
+                while True:
+                    left = deadline - _time.monotonic()
+                    if left <= 0:
+                        return "status_unavailable"
+                    s.settimeout(left)
                     chunk = s.recv(65536)
                     if not chunk:
                         break
+                    start = max(0, len(buf) - 8)
                     buf += chunk
+                    if buf.find(b"---END---", start) >= 0:
+                        break
+                    if len(buf) > 64 * 1024:
+                        return "status_unavailable"
+                buf = bytes(buf)
         except OSError:
             return "status_unavailable"
         fields = {}

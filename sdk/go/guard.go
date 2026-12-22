@@ -763,7 +763,8 @@ func (g *Guard) LiveStatus(t *Token, consume bool) string {
 	if timeout == 0 {
 		timeout = 5 * time.Second
 	}
-	raw, err := SendRaw(text, g.Online.Host, g.Online.Port, timeout)
+	// A token status answer is a few hundred bytes: 64 KiB is plenty.
+	raw, err := sendRawLimited(text, g.Online.Host, g.Online.Port, timeout, 64<<10)
 	if err != nil {
 		return "status_unavailable"
 	}

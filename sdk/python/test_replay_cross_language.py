@@ -68,9 +68,19 @@ def guards(tmp_path_factory):
     return cmds
 
 
+# AMTHE_CROSS_STRICT=1 (la CI) : une langue absente fait echouer, au lieu de sauter.
+STRICT = os.environ.get("AMTHE_CROSS_STRICT") == "1"
+
+
+def _skip(why):
+    if STRICT:
+        pytest.fail(f"AMTHE_CROSS_STRICT=1 : {why}")
+    pytest.skip(why)
+
+
 def run(guards, lang, store, now, tok, op="run"):
     if lang not in guards:
-        pytest.skip(f"garde {lang} indisponible ici")
+        _skip(f"garde {lang} indisponible ici")
     req = json.dumps({"store": str(store), "now": now, "server_key": PUB, "token": tok, "op": op})
     r = subprocess.run(guards[lang] + [req], capture_output=True, text=True, env=ENV, timeout=120)
     assert r.returncode == 0, (lang, r.stderr)
@@ -105,8 +115,8 @@ def test_the_step_file_has_the_same_name_and_content_in_every_language(guards, t
 def test_guards_of_every_language_racing_for_one_token_run_it_once(guards, tmp_path, langs, kind):
     store = tmp_path / ("replay" if kind == "dir" else "replay.db")
     present = [lang for lang in langs if lang in guards]
-    if len(present) < 2:
-        pytest.skip("moins de deux langues disponibles")
+    if len(present) < len(langs):
+        _skip(f"langues absentes : {sorted(set(langs) - set(present))}")
     tok = token("race", 1000)
     jobs = present * 4
     with ThreadPoolExecutor(len(jobs)) as pool:

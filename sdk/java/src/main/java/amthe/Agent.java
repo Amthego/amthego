@@ -137,6 +137,19 @@ public final class Agent {
 
     /** Sends AMTHE text and returns the answer up to ---END---. */
     public static String sendRaw(String text, String host, int port, int timeoutMs) throws Exception {
+        return sendRaw(text, host, port, timeoutMs, MAX_RESPONSE_BYTES);
+    }
+
+    /** Bound on a server response (2026-12-22, red team): before, a hostile or impersonated server
+     *  could stream without the end marker forever (the timeout applied to each read, not to the
+     *  exchange), and every chunk decoded the whole buffer again. */
+    public static final int MAX_RESPONSE_BYTES = 32 << 20;
+
+    /** Sends text and reads the response up to "---END---", in timeoutMs for the WHOLE exchange
+     *  and at most maxBytes; IOException otherwise. */
+    public static String sendRaw(String text, String host, int port, int timeoutMs, int maxBytes) throws Exception {
+        long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        byte[] end = "---END---".getBytes(StandardCharsets.UTF_8);
         try (Socket s = open(host, port, timeoutMs)) {
             OutputStream out = s.getOutputStream();
             out.write(text.getBytes(StandardCharsets.UTF_8));
@@ -144,13 +157,32 @@ public final class Agent {
             InputStream in = s.getInputStream();
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             byte[] chunk = new byte[16384];
-            while (!buf.toString(StandardCharsets.UTF_8).contains("---END---")) {
+            byte[] tail = new byte[0];
+            while (true) {
+                long left = (deadline - System.nanoTime()) / 1_000_000L;
+                if (left <= 0) throw new java.net.SocketTimeoutException("pas de ---END--- dans le delai");
+                s.setSoTimeout((int) Math.max(1, left));
                 int n = in.read(chunk);
                 if (n < 0) throw new IOException("connexion fermee sans ---END---");
+                // Look for the marker in the new bytes only, plus the few before them.
+                byte[] window = new byte[tail.length + n];
+                System.arraycopy(tail, 0, window, 0, tail.length);
+                System.arraycopy(chunk, 0, window, tail.length, n);
                 buf.write(chunk, 0, n);
+                if (contains(window, 0, end)) return buf.toString(StandardCharsets.UTF_8);
+                tail = java.util.Arrays.copyOfRange(window, Math.max(0, window.length - end.length + 1), window.length);
+                if (buf.size() > maxBytes) throw new IOException("reponse de plus de " + maxBytes + " octets sans ---END---");
             }
-            return buf.toString(StandardCharsets.UTF_8);
         }
+    }
+
+    private static boolean contains(byte[] b, int from, byte[] needle) {
+        outer:
+        for (int i = from; i + needle.length <= b.length; i++) {
+            for (int j = 0; j < needle.length; j++) if (b[i + j] != needle[j]) continue outer;
+            return true;
+        }
+        return false;
     }
 
     /** Signed message: signs exactly what is sent. */

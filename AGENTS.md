@@ -3215,6 +3215,25 @@ itself. What blocks a tool call before the MCP server runs it is
 **Not code:** recognition by others (an independent audit, a listing in
 public benchmarks, users) cannot be written here.
 
+## Online guard against a hostile server; SDK comparisons in CI (2026-12-22)
+
+- In the five SDKs the online guard's timeout bounds the WHOLE exchange with
+  the server, and a token status answer is at most 64 KiB. Before, the
+  timeout applied to each read: a fake server sending one byte every 100 ms
+  held the Python, TypeScript, Java and Rust guards forever; a flood with
+  no end marker grew Go's and TypeScript's memory. Go's `SendRaw` and
+  Java's `sendRaw` (used by agents) got the same fixes, capped at 32 MiB;
+  Java's guard has `onlineTimeoutMs`.
+- Tests: the same fake server, 12 cases, in each SDK
+  (`test_guard_online_hostile.py`, `guard_online_hostile.test.ts`,
+  `guard_online_hostile_test.go`, `GuardOnlineHostileTest.java`, and the
+  Rust test `a_hostile_server_never_holds_the_online_guard_past_its_timeout`).
+  Report: `docs/RED_TEAM_2026-12-22_ONLINE.md`.
+- CI (`ci.yml`) now runs `test_replay_cross_language.py` with
+  `AMTHE_CROSS_STRICT=1` (a missing language fails), and
+  `tests/differential/run.sh` with the fixed seed and a new random seed
+  each run (printed in the log, to replay).
+
 ## Manipulated clock and replay shared between languages (2026-12-22)
 
 - Every guard keeps the latest time it accepted a token, in memory and with

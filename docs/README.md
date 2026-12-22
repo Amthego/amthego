@@ -36,7 +36,7 @@ project's working language; the ones a new user needs are in English.
 | Page | Language | For |
 |---|---|---|
 | [BREAK_ME_HALL_OF_FAME.md](BREAK_ME_HALL_OF_FAME.md) | EN | attacks that got through, and their fixes |
-| [RED_TEAM_2026-11-27.md](RED_TEAM_2026-11-27.md), [RED_TEAM_2026-12-02.md](RED_TEAM_2026-12-02.md), [RED_TEAM_2026-12-05.md](RED_TEAM_2026-12-05.md), [RED_TEAM_2026-12-22.md](RED_TEAM_2026-12-22.md), [RED_TEAM_2026-12-22_CLOCK.md](RED_TEAM_2026-12-22_CLOCK.md) | FR | internal attack reviews |
+| [RED_TEAM_2026-11-27.md](RED_TEAM_2026-11-27.md), [RED_TEAM_2026-12-02.md](RED_TEAM_2026-12-02.md), [RED_TEAM_2026-12-05.md](RED_TEAM_2026-12-05.md), [RED_TEAM_2026-12-22.md](RED_TEAM_2026-12-22.md), [RED_TEAM_2026-12-22_CLOCK.md](RED_TEAM_2026-12-22_CLOCK.md), [RED_TEAM_2026-12-22_ONLINE.md](RED_TEAM_2026-12-22_ONLINE.md) | FR | internal attack reviews |
 | [AUDIT_SCOPE.md](AUDIT_SCOPE.md) | EN | scope and brief for an external security review |
 | [THREAT_MODEL.md](THREAT_MODEL.md) | EN | what Amthego blocks and does not block, and the guarantees of each SDK's guard |
 | [releases/](releases) | EN | release notes, with the fixes of each version |
