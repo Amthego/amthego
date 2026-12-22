@@ -5,7 +5,8 @@ short, focused review: the invariants below are what a customer relies on.
 Breaking any one of them is a critical finding.
 
 Report privately (see `SECURITY.md`). Published reviews so far are internal
-(`docs/RED_TEAM_2026-11-27.md`, `-12-02`, `-12-05`, `-12-22`); none is independent yet.
+(`docs/RED_TEAM_2026-11-27.md`, `-12-02`, `-12-05`, `-12-22`, `-12-22_CLOCK`,
+`-12-22_ONLINE`); none is independent yet.
 
 ## Run it
 

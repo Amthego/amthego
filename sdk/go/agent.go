@@ -98,6 +98,17 @@ func dial(host string, port int, timeout time.Duration) (net.Conn, error) {
 
 // SendRaw sends AMTHE text and returns the answer up to ---END---.
 func SendRaw(text, host string, port int, timeout time.Duration) (string, error) {
+	return sendRawLimited(text, host, port, timeout, MaxResponseBytes)
+}
+
+// MaxResponseBytes bounds a server response read by SendRaw (2026-12-22, red
+// team): before, a hostile or impersonated server could stream without the
+// end marker until the timeout, and every chunk rescanned the whole buffer.
+const MaxResponseBytes = 32 << 20
+
+// sendRawLimited sends text and reads the response up to "---END---", in
+// timeout for the whole exchange and at most max bytes.
+func sendRawLimited(text, host string, port int, timeout time.Duration, max int) (string, error) {
 	conn, err := dial(host, port, timeout)
 	if err != nil {
 		return "", err
@@ -107,19 +118,26 @@ func SendRaw(text, host string, port int, timeout time.Duration) (string, error)
 	if _, err := io.WriteString(conn, text); err != nil {
 		return "", err
 	}
+	end := []byte("---END---")
 	var buf bytes.Buffer
 	chunk := make([]byte, 16384)
-	for !bytes.Contains(buf.Bytes(), []byte("---END---")) {
+	for {
 		n, err := conn.Read(chunk)
+		from := buf.Len() - len(end)
 		buf.Write(chunk[:n])
+		if from < 0 {
+			from = 0
+		}
+		if bytes.Contains(buf.Bytes()[from:], end) { // only the new bytes, not the whole buffer again
+			return buf.String(), nil
+		}
+		if buf.Len() > max {
+			return "", fmt.Errorf("reponse de plus de %d octets sans ---END---", max)
+		}
 		if err != nil {
-			if bytes.Contains(buf.Bytes(), []byte("---END---")) {
-				break
-			}
 			return "", fmt.Errorf("connexion fermee sans ---END--- : %w", err)
 		}
 	}
-	return buf.String(), nil
 }
 
 // Agent is a registered AMTHE agent with its own Ed25519 key.

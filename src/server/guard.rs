@@ -463,22 +463,36 @@ impl Guard {
     }
 }
 
+/// Red team 2026-12-22: `timeout` bounds the WHOLE exchange (before, each
+/// read: a hostile server sending one byte at a time held the guard
+/// forever), and a token status answer is at most 64 KiB.
 fn send_raw(host: &str, port: u16, text: &str, timeout: Duration) -> Option<String> {
+    let deadline = std::time::Instant::now() + timeout;
     let addr = (host, port).to_socket_addrs().ok()?.next()?;
     let mut s = TcpStream::connect_timeout(&addr, timeout).ok()?;
-    s.set_read_timeout(Some(timeout)).ok()?;
     s.set_write_timeout(Some(timeout)).ok()?;
     s.write_all(text.as_bytes()).ok()?;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 16384];
-    while !buf.windows(9).any(|w| w == b"---END---") {
-        let n = s.read(&mut chunk).ok()?;
-        if n == 0 || buf.len() > 1 << 20 {
+    loop {
+        let left = deadline.checked_duration_since(std::time::Instant::now())?;
+        if left.is_zero() {
             return None;
         }
+        s.set_read_timeout(Some(left)).ok()?;
+        let n = s.read(&mut chunk).ok()?;
+        if n == 0 {
+            return None;
+        }
+        let from = buf.len().saturating_sub(8);
         buf.extend_from_slice(&chunk[..n]);
+        if buf[from..].windows(9).any(|w| w == b"---END---") {
+            return String::from_utf8(buf).ok();
+        }
+        if buf.len() > 64 << 10 {
+            return None;
+        }
     }
-    String::from_utf8(buf).ok()
 }
 
 fn unix_now() -> u64 {
@@ -1263,6 +1277,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // -- Serveur hostile (red team 2026-12-22) --------------------------------
+
+    /// Faux serveur qui envoie sans fin, sans `---END---` : un octet toutes les
+    /// 100 ms (`drip`) ou des blocs de 64 Kio (`flood`).
+    fn endless_server(drip: bool) -> u16 {
+        use std::io::{BufRead, BufReader, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut r = BufReader::new(c.try_clone().unwrap());
+                    let mut line = String::new();
+                    while r.read_line(&mut line).map(|n| n > 0).unwrap_or(false)
+                        && !line.starts_with("---END---")
+                    {
+                        line.clear();
+                    }
+                    let mut c = c;
+                    let junk = vec![b'A'; 1 << 16];
+                    for _ in 0..(1 << 15) {
+                        let w = if drip {
+                            c.write_all(b"x")
+                        } else {
+                            c.write_all(&junk)
+                        };
+                        if w.is_err() {
+                            return;
+                        }
+                        if drip {
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn a_hostile_server_never_holds_the_online_guard_past_its_timeout() {
+        // Avant : le delai valait pour chaque lecture ; un octet toutes les
+        // 100 ms tenait le garde sans fin.
+        let fx = Fixture::new();
+        let t = fx.token("r1", None, false);
+        for drip in [true, false] {
+            let g = fx
+                .guard()
+                .online("127.0.0.1", endless_server(drip))
+                .online_timeout(Duration::from_secs(2));
+            let start = std::time::Instant::now();
+            assert_eq!(g.live_status(&t, true), "status_unavailable");
+            assert!(
+                start.elapsed() < Duration::from_secs(4),
+                "drip={drip} : {:?}",
+                start.elapsed()
+            );
+        }
+    }
+
     // -- Horloge manipulee (2026-12-22, menace T6) ---------------------------
 
     fn timed(fx: &Fixture, rid: &str, issued: u64) -> Token {
@@ -1284,7 +1358,12 @@ mod tests {
     #[test]
     fn a_manipulated_clock_never_runs_a_token_twice() {
         let fx = Fixture::new();
-        let open = || fx.guard().allow_unbound_tokens().allow_unbound_args().skew(5);
+        let open = || {
+            fx.guard()
+                .allow_unbound_tokens()
+                .allow_unbound_args()
+                .skew(5)
+        };
         let g = open();
         assert_eq!(verdict(&g, &timed(&fx, "r", 1000), 1066), "expired");
         assert_eq!(verdict(&g, &timed(&fx, "r", 1000), 994), "not_yet_valid");
@@ -1304,12 +1383,20 @@ mod tests {
         let far = 1010 + 2 * 86_400;
         assert_eq!(verdict(&g1, &timed(&fx, "F", far - 10), far), "ok");
         let g2 = open().replay_db(db).unwrap();
-        assert_eq!(verdict(&g2, &timed(&fx, "A", 1000), 1020), "clock_went_back");
-        assert_eq!(verdict(&g1, &timed(&fx, "C", 1000), 1020), "clock_went_back");
+        assert_eq!(
+            verdict(&g2, &timed(&fx, "A", 1000), 1020),
+            "clock_went_back"
+        );
+        assert_eq!(
+            verdict(&g1, &timed(&fx, "C", 1000), 1020),
+            "clock_went_back"
+        );
         // Le fichier est celui du garde Python : meme table, meme regle.
         let c = rusqlite::Connection::open(db).unwrap();
         let latest: i64 = c
-            .query_row("SELECT latest FROM guard_clock WHERE id = 1", [], |r| r.get(0))
+            .query_row("SELECT latest FROM guard_clock WHERE id = 1", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(latest, far as i64);
         let _ = std::fs::remove_dir_all(&dir);

@@ -180,10 +180,22 @@ must be configured, and the evidence.
   against the pinned key, never a key sent in a response. An exposed
   server speaks TLS by default; mutual TLS is available
   (`AMTHE_TLS_REQUIRE_MUTUAL_AUTH`).
+- **Online guard against a hostile or impersonated server** (red team
+  2026-12-22, `docs/RED_TEAM_2026-12-22_ONLINE.md`): in the five SDKs, an
+  answer that is not signed by the pinned key, that carries another nonce,
+  token or purpose, an unknown status, or that drops `consume=true`, is
+  refused (`status_unavailable`). The guard's timeout bounds the whole
+  exchange, and an answer is at most 64 KiB. Before, the timeout applied to
+  each read: a server sending one byte every 100 ms held the Python,
+  TypeScript, Java and Rust guards forever.
 - **Not blocked:** someone who can drop traffic can block actions. Every
   component fails closed, so this is a denial of service, never a wrong
   authorization.
-- **Evidence:** `test_redteam_live.py::test_an_exposed_server_speaks_tls_by_default`,
+- **Evidence:** the hostile server tests (`test_guard_online_hostile.py`,
+  `guard_online_hostile.test.ts`, `guard_online_hostile_test.go`,
+  `GuardOnlineHostileTest.java`,
+  `guard.rs::a_hostile_server_never_holds_the_online_guard_past_its_timeout`),
+  `test_redteam_live.py::test_an_exposed_server_speaks_tls_by_default`,
   `::test_a_rewritten_message_with_the_same_old_bytes_is_refused`,
   `sdk/java/.../MutualTlsTest.java`.
 
@@ -254,6 +266,7 @@ option set.
 | Clock sent back after an accepted token refused (`clock_went_back`, since 2026-12-22) | yes | yes | yes | yes | yes |
 | Online guard (server consumes the token, revocation at once) | yes | yes | yes | yes | yes |
 | Online guard set by environment (`AMTHE_GUARD_ONLINE`) | yes | yes | yes (since 2026-12-22) | yes | yes (since 2026-12-22) |
+| Online guard: timeout bounds the whole exchange, answer at most 64 KiB (since 2026-12-22) | yes | yes | yes | yes | yes |
 | Token vectors shared with the others (`conformance/vectors.json`) | yes | yes | yes | yes | yes |
 | Key proof and argument binding vectors shared (since 2026-12-22) | yes | yes | yes | yes | yes |
 | Strict argument reader, same hash or refusal as the others | `parse_args` | `strict_json_loads` | `strictJsonCheck` | `ParseArgs` | `Json.parseArgs` |
@@ -285,8 +298,15 @@ What this means in practice:
 - The red team of 2026-12-22 (`docs/RED_TEAM_2026-12-22.md`) attacked how
   the Go and Java guards read arguments and amounts: 11 findings, all
   fixed, none of which bypassed the signature, the action, the expiry or
-  the key proof. Their replay directory and online mode have been tested,
-  not attacked.
+  the key proof. Their replay directory was attacked on 2026-12-22 with a
+  manipulated clock (`docs/RED_TEAM_2026-12-22_CLOCK.md`), and the online
+  mode of the five SDKs against a hostile server
+  (`docs/RED_TEAM_2026-12-22_ONLINE.md`).
+- The CI compares the SDKs on every push: the guards of every language on
+  one replay store (`test_replay_cross_language.py`, strict), and the
+  strict argument and amount readers of the five SDKs on generated bodies
+  (`tests/differential/run.sh`, with a fixed seed and a new random seed
+  each run).
 
 ## 5. Rerun the attacks
 

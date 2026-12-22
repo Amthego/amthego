@@ -50,6 +50,8 @@ public final class Guard {
     /** Server asked before running (purpose=token_status), or null. */
     public String onlineHost;
     public int onlinePort;
+    /** Online guard timeout, for the whole exchange with the server (milliseconds). */
+    public int onlineTimeoutMs = 5000;
     /** Seconds a run step (agent, request_id) stays refused after its token
      * expires (2026-12-15): a lost response and a retry after expiry must not
      * run the action twice. 86400 by default (AMTHE_STEP_MEMORY_SECS). */
@@ -377,7 +379,8 @@ public final class Guard {
             + ", nonce=" + nonce + (consume ? ", consume=true, token_proof=" + consumeProof(t.signature) : "") + "]\n---END---\n";
         String raw;
         try {
-            raw = Agent.sendRaw(text, onlineHost, onlinePort, 5000);
+            // A token status answer is a few hundred bytes: 64 KiB is plenty.
+            raw = Agent.sendRaw(text, onlineHost, onlinePort, onlineTimeoutMs, 64 << 10);
         } catch (Exception e) {
             return "status_unavailable";
         }

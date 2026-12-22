@@ -518,13 +518,33 @@ export class AmtheGuard {
     const text = "#!AMTHE v5.0.0 MODE=A\nMETA [encoder=amthe_guard, produced_by=amthe_guard]\n" +
       `INTENT_PAYLOAD [purpose=token_status, sender=amthe_guard, receiver=server, audit_hash=${t.audit_hash}, nonce=${nonce}${consume ? `, consume=true, token_proof=${consumeProof(t.signature)}` : ""}]\n---END---\n`;
     const { host, port, timeoutMs = 5000 } = this.online;
+    // Red team 2026-12-22: timeoutMs bounds the WHOLE exchange (before, it was
+    // an idle timeout: a hostile server sending one byte at a time held the
+    // guard forever), and the answer is at most 64 KiB.
     const raw = await new Promise<string | null>((resolve) => {
-      let buf = "";
+      const chunks: Buffer[] = [];
+      let size = 0;
+      let tail = Buffer.alloc(0);
+      let done = false;
+      const finish = (v: string | null) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        s.destroy();
+        resolve(v);
+      };
       const s = openConnection(host, port, () => s.write(text));
-      s.setTimeout(timeoutMs, () => { s.destroy(); resolve(null); });
-      s.on("data", (d) => { buf += d.toString("utf8"); if (buf.includes("---END---")) { s.end(); resolve(buf); } });
-      s.on("error", () => resolve(null));
-      s.on("close", () => resolve(buf.includes("---END---") ? buf : null));
+      const timer = setTimeout(() => finish(null), timeoutMs);
+      s.on("data", (d: Buffer) => {
+        chunks.push(d);
+        size += d.length;
+        const window = Buffer.concat([tail, d]);
+        if (window.includes("---END---")) return finish(Buffer.concat(chunks).toString("utf8"));
+        if (size > 64 * 1024) return finish(null);
+        tail = window.subarray(Math.max(0, window.length - 8));
+      });
+      s.on("error", () => finish(null));
+      s.on("close", () => finish(null));
     });
     if (!raw) return "status_unavailable";
     const line = raw.split("\n").find((l) => l.startsWith("INTENT_PAYLOAD ["));

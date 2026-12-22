@@ -195,6 +195,24 @@ jobs:
         working-directory: sdk/java
         run: mvn -B -q test
 
+      # Comparaisons entre SDK (2026-12-22) : un ecart futur casse la CI.
+      # - Gardes de chaque langue dans un vrai processus, sur une meme memoire
+      #   anti-rejeu (TypeScript, Go, Java : repertoire ; Python, Rust :
+      #   SQLite). Strict : une langue absente fait echouer.
+      # - Lecteurs stricts d'arguments et de montants des cinq SDK sur des
+      #   corps generes, la graine change a chaque execution (affichee pour
+      #   rejouer : tests/differential/run.sh GRAINE NOMBRE).
+      - name: Rejeu partage entre langues
+        env:
+          AMTHE_CROSS_STRICT: "1"
+        run: python3 -m pytest -q sdk/python/test_replay_cross_language.py
+      - name: Test differentiel des lecteurs (graine aleatoire)
+        run: |
+          seed=$(( (RANDOM << 15 | RANDOM) ))
+          echo "graine : $seed"
+          tests/differential/run.sh 20261222 20000 /tmp/diff_fixed
+          tests/differential/run.sh "$seed" 20000 /tmp/diff_random
+
       # Etaient #[ignore] avec un chemin absolu d'une autre machine : jamais
       # executes. Prouvent que Python signe ce que Rust verifie, et inversement.
       - name: Validation croisee des signatures Rust <-> Python
