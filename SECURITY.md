@@ -29,8 +29,10 @@ proxies, the SDKs, the wire format and the signed strings
 For a planned review, start with [`docs/AUDIT_SCOPE.md`](docs/AUDIT_SCOPE.md):
 the invariants to attack and where each is enforced.
 
-Known limits are written down and are not vulnerabilities: see "Still not
-done" in `AGENTS.md`, and the attack reviews already published
+Known limits are written down and are not vulnerabilities: see
+[`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) (what Amthego blocks and does
+not block, threat by threat, and the guarantees of each SDK's guard),
+"Still not done" in `AGENTS.md`, and the attack reviews already published
 (`docs/RED_TEAM_2026-11-27.md`, `docs/RED_TEAM_2026-12-02.md`,
 `docs/RED_TEAM_2026-12-05.md`).
 

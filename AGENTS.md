@@ -3194,7 +3194,10 @@ itself. What blocks a tool call before the MCP server runs it is
   rules (Z3 covers up to 8), and of the condition evaluator itself;
 - a test against the real OPA binary here (download refused in this
   environment; it runs in CI);
-- receipts, OAuth and the framework guards in TypeScript, Go and Java;
+- receipts, OAuth and the framework guards in Go and Java (TypeScript has
+  them since 2026-12-21);
+- durable replay memory and `AMTHE_GUARD_ONLINE` in the TypeScript and Java
+  guards (see `docs/THREAT_MODEL.md`, section 4);
 - certifications and production maturity.
 
 **Not code:** recognition by others (an independent audit, a listing in

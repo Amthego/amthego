@@ -38,6 +38,9 @@ Every live test starts a fresh server on free ports (`start()` in
 
 ## Known limits (not findings)
 
+The full list, threat by threat, with the evidence for each, is in
+`docs/THREAT_MODEL.md`. Section 4 there compares the guards of the five SDKs.
+
 Listed in "Still not done" in `AGENTS.md`, section 6 of
 `docs/PLAFONDS_CUMULES_SPEC.md` and "Limites connues" in
 `docs/GRAND_LIVRE_SPEC.md`. In short: the server trusts its own SQLite file
