@@ -42,9 +42,29 @@ not block, threat by threat, and the guarantees of each SDK's guard),
 - **CodeQL** (`.github/workflows/codeql.yml`) analyzes Rust, Python,
   TypeScript, Go, Java and the workflows themselves on each push, each pull
   request and once a week, with the `security-extended` queries.
-- **Fuzzing** (`fuzz/`, `.github/workflows/fuzz.yml`): seven targets on what
+- **Fuzzing** (`fuzz/`, `.github/workflows/fuzz.yml`): eight targets on what
   a third party sends (messages, tokens, arguments, rules). Each checks a
   property, not only the absence of a crash. What it found is listed in
   [`fuzz/README.md`](fuzz/README.md).
 - **Dependencies**: `cargo audit` in CI; Dependabot keeps the pinned
   third-party actions up to date.
+
+## Verifying a release (from 0.2.18)
+
+Every file attached to a GitHub release (server archives, wheel,
+`SHA256SUMS`) carries a Sigstore build provenance attestation, signed with
+the identity of the release workflow, not with a key someone keeps.
+`SHA256SUMS` also has a keyless cosign signature, `SHA256SUMS.sigstore.json`.
+So a checksum file swapped on the release page is detected.
+
+```bash
+gh attestation verify amthe_parser-0.2.18-linux-x86_64.tar.gz --repo Amthego/amthego
+cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/Amthego/amthego/\.github/workflows/release\.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+`amthego.start()` checks the downloaded server against `SHA256SUMS`. It does
+not verify the Sigstore signature itself: run the commands above to check a
+release independently. Releases before 0.2.18 are not signed.

@@ -72,3 +72,10 @@ path = "fuzz_targets/token_message.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "parse_args"
+path = "fuzz_targets/parse_args.rs"
+test = false
+doc = false
+bench = false

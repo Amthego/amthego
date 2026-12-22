@@ -156,7 +156,7 @@ async fn main() {
         "RELATION [type=TRANSMIT_FAITHFUL, subject=alice, object=bob]\n",
     );
     let resp = send(port, &inform).await;
-    let routed = extract_field(&resp, "INTENT_PAYLOAD", "receiver");
+    let routed = extract_field(&resp, "INTENT_PAYLOAD", "routed_to");
     println!(
         "message semantique envoye, routeur a choisi receiver={:?}",
         routed

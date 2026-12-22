@@ -45,6 +45,10 @@ class GuardOnlineHostileTest {
 
     static void serve(Socket c, String mode) throws Exception {
         try (c) {
+            if ("silent".equals(mode)) { // accepts, reads nothing, answers nothing
+                Thread.sleep(10_000);
+                return;
+            }
             Map<String, String> req = request(new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8)));
             OutputStream out = c.getOutputStream();
             String status = "valid", nonce = req.get("nonce"), hash = req.get("audit_hash"), purpose = "token_status";
@@ -101,7 +105,7 @@ class GuardOnlineHostileTest {
     @CsvSource({"honest,valid", "used,already_used", "bad_signature,status_unavailable", "other_nonce,status_unavailable",
         "other_hash,status_unavailable", "other_purpose,status_unavailable", "unknown_status,status_unavailable",
         "strip_consume,status_unavailable", "no_end,status_unavailable", "reflect,status_unavailable",
-        "drip,status_unavailable", "flood,status_unavailable"})
+        "drip,status_unavailable", "flood,status_unavailable", "silent,status_unavailable"})
     void onlineGuardAgainstAHostileServer(String mode, String want) throws Exception {
         try (ServerSocket ss = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
             Thread server = new Thread(() -> {

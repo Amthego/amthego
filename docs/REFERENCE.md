@@ -736,7 +736,7 @@ The full list, with each behavior explained, is in [`AGENTS.md`](../AGENTS.md).
 
 ## Known limitations
 
-Updated 2026-12-19, for 0.2.17.
+Updated 2026-12-22, for 0.2.18.
 
 **Security model**
 - A token makes an action mandatory only where the executing system demands
@@ -752,7 +752,8 @@ Updated 2026-12-19, for 0.2.17.
   another. They do not judge whether the arguments are reasonable: the MCP
   proxy bounds their values when given an `--args-schema`; the A2A proxy
   does not read the message content.
-- An offline guard (no `online=`, no shared replay store) keeps single use
+- An offline guard (no `online=`, no shared replay store: SQLite in Python
+  and Rust, a directory shared by TypeScript, Go and Java) keeps single use
   per process only, and a token it has not seen stays valid until it expires
   (60 s by default), even after a revocation or a stop. `max_age`
   (`AMTHE_TOKEN_MAX_AGE_SECS`) shortens that window on the executing side,
@@ -767,6 +768,10 @@ Updated 2026-12-19, for 0.2.17.
   author announced, not that the author tells the truth.
 - The external witness receives links asynchronously: the last links before
   an abrupt stop may be missing there.
+- What each SDK's guard guarantees, and the test behind each line:
+  [`docs/THREAT_MODEL.md`](THREAT_MODEL.md). A fresh offline guard with no
+  replay store, whose clock is set back, accepts an expired token it never
+  saw; the online guard refuses it.
 - No external security audit has been done yet. Internal red-team rounds
   and their fixes: `docs/RED_TEAM_*.md`, [hall of fame](BREAK_ME_HALL_OF_FAME.md).
   CodeQL and fuzzing run in CI; what fuzzing found is in

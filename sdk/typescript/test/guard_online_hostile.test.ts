@@ -54,6 +54,7 @@ async function hostile(mode: string): Promise<{ port: number; close: () => void 
     socks.add(c);
     c.on("error", () => {});
     c.on("close", () => socks.delete(c));
+    if (mode === "silent") { c.pause(); return; } // accepts, reads nothing, answers nothing
     let buf = "";
     c.on("data", (d) => {
       buf += d.toString();
@@ -73,7 +74,7 @@ const cases: [string, string][] = [
   ["honest", "valid"], ["used", "already_used"], ["bad_signature", "status_unavailable"], ["other_nonce", "status_unavailable"],
   ["other_hash", "status_unavailable"], ["other_purpose", "status_unavailable"], ["unknown_status", "status_unavailable"],
   ["strip_consume", "status_unavailable"], ["no_end", "status_unavailable"], ["reflect", "status_unavailable"],
-  ["drip", "status_unavailable"], ["flood", "status_unavailable"],
+  ["drip", "status_unavailable"], ["flood", "status_unavailable"], ["silent", "status_unavailable"],
 ];
 
 for (const [mode, want] of cases) {

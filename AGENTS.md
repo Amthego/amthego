@@ -3215,6 +3215,23 @@ itself. What blocks a tool call before the MCP server runs it is
 **Not code:** recognition by others (an independent audit, a listing in
 public benchmarks, users) cannot be written here.
 
+## Decision replay in the dashboard; inform acknowledgement; 0.2.18 (2026-12-22)
+
+- `amthe_dashboard.serve(..., replayer=agent)` (and `amthe dashboard
+  --replay-as NAME --server host:port`; `gate.dashboard()` passes the rules
+  author by itself): each recent refusal links to its replay, and
+  `/replay?t=...&from=N&verdict=...` replays a batch. Each replay is a
+  `decision_replay` request signed by the author; nothing is recorded and
+  the page stays read-only. Tested in `test_dashboard_live.py`.
+- The acknowledgement of an `inform` has `receiver=` the sender; the agent
+  chosen by `route("communication")` is in `routed_to=` (before, it was in
+  `receiver=`). Tested in `test_ack_receiver_live.py` and the
+  `full_architecture_ai_to_ai_test` / `trust_score_poisoning_test` examples.
+- Python `AmtheGuard.close()` (also `with AmtheGuard(...) as g:`) closes the
+  replay database.
+- Version 0.2.18 prepared (`docs/releases/0.2.18.md`); not tagged or
+  published.
+
 ## Online guard against a hostile server; SDK comparisons in CI (2026-12-22)
 
 - In the five SDKs the online guard's timeout bounds the WHOLE exchange with
@@ -3299,3 +3316,34 @@ then reports "no affected nodes" although callers exist. Calls inside the
 same file, symbol locations and structure are reliable. For cross-file
 callers, complete with a targeted `grep -rn "name(" src` before concluding
 something is unused.
+
+## Online guard over TLS, silent server, Sigstore, `parse_args` fuzzing (2026-12-22)
+
+- The Python and Rust online guards now speak TLS, like TypeScript, Go and
+  Java. They read `AMTHE_TLS_CA_PATH`, `AMTHE_TLS_SERVER_NAME` (default
+  `localhost`) and, for mutual TLS, `AMTHE_TLS_CLIENT_CERT_PATH` /
+  `AMTHE_TLS_CLIENT_KEY_PATH`. Rust also has `Guard::online_tls(...)`.
+- In Rust the deadline sits on the socket under rustls, because one TLS read
+  can read the socket many times. Do not move it back to a per-read timeout:
+  the `slow_record` case in `the_online_guard_speaks_tls_and_keeps_its_timeout_under_tls`
+  catches that.
+- Python and Java close the connection at the deadline from a timer, which
+  also bounds the TLS handshake.
+- The hostile-server tests in all five SDKs include a `silent` server: it
+  accepts and never reads.
+- The release workflow signs `SHA256SUMS` with cosign (keyless) and attests
+  build provenance. See SECURITY.md, "Verifying a release".
+- Fuzz target `parse_args`: `-0` is not a defect; compare canonical forms.
+
+## Go and Java: receipts, ledger, OAuth, tool guards (2026-12-22)
+
+- Go: `receipts.go`, `oauth.go`, `frameworks.go`; Java: `Receipts.java`,
+  `OAuth.java`, `ToolGuard.java`, and the new `Agent` methods. Tests:
+  `receipts_oauth_test.go`, `ReceiptsOAuthTest.java` (against the real server).
+- A ledger mismatch puts the agent in emergency stop, on purpose. A test that
+  goes on after `mismatch_amount` must use another agent.
+- The tool guards bind the token to the agent's key and prove the canonical
+  arguments, so they work with the guard's default settings
+  (`requireProof`, `requireArgs`).
+- JWT headers and claims are read with the strict argument reader:
+  duplicate keys give `malformed`. Java checks that an EC point is on P-256.

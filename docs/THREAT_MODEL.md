@@ -31,7 +31,7 @@ go through a guard (an SDK guard, the gate, the MCP proxy, an executor).
 | The policy authors (`AMTHE_POLICY_AUTHORS`) | They write the rules | Payment rules and roles need **two** different authors once payments are protected (T10) |
 | The guard's copy of the server public key | It is pinned out of band (`<db>.server_key.pub`) | Someone who swaps that file can issue tokens the guard accepts |
 | The guard's clock, within `skew` (5 s by default) | Token expiry is checked against it | See T6 |
-| The released binary | `amthego.start()` downloads it | The checksum comes from the same GitHub release as the binary; there is no independent signature yet |
+| The released binary | `amthego.start()` downloads it | `amthego.start()` checks it against `SHA256SUMS` from the same release. From 0.2.18, each file and `SHA256SUMS` are signed with Sigstore by the release workflow, to verify by hand (`SECURITY.md`) |
 | Ed25519 | Every signature | It is not post-quantum (T13) |
 
 ## 3. Threats
@@ -220,6 +220,8 @@ must be configured, and the evidence.
   (`mismatch_amount`, a payment with no token) is an incident that stops
   the agent.
 - **Evidence:** `test_execution_receipts_live.py`, `test_ledger_live.py`,
+  `sdk/typescript/test/receipts_live.test.ts`, `sdk/go/receipts_oauth_test.go`,
+  `sdk/java/src/test/java/amthe/ReceiptsOAuthTest.java`,
   `docs/GRAND_LIVRE_SPEC.md` ("Limites connues").
 
 ### T12. Malformed input to the parsers
@@ -246,7 +248,8 @@ must be configured, and the evidence.
 - One server process on SQLite. If it stops, every guard that needs it (an
   online guard, any new authorization) refuses. A verified warm standby
   exists (`amthe-replica`) but is promoted by hand. PostgreSQL and several
-  active servers do not exist yet.
+  active servers do not exist yet; the plan and its size are in
+  `docs/MULTI_SERVER_PLAN.md`.
 
 ## 4. Guarantees per SDK
 
@@ -267,12 +270,13 @@ option set.
 | Online guard (server consumes the token, revocation at once) | yes | yes | yes | yes | yes |
 | Online guard set by environment (`AMTHE_GUARD_ONLINE`) | yes | yes | yes (since 2026-12-22) | yes | yes (since 2026-12-22) |
 | Online guard: timeout bounds the whole exchange, answer at most 64 KiB (since 2026-12-22) | yes | yes | yes | yes | yes |
+| Online guard over TLS (`AMTHE_TLS_CA_PATH`) | yes (since 2026-12-22) | yes (since 2026-12-22) | yes | yes | yes |
 | Token vectors shared with the others (`conformance/vectors.json`) | yes | yes | yes | yes | yes |
 | Key proof and argument binding vectors shared (since 2026-12-22) | yes | yes | yes | yes | yes |
 | Strict argument reader, same hash or refusal as the others | `parse_args` | `strict_json_loads` | `strictJsonCheck` | `ParseArgs` | `Json.parseArgs` |
-| Execution receipts, ledger, evidence | server | yes | yes | **no** | **no** |
-| OAuth / JWT bridge | server | yes | yes | **no** | **no** |
-| Framework guards | — | LangChain, OpenAI Agents, CrewAI, MCP, A2A… | LangChain.js, OpenAI Agents, Vercel AI SDK | **no** | **no** |
+| Execution receipts, ledger, evidence | server | yes | yes | yes (since 2026-12-22) | yes (since 2026-12-22) |
+| OAuth / JWT bridge | server | yes | yes | yes (since 2026-12-22) | yes (since 2026-12-22) |
+| Framework guards | — | LangChain, OpenAI Agents, CrewAI, MCP, A2A… | LangChain.js, OpenAI Agents, Vercel AI SDK | LangChainGo, any JSON function call (since 2026-12-22) | LangChain4j, Spring AI, any JSON function call (since 2026-12-22) |
 | Attacked by the internal red team | yes | yes (most) | partly | partly (2026-12-22) | partly (2026-12-22) |
 
 What this means in practice:
@@ -331,6 +335,9 @@ see `SECURITY.md`.
 - No independent security review. Every result above is internal.
 - No test against a real HashiCorp Vault or the real OPA binary here (OPA
   runs in CI).
-- Receipts, OAuth and framework guards in Go and Java.
-- The binary checksum is not independently signed.
+- The Java and Go framework guards are tested with a tool of the same shape,
+  not inside LangChainGo, LangChain4j or Spring AI themselves.
+- `amthego.start()` does not verify the Sigstore signature of the server it
+  downloads; it checks `SHA256SUMS` only. The signature is verified by hand
+  (`SECURITY.md`), and has not run on a real release yet.
 - No post-quantum signature.

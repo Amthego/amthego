@@ -464,6 +464,38 @@ def consume_proof(signature_hex: str) -> str:
     return hashlib.sha256(str(signature_hex or "").strip().lower().encode()).hexdigest()
 
 
+def _shutdown(sock) -> None:
+    """Coupe une connexion en cours (echeance du garde en ligne)."""
+    if sock is None:
+        return
+    import socket
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+
+
+def _read_answer(sock, deadline: float) -> Optional[bytes]:
+    """La reponse jusqu'a `---END---`, avant l'echeance (`time.monotonic()`),
+    64 Kio au plus ; None sinon."""
+    buf = bytearray()
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        sock.settimeout(left)
+        chunk = sock.recv(65536)
+        if not chunk:
+            break
+        start = max(0, len(buf) - 8)
+        buf += chunk
+        if buf.find(b"---END---", start) >= 0:
+            break
+        if len(buf) > 64 * 1024:
+            return None
+    return bytes(buf)
+
+
 class AmtheGuard:
     def __init__(self, server_public_key_hex: str, *, skew: int = 5,
                  replay_db: Optional[str] = None, clock: Callable[[], float] = time.time,
@@ -544,6 +576,20 @@ class AmtheGuard:
             self._db.execute("CREATE TABLE IF NOT EXISTS used_tokens_v2 (key TEXT PRIMARY KEY, expires_at INTEGER)")
             self._db.execute("CREATE TABLE IF NOT EXISTS guard_clock (id INTEGER PRIMARY KEY CHECK (id = 1), latest INTEGER NOT NULL)")
             self._db.commit()
+
+    def close(self) -> None:
+        """Ferme la base anti-rejeu (`replay_db`), s'il y en a une. Le garde
+        refuse ensuite tout jeton (`replay_store_unavailable`). Aussi : `with
+        AmtheGuard(...) as guard:`."""
+        with self._lock:
+            if self._db is not None:
+                self._db.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
     def check(self, token: Optional[AuthorizationToken], action: str, agent: Optional[str] = None,
               amount=None, proof: Optional[str] = None, body: bytes = b"", *, call_args=None,
@@ -628,26 +674,31 @@ class AmtheGuard:
         # bloquait le garde sans fin), et la reponse fait au plus 64 Kio.
         import time as _time
         deadline = _time.monotonic() + self.online_timeout
+        # TLS (2026-12-22), comme les gardes TypeScript, Go et Java :
+        # AMTHE_TLS_CA_PATH, AMTHE_TLS_SERVER_NAME (localhost) et, en TLS mutuel,
+        # AMTHE_TLS_CLIENT_CERT_PATH / AMTHE_TLS_CLIENT_KEY_PATH. Avant, le garde
+        # Python ne parlait que TCP en clair. A l'echeance, la connexion est
+        # coupee quoi qu'il arrive : une lecture TLS peut attendre plusieurs fois
+        # le socket pour un seul enregistrement, qu'un faux serveur enverrait
+        # octet par octet.
+        conn = [None]
+        cut = threading.Timer(self.online_timeout, lambda: _shutdown(conn[0]))
+        cut.daemon = True
         try:
-            with socket.create_connection(self.online, timeout=self.online_timeout) as s:
-                s.sendall(text.encode())
-                buf = bytearray()
-                while True:
-                    left = deadline - _time.monotonic()
-                    if left <= 0:
-                        return "status_unavailable"
-                    s.settimeout(left)
-                    chunk = s.recv(65536)
-                    if not chunk:
-                        break
-                    start = max(0, len(buf) - 8)
-                    buf += chunk
-                    if buf.find(b"---END---", start) >= 0:
-                        break
-                    if len(buf) > 64 * 1024:
-                        return "status_unavailable"
-                buf = bytes(buf)
-        except OSError:
+            conn[0] = socket.create_connection(self.online, timeout=self.online_timeout)
+            cut.start()
+            ctx = self._tls_context()
+            if ctx is not None:
+                conn[0] = ctx.wrap_socket(conn[0], server_hostname=os.environ.get("AMTHE_TLS_SERVER_NAME") or "localhost")
+            conn[0].sendall(text.encode())
+            buf = _read_answer(conn[0], deadline)
+        except (OSError, ValueError):
+            buf = None
+        finally:
+            cut.cancel()
+            if conn[0] is not None:
+                conn[0].close()
+        if buf is None:
             return "status_unavailable"
         fields = {}
         for line in buf.decode(errors="replace").splitlines():
@@ -667,6 +718,19 @@ class AmtheGuard:
         except (InvalidSignature, ValueError):
             return "status_unavailable"
         return status if status in ("valid", "used", "expired", "revoked", "stopped", "unknown", "policy_changed") else "status_unavailable"
+
+    def _tls_context(self):
+        """Contexte TLS d'apres l'environnement, ou None (TCP en clair)."""
+        ca = os.environ.get("AMTHE_TLS_CA_PATH")
+        if not ca:
+            return None
+        import ssl
+        ctx = ssl.create_default_context(cafile=ca)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        cert = os.environ.get("AMTHE_TLS_CLIENT_CERT_PATH")
+        if cert:
+            ctx.load_cert_chain(cert, os.environ.get("AMTHE_TLS_CLIENT_KEY_PATH") or None)
+        return ctx
 
     def _consume(self, token: AuthorizationToken) -> None:
         key = f"{token.agent}\n{token.request_id}"

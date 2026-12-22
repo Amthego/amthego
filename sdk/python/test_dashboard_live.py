@@ -57,6 +57,40 @@ def test_dashboard_shows_real_decisions(live):  # noqa: F811
     assert db.stat().st_mtime_ns >= before
 
 
+def test_dashboard_replays_decisions(live):  # noqa: F811
+    """Rejeu (2026-12-22) : un refus se rejoue depuis la page, avec la politique
+    d'alors et celle d'aujourd'hui ; un lot montre ce qu'un changement de regle
+    a touche. Chaque rejeu est signe par l'auteur ; rien n'est enregistre."""
+    import re
+    import html as H
+    gate = live("MAY pay_invoice <=500")
+
+    @gate.guard(amount_arg="amount")
+    def pay_invoice(supplier: str, amount: float):
+        return amount
+
+    pay_invoice("acme", 100)
+    with pytest.raises(amthego.Denied):
+        pay_invoice("acme", 900)
+    url = gate.dashboard()
+    base = url.split("/?")[0]
+    page = urllib.request.urlopen(url, timeout=5).read().decode()
+    links = [H.unescape(x) for x in re.findall(r'href="(/replay\?[^"]+hash=[^"]+)"', page)]
+    assert links, "chaque refus recent a un lien de rejeu"
+    one = urllib.request.urlopen(base + links[0], timeout=10).read().decode()
+    # Refuse alors et aujourd hui : l agent a demande une action interdite.
+    assert "Decision replay" in one and "agent_misbehaved" in one and "Policy of today" in one
+    batch = urllib.request.urlopen(base + "/replay?" + url.split("?")[1] + "&from=0", timeout=10).read().decode()
+    assert "Decisions replayed" in batch and batch.count("pay_invoice") >= 2
+    # Sans le jeton : rien. Un verdict inconnu : refuse.
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(base + "/replay?from=0", timeout=5)
+    assert e.value.code == 403
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(base + "/replay?" + url.split("?")[1] + "&from=0&verdict=<x>", timeout=5)
+    assert e.value.code == 400
+
+
 def test_agent_text_is_escaped():
     s = {"generated_at": 0, "db": "x.db", "decisions_24h": {"allowed": 0, "refused": 1}, "authorized_amount_24h": 0,
          "refusal_reasons_24h": [{"reason": "<script>alert(1)</script>", "n": 1}],

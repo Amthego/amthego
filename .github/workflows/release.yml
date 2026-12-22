@@ -26,6 +26,17 @@
 #   attend sur central.sonatype.com (autoPublish=false) ; le proprietaire la
 #   publie.
 #
+# Signature Sigstore (2026-12-22) : chaque fichier joint a la release recoit
+# une attestation de provenance (actions/attest-build-provenance, signee par
+# Sigstore avec l'identite du workflow, sans cle a garder), et SHA256SUMS une
+# signature cosign sans cle (SHA256SUMS.sigstore.json). Verifier :
+#   gh attestation verify amthe_parser-X.Y.Z-linux-x86_64.tar.gz --repo Amthego/amthego
+#   cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+#     --certificate-identity-regexp '^https://github.com/Amthego/amthego/\.github/workflows/release\.yml@' \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+# Rien a configurer : le depot doit seulement etre public (ou sur un plan
+# qui permet les attestations).
+#
 # SDK Go (2026-12-19) : une release vX.Y.Z publiee pose aussi l'etiquette
 # sdk/go/vX.Y.Z sur le meme commit (le module est dans sdk/go), puis la
 # demande au proxy Go : `go get github.com/<proprietaire>/amthego/sdk/go@vX.Y.Z`
@@ -252,6 +263,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Sigstore : le jeton OIDC du workflow sert d'identite de signature.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7
@@ -283,6 +297,19 @@ jobs:
           cp artefacts/amthe-python/*.whl out/
           (cd out && sha256sum * > SHA256SUMS)
           ls -l out
+      - name: Attestation de provenance (Sigstore) de chaque fichier
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: "out/*"
+      - name: Installe cosign
+        uses: sigstore/cosign-installer@v4
+      - name: Signature sans cle de SHA256SUMS
+        run: |
+          set -eu
+          cosign sign-blob --yes --bundle out/SHA256SUMS.sigstore.json out/SHA256SUMS
+          cosign verify-blob out/SHA256SUMS --bundle out/SHA256SUMS.sigstore.json \
+            --certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
       - name: Joint les fichiers a la release
         env:
           GH_TOKEN: ${{ github.token }}

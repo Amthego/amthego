@@ -37,6 +37,9 @@ def _request(c):
 
 def _serve(c, mode):
     try:
+        if mode == "silent":  # accepte, ne lit rien, ne repond rien
+            time.sleep(10)
+            return
         req = _request(c)
         status, nonce, hsh, purpose, signer = "valid", req.get("nonce"), req.get("audit_hash"), "token_status", KEY
         consume = req.get("consume") == "true"
@@ -114,7 +117,7 @@ def hostile():
     ("other_nonce", "status_unavailable"), ("other_hash", "status_unavailable"),
     ("other_purpose", "status_unavailable"), ("unknown_status", "status_unavailable"),
     ("strip_consume", "status_unavailable"), ("no_end", "status_unavailable"), ("reflect", "status_unavailable"),
-    ("drip", "status_unavailable"), ("flood", "status_unavailable"),
+    ("drip", "status_unavailable"), ("flood", "status_unavailable"), ("silent", "status_unavailable"),
 ])
 def test_online_guard_against_a_hostile_server(hostile, mode, want):
     g = AmtheGuard(PUB, online=("127.0.0.1", hostile(mode)), online_timeout=2.0)
@@ -125,3 +128,131 @@ def test_online_guard_against_a_hostile_server(hostile, mode, want):
     took = time.monotonic() - start
     assert took < 4, f"{mode} : {got} apres {took:.1f} s (delai 2 s)"
     assert got == want
+
+
+# -- Sous TLS (2026-12-22) ----------------------------------------------------
+# Le garde Python parle TLS (AMTHE_TLS_CA_PATH), et garde son delai sous TLS,
+# meme quand le faux serveur envoie un enregistrement TLS octet par octet.
+
+def _pki(tmp_path):
+    import datetime
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+    now = datetime.datetime.now(datetime.timezone.utc)
+    ca_key, key = ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test ca")])
+    ca = (x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name).public_key(ca_key.public_key())
+          .serial_number(1).not_valid_before(now).not_valid_after(now + datetime.timedelta(days=1))
+          .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+          .add_extension(x509.KeyUsage(digital_signature=True, key_cert_sign=True, crl_sign=True, content_commitment=False,
+                                       key_encipherment=False, data_encipherment=False, key_agreement=False,
+                                       encipher_only=False, decipher_only=False), critical=True)
+          .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False)
+          .sign(ca_key, hashes.SHA256()))
+    cert = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")]))
+            .issuer_name(ca_name).public_key(key.public_key()).serial_number(2).not_valid_before(now)
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
+            .sign(ca_key, hashes.SHA256()))
+    pem = serialization.Encoding.PEM
+    (tmp_path / "ca.pem").write_bytes(ca.public_bytes(pem))
+    (tmp_path / "cert.pem").write_bytes(cert.public_bytes(pem))
+    (tmp_path / "key.pem").write_bytes(key.private_bytes(pem, serialization.PrivateFormat.PKCS8,
+                                                         serialization.NoEncryption()))
+    return tmp_path
+
+
+def _tls_serve(c, mode, sctx):
+    import ssl
+    inc, out = ssl.MemoryBIO(), ssl.MemoryBIO()
+    obj = sctx.wrap_bio(inc, out, server_side=True)
+
+    def pump(step):
+        while True:
+            try:
+                return step()
+            except ssl.SSLWantReadError:
+                if out.pending:
+                    c.sendall(out.read())
+                d = c.recv(65536)
+                if not d:
+                    raise OSError("closed")
+                inc.write(d)
+    try:
+        pump(obj.do_handshake)
+        if out.pending:
+            c.sendall(out.read())
+        req = b""
+        while b"---END---" not in req:
+            req += pump(lambda: obj.read(65536))
+        f = {}
+        for line in req.decode().splitlines():
+            if line.startswith("INTENT_PAYLOAD ["):
+                for p in line[16:-1].split(", "):
+                    k, _, v = p.partition("=")
+                    f[k] = v
+        msg = (f"amthe-token-status-v1\naudit_hash={f['audit_hash']}\nstatus=valid\nnonce={f['nonce']}"
+               "\nchecked_at=2026-12-22T00:00:00Z\nconsume=true")
+        answer = (f"INTENT_PAYLOAD [purpose=token_status, sender=server, audit_hash={f['audit_hash']}, status=valid, "
+                  f"nonce={f['nonce']}, checked_at=2026-12-22T00:00:00Z, consume=true, "
+                  f"signature={KEY.sign(msg.encode()).hex()}]\n---END---\n").encode()
+        if mode == "honest":
+            obj.write(answer)
+            c.sendall(out.read())
+        elif mode == "drip":  # un octet en clair toutes les 100 ms, chacun dans son enregistrement
+            for _ in range(600):
+                obj.write(b"x")
+                c.sendall(out.read())
+                time.sleep(0.1)
+        else:  # slow_record : la reponse signee, ses octets chiffres un par un
+            obj.write(answer)
+            for b in out.read():
+                c.sendall(bytes([b]))
+                time.sleep(0.1)
+    except OSError:
+        pass
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("mode,want", [("honest", "valid"), ("drip", "status_unavailable"),
+                                       ("slow_record", "status_unavailable")])
+def test_online_guard_under_tls(tmp_path, monkeypatch, mode, want):
+    import ssl
+    d = _pki(tmp_path)
+    sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    sctx.load_cert_chain(d / "cert.pem", d / "key.pem")
+    ls = socket.socket()
+    ls.bind(("127.0.0.1", 0))
+    ls.listen(4)
+
+    def loop():
+        try:
+            while True:
+                c, _ = ls.accept()
+                threading.Thread(target=_tls_serve, args=(c, mode, sctx), daemon=True).start()
+        except OSError:
+            pass
+    threading.Thread(target=loop, daemon=True).start()
+    try:
+        t = AuthorizationToken(agent="bot", action="pay", request_id="r1", issued_at=0, expires_at=0,
+                               audit_hash="sha256:" + "ab" * 32, signature="00" * 64)
+        port = ls.getsockname()[1]
+        plain = AmtheGuard(PUB, online=("127.0.0.1", port), online_timeout=2.0)
+        monkeypatch.setenv("AMTHE_TLS_CA_PATH", str(d / "ca.pem"))
+        g = AmtheGuard(PUB, online=("127.0.0.1", port), online_timeout=2.0)
+        start = time.monotonic()
+        got = g.live_status(t, consume=True)
+        took = time.monotonic() - start
+        assert took < 4, f"{mode} : {got} apres {took:.1f} s (delai 2 s)"
+        assert got == want
+        if mode == "honest":
+            monkeypatch.setenv("AMTHE_TLS_SERVER_NAME", "example.com")  # autre nom que le certificat
+            assert g.live_status(t, consume=True) == "status_unavailable"
+            monkeypatch.delenv("AMTHE_TLS_CA_PATH")
+            assert plain.live_status(t, consume=True) == "status_unavailable"  # en clair face a TLS
+    finally:
+        ls.close()

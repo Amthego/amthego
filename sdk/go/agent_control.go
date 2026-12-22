@@ -37,7 +37,8 @@ func (a *Agent) nextSeq() (string, error) {
 var controlDone = map[string]string{
 	"key_revoke": "key_revoked", "key_enroll": "key_enrolled", "emergency_stop": "emergency_stop_set",
 	"approval_decision": "approval_recorded", "mandate_grant": "mandate_recorded", "mandate_revoke": "mandate_revoked",
-	"agent_sponsor": "agent_sponsored",
+	"agent_sponsor":     "agent_sponsored",
+	"execution_receipt": "execution_recorded", "ledger_entry": "ledger_recorded", "evidence": "evidence_recorded",
 }
 
 // control sends a signed control request; fields with an empty value are left out.
