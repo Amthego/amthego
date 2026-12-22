@@ -195,6 +195,19 @@ jobs:
         working-directory: sdk/java
         run: mvn -B -q test
 
+      # Gardes d'outils dans de VRAIS cadres (2026-12-22) : un agent LangChainGo
+      # (modele factice de LangChainGo), un AiService LangChain4j et le
+      # ToolCallingManager de Spring AI appellent l'outil garde ; permis, il
+      # s'execute une fois ; au-dessus du plafond, il ne s'execute pas.
+      # Projets separes : le SDK publie ne depend d'aucun cadre.
+      - name: Cadres Go (LangChainGo)
+        working-directory: sdk/go/integration/langchaingo
+        run: go test -count=1 ./...
+      - name: Cadres Java (LangChain4j, Spring AI)
+        run: |
+          (cd sdk/java && mvn -B -q install -DskipTests)
+          (cd sdk/java/integration && mvn -B -q test)
+
       # Comparaisons entre SDK (2026-12-22) : un ecart futur casse la CI.
       # - Gardes de chaque langue dans un vrai processus, sur une meme memoire
       #   anti-rejeu (TypeScript, Go, Java : repertoire ; Python, Rust :

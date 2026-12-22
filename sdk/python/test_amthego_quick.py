@@ -52,8 +52,12 @@ def _fake_release(monkeypatch, archive, sums_name=None, sha=None):
 
     def fetch(url, limit=None):
         seen.append(url)
+        if url.endswith(".sigstore.json"):
+            return b"{}"
         return sums if url.endswith("SHA256SUMS") else archive
     monkeypatch.setattr(amthe_bin, "_fetch", fetch)
+    monkeypatch.setattr(amthe_bin, "_which_cosign", lambda: None)
+    monkeypatch.delenv("AMTHE_SIGSTORE", raising=False)
     monkeypatch.setattr(amthe_bin, "platform_tag", lambda *a: ("linux-x86_64", "tar.gz"))
     monkeypatch.setattr(amthe_bin, "EXE", "amthe_parser")
     return seen
@@ -440,3 +444,82 @@ def test_a_project_from_before_gets_its_own_author(monkeypatch, tmp_path):
             g.authorize("delete_all")
     finally:
         g.stop()
+
+
+# -- Signature Sigstore de SHA256SUMS (2026-12-22) ------------------------------
+
+def _fake_cosign(tmp_path, code):
+    """Un faux cosign qui note ses arguments et rend `code`."""
+    log = tmp_path / "cosign.args"
+    exe = tmp_path / "cosign"
+    exe.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {log}\necho 'refused by fake cosign' >&2\nexit {code}\n")
+    exe.chmod(0o755)
+    return str(exe), log
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_download_checks_the_sigstore_signature_with_cosign(monkeypatch, tmp_path, code):
+    monkeypatch.setenv("AMTHEGO_HOME", str(tmp_path))
+    seen = _fake_release(monkeypatch, _tar({"x/amthe_parser": b"b"}))
+    exe, log = _fake_cosign(tmp_path, code)
+    monkeypatch.setattr(amthe_bin, "_which_cosign", lambda: exe)
+    if code:
+        with pytest.raises(amthe_bin.BinaryError, match="Sigstore signature of SHA256SUMS refused: refused by fake cosign"):
+            amthe_bin.download("9.9.9", quiet=True)
+        assert not (tmp_path / "bin" / "9.9.9" / "amthe_parser").exists()
+    else:
+        amthe_bin.download("9.9.9", quiet=True)
+    args = log.read_text().splitlines()
+    assert args[0] == "verify-blob"
+    ident = args[args.index("--certificate-identity-regexp") + 1]
+    assert ident == r"^https://github\.com/Amthego/amthego/\.github/workflows/release\.yml@refs/tags/v9\.9\.9$"
+    assert args[args.index("--certificate-oidc-issuer") + 1] == "https://token.actions.githubusercontent.com"
+    assert any(u.endswith("/v9.9.9/SHA256SUMS.sigstore.json") for u in seen)
+    import re
+    assert re.match(ident, "https://github.com/Amthego/amthego/.github/workflows/release.yml@refs/tags/v9.9.9")
+    for other in ("https://github.com/mallory/amthego/.github/workflows/release.yml@refs/tags/v9.9.9",
+                  "https://github.com/Amthego/amthego/.github/workflows/other.yml@refs/tags/v9.9.9",
+                  "https://github.com/Amthego/amthego/.github/workflows/release.yml@refs/heads/main",
+                  "https://github.com/Amthego/amthego/.github/workflows/release.yml@refs/tags/v9.9.90"):
+        assert not re.match(ident, other), other
+
+
+def test_a_signed_era_release_without_signature_is_refused(monkeypatch, tmp_path):
+    monkeypatch.setenv("AMTHEGO_HOME", str(tmp_path))
+    archive = _tar({"x/amthe_parser": b"b"})
+    sums = f"{hashlib.sha256(archive).hexdigest()}  amthe_parser-9.9.9-linux-x86_64.tar.gz\n".encode()
+
+    def fetch(url, limit=None):
+        if url.endswith(".sigstore.json"):
+            raise amthe_bin.BinaryError(f"{url} not found")
+        return sums if url.endswith("SHA256SUMS") else archive
+    _fake_release(monkeypatch, archive)
+    monkeypatch.setattr(amthe_bin, "_fetch", fetch)
+    with pytest.raises(amthe_bin.BinaryError, match="no Sigstore signature"):
+        amthe_bin.download("9.9.9", quiet=True)
+    # Avant 0.2.18, pas de signature publiee : SHA256SUMS seul, sauf `require`.
+    sums_old = sums.replace(b"9.9.9", b"0.2.17")
+    monkeypatch.setattr(amthe_bin, "_fetch", lambda url, limit=None: (_ for _ in ()).throw(amthe_bin.BinaryError("404"))
+                        if url.endswith(".sigstore.json") else (sums_old if url.endswith("SHA256SUMS") else archive))
+    amthe_bin.download("0.2.17", quiet=True)
+    monkeypatch.setenv("AMTHE_SIGSTORE", "require")
+    with pytest.raises(amthe_bin.BinaryError, match="no Sigstore signature"):
+        amthe_bin.download("0.2.17", quiet=True)
+    monkeypatch.setenv("AMTHE_SIGSTORE", "off")
+    _fake_release(monkeypatch, archive)
+    monkeypatch.setenv("AMTHE_SIGSTORE", "off")
+    monkeypatch.setattr(amthe_bin, "_fetch", fetch)
+    amthe_bin.download("9.9.9", quiet=True)
+
+
+def test_require_without_cosign_is_refused_and_auto_warns(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("AMTHEGO_HOME", str(tmp_path))
+    _fake_release(monkeypatch, _tar({"x/amthe_parser": b"b"}))
+    amthe_bin.download("9.9.9", quiet=False)
+    assert "cosign not found" in capsys.readouterr().err
+    monkeypatch.setenv("AMTHE_SIGSTORE", "require")
+    with pytest.raises(amthe_bin.BinaryError, match="cosign not found"):
+        amthe_bin.download("9.9.9", quiet=True)
+    monkeypatch.setenv("AMTHE_SIGSTORE", "maybe")
+    with pytest.raises(amthe_bin.BinaryError, match="auto, require or off"):
+        amthe_bin.download("9.9.9", quiet=True)

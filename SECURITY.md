@@ -65,6 +65,18 @@ cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 
-`amthego.start()` checks the downloaded server against `SHA256SUMS`. It does
-not verify the Sigstore signature itself: run the commands above to check a
-release independently. Releases before 0.2.18 are not signed.
+`amthego.start()` (Python and TypeScript) checks the downloaded server
+against `SHA256SUMS`, and checks the Sigstore signature of `SHA256SUMS` with
+`cosign` when it is installed. The identity is pinned to the release
+workflow of `Amthego/amthego` for the exact tag being installed, so a
+signature made by a fork, by another workflow or for another version is
+refused. `AMTHE_SIGSTORE` chooses:
+
+| Value | cosign installed | cosign absent |
+|---|---|---|
+| `auto` (default) | verified, refused if invalid | warning, `SHA256SUMS` only |
+| `require` | verified, refused if invalid | refused |
+| `off` | not verified | not verified |
+
+From 0.2.18, a release without `SHA256SUMS.sigstore.json` is refused unless
+`AMTHE_SIGSTORE=off`. Releases before 0.2.18 are not signed.

@@ -1655,4 +1655,59 @@ mod tests {
         assert_eq!(latest, far as i64);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// 2026-12-22 : le garde Rust lit l'heure UNE fois par admission
+    /// (`admit` -> `admit_at(.., unix_now())`) : elle ne change pas entre la
+    /// verification et l'inscription. Ici, elle saute entre les presentations
+    /// (deux jours en arriere, en avant, aller-retour), en memoire et sur un
+    /// fichier partage : le jeton passe une fois au plus.
+    #[test]
+    fn a_clock_that_jumps_between_presentations_never_runs_a_token_twice() {
+        let fx = Fixture::new();
+        let open = || {
+            fx.guard()
+                .allow_unbound_tokens()
+                .allow_unbound_args()
+                .skew(5)
+        };
+        let dir = std::env::temp_dir().join(format!("amthe_jump_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = timed(&fx, "move", 200_000);
+        for (i, jumps) in [
+            vec![200_010, 200_010 - 2 * 86_400],
+            vec![200_010, 200_010 + 2 * 86_400],
+            vec![200_010, 199_900, 200_010],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for durable in [false, true] {
+                let db = dir.join(format!("r{i}.db"));
+                let _ = std::fs::remove_file(&db);
+                let mk = || {
+                    if durable {
+                        open().replay_db(db.to_str().unwrap()).unwrap()
+                    } else {
+                        open()
+                    }
+                };
+                let (g, other) = (mk(), mk());
+                let mut runs = 0;
+                for now in jumps.iter().chain(jumps.iter()) {
+                    if verdict(&g, &t, *now) == "ok" {
+                        runs += 1;
+                    }
+                }
+                if durable {
+                    for _ in 0..3 {
+                        if verdict(&other, &t, 200_010) == "ok" {
+                            runs += 1;
+                        }
+                    }
+                }
+                assert!(runs <= 1, "{jumps:?} durable={durable} : {runs} executions");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

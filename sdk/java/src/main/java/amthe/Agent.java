@@ -666,6 +666,54 @@ public final class Agent {
         return new OAuthGrant(t, jwt);
     }
 
+    /** The text of a policy receipt the server signs (control spec v1, section 6.4). */
+    public static byte[] receiptMessage(String sender, String policySeq, String requestHash, String auditHash) {
+        return ("amthe-receipt-v1\nsender=" + sender + "\npolicy_seq=" + policySeq + "\nrequest_hash=" + requestHash
+            + "\naudit_hash=" + auditHash).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** The receipt of {@code r} if it is valid for the message {@code m} under the server key, or null. */
+    public static Map<String, String> verifyReceipt(Response r, Message m, String serverPublicKeyHex) {
+        Map<String, String> rc = Wire.first(r.blocks, "RECEIPT");
+        String want = "sha256:" + Json.sha256Hex(Signing.signingBytes(m));
+        if (rc.get("signature") == null || !java.util.Objects.equals(rc.get("sender"), m.intent.get("sender"))
+                || !java.util.Objects.equals(rc.get("policy_seq"), m.intent.get("policy_seq")) || !want.equals(rc.get("request_hash"))) {
+            return null;
+        }
+        String ah = rc.get("audit_hash") == null ? "" : rc.get("audit_hash");
+        return Signing.verifyHex(receiptMessage(rc.get("sender"), rc.get("policy_seq"), want, ah), rc.get("signature"),
+            serverPublicKeyHex.strip()) ? rc : null;
+    }
+
+    /**
+     * Publishes rules and CHECKS that they are in force (section 6.4): an increasing policy_seq,
+     * then a receipt signed by the server for THIS exact message. Without a valid receipt, sends
+     * again up to {@code attempts} times, then throws PolicyNotConfirmed. Returns the receipt. A
+     * rule set that must come from two authors is published this way by each author.
+     */
+    public Map<String, String> publishPolicy(List<Map<String, String>> relations, String serverPublicKeyHex, int attempts)
+            throws Exception {
+        String reason = "aucun essai";
+        Response lastResponse = null;
+        for (int i = 0; i < Math.max(1, attempts); i++) {
+            Map<String, String> in = new LinkedHashMap<>();
+            in.put("policy_seq", nextSeq());
+            Message m = message("inform", relations, in);
+            Response r;
+            try {
+                r = new Response(sendRaw(Wire.render(m), host, port, timeoutMs));
+            } catch (IOException e) {
+                reason = "envoi impossible : " + e.getMessage();
+                continue;
+            }
+            Map<String, String> rc = verifyReceipt(r, m, serverPublicKeyHex);
+            if (rc != null) return rc;
+            reason = "error".equals(r.meta.get("status")) ? r.intent.getOrDefault("purpose", "refuse") : "recu absent ou invalide";
+            lastResponse = r;
+        }
+        throw new PolicyNotConfirmed(reason, lastResponse);
+    }
+
     /** Approver: the requests waiting for a human decision. */
     public List<Map<String, String>> pendingApprovals() throws Exception {
         Response r = send("approval_list", null, Map.of("request_id", newId()));

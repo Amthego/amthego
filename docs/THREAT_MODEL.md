@@ -335,9 +335,8 @@ see `SECURITY.md`.
 - No independent security review. Every result above is internal.
 - No test against a real HashiCorp Vault or the real OPA binary here (OPA
   runs in CI).
-- The Java and Go framework guards are tested with a tool of the same shape,
-  not inside LangChainGo, LangChain4j or Spring AI themselves.
-- `amthego.start()` does not verify the Sigstore signature of the server it
-  downloads; it checks `SHA256SUMS` only. The signature is verified by hand
-  (`SECURITY.md`), and has not run on a real release yet.
+- `amthego.start()` verifies the Sigstore signature of `SHA256SUMS` only
+  when `cosign` is installed (or `AMTHE_SIGSTORE=require`). The check is
+  tested with a stand-in `cosign`; it has not run on a real signed release
+  yet.
 - No post-quantum signature.

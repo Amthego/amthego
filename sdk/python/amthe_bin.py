@@ -160,6 +160,76 @@ def _extract(archive, ext):
     raise BinaryError(f"{EXE} missing from the archive")
 
 
+# Signature Sigstore de SHA256SUMS (2026-12-22) : publiee a partir de 0.2.18
+# par .github/workflows/release.yml (cosign sans cle). L'identite est epinglee :
+# CE workflow, de CE depot, pour CE tag ; un fork qui signe ses propres
+# versions ne passe pas.
+SIGNED_FROM = (0, 2, 18)
+OIDC_ISSUER = "https://token.actions.githubusercontent.com"
+
+
+def _version_tuple(v):
+    try:
+        return tuple(int(x) for x in v.split("-")[0].split("."))
+    except ValueError:
+        return (0,)
+
+
+def sigstore_identity(version):
+    """L'identite du certificat attendue pour la version `version` (regexp cosign)."""
+    import re
+    return (r"^https://github\.com/" + re.escape(REPO) + r"/\.github/workflows/release\.yml@refs/tags/v"
+            + re.escape(version) + "$")
+
+
+def _which_cosign():
+    import shutil
+    return shutil.which("cosign")
+
+
+def _check_sigstore(sums, base, version, quiet):
+    """Verifie la signature Sigstore de SHA256SUMS avec cosign, s'il est la.
+
+    AMTHE_SIGSTORE : `auto` (defaut) verifie si cosign est installe, previent
+    sinon ; `require` refuse sans cosign ou sans signature ; `off` ne verifie pas.
+    A partir de 0.2.18, une version sans signature est refusee (sauf `off`).
+    """
+    mode = os.environ.get("AMTHE_SIGSTORE", "auto").strip().lower() or "auto"
+    if mode not in ("auto", "require", "off"):
+        raise BinaryError(f"AMTHE_SIGSTORE={mode}: auto, require or off")
+    if mode == "off":
+        return
+    signed = _version_tuple(version) >= SIGNED_FROM
+    try:
+        bundle = _fetch(f"{base}/SHA256SUMS.sigstore.json", limit=1024 * 1024)
+    except BinaryError as e:
+        if signed or mode == "require":
+            raise BinaryError(f"no Sigstore signature for SHA256SUMS ({e}); set AMTHE_SIGSTORE=off to skip it") from None
+        return
+    cosign = _which_cosign()
+    if cosign is None:
+        if mode == "require":
+            raise BinaryError("cosign not found: cannot check the Sigstore signature (AMTHE_SIGSTORE=require)")
+        if not quiet:
+            print("amthego: cosign not found, the Sigstore signature of SHA256SUMS is not checked "
+                  "(SHA256SUMS only). Install cosign, or set AMTHE_SIGSTORE=require to refuse.",
+                  file=sys.stderr, flush=True)
+        return
+    import subprocess
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "SHA256SUMS").write_bytes(sums)
+        (Path(d) / "bundle.json").write_bytes(bundle)
+        try:
+            r = subprocess.run([cosign, "verify-blob", str(Path(d) / "SHA256SUMS"), "--bundle", str(Path(d) / "bundle.json"),
+                                "--certificate-identity-regexp", sigstore_identity(version),
+                                "--certificate-oidc-issuer", OIDC_ISSUER],
+                               capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise BinaryError(f"cosign failed: {e}") from None
+    if r.returncode != 0:
+        raise BinaryError("Sigstore signature of SHA256SUMS refused: " + (r.stderr or r.stdout).strip()[-500:])
+
+
 def download(version=None, quiet=False):
     """Telecharge, verifie et installe le serveur dans le cache. Rend son chemin."""
     if os.environ.get("AMTHE_NO_DOWNLOAD", "").strip() in ("1", "true", "yes"):
@@ -174,6 +244,7 @@ def download(version=None, quiet=False):
     if not quiet:
         print(f"amthego: downloading the server {version} ({suffix}), once...", file=sys.stderr, flush=True)
     sums = _fetch(f"{base}/SHA256SUMS", limit=1024 * 1024)
+    _check_sigstore(sums, base, version, quiet)
     want = _expected_sha(sums, name)
     archive = _fetch(f"{base}/{name}")
     got = hashlib.sha256(archive).hexdigest()

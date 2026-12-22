@@ -3347,3 +3347,22 @@ something is unused.
   (`requireProof`, `requireArgs`).
 - JWT headers and claims are read with the strict argument reader:
   duplicate keys give `malformed`. Java checks that an EC point is on P-256.
+
+## Sigstore in `start()`, real frameworks, policy receipts in Go/Java (2026-12-22)
+
+- `amthe_bin._check_sigstore` (Python) and `checkSigstore` in `quick.ts`
+  run `cosign verify-blob` on `SHA256SUMS` with an identity regexp pinned to
+  `Amthego/amthego`'s `release.yml` and the exact tag (`sigstore_identity`,
+  `sigstoreIdentity`). `AMTHE_SIGSTORE` = auto / require / off. Tests use a
+  stand-in `cosign` shell script that records its arguments. The Python
+  `_fake_release` helper also serves a bundle and hides any real `cosign`.
+- Real framework tests live in separate projects so the SDKs stay
+  dependency-free: `sdk/go/integration/langchaingo` (own `go.mod`, `replace`
+  to `../..`) and `sdk/java/integration` (needs `mvn install -DskipTests` in
+  `sdk/java` first). Both are CI steps.
+- Go `PublishPolicy` / Java `publishPolicy` check the server's receipt like
+  the Python and TypeScript SDKs. Required evidence needs a two-author rule:
+  publish it from both authors.
+- Hostile TLS tests: `guard_online_tls.test.ts`, `guard_online_tls_test.go`,
+  `GuardOnlineTlsTest.java`. The slow-record case relays one byte every
+  100 ms; the `-1` case (no pause) must stay `valid`.

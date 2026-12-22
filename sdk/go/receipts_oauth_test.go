@@ -323,3 +323,65 @@ func (f *fakeTool) Description() string { return "Refund an order." }
 func (f *fakeTool) Call(_ context.Context, in string) (string, error) {
 	return f.fn(in), nil
 }
+
+// Required evidence (2026-12-22), as sdk/typescript/test/receipts_live.test.ts:
+// declared by its source only, compared with the arguments, voided.
+func TestLiveRequiredEvidence(t *testing.T) {
+	dir, port := startServer(t, "AMTHE_EVIDENCE_SOURCES=invoice:reader_*", "AMTHE_EVIDENCE_REQUIRED=deliver_*:invoice(invoice_id;to_iban,amount)")
+	pubb, _ := os.ReadFile(filepath.Join(dir, "amthe_adn.db.server_key.pub"))
+	key := strings.TrimSpace(string(pubb))
+	owner, co, bot, reader := newTestAgent(t, dir, "owner_ev", port), newTestAgent(t, dir, "owner_ev2", port),
+		newTestAgent(t, dir, "bot_ev", port), newTestAgent(t, dir, "reader_ev", port)
+	for _, a := range []*Agent{owner, co, bot, reader} {
+		mustRegister(t, a)
+	}
+	// An action that requires evidence is a protected payment: its rule comes
+	// from TWO authors, published identically.
+	rule := []Fields{{"type": "PERFORM", "subject": "bot_ev", "object": "deliver_order", "modality": "MAY", "amount_at_most": "1000"}}
+	for _, a := range []*Agent{owner, co} {
+		if _, err := a.PublishPolicy(rule, key, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A wrong server key: no valid receipt.
+	if _, err := owner.PublishPolicy(rule, strings.Repeat("00", 32), 1); err == nil {
+		t.Fatal("recu accepte sous une autre cle")
+	} else if _, ok := err.(*PolicyNotConfirmed); !ok {
+		t.Fatal(err)
+	}
+	inv := "F-" + newID()[:8]
+	iban := "FR7630006000011234567890189"
+	try := func(amount int) (string, string) {
+		args := map[string]any{"invoice_id": inv, "to_iban": iban, "amount": amount}
+		_, err := bot.Authorize("deliver_order", AuthorizeOptions{Amount: itoa(amount), Args: args, HasArgs: true})
+		var d *ActionDenied
+		if errors.As(err, &d) {
+			return d.Reason, d.Rule
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return "allowed", ""
+	}
+	if got, _ := try(500); got != "evidence_missing" {
+		t.Fatal(got)
+	}
+	if _, err := bot.SubmitEvidence("invoice", inv, map[string]any{"to_iban": iban, "amount": 500}, "", ""); reason(err) != "not_authorized" {
+		t.Fatal(reason(err))
+	}
+	if _, err := reader.SubmitEvidence("invoice", inv, map[string]any{"to_iban": iban, "amount": 500}, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, rule := try(900); got != "evidence_mismatch" || rule != "evidence:invoice.amount" {
+		t.Fatal(got, rule)
+	}
+	if got, _ := try(500); got != "allowed" {
+		t.Fatal(got)
+	}
+	if _, err := reader.VoidEvidence("invoice", inv, "facture annulee"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := try(500); got == "allowed" {
+		t.Fatal("preuve annulee acceptee")
+	}
+}

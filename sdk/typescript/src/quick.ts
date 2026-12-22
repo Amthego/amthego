@@ -36,12 +36,12 @@
 // contre un modele manipule (injection), pas contre un code qui peut modifier
 // `./.amthego/`. Pour une vraie separation : `amthe serve` sous un autre
 // utilisateur, ou sur une autre machine.
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, chmodSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync,
+import { accessSync, chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync,
          statSync, writeFileSync } from "node:fs";
 import { createServer, connect } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, inflateRawSync } from "node:zlib";
@@ -126,6 +126,75 @@ async function fetchLimited(url: string, limit = MAX_ARCHIVE): Promise<Buffer> {
   return data;
 }
 
+// Signature Sigstore de SHA256SUMS (2026-12-22), comme amthe_bin.py : publiee
+// a partir de 0.2.18 par .github/workflows/release.yml (cosign sans cle).
+// L'identite est epinglee : CE workflow, de CE depot, pour CE tag.
+export const SIGNED_FROM = [0, 2, 18];
+export const OIDC_ISSUER = "https://token.actions.githubusercontent.com";
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** L'identite du certificat attendue pour `version` (regexp cosign). */
+export function sigstoreIdentity(version: string): string {
+  return `^https://github\\.com/${escapeRe(REPO)}/\\.github/workflows/release\\.yml@refs/tags/v${escapeRe(version)}$`;
+}
+
+function whichCosign(): string | null {
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (dir && usable(join(dir, process.platform === "win32" ? "cosign.exe" : "cosign"))) return join(dir, process.platform === "win32" ? "cosign.exe" : "cosign");
+  }
+  return null;
+}
+
+/**
+ * Verifie la signature Sigstore de SHA256SUMS avec cosign, s'il est la.
+ * AMTHE_SIGSTORE : `auto` (defaut) verifie si cosign est installe, previent
+ * sinon ; `require` refuse sans cosign ou sans signature ; `off` ne verifie pas.
+ * A partir de 0.2.18, une version sans signature est refusee (sauf `off`).
+ */
+export async function checkSigstore(sums: Buffer, baseUrl: string, version: string,
+                                    opts: { quiet?: boolean; fetch?: (url: string) => Promise<Buffer>; cosign?: string | null } = {}): Promise<void> {
+  const mode = (process.env.AMTHE_SIGSTORE ?? "auto").trim().toLowerCase() || "auto";
+  if (!["auto", "require", "off"].includes(mode)) throw new BinaryError(`AMTHE_SIGSTORE=${mode}: auto, require or off`);
+  if (mode === "off") return;
+  const v = version.split("-")[0].split(".").map((x) => Number(x));
+  let signed = false;
+  for (let i = 0; i < 3; i++) {
+    const a = v[i] ?? 0, b = SIGNED_FROM[i];
+    if (Number.isNaN(a)) break;
+    if (a !== b) { signed = a > b; break; }
+    if (i === 2) signed = true;
+  }
+  let bundle: Buffer;
+  try {
+    bundle = await (opts.fetch ?? ((u: string) => fetchLimited(u, 1024 * 1024)))(`${baseUrl}/SHA256SUMS.sigstore.json`);
+  } catch (e) {
+    if (signed || mode === "require") throw new BinaryError(`no Sigstore signature for SHA256SUMS (${(e as Error).message}); set AMTHE_SIGSTORE=off to skip it`);
+    return;
+  }
+  const cosign = opts.cosign === undefined ? whichCosign() : opts.cosign;
+  if (!cosign) {
+    if (mode === "require") throw new BinaryError("cosign not found: cannot check the Sigstore signature (AMTHE_SIGSTORE=require)");
+    if (!opts.quiet) {
+      process.stderr.write("amthego: cosign not found, the Sigstore signature of SHA256SUMS is not checked (SHA256SUMS only). " +
+        "Install cosign, or set AMTHE_SIGSTORE=require to refuse.\n");
+    }
+    return;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "amthe_sigstore_"));
+  try {
+    writeFileSync(join(dir, "SHA256SUMS"), sums);
+    writeFileSync(join(dir, "bundle.json"), bundle);
+    const r = spawnSync(cosign, ["verify-blob", join(dir, "SHA256SUMS"), "--bundle", join(dir, "bundle.json"),
+      "--certificate-identity-regexp", sigstoreIdentity(version), "--certificate-oidc-issuer", OIDC_ISSUER],
+    { encoding: "utf8", timeout: 120_000 });
+    if (r.error) throw new BinaryError(`cosign failed: ${r.error.message}`);
+    if (r.status !== 0) throw new BinaryError("Sigstore signature of SHA256SUMS refused: " + (r.stderr || r.stdout || "").trim().slice(-500));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 export function expectedSha(sums: Buffer, name: string): string {
   for (const line of sums.toString("utf8").split("\n")) {
     const parts = line.trim().split(/\s+/);
@@ -199,7 +268,9 @@ export async function downloadServer(version: string = serverVersion(), quiet = 
   const name = `amthe_parser-${version}-${suffix}.${ext}`;
   const url = `https://github.com/${REPO}/releases/download/v${version}`;
   if (!quiet) process.stderr.write(`amthego: downloading the server ${version} (${suffix}), once...\n`);
-  const want = expectedSha(await fetchLimited(`${url}/SHA256SUMS`, 1024 * 1024), name);
+  const sums = await fetchLimited(`${url}/SHA256SUMS`, 1024 * 1024);
+  await checkSigstore(sums, url, version, { quiet });
+  const want = expectedSha(sums, name);
   const archive = await fetchLimited(`${url}/${name}`);
   const got = createHash("sha256").update(archive).digest("hex");
   if (got !== want) throw new BinaryError(`${name}: checksum ${got} differs from SHA256SUMS (${want})`);
