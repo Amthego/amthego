@@ -65,7 +65,7 @@ func (o Object) MarshalJSON() ([]byte, error) { return []byte(pyJSON(o)), nil }
 func ParseJSON(data []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
-	v, err := parseValue(d)
+	v, err := parseValue(d, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,16 @@ func ParseJSON(data []byte) (any, error) {
 	return v, nil
 }
 
-func parseValue(d *json.Decoder) (any, error) {
+// MaxJSONDepth bounds the nesting of a JSON document read by ParseJSON
+// (2026-12-22, red team): without it, a 10 MB body of 5,000,000 nested arrays
+// overflowed the goroutine stack, a fatal error that stops the whole process.
+// ParseArgs has its own, lower limit (MaxArgsDepth).
+const MaxJSONDepth = 1000
+
+func parseValue(d *json.Decoder, depth int) (any, error) {
+	if depth > MaxJSONDepth {
+		return nil, &TreeError{Msg: "JSON nested deeper than 1000 levels"}
+	}
 	t, err := d.Token()
 	if err != nil {
 		return nil, err
@@ -85,7 +94,7 @@ func parseValue(d *json.Decoder) (any, error) {
 		if x == '[' {
 			out := []any{}
 			for d.More() {
-				v, err := parseValue(d)
+				v, err := parseValue(d, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -100,7 +109,7 @@ func parseValue(d *json.Decoder) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			v, err := parseValue(d)
+			v, err := parseValue(d, depth+1)
 			if err != nil {
 				return nil, err
 			}

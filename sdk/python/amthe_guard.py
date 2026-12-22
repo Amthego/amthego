@@ -57,6 +57,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -222,14 +223,41 @@ def strict_json_loads(body):
     NaN et Infinity sont refuses (ValueError). Un entier au-dela de 2^53 est
     refuse ensuite par canonical_args."""
     import json
-    return json.loads(body, object_pairs_hook=_no_duplicate_keys, parse_constant=_bad_constant)
+    try:
+        v = json.loads(body, object_pairs_hook=_no_duplicate_keys, parse_constant=_bad_constant)
+    except RecursionError:
+        # 2026-12-22 (red team) : un corps trop imbrique levait RecursionError,
+        # qu'execute() ne traduisait pas en refus (bad_body).
+        raise ValueError("JSON trop imbrique") from None
+    _check_args_depth(v)
+    return v
+
+
+# Imbrication d'un corps d'arguments (2026-12-22, red team) : 100 tableaux ou
+# objets au plus, la meme limite dans les cinq SDK. Avant, Rust refusait des
+# 128 niveaux, Python vers 500 et Go acceptait 1001 : un meme corps etait
+# execute par l'un et refuse par l'autre.
+MAX_ARGS_DEPTH = 100
+
+
+def _check_args_depth(v) -> None:
+    todo = [(v, 1)]
+    while todo:
+        x, d = todo.pop()
+        if isinstance(x, (dict, list)):
+            if d > MAX_ARGS_DEPTH:
+                raise ValueError("arguments imbriques sur plus de 100 niveaux")
+            todo.extend((y, d + 1) for y in (x.values() if isinstance(x, dict) else x))
 
 
 def canonical_args(args) -> bytes:
     """JSON canonique des arguments d'une action (2026-12-05, spec 7.8) :
     cles triees (unites UTF-16), aucun espace, nombres ECMAScript, UTF-8.
     Identique a `canonicalArgs` en TypeScript (RFC 8785)."""
-    return _canon(args).encode("utf-8")
+    try:
+        return _canon(args).encode("utf-8")
+    except RecursionError:
+        raise ArgsError("arguments trop imbriques") from None
 
 
 def args_sha256(args) -> str:
@@ -345,9 +373,19 @@ def env_flag(name: str, default: bool) -> bool:
     return default
 
 
+# Same grammar in the five SDKs (2026-12-22, red team): ASCII digits only,
+# ASCII spaces trimmed, exponent within 400. Decimal() alone also read
+# "٨٠", "８０" and "8_0" as 80, which no other SDK did.
+_AMOUNT_RE = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE]([+-]?[0-9]+))?")
+
+
 def _decimal(v) -> Optional[Decimal]:
+    s = str(v).strip(" \t\n\r")
+    m = _AMOUNT_RE.fullmatch(s)
+    if m is None or (m.group(1) is not None and abs(int(m.group(1))) > 400):
+        return None
     try:
-        d = Decimal(str(v).strip())
+        d = Decimal(s)
     except (InvalidOperation, ValueError):
         return None
     return d if d.is_finite() else None

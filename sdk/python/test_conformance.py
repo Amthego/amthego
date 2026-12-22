@@ -98,3 +98,46 @@ def test_black_box_runner_passes_against_the_server(tmp_path):
     finally:
         proc.terminate()
         proc.wait(timeout=10)
+
+
+# -- Liaison, corps d'arguments et montants (2026-12-22, red team) ------------
+from amthe_guard import strict_json_loads, args_sha256, _decimal, ArgsError  # noqa: E402
+
+
+def binding_verdict(case):
+    b = V["binding"]
+    t = b[case["token"]]
+    tok = AuthorizationToken(signature=t["signature"], **t["fields"])
+    assert tok.message().decode() == t["message"]
+    guard = AmtheGuard(V["token"]["server_public_key"], skew=0, clock=lambda: 1010,
+                       require_proof=case["require_proof"], require_args=case["require_args"])
+    args = None if case["args"] is None else strict_json_loads(case["args"])
+    try:
+        guard.check(tok, "refund_order", "bot", "80", case["proof"], case["body"].encode(), call_args=args)
+        return "ok"
+    except Unauthorized as e:
+        return e.reason
+
+
+def test_binding_vectors():
+    b = V["binding"]
+    tok = AuthorizationToken(signature="", **b["bound"]["fields"])
+    from amthe_guard import proof_message
+    assert proof_message(tok, b"{\"amount\":80,\"order_id\":42}").decode() == b["proof_message"]
+    for c in b["cases"]:
+        assert binding_verdict(c) == c["expect"], c["case"]
+
+
+def test_args_vectors():
+    for v in V["args"]:
+        try:
+            got = args_sha256(strict_json_loads(v["body"]))
+        except (ValueError, ArgsError):
+            got = None
+        assert got == v["sha256"], v["body"][:80]
+
+
+def test_amount_vectors():
+    for v in V["amounts"]:
+        x, y = _decimal(v["a"]), _decimal(v["b"])
+        assert (x is not None and y is not None and x == y) == v["equal"], v

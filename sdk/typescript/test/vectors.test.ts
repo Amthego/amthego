@@ -64,3 +64,46 @@ test("format texte : valeurs interdites refusees, guillemets si besoin, relectur
                                  intent: { purpose: "p", sender: "a", receiver: "s", note: bad } }), WireError);
   }
 });
+
+// -- Liaison, corps d'arguments et montants (2026-12-22, red team) ------------
+import { argsSha256, strictJsonCheck, decimal, proofMessage } from "../src/index.js";
+
+const strictArgs = (text: string): unknown => {
+  const v = JSON.parse(text);
+  strictJsonCheck(text);
+  return v;
+};
+
+test("liaison a la cle et aux arguments = vecteurs", () => {
+  const b = V.binding;
+  const bound: AuthorizationToken = { ...b.bound.fields, signature: b.bound.signature };
+  assert.equal(proofMessage(bound, Buffer.from('{"amount":80,"order_id":42}')).toString("utf8"), b.proof_message);
+  for (const c of b.cases) {
+    const t = b[c.token];
+    const tok: AuthorizationToken = { agent_key: null, ...t.fields, signature: t.signature };
+    assert.equal(tokenMessage(tok).toString("utf8"), t.message);
+    const g = new AmtheGuard(V.token.server_public_key, { skew: 0, clock: () => 1010, requireProof: c.require_proof, requireArgs: c.require_args });
+    let got = "ok";
+    try {
+      g.check(tok, "refund_order", "bot", "80", c.proof ?? undefined, c.body, c.args === null ? undefined : strictArgs(c.args));
+    } catch (e) {
+      got = (e as Unauthorized).reason;
+    }
+    assert.equal(got, c.expect, c.case);
+  }
+});
+
+test("corps d'arguments : empreinte ou refus = vecteurs", () => {
+  for (const v of V.args) {
+    let got: string | null;
+    try { got = argsSha256(strictArgs(v.body)); } catch { got = null; }
+    assert.equal(got, v.sha256, v.body.slice(0, 80));
+  }
+});
+
+test("montants : meme lecture = vecteurs", () => {
+  for (const v of V.amounts) {
+    const x = decimal(v.a), y = decimal(v.b);
+    assert.equal(x !== null && y !== null && x === y, v.equal, JSON.stringify(v));
+  }
+});

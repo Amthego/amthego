@@ -1638,7 +1638,17 @@ proof_body=body)`.
     arguments, checked against it, and the approval is valid for them only;
   - the canonical JSON (RFC 8785 style) is the same in Python and in
     TypeScript (`canonicalArgs`, `argsSha256`). Shared vectors:
-    `sdk/typescript/test/args_vectors.json`.
+    `sdk/typescript/test/args_vectors.json`;
+  - the executing side reads the body with a strict reader, the same in the
+    five SDKs since 2026-12-22 (`docs/RED_TEAM_2026-12-22.md`): Python
+    `strict_json_loads`, TypeScript `strictJsonCheck`, Go `ParseArgs`,
+    Java `Json.parseArgs`, Rust `server::guard::parse_args`. Each refuses a
+    repeated key, an integer beyond 2^53, a lone UTF-16 surrogate, invalid
+    JSON and more than 100 levels of nesting, so the guard hashes the value
+    the tool runs with. Amounts follow one grammar (ASCII digits, ASCII
+    spaces trimmed, exponent up to 400). `conformance/vectors.json`
+    (`binding`, `args`, `amounts`) and `tests/differential/run.sh` check
+    the five SDKs against each other.
 
   Since the second round (below), `@guarded` and the MCP proxy bind the
   arguments too. Live test:
@@ -3198,6 +3208,8 @@ itself. What blocks a tool call before the MCP server runs it is
   rules (Z3 covers up to 8), and of the condition evaluator itself;
 - a test against the real OPA binary here (download refused in this
   environment; it runs in CI);
+- a test of the replay directory shared between languages, and of a Go or
+  Java guard under a manipulated clock;
 - receipts, OAuth and the framework guards in Go and Java (TypeScript has
   them since 2026-12-21);
 - certifications and production maturity.

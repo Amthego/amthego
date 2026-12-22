@@ -82,12 +82,17 @@ export class ArgsError extends Error {}
  *  meme objet (JSON.parse garde la derniere, d'autres analyseurs la premiere)
  *  et un entier hors de la plage exacte d'un double (arrondi en silence).
  *  Le texte doit deja etre du JSON valide. */
+/** Nesting limit of an argument body (2026-12-22, red team): 100 arrays or objects, the same in
+ *  the five SDKs (before, Rust refused from 128, Python near 500, Go accepted 1001). */
+export const MAX_ARGS_DEPTH = 100;
+
 export function strictJsonCheck(text: string): void {
   const stack: { keys: Set<string> | null; expectKey: boolean }[] = [];
   let i = 0;
   while (i < text.length) {
     const c = text[i];
     const top = stack[stack.length - 1];
+    if ((c === "{" || c === "[") && stack.length >= MAX_ARGS_DEPTH) throw new Error("arguments nested deeper than 100 levels");
     if (c === "{") { stack.push({ keys: new Set(), expectKey: true }); i++; }
     else if (c === "[") { stack.push({ keys: null, expectKey: false }); i++; }
     else if (c === "}" || c === "]") { stack.pop(); i++; }
@@ -236,9 +241,19 @@ export function tokenFromFields(f: Record<string, string>): AuthorizationToken |
 
 /** Montant en decimal exact (2026-12-02) : "80" = "80.0" = "8e1", mais
  *  9007199254740993 != 9007199254740992 (plus de virgule flottante). */
+/** Trims ASCII spaces only, in linear time (no regex: CodeQL js/polynomial-redos). */
+function asciiTrim(s: string): string {
+  const sp = (c: number) => c === 32 || c === 9 || c === 10 || c === 13;
+  let a = 0, z = s.length;
+  while (a < z && sp(s.charCodeAt(a))) a++;
+  while (z > a && sp(s.charCodeAt(z - 1))) z--;
+  return s.slice(a, z);
+}
+
 export function decimal(x: string | number | null | undefined): string | null {
   if (x === null || x === undefined) return null;
-  let s = String(x).trim();
+  // ASCII spaces only (2026-12-22, red team): trim() also removed a no-break space.
+  let s = asciiTrim(String(x));
   let neg = false;
   if (s.startsWith("-")) { neg = true; s = s.slice(1); } else if (s.startsWith("+")) s = s.slice(1);
   const m = /^(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(s);

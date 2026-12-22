@@ -767,7 +767,9 @@ pub fn verify_proof(
 /// montants etaient compares en virgule flottante : au-dela de 2^53, deux
 /// montants differents pouvaient etre egaux.
 pub fn decimal(s: &str) -> Option<(bool, String, String)> {
-    let s = s.trim();
+    // Espaces ASCII seulement (2026-12-22, red team) : trim() retirait aussi
+    // l'espace insecable, que Java gardait.
+    let s = s.trim_matches([' ', '\t', '\n', '\r']);
     let (neg, s) = match s.strip_prefix('-') {
         Some(r) => (true, r),
         None => (false, s.strip_prefix('+').unwrap_or(s)),
