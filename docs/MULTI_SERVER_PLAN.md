@@ -136,7 +136,7 @@ of 128 racing requests on a cap of 15, one unbroken audit chain, one run for
 one token, one token for one single-use mandate, a key replaced on A refused
 on B, an emergency stop set on A applied on B.
 
-The whole Rust suite (about 730 tests) also runs against PostgreSQL:
+The whole Rust suite (831 tests) also runs against PostgreSQL:
 `AMTHE_TEST_PG_URL=postgres://... cargo test --features postgres` opens each
 test database as its own PostgreSQL schema. Three tests that open the SQLite
 file themselves are skipped there; the audit tampering tests write to
