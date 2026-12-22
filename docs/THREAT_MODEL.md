@@ -248,7 +248,8 @@ must be configured, and the evidence.
 - One server process on SQLite. If it stops, every guard that needs it (an
   online guard, any new authorization) refuses. A verified warm standby
   exists (`amthe-replica`) but is promoted by hand. PostgreSQL and several
-  active servers do not exist yet.
+  active servers do not exist yet; the plan and its size are in
+  `docs/MULTI_SERVER_PLAN.md`.
 
 ## 4. Guarantees per SDK
 
