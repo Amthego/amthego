@@ -14,6 +14,13 @@ contredit, ce qui attend un humain : une page, rafraichie toute seule.
 - 127.0.0.1 par defaut, et un jeton aleatoire dans l'adresse : un autre
   programme de la machine ne lit pas la page sans lui.
 - `/api/summary?t=<jeton>` : les memes chiffres en JSON (supervision).
+- Rejeu des decisions (2026-12-22), si la page connait un auteur de politique
+  (`serve(..., replayer=agent)`, `amthe dashboard --replay-as NOM`) :
+  `/replay?t=<jeton>&hash=<audit_hash>` rejoue une decision avec la politique
+  d'alors et celle d'aujourd'hui ; `/replay?t=<jeton>&from=<seq>&verdict=...`
+  rejoue un lot (ce qu'un changement de regles a touche). Chaque rejeu est une
+  demande SIGNEE par l'auteur au serveur ; rien n'est enregistre, la page
+  reste en lecture seule.
 """
 from __future__ import annotations
 
@@ -61,7 +68,7 @@ def summary(db: Path, now: Optional[int] = None) -> dict:
         refused = sum(r["n"] for r in counts if not r["allowed"])
         spend = _rows(con, "SELECT agent, action, COUNT(*) AS n, SUM(amount) AS total FROM authorizations "
                            "WHERE ts >= ? GROUP BY agent, action ORDER BY total DESC, n DESC LIMIT 50", (day,))
-        refusals = _rows(con, "SELECT at, agent, action, amount, reason, rule FROM decisions "
+        refusals = _rows(con, "SELECT at, agent, action, amount, reason, rule, audit_hash FROM decisions "
                               "WHERE allowed = 0 ORDER BY at DESC LIMIT 25")
         reasons = _rows(con, "SELECT reason, COUNT(*) AS n FROM decisions WHERE allowed = 0 AND at >= ? "
                              "GROUP BY reason ORDER BY n DESC LIMIT 10", (day,))
@@ -118,6 +125,7 @@ td.t{white-space:nowrap}
 .critical .dot{background:var(--critical)}.warning .dot{background:var(--warning)}.good .dot{background:var(--good)}
 .ok{color:var(--good-text);font-weight:600}
 code{font-size:12px}
+a{color:inherit;text-decoration-color:var(--text-secondary);text-underline-offset:2px}
 """
 
 
@@ -148,7 +156,60 @@ def _table(cols, rows, empty):
     return f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
 
 
-def render(s: dict, refresh: int = 10) -> str:
+REPLAY_VERDICTS = ("agent_misbehaved", "policy_changed", "ambiguous", "consistent", "outside_policy", "not_reproduced")
+_VERDICT_KIND = {"agent_misbehaved": "critical", "policy_changed": "warning", "ambiguous": "warning",
+                 "outside_policy": "critical", "not_reproduced": "warning", "consistent": "good"}
+
+
+def _verdict(v):
+    kind = _VERDICT_KIND.get(v or "", "warning")
+    return _badge(kind, {"critical": "&#9650;", "warning": "&#9670;", "good": "&#10003;"}[kind], v or "?")
+
+
+def _page(title: str, body: str, back: str) -> str:
+    return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title><style>{CSS}</style></head>
+<body><div class="viz-root"><header><div><h1>{html.escape(title)}</h1>
+<div class="muted"><a href="{back}">&larr; dashboard</a> &middot; replayed by a signed request; nothing is recorded</div></div></header>
+{body}</div></body></html>"""
+
+
+def render_replay_one(r: dict, back: str) -> str:
+    """Une decision rejouee (`AmtheAgent.replay_decision`)."""
+    e = html.escape
+    rows = []
+    for when, label in (("recorded", "Recorded"), ("then", "Policy of then"), ("today", "Policy of today")):
+        d = r.get(when) or {}
+        ok = str(d.get("allowed", "")).lower() in ("true", "allowed", "1")
+        rows.append((label, '<span class="ok">allowed</span>' if ok else "denied", e(d.get("reason", "") or ""),
+                     e(d.get("rule_text") or d.get("rule") or "")))
+    body = (f'<div class="card"><p>{_verdict(r.get("verdict"))} &nbsp; {e(r.get("why") or "")}</p>'
+            f'<p class="muted">seq {e(str(r.get("seq")))} &middot; {e(r.get("agent") or "")} &middot; '
+            f'<code>{e(r.get("action") or "")}</code> &middot; amount {e(str(r.get("amount")))} &middot; '
+            f'changed: {e(str(r.get("changed") or "none"))}</p>'
+            + _table([("Decision", 0), ("Result", 0), ("Reason", 0), ("Rule", 0)], rows, "") + "</div>")
+    return _page("Decision replay", body, back)
+
+
+def render_replay_batch(b: dict, back: str, link) -> str:
+    """Un lot rejoue (`AmtheAgent.replay_decisions`)."""
+    e = html.escape
+    rows = [(e(str(d.get("seq"))), e(d.get("agent", "")), f'<code>{e(d.get("action", ""))}</code>', _money(d.get("amount")),
+             f'{e(d.get("recorded", ""))} &rarr; {e(d.get("today", ""))}', _verdict(d.get("verdict")),
+             e(d.get("today_rule_text") or d.get("today_reason") or ""),
+             f'<a href="{link(hash=d.get("audit_hash", ""))}">details</a>' if d.get("audit_hash") else "")
+            for d in b["decisions"]]
+    more = (f'<p><a href="{link(**{"from": b["next_seq"]})}">next decisions &rarr;</a></p>'
+            if b.get("next_seq") is not None else "")
+    filters = " &middot; ".join(f'<a href="{link(**{"from": 0, "verdict": v})}">{v}</a>' for v in REPLAY_VERDICTS)
+    body = (f'<div class="card"><p class="muted">{b["shown"]} shown of {b["scanned"]} scanned &middot; only: {filters}</p>'
+            + _table([("Seq", 1), ("Agent", 0), ("Action", 0), ("Amount", 1), ("Recorded → today", 0),
+                      ("Verdict", 0), ("Why today", 0), ("", 0)], rows, "No decision in this range.")
+            + more + "</div>")
+    return _page("Decisions replayed", body, back)
+
+
+def render(s: dict, refresh: int = 10, replay_link=None) -> str:
     e = html.escape
     d = s["decisions_24h"]
     stops, incidents, pending = s["emergency_stops"], s["ledger_incidents_7d"], s["pending_approvals"]
@@ -183,10 +244,19 @@ def render(s: dict, refresh: int = 10) -> str:
         ("Why requests were refused (24 h)", _table([("Reason", 0), ("Count", 1)],
             [(f"<code>{e(r['reason'])}</code>", str(r["n"])) for r in s["refusal_reasons_24h"]],
             "No refusal.")),
-        ("Latest refusals", _table([("When", 2), ("Agent", 0), ("Action", 0), ("Amount", 1), ("Reason", 0), ("Rule", 0)],
-            [(_t(r["at"]), e(r["agent"]), e(r["action"]), _money(r["amount"]), e(r["reason"]), e(r["rule"] or "")) for r in s["recent_refusals"]],
+        ("Latest refusals" + (" (click the time to replay)" if replay_link else ""),
+            _table([("When", 2), ("Agent", 0), ("Action", 0), ("Amount", 1), ("Reason", 0), ("Rule", 0)],
+            [((f'<a href="{replay_link(hash=r["audit_hash"])}">{_t(r["at"])}</a>'
+               if replay_link and r.get("audit_hash") else _t(r["at"])),
+              e(r["agent"]), e(r["action"]), _money(r["amount"]), e(r["reason"]), e(r["rule"] or ""))
+             for r in s["recent_refusals"]],
             "No refusal yet.")),
     ]
+    if replay_link:
+        sections.append(("Replay decisions", '<p>Decide every past decision again, with the policy of then and of today: '
+                         f'<a href="{replay_link(**{"from": 0})}">all</a> &middot; '
+                         f'<a href="{replay_link(**{"from": 0, "verdict": "policy_changed"})}">changed by a rule change</a> '
+                         f'&middot; <a href="{replay_link(**{"from": 0, "verdict": "agent_misbehaved"})}">agent misbehaved</a></p>'))
     cards = "".join(f'<section class="card"><h2>{e(t)}</h2>{body}</section>' for t, body in sections)
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="{int(refresh)}">
@@ -198,16 +268,54 @@ def render(s: dict, refresh: int = 10) -> str:
 
 # -- Serveur -----------------------------------------------------------------
 
-def serve(db, host: str = "127.0.0.1", port: int = 8790, token: Optional[str] = None, refresh: int = 10):
-    """Demarre la page (fil a part). Rend (serveur, adresse avec le jeton)."""
+def serve(db, host: str = "127.0.0.1", port: int = 8790, token: Optional[str] = None, refresh: int = 10,
+          replayer=None):
+    """Demarre la page (fil a part). Rend (serveur, adresse avec le jeton).
+    `replayer` : un `AmtheAgent` auteur de politique, pour le rejeu."""
     db = find_db(str(db)) if db else find_db()
     token = token or secrets.token_urlsafe(18)
+
+    def link(**q):
+        from urllib.parse import urlencode
+        return "/replay?" + urlencode({"t": token, **{k: v for k, v in q.items() if v is not None}})
+
+    def replay_page(q) -> tuple:
+        one = q.get("hash", [""])[0]
+        if one:
+            if len(one) > 200 or not all(c.isalnum() or c in ":_-" for c in one):
+                return 400, "bad hash"
+            return 200, render_replay_one(replayer.replay_decision(audit_hash=one), f"/?t={token}")
+        try:
+            start = int(q.get("from", ["0"])[0])
+        except ValueError:
+            return 400, "bad from"
+        verdict = q.get("verdict", [None])[0]
+        if verdict is not None and verdict not in REPLAY_VERDICTS:
+            return 400, "bad verdict"
+        batch = replayer.replay_decisions(max(0, start), verdict=verdict, limit=100)
+        keep = {"verdict": verdict}
+        return 200, render_replay_batch(batch, f"/?t={token}", lambda **q2: link(**{**keep, **q2}))
 
     class H(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
             u = urlparse(self.path)
-            if not secrets.compare_digest(parse_qs(u.query).get("t", [""])[0], token):
+            q = parse_qs(u.query)
+            if not secrets.compare_digest(q.get("t", [""])[0], token):
                 self.send_error(403, "token required")
+                return
+            if u.path == "/replay":
+                if replayer is None:
+                    self.send_error(404, "replay needs a policy author (--replay-as)")
+                    return
+                try:
+                    code, text = replay_page(q)
+                except Exception as ex:  # refus du serveur, serveur absent : le dire
+                    code, text = 502, f"replay failed: {type(ex).__name__}: {ex}"
+                if code != 200:
+                    self.send_error(code, text)
+                    return
+                data, kind = text.encode(), "text/html; charset=utf-8"
+                self._send(data, kind)
                 return
             try:
                 s = summary(db)
@@ -217,10 +325,13 @@ def serve(db, host: str = "127.0.0.1", port: int = 8790, token: Optional[str] = 
             if u.path == "/api/summary":
                 data, kind = json.dumps(s, ensure_ascii=False).encode(), "application/json"
             elif u.path == "/":
-                data, kind = render(s, refresh).encode(), "text/html; charset=utf-8"
+                data, kind = render(s, refresh, link if replayer is not None else None).encode(), "text/html; charset=utf-8"
             else:
                 self.send_error(404)
                 return
+            self._send(data, kind)
+
+        def _send(self, data, kind):
             self.send_response(200)
             self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(data)))
@@ -246,6 +357,8 @@ def main(argv=None) -> int:
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--refresh", type=int, default=10, help="secondes entre deux rafraichissements")
     ap.add_argument("--json", action="store_true", help="affiche les chiffres une fois, en JSON, et sort")
+    ap.add_argument("--replay-as", metavar="NOM", help="auteur de politique dont la cle signe les rejeux de decisions")
+    ap.add_argument("--server", default="127.0.0.1:6565", help="serveur AMTHE pour le rejeu (hote:port)")
     a = ap.parse_args(argv)
     try:
         db = find_db(a.db)
@@ -255,7 +368,12 @@ def main(argv=None) -> int:
     if a.json:
         print(json.dumps(summary(db), indent=2, ensure_ascii=False))
         return 0
-    srv, url = serve(db, a.host, a.port, refresh=a.refresh)
+    replayer = None
+    if a.replay_as:
+        import amthe_llm_agent
+        host, _, port = a.server.rpartition(":")
+        replayer = amthe_llm_agent.AmtheAgent(a.replay_as, "none", host=host or "127.0.0.1", port=int(port))
+    srv, url = serve(db, a.host, a.port, refresh=a.refresh, replayer=replayer)
     print(f"tableau de bord : {url}")
     try:
         while True:

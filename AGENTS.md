@@ -3215,6 +3215,23 @@ itself. What blocks a tool call before the MCP server runs it is
 **Not code:** recognition by others (an independent audit, a listing in
 public benchmarks, users) cannot be written here.
 
+## Decision replay in the dashboard; inform acknowledgement; 0.2.18 (2026-12-22)
+
+- `amthe_dashboard.serve(..., replayer=agent)` (and `amthe dashboard
+  --replay-as NAME --server host:port`; `gate.dashboard()` passes the rules
+  author by itself): each recent refusal links to its replay, and
+  `/replay?t=...&from=N&verdict=...` replays a batch. Each replay is a
+  `decision_replay` request signed by the author; nothing is recorded and
+  the page stays read-only. Tested in `test_dashboard_live.py`.
+- The acknowledgement of an `inform` has `receiver=` the sender; the agent
+  chosen by `route("communication")` is in `routed_to=` (before, it was in
+  `receiver=`). Tested in `test_ack_receiver_live.py` and the
+  `full_architecture_ai_to_ai_test` / `trust_score_poisoning_test` examples.
+- Python `AmtheGuard.close()` (also `with AmtheGuard(...) as g:`) closes the
+  replay database.
+- Version 0.2.18 prepared (`docs/releases/0.2.18.md`); not tagged or
+  published.
+
 ## Online guard against a hostile server; SDK comparisons in CI (2026-12-22)
 
 - In the five SDKs the online guard's timeout bounds the WHOLE exchange with

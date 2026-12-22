@@ -56,8 +56,21 @@ class Clock:
         return self.now
 
 
+_OPEN: list = []
+
+
+@pytest.fixture(autouse=True)
+def _close_guards():
+    """Chaque garde cree par un test est ferme apres lui (base anti-rejeu)."""
+    yield
+    while _OPEN:
+        _OPEN.pop().close()
+
+
 def guard(clock, **kw):
-    return AmtheGuard(PUB, clock=clock, skew=5, require_proof=False, require_args=False, **kw)
+    g = AmtheGuard(PUB, clock=clock, skew=5, require_proof=False, require_args=False, **kw)
+    _OPEN.append(g)
+    return g
 
 
 def verdict(g, t):

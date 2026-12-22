@@ -8746,7 +8746,11 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // [sender=...]`), donc cable `receiver` sur le vrai agent route ne
                         // fait perdre aucune information deja presente ailleurs dans la
                         // reponse.
-                        let routed_agent_name_for_response = agent_name.clone();
+                        // 2026-12-22 : l'accuse va a l'EXPEDITEUR (receiver=), l'agent
+                        // route est dit a part (routed_to=). Avant, receiver= portait
+                        // l'agent route : alice recevait un accuse adresse a bob.
+                        let routed_agent_name_for_response =
+                            format!("{}, routed_to={}", governance_sender, agent_name);
 
                         // RECU SIGNE (2026-11-25, banc public, modele T2) : pour un
                         // message qui porte `policy_seq`, le serveur signe ce qu'il a

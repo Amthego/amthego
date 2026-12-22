@@ -545,6 +545,20 @@ class AmtheGuard:
             self._db.execute("CREATE TABLE IF NOT EXISTS guard_clock (id INTEGER PRIMARY KEY CHECK (id = 1), latest INTEGER NOT NULL)")
             self._db.commit()
 
+    def close(self) -> None:
+        """Ferme la base anti-rejeu (`replay_db`), s'il y en a une. Le garde
+        refuse ensuite tout jeton (`replay_store_unavailable`). Aussi : `with
+        AmtheGuard(...) as guard:`."""
+        with self._lock:
+            if self._db is not None:
+                self._db.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
     def check(self, token: Optional[AuthorizationToken], action: str, agent: Optional[str] = None,
               amount=None, proof: Optional[str] = None, body: bytes = b"", *, call_args=None,
               _consume: bool = False) -> None:

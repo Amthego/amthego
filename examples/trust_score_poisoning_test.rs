@@ -102,7 +102,7 @@ async fn main() {
 
     println!("=== AVANT: receiver doit etre alice (trust_score=0.95, max initial) ===");
     let before = send(port, &ping_payload("victim_checker1")).await;
-    let routed_before = extract_field(&before, "INTENT_PAYLOAD", "receiver");
+    let routed_before = extract_field(&before, "INTENT_PAYLOAD", "routed_to");
     println!("receiver: {:?}", routed_before);
     assert_eq!(
         routed_before.as_deref(),
@@ -154,7 +154,7 @@ async fn main() {
 
     println!("\n=== receiver suit toujours reellement route() (F5): mallory gagne LEGITIMEMENT a 1.0 > alice 0.95 ===");
     let after = send(port, &ping_payload("victim_checker2")).await;
-    let routed_after = extract_field(&after, "INTENT_PAYLOAD", "receiver");
+    let routed_after = extract_field(&after, "INTENT_PAYLOAD", "routed_to");
     println!("receiver: {:?}", routed_after);
     assert_eq!(
         routed_after.as_deref(),

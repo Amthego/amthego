@@ -243,7 +243,10 @@ class Gate:
         adresse, jeton compris. Il vit tant que le programme tourne."""
         import amthe_dashboard
         if getattr(self, "_dash", None) is None:
-            self._dash = amthe_dashboard.serve(self.data / "amthe_adn.db", port=port)
+            import amthe_llm_agent as m
+            # L'auteur des regles signe les rejeux de decisions (lecture seule).
+            owner = m.AmtheAgent(self.owner, "none", host="127.0.0.1", port=self.port, keyfile=self._owner_key)
+            self._dash = amthe_dashboard.serve(self.data / "amthe_adn.db", port=port, replayer=owner)
         return self._dash[1]
 
     def stop(self):
