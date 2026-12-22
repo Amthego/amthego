@@ -104,12 +104,12 @@ def test_black_box_runner_passes_against_the_server(tmp_path):
 from amthe_guard import strict_json_loads, args_sha256, _decimal, ArgsError  # noqa: E402
 
 
-def binding_verdict(case):
+def binding_verdict(case, keys=None):
     b = V["binding"]
     t = b[case["token"]]
     tok = AuthorizationToken(signature=t["signature"], **t["fields"])
     assert tok.message().decode() == t["message"]
-    guard = AmtheGuard(V["token"]["server_public_key"], skew=0, clock=lambda: 1010,
+    guard = AmtheGuard(keys or V["token"]["server_public_key"], skew=0, clock=lambda: 1010,
                        require_proof=case["require_proof"], require_args=case["require_args"])
     args = None if case["args"] is None else strict_json_loads(case["args"])
     try:
@@ -126,6 +126,17 @@ def test_binding_vectors():
     assert proof_message(tok, b"{\"amount\":80,\"order_id\":42}").decode() == b["proof_message"]
     for c in b["cases"]:
         assert binding_verdict(c) == c["expect"], c["case"]
+
+
+def test_server_keys_vectors():
+    for k in V["server_keys"]["cases"]:
+        if k["expect"] == "bad_key":
+            with pytest.raises(ValueError):
+                AmtheGuard(k["keys"])
+            continue
+        for c in V["binding"]["cases"]:
+            want = c["expect"] if k["expect"] == "same" else "bad_signature"
+            assert binding_verdict(c, k["keys"]) == want, (k["case"], c["case"])
 
 
 def test_args_vectors():

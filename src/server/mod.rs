@@ -775,3 +775,44 @@ mod tests {
         assert_eq!(server.port, 5000);
     }
 }
+
+/// Verrou exclusif d'un serveur sur sa base (2026-12-22) : `<db>.server.lock`,
+/// tenu tant que le fichier renvoye vit. Un second serveur sur la meme base
+/// est refuse au demarrage, au lieu de perdre des maillons d'audit.
+/// Le verrou est local a la machine : sur un systeme de fichiers reseau, il
+/// peut ne pas proteger deux machines.
+pub fn single_server_lock(db_path: &str) -> Result<std::fs::File, String> {
+    let path = format!("{db_path}.server.lock");
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("{path} : {e}"))?;
+    match f.try_lock() {
+        Ok(()) => Ok(f),
+        Err(std::fs::TryLockError::WouldBlock) => Err(format!(
+            "un autre serveur utilise deja cette base ({path} est verrouille). \
+             Un seul serveur par base : deux serveurs perdraient des decisions dans \
+             la chaine d'audit (voir docs/MULTI_SERVER_PLAN.md)."
+        )),
+        Err(std::fs::TryLockError::Error(e)) => Err(format!("{path} : verrou impossible : {e}")),
+    }
+}
+
+#[cfg(test)]
+mod single_server_lock_tests {
+    #[test]
+    fn a_second_server_on_the_same_database_is_refused_until_the_first_ends() {
+        let dir = std::env::temp_dir().join(format!("amthe_lock_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("amthe_adn.db");
+        let db = db.to_str().unwrap();
+        let first = super::single_server_lock(db).unwrap();
+        let err = super::single_server_lock(db).unwrap_err();
+        assert!(err.contains("un autre serveur"), "{err}");
+        drop(first);
+        super::single_server_lock(db).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

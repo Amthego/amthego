@@ -250,6 +250,11 @@ must be configured, and the evidence.
   exists (`amthe-replica`) but is promoted by hand. PostgreSQL and several
   active servers do not exist yet; the plan and its size are in
   `docs/MULTI_SERVER_PLAN.md`.
+- A second server on the same database refuses to start (since 2026-12-22).
+  Before, it started, and its decisions were missing from the audit chain
+  while its tokens were issued (confirmed by experiment,
+  `docs/RED_TEAM_2026-12-22_ROUND2.md`, R7). Test:
+  `tests/single_server_lock_test.rs`. The lock is local to the machine.
 
 ## 4. Guarantees per SDK
 
@@ -272,6 +277,7 @@ option set.
 | Online guard: timeout bounds the whole exchange, answer at most 64 KiB (since 2026-12-22) | yes | yes | yes | yes | yes |
 | Online guard over TLS (`AMTHE_TLS_CA_PATH`) | yes (since 2026-12-22) | yes (since 2026-12-22) | yes | yes | yes |
 | Token vectors shared with the others (`conformance/vectors.json`) | yes | yes | yes | yes | yes |
+| Several server keys, comma or space separated (rotation, several servers; since 2026-12-22, shared vectors `server_keys`) | yes | yes | yes | yes | yes |
 | Key proof and argument binding vectors shared (since 2026-12-22) | yes | yes | yes | yes | yes |
 | Strict argument reader, same hash or refusal as the others | `parse_args` | `strict_json_loads` | `strictJsonCheck` | `ParseArgs` | `Json.parseArgs` |
 | Execution receipts, ledger, evidence | server | yes | yes | yes (since 2026-12-22) | yes (since 2026-12-22) |

@@ -92,7 +92,9 @@ impl<'a> Call<'a> {
 /// aussi chaque jeton aupres du serveur, partage entre machines, et refuse un
 /// jeton revoque ou sous arret d'urgence.
 pub struct Guard {
-    key: VerifyingKey,
+    /// Plusieurs cles (2026-12-22) : rotation de la cle du serveur, ou
+    /// plusieurs serveurs. Une signature est valide sous l'une d'elles.
+    keys: Vec<VerifyingKey>,
     require_proof: bool,
     require_args: bool,
     skew: u64,
@@ -120,13 +122,23 @@ impl Guard {
     /// `server_public_hex` : la cle publique du serveur, recue hors bande
     /// (`<db>.server_key.pub`), jamais celle qu'une reponse annonce.
     pub fn new(server_public_hex: &str) -> Result<Self, AuthzError> {
-        let bytes: [u8; 32] = hex::decode(server_public_hex.trim())
-            .ok()
-            .and_then(|b| b.try_into().ok())
-            .ok_or(AuthzError::BadKey)?;
-        let key = VerifyingKey::from_bytes(&bytes).map_err(|_| AuthzError::BadKey)?;
+        // Separees par des virgules ou des espaces.
+        let keys = server_public_hex
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|k| !k.is_empty())
+            .map(|k| {
+                let bytes: [u8; 32] = hex::decode(k)
+                    .ok()
+                    .and_then(|b| b.try_into().ok())
+                    .ok_or(AuthzError::BadKey)?;
+                VerifyingKey::from_bytes(&bytes).map_err(|_| AuthzError::BadKey)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if keys.is_empty() {
+            return Err(AuthzError::BadKey);
+        }
         let mut g = Guard {
-            key,
+            keys,
             require_proof: true,
             require_args: true,
             skew: 5,
@@ -302,6 +314,11 @@ impl Guard {
         })
     }
 
+    /// Vrai si l'une des cles du serveur valide `sig`.
+    fn verifies(&self, msg: &[u8], sig: &Signature) -> bool {
+        self.keys.iter().any(|k| k.verify(msg, sig).is_ok())
+    }
+
     /// Verifie le jeton pour cet appel, a l'instant `now` (secondes unix),
     /// SANS le consommer. Ordre de la spec, section 7.3.
     pub fn check_at(&self, t: &Token, call: &Call, now: u64) -> Result<(), AuthzError> {
@@ -313,9 +330,9 @@ impl Guard {
             .ok()
             .and_then(|b| b.try_into().ok())
             .ok_or(AuthzError::BadSignature)?;
-        self.key
-            .verify(a.message().as_bytes(), &Signature::from_bytes(&sig))
-            .map_err(|_| AuthzError::BadSignature)?;
+        if !self.verifies(a.message().as_bytes(), &Signature::from_bytes(&sig)) {
+            return Err(AuthzError::BadSignature);
+        }
         if a.action != call.action {
             return Err(AuthzError::WrongAction);
         }
@@ -481,11 +498,7 @@ impl Guard {
         let sig: Option<[u8; 64]> = hex::decode(get("signature"))
             .ok()
             .and_then(|b| b.try_into().ok());
-        if !sig.is_some_and(|s| {
-            self.key
-                .verify(msg.as_bytes(), &Signature::from_bytes(&s))
-                .is_ok()
-        }) {
+        if !sig.is_some_and(|s| self.verifies(msg.as_bytes(), &Signature::from_bytes(&s))) {
             return "status_unavailable";
         }
         match get("status") {

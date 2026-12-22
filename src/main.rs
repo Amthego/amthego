@@ -31,6 +31,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|a| a == "--verify-replica") {
         std::process::exit(amthe_parser::server::replica::cli(&args));
     }
+    // Un seul serveur par base (2026-12-22, red team) : deux serveurs sur le
+    // meme fichier gardent chacun la tete de la chaine d'audit en memoire ;
+    // les decisions du second etaient perdues sans erreur (INSERT OR IGNORE
+    // sur un seq deja pris), alors que son jeton etait delivre. Le verrou est
+    // tenu jusqu'a la fin du processus. Voir docs/MULTI_SERVER_PLAN.md.
+    let _db_lock = match amthe_parser::server::single_server_lock("amthe_adn.db") {
+        Ok(f) => f,
+        Err(msg) => {
+            eprintln!("❌ Demarrage impossible : {msg}");
+            std::process::exit(1);
+        }
+    };
     eprintln!("🚀 AMTHE-Native Server v1.0");
     eprintln!("===========================");
     // Configuration signee par le proprietaire (2026-12-02), lue et appliquee

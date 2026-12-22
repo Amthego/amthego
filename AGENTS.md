@@ -3366,3 +3366,17 @@ something is unused.
 - Hostile TLS tests: `guard_online_tls.test.ts`, `guard_online_tls_test.go`,
   `GuardOnlineTlsTest.java`. The slow-record case relays one byte every
   100 ms; the `-1` case (no pause) must stay `valid`.
+
+## One server per database, several server keys in guards (2026-12-22)
+
+- `main` takes `single_server_lock("amthe_adn.db")` (`src/server/mod.rs`)
+  before anything else: `<db>.server.lock`, `File::try_lock`, held for the
+  process lifetime. Not in `try_with_data_path`, so tests and CLI commands
+  that open the database are not affected. Test:
+  `tests/single_server_lock_test.rs`.
+- Why: two servers on one database lost audit entries silently (each keeps
+  `HashChain` in memory). See `docs/MULTI_SERVER_PLAN.md`.
+- Guards take several server keys (comma or space separated) in the same
+  argument as before. Shared vectors: `conformance/vectors.json`,
+  `server_keys`; each SDK's conformance test runs every `binding` case under
+  each key list.

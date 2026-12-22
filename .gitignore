@@ -15,6 +15,7 @@ __pycache__/
 agent_*.key
 *.db-wal
 *.db-shm
+*.db.server.lock
 .env
 .env.*
 

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -412,7 +413,7 @@ type Online struct {
 
 // Guard checks tokens with the server public key obtained OUT OF BAND.
 type Guard struct {
-	key          string
+	keys         []string
 	Skew         float64
 	Clock        func() float64
 	RequireProof bool
@@ -455,8 +456,16 @@ func envFlag(name string, dflt bool) bool {
 
 // NewGuard: serverPublicKeyHex comes from <db>.server_key.pub, never from a response.
 func NewGuard(serverPublicKeyHex string) (*Guard, error) {
-	if _, err := PublicKeyFromHex(serverPublicKeyHex); err != nil {
-		return nil, err
+	// Several keys (2026-12-22), separated by commas or spaces: a rotation of
+	// the server key, or several servers. A signature is valid under any one.
+	keys := strings.FieldsFunc(serverPublicKeyHex, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	if len(keys) == 0 {
+		keys = []string{""}
+	}
+	for _, k := range keys {
+		if _, err := PublicKeyFromHex(k); err != nil {
+			return nil, err
+		}
 	}
 	maxAge := 0.0
 	if v := strings.TrimSpace(os.Getenv("AMTHE_TOKEN_MAX_AGE_SECS")); v != "" {
@@ -466,7 +475,7 @@ func NewGuard(serverPublicKeyHex string) (*Guard, error) {
 		}
 		maxAge = f
 	}
-	return &Guard{MaxAge: maxAge, key: strings.TrimSpace(serverPublicKeyHex), Skew: 5,
+	return &Guard{MaxAge: maxAge, keys: keys, Skew: 5,
 		Clock: func() float64 { return float64(time.Now().UnixNano()) / 1e9 },
 		// Closed by default (2026-12-08), like the Rust guard: a token not bound
 		// to the agent's key (unbound_token) or without fixed arguments
@@ -497,6 +506,15 @@ func onlineFromEnv() *Online {
 		return &Online{Host: "invalid-AMTHE_GUARD_ONLINE.invalid", Port: 1}
 	}
 	return &Online{Host: host, Port: p}
+}
+
+func (g *Guard) verifyAny(msg []byte, sig string) bool {
+	for _, k := range g.keys {
+		if VerifyHex(msg, sig, k) {
+			return true
+		}
+	}
+	return false
 }
 
 func replayFile(dir, key string) string {
@@ -607,7 +625,7 @@ func (g *Guard) Check(t *Token, action string, o CheckOptions) error {
 	if t == nil {
 		return deny("no_token")
 	}
-	if !IsSingleLine(t) || !VerifyHex(TokenMessage(t), t.Signature, g.key) {
+	if !IsSingleLine(t) || !g.verifyAny(TokenMessage(t), t.Signature) {
 		return deny("bad_signature")
 	}
 	if t.Action != action {
@@ -791,7 +809,7 @@ func (g *Guard) LiveStatus(t *Token, consume bool) string {
 	if consume {
 		msg += "\nconsume=true"
 	}
-	if !VerifyHex([]byte(msg), f["signature"], g.key) {
+	if !g.verifyAny([]byte(msg), f["signature"]) {
 		return "status_unavailable"
 	}
 	switch f["status"] {

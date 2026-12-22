@@ -1,5 +1,9 @@
 # Several active servers on PostgreSQL: plan (not done)
 
+Status, 2026-12-22: one server per database is now enforced (lock file);
+guards accept several server keys. The `Store` trait, PostgreSQL and real
+concurrency across servers are not done.
+
 Written 2026-12-22. Nothing below exists yet. Today one server process
 handles all decisions, on SQLite, with a verified warm standby promoted by
 hand (`amthe-replica`, see AGENTS.md).
@@ -35,6 +39,37 @@ These are the parts where two servers could otherwise both say yes:
 5. **The server signing key**: shared by all servers (same tokens, same
    JWKS), or one key per server listed in the JWKS. Guards today trust ONE
    key (`<db>.server_key.pub`); several keys change every SDK.
+
+## Found by experiment (2026-12-22)
+
+Two real server processes, started in the same folder (same SQLite file),
+one owner, one bot, a rule `amount_at_most=100`, `total_at_most=150`:
+
+| What | Result |
+|---|---|
+| An agent registered on server A, then used on B | B refuses (`sender_not_registered_strict_mode`): the agent registry is in memory. Fails closed. |
+| Rules published on A | B sees them (read from the database). |
+| Cumulative cap, 60 four times alternating A and B | 2 allowed, 2 refused: correct, the sums come from the database. |
+| Audit chain | **B's allowed decision is missing from `audit_trail`**, while B issued its token. Each process keeps the chain head in memory (`HashChain`); B's `seq` was already taken, and `INSERT OR IGNORE` dropped the row without an error. |
+
+So running two servers on one database was not just unsupported: it lost
+audit entries silently. Since then the server takes an exclusive lock,
+`<db>.server.lock`, at start and holds it until it ends; a second server on
+the same database refuses to start (`tests/single_server_lock_test.rs`).
+The lock is per machine: it may not protect two machines sharing a network
+file system.
+
+What several servers need, in order of risk, from this experiment:
+1. the audit chain head read and written in one database transaction, not
+   kept in memory;
+2. the agent registry read from the database (today a restart or a second
+   process does not see a registration made elsewhere);
+3. the per-process caches (`authors_cache`, the knowledge-base entity cache)
+   invalidated, or removed.
+
+Guards are ready for several servers with different keys: since 2026-12-22,
+every SDK's guard accepts several server public keys, separated by commas or
+spaces (`conformance/vectors.json`, `server_keys`).
 
 ## Steps
 

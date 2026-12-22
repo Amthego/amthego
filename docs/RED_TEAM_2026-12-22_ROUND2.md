@@ -1,6 +1,6 @@
 # Red team, 2026-12-22, second round: the new code
 
-Scope: what was added the same day. The online guard over TLS (five SDKs),
+Scope: what was added the same day, and two servers on one database. The online guard over TLS (five SDKs),
 the clock jumping during a run (Go, Java, Rust), receipts, ledger, OAuth and
 framework guards in Go and Java, policy receipts in Go and Java
 (`PublishPolicy` / `publishPolicy`), and the Sigstore check of
@@ -20,6 +20,8 @@ test that reproduces it.
 | R4 | Forged policy receipts (Go, Java) | No defect. |
 | R5 | Forged Sigstore identity for `start()` (Python, TypeScript) | No defect. |
 | R6 | Tool guards inside real LangChainGo, LangChain4j, Spring AI | No defect. |
+| R7 | Two servers on one database | **Confirmed flaw, fixed.** The second server's allowed decision was missing from the audit chain, with no error, while its token was issued. Now a second server refuses to start. |
+| R8 | Several server keys in guards (5 SDKs) | No defect: any order, separators, a bad key in the list refuses the guard. |
 
 ## R1 — Java behind TLS: slow record (confirmed, fixed)
 
@@ -78,7 +80,45 @@ runs once with the canonical arguments. Over the cap: it does not run, and the
 model gets `Refused by Amthego: ... conditions_not_met` as the tool result.
 Both run in CI.
 
+## R7 — Two servers on one database (confirmed, fixed)
+
+Script: two `amthe_parser` processes in the same folder, different ports.
+An owner and a bot registered on both, a rule with `amount_at_most=100` and
+`total_at_most=150`, then four requests of 60, alternating servers.
+
+Observed (before the fix):
+- requests 1 (A) and 2 (B) allowed, 3 and 4 refused: the cumulative cap
+  holds, as it is summed from the database;
+- `audit_trail` had 3 rows: the policy, A's two decisions. **B's allowed
+  decision (`sha256:bc3a1ad361757...`) was not in it.** B issued a token
+  whose audit hash is in no chain link.
+
+Cause: each server keeps the chain head in memory (`HashChain`). B started
+with an empty chain, gave its decision a `seq` already used by A, and
+`INSERT OR IGNORE` dropped the row. Nothing was logged.
+
+Fix: `single_server_lock` (`src/server/mod.rs`), taken by `main` before
+anything else, also for `--rotate-server-key`. The second server now stops
+with "un autre serveur utilise deja cette base". Test:
+`tests/single_server_lock_test.rs` (two real processes; then a restart after
+the first stops). Mutation: with a per-process lock path, the test fails
+("le second serveur a demarre sur la meme base").
+
+Not fixed, by design for now: several active servers. The plan lists what
+they need (`docs/MULTI_SERVER_PLAN.md`).
+
+## R8 — Several server keys
+
+Shared vectors `server_keys` (7 cases) run in the five SDKs: the binding
+cases give the same verdicts with `other,server`, `server other` and a
+newline separator; `bad_signature` with only another key; the guard is
+refused with an invalid or short key in the list, or an empty list. Order
+does not matter: a guard that used only the first or only the last key
+fails one of the "same" cases.
+
 ## Not done
 
 - Sigstore on a real release (needs a signed release).
 - A real model choosing the arguments (the tests script the model).
+- Several active servers (PostgreSQL or SQLite): see
+  `docs/MULTI_SERVER_PLAN.md`.

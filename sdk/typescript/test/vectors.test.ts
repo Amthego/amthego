@@ -93,6 +93,28 @@ test("liaison a la cle et aux arguments = vecteurs", () => {
   }
 });
 
+test("plusieurs cles du serveur = vecteurs", () => {
+  const b = V.binding;
+  for (const k of V.server_keys.cases) {
+    if (k.expect === "bad_key") {
+      assert.throws(() => new AmtheGuard(k.keys), Error, k.case);
+      continue;
+    }
+    for (const c of b.cases) {
+      const t = b[c.token];
+      const tok: AuthorizationToken = { agent_key: null, ...t.fields, signature: t.signature };
+      const g = new AmtheGuard(k.keys, { skew: 0, clock: () => 1010, requireProof: c.require_proof, requireArgs: c.require_args });
+      let got = "ok";
+      try {
+        g.check(tok, "refund_order", "bot", "80", c.proof ?? undefined, c.body, c.args === null ? undefined : strictArgs(c.args));
+      } catch (e) {
+        got = (e as Unauthorized).reason;
+      }
+      assert.equal(got, k.expect === "same" ? c.expect : "bad_signature", `${k.case} / ${c.case}`);
+    }
+  }
+});
+
 test("corps d'arguments : empreinte ou refus = vecteurs", () => {
   for (const v of V.args) {
     let got: string | null;
