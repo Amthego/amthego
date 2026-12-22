@@ -52,6 +52,105 @@ public final class Guard {
      * run the action twice. 86400 by default (AMTHE_STEP_MEMORY_SECS). */
     public double stepMemory = stepMemoryFromEnv();
     private final Map<String, Long> used = new HashMap<>();
+    /** A directory where every run step is also recorded as a file created exclusively
+     * (2026-12-22, like the Go guard): single use then holds across processes on this
+     * machine and after a restart. AMTHE_REPLAY_DIR sets it; null or "" turns it off.
+     * For several machines, use {@link #online}. */
+    public String replayDir = envOrNull("AMTHE_REPLAY_DIR");
+    private long runs;
+
+    static String envOrNull(String name) {
+        String v = System.getenv(name);
+        return v == null || v.isBlank() ? null : v.strip();
+    }
+
+    /** AMTHE_GUARD_ONLINE=host:port, like the Python, Rust and Go guards; {host, port}
+     *  or null. A value that cannot be read fails closed: a guard told to check
+     *  online never runs offline. */
+    static Object[] onlineFromEnv(String v) {
+        if (v == null || v.isBlank()) return null;
+        v = v.strip();
+        int i = v.lastIndexOf(':');
+        String host = i > 0 ? v.substring(0, i) : "127.0.0.1";
+        String port = i >= 0 ? v.substring(i + 1) : v;
+        int p = port.matches("[0-9]{1,5}") ? Integer.parseInt(port) : -1;
+        if (p <= 0 || p > 65535) return new Object[] {"invalid-AMTHE_GUARD_ONLINE.invalid", 1};
+        return new Object[] {host, p};
+    }
+
+    private static java.nio.file.Path replayFile(String dir, String key) {
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
+            return java.nio.file.Path.of(dir, HexFormat.of().formatHex(d));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static Long readExpiry(java.nio.file.Path p) {
+        try {
+            return Long.parseLong(java.nio.file.Files.readString(p, StandardCharsets.UTF_8).strip());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Records a run step in replayDir; null when it is new, else the refusal. */
+    private String claimStep(String key, long keep, double now) {
+        java.nio.file.Path dir = java.nio.file.Path.of(replayDir), path = replayFile(replayDir, key);
+        try {
+            java.nio.file.Files.createDirectories(dir);
+        } catch (Exception e) {
+            return "replay_store_unavailable";
+        }
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                java.nio.file.Files.createFile(path);
+            } catch (java.nio.file.FileAlreadyExistsException e) {
+                // Already there: refused, unless its memory has run out.
+                Long exp = readExpiry(path);
+                if (exp == null || exp + skew >= now) return "already_used";
+                try {
+                    java.nio.file.Files.deleteIfExists(path);
+                } catch (Exception ignored) {
+                    // raced: the next attempt decides
+                }
+                continue;
+            } catch (Exception e) {
+                return "replay_store_unavailable";
+            }
+            try {
+                try {
+                    java.nio.file.Files.setPosixFilePermissions(path, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+                } catch (UnsupportedOperationException ignored) {
+                    // not a POSIX file system
+                }
+                java.nio.file.Files.writeString(path, Long.toString(keep), StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                return "replay_store_unavailable";
+            }
+            return null;
+        }
+        return "already_used";
+    }
+
+    /** Drops step files whose memory has run out. */
+    private void pruneReplayDir(double now) {
+        try (java.util.stream.Stream<java.nio.file.Path> s = java.nio.file.Files.list(java.nio.file.Path.of(replayDir))) {
+            s.filter(p -> p.getFileName().toString().matches("[0-9a-f]{64}")).forEach(p -> {
+                Long exp = readExpiry(p);
+                if (exp != null && exp + skew < now) {
+                    try {
+                        java.nio.file.Files.deleteIfExists(p);
+                    } catch (Exception ignored) {
+                        // kept
+                    }
+                }
+            });
+        } catch (Exception ignored) {
+            // nothing to prune
+        }
+    }
 
     static double maxAgeFromEnv() {
         String v = System.getenv("AMTHE_TOKEN_MAX_AGE_SECS");
@@ -77,7 +176,16 @@ public final class Guard {
 
     /** Drops a run step (2026-12-15). Use it only when you KNOW the action did not happen. */
     public void forget(String agent, String requestId) {
-        synchronized (used) { used.remove(agent + "\n" + requestId); }
+        synchronized (used) {
+            used.remove(agent + "\n" + requestId);
+            if (replayDir != null && !replayDir.isBlank()) {
+                try {
+                    java.nio.file.Files.deleteIfExists(replayFile(replayDir, agent + "\n" + requestId));
+                } catch (Exception ignored) {
+                    // absent
+                }
+            }
+        }
     }
 
     /** 1/true/yes/on -> true, 0/false/no/off -> false, otherwise dflt. */
@@ -93,6 +201,8 @@ public final class Guard {
     public Guard(String serverPublicKeyHex) {
         Signing.publicKeyFromHex(serverPublicKeyHex);
         this.key = serverPublicKeyHex.strip();
+        Object[] o = onlineFromEnv(System.getenv("AMTHE_GUARD_ONLINE"));
+        if (o != null) online((String) o[0], (Integer) o[1]);
     }
 
     public Guard online(String host, int port) {
@@ -172,7 +282,13 @@ public final class Guard {
             double now = clock.getAsDouble();
             if (used.size() > 10000) used.values().removeIf(exp -> exp + skew < now);
             if (used.containsKey(k)) throw new Unauthorized("already_used");
-            used.put(k, Math.max(t.expiresAt, (long) (now + stepMemory)));
+            long keep = Math.max(t.expiresAt, (long) (now + stepMemory));
+            if (replayDir != null && !replayDir.isBlank()) {
+                if (++runs % 1024 == 0) pruneReplayDir(now);
+                String r = claimStep(k, keep, now);
+                if (r != null) throw new Unauthorized(r);
+            }
+            used.put(k, keep);
         }
         if (onlineHost != null) {
             String st = liveStatus(t, true);

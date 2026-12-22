@@ -3,7 +3,8 @@
 import { verifyHex, publicKeyFromHex } from "./signing.js";
 import { openConnection } from "./agent.js";
 import { randomBytes, createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, openSync, writeSync, closeSync, unlinkSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 
 /** Preuve qu'un garde detient le jeton (2026-12-18, audit 2) : sha256 hex de sa
  *  signature hex, envoyee avec `consume=true`. L'audit_hash seul ne suffit plus. */
@@ -43,6 +44,8 @@ export type Verdict =
   | "revoked" | "stopped" | "unknown" | "status_unavailable" | "policy_changed"
   // Appel signe en HTTP (2026-12-09) :
   | "bad_token" | "bad_body" | "missing_amount"
+  // Memoire d'usage sur disque (2026-12-22) :
+  | "replay_store_unavailable"
   // Objet reference fige (2026-12-13) :
   | "snapshot_malformed" | "snapshot_not_checked"
   | `snapshot_${"changed" | "missing" | "unavailable" | "unexpected" | "arg_missing"}:${string}`;
@@ -279,6 +282,29 @@ export interface GuardOptions {
    * accepts a token after a revocation or a stop. 0: no limit (default).
    * AMTHE_TOKEN_MAX_AGE_SECS sets it. */
   maxAge?: number;
+  /** A directory where every run step is also recorded as a file created
+   * exclusively (2026-12-22, like the Go guard): single use then holds across
+   * processes on this machine and after a restart. AMTHE_REPLAY_DIR sets it;
+   * "" turns it off. For several machines, use `online`. */
+  replayDir?: string;
+}
+
+/** AMTHE_GUARD_ONLINE=host:port, like the Python, Rust and Go guards. A value
+ *  that cannot be read fails closed: a guard told to check online never runs
+ *  offline. */
+export function onlineFromEnv(v = process.env.AMTHE_GUARD_ONLINE): { host: string; port: number } | undefined {
+  const s = (v ?? "").trim();
+  if (!s) return undefined;
+  const i = s.lastIndexOf(":");
+  const host = i > 0 ? s.slice(0, i) : "127.0.0.1";
+  const portText = i >= 0 ? s.slice(i + 1) : s;
+  const port = /^[0-9]{1,5}$/.test(portText) ? Number(portText) : NaN;
+  if (!(port > 0 && port <= 65535)) return { host: "invalid-AMTHE_GUARD_ONLINE.invalid", port: 1 };
+  return { host, port };
+}
+
+function replayFile(dir: string, key: string): string {
+  return join(dir, createHash("sha256").update(key, "utf8").digest("hex"));
 }
 
 /** Comme `env_flag` en Python : 1/true/yes/on -> vrai ; 0/false/no/off -> faux ; sinon `dflt`. */
@@ -357,6 +383,8 @@ export class AmtheGuard {
   private readonly requireArgs: boolean;
   private readonly stepMemory: number;
   private readonly online?: { host: string; port: number; timeoutMs?: number };
+  private readonly replayDir: string;
+  private runs = 0;
 
   /** `serverPublicKeyHex` : cle publique du serveur, obtenue HORS BANDE (<base>.server_key.pub). */
   constructor(serverPublicKeyHex: string, opts: GuardOptions = {}) {
@@ -364,7 +392,8 @@ export class AmtheGuard {
     this.key = serverPublicKeyHex.trim();
     this.skew = opts.skew ?? 5;
     this.clock = opts.clock ?? (() => Date.now() / 1000);
-    this.online = opts.online;
+    this.online = opts.online ?? onlineFromEnv();
+    this.replayDir = (opts.replayDir ?? process.env.AMTHE_REPLAY_DIR ?? "").trim();
     const mem = opts.stepMemory ?? Number(process.env.AMTHE_STEP_MEMORY_SECS ?? 86400);
     if (!Number.isFinite(mem) || mem < 0) throw new Error("stepMemory : un nombre de secondes >= 0");
     this.stepMemory = mem;
@@ -383,6 +412,56 @@ export class AmtheGuard {
   /** Oublie une etape executee (2026-12-15) : a n'utiliser que si l'on SAIT que l'action n'a pas eu lieu. */
   forget(agent: string, requestId: string): void {
     this.used.delete(`${agent}\n${requestId}`);
+    if (this.replayDir) {
+      try { unlinkSync(replayFile(this.replayDir, `${agent}\n${requestId}`)); } catch { /* absent */ }
+    }
+  }
+
+  /** Records a run step in `replayDir`; "" when it is new. Synchronous on
+   *  purpose: no other run of this process can slip in between. */
+  private claimStep(key: string, keep: number, now: number): "" | "already_used" | "replay_store_unavailable" {
+    try {
+      mkdirSync(this.replayDir, { recursive: true, mode: 0o700 });
+    } catch {
+      return "replay_store_unavailable";
+    }
+    const path = replayFile(this.replayDir, key);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let fd: number;
+      try {
+        fd = openSync(path, "wx", 0o600);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") return "replay_store_unavailable";
+        // Already there: refused, unless its memory has run out.
+        let exp = NaN;
+        try { exp = Number(readFileSync(path, "utf8").trim()); } catch { /* unreadable: refused */ }
+        if (!Number.isFinite(exp) || exp + this.skew >= now) return "already_used";
+        try { unlinkSync(path); } catch { /* raced: the next try decides */ }
+        continue;
+      }
+      try {
+        writeSync(fd, String(Math.floor(keep)));
+        closeSync(fd);
+      } catch {
+        return "replay_store_unavailable";
+      }
+      return "";
+    }
+    return "already_used";
+  }
+
+  /** Drops step files whose memory has run out. */
+  private pruneReplayDir(now: number): void {
+    let names: string[];
+    try { names = readdirSync(this.replayDir); } catch { return; }
+    for (const n of names) {
+      if (!/^[0-9a-f]{64}$/.test(n)) continue;
+      const p = join(this.replayDir, n);
+      try {
+        const exp = Number(readFileSync(p, "utf8").trim());
+        if (Number.isFinite(exp) && exp + this.skew < now) unlinkSync(p);
+      } catch { /* gone or unreadable: kept */ }
+    }
   }
 
   /** Etat du jeton selon le serveur, en direct ; "status_unavailable" sans reponse signee.
@@ -471,7 +550,13 @@ export class AmtheGuard {
     if (this.used.has(key)) throw new Unauthorized("already_used");
     // Souvenir de l'etape : une reponse perdue puis un nouvel essai apres
     // l'expiration ne doit pas executer l'action une seconde fois (2026-12-15).
-    this.used.set(key, Math.max(t!.expires_at, now + this.stepMemory));
+    const keep = Math.max(t!.expires_at, now + this.stepMemory);
+    if (this.replayDir) {
+      if (++this.runs % 1024 === 0) this.pruneReplayDir(now);
+      const r = this.claimStep(key, keep, now);
+      if (r) throw new Unauthorized(r);
+    }
+    this.used.set(key, keep);
     if (this.online) {
       // Consomme aussi aupres du serveur : usage unique partage (2026-12-05).
       const status = await this.liveStatus(t!, true);

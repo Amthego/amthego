@@ -84,8 +84,14 @@ refusé. Pour désactiver une vérification, il faut le dire :
   - `emergencyStop(scope, on)` : arrêt d'urgence (section 7.4) ;
   - `authorize(action, amount, { approvalId, waitMs })`, `pendingApprovals`,
     `approve`, `reject` : accord humain (section 7.5), avec `ApprovalRequired` ;
-  - `new AmtheGuard(cle, { online: { host, port } })` : vérifie en direct que
-    le jeton vaut encore, ni révoqué ni arrêté (section 7.6).
+  - `new AmtheGuard(cle, { online: { host, port } })` (ou
+    `AMTHE_GUARD_ONLINE=hote:port`) : vérifie en direct que le jeton vaut
+    encore, ni révoqué ni arrêté (section 7.6), et le consomme sur le serveur ;
+  - `new AmtheGuard(cle, { replayDir })` (ou `AMTHE_REPLAY_DIR`, 2026-12-22) :
+    un jeton ne s'exécute qu'une fois, même après un redémarrage ou dans
+    plusieurs processus de la même machine (un fichier créé de façon
+    exclusive par étape, comme le garde Go). Sans cela, la mémoire est dans
+    le processus.
 - **Données :**
   - `sendTree`, `fetchTree`, `commitTree` : arbres JSON imbriqués, avec les
     mêmes relations et la même empreinte que le SDK Python (vecteurs dans

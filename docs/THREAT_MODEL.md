@@ -216,9 +216,9 @@ option set.
 | Exact arguments required by default (`unbound_args`) | yes | yes | yes | yes | yes |
 | `max_age` (shorter offline window) | yes | yes | yes | yes | yes |
 | Step memory after expiry (24 h) | yes | yes | yes | yes | yes |
-| Replay memory survives a restart / shared by several copies | SQLite (`AMTHE_REPLAY_DB`) | SQLite (`AMTHE_REPLAY_DB`) | **no, process memory only** | directory (`AMTHE_REPLAY_DIR`) | **no, process memory only** |
+| Replay memory survives a restart / shared by several copies | SQLite (`AMTHE_REPLAY_DB`) | SQLite (`AMTHE_REPLAY_DB`) | directory (`AMTHE_REPLAY_DIR`, since 2026-12-22) | directory (`AMTHE_REPLAY_DIR`) | directory (`AMTHE_REPLAY_DIR`, since 2026-12-22) |
 | Online guard (server consumes the token, revocation at once) | yes | yes | yes | yes | yes |
-| Online guard set by environment (`AMTHE_GUARD_ONLINE`) | yes | yes | **no, code only** | yes | **no, code only** |
+| Online guard set by environment (`AMTHE_GUARD_ONLINE`) | yes | yes | yes (since 2026-12-22) | yes | yes (since 2026-12-22) |
 | Token vectors shared with the others (`conformance/vectors.json`) | yes | yes | yes | yes | yes |
 | Execution receipts, ledger, evidence | server | yes | yes | **no** | **no** |
 | OAuth / JWT bridge | server | yes | yes | **no** | **no** |
@@ -227,10 +227,18 @@ option set.
 
 What this means in practice:
 
-- **A TypeScript or Java guard that runs in several copies, or restarts,**
-  must use the online mode to keep "one token, one execution". Otherwise a
-  token still valid can run once per copy. Durable replay memory for those
-  two SDKs is the next fix to make.
+- **A guard that runs in several copies, or restarts, keeps "one token, one
+  execution" only with a durable replay store or the online mode.** Without
+  either (the default in every SDK), its memory is in the process, and a
+  token still valid can run once per copy. On one machine, set
+  `AMTHE_REPLAY_DB` (Rust, Python) or `AMTHE_REPLAY_DIR` (TypeScript, Go,
+  Java); across machines, `AMTHE_GUARD_ONLINE`. The TypeScript, Go and Java
+  directories use the same file names and contents, by construction (one
+  file per step named by the sha256 of `agent` newline `request_id`); this
+  sharing between languages is not tested.
+  Tests: `sdk/typescript/test/guard_replay_dir.test.ts` (8 processes, one
+  token: one run), `sdk/java/.../GuardReplayDirTest.java` (16 guards at
+  once), `sdk/go/live_test.go::TestLiveReplayDirAcrossGuards`.
 - The shared vectors check the token checks only (signature, action, agent,
   amount, expiry). The key proof and argument binding are tested in each
   SDK's own tests, not against shared vectors.
@@ -260,8 +268,6 @@ see `SECURITY.md`.
 - No test against a real HashiCorp Vault or the real OPA binary here (OPA
   runs in CI).
 - No test of a guard with a manipulated clock (T6).
-- Durable replay memory and `AMTHE_GUARD_ONLINE` in the TypeScript and Java
-  guards (section 4).
 - Receipts, OAuth and framework guards in Go and Java.
 - The binary checksum is not independently signed.
 - No post-quantum signature.

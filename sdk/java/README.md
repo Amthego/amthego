@@ -22,7 +22,11 @@ with no runtime dependency (Ed25519, NFC and TLS come from the JDK):
   key-bound tokens, mandates and policy binding;
 - the guard (`Guard`) for the system that executes: signature, action, agent,
   exact amount, arguments, proof, time window, single use, and the live
-  check (`online(host, port)`, consumed on the server);
+  check (`online(host, port)` or `AMTHE_GUARD_ONLINE=host:port`, consumed on
+  the server); `guard.replayDir` (or `AMTHE_REPLAY_DIR`, 2026-12-22) keeps
+  single use across a restart and across processes of one machine (one file
+  created exclusively per step, as in the Go guard); without it, the memory
+  is in the process;
 - the effective policy (`policy()`), TLS (`AMTHE_TLS_CA_PATH`,
   `AMTHE_TLS_SERVER_NAME`, and for mutual TLS `AMTHE_TLS_CLIENT_CERT_PATH` /
   `AMTHE_TLS_CLIENT_KEY_PATH`, as an environment variable or a system property).

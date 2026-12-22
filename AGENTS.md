@@ -1649,9 +1649,13 @@ proof_body=body)`.
 Single use is per (agent, `request_id`), so an agent cannot burn another's
 request. Expired tokens are forgotten, so the record stays bounded. Amounts
 are compared as exact decimals. The server refuses an amount with more than
-15 significant digits. The guard can keep its record of used tokens in SQLite
-(`replay_db=`, or `AMTHE_REPLAY_DB` for any guard), so that record survives a
-restart. Since 2026-12-03, the long-running guards do so by default, since a
+15 significant digits. The guard can keep its record of used tokens on disk, so that record
+survives a restart and is shared by the processes of one machine: SQLite in
+Python and Rust (`replay_db=`, `AMTHE_REPLAY_DB`), a directory of files
+created exclusively in TypeScript, Go and Java (`replayDir` / `ReplayDir`,
+`AMTHE_REPLAY_DIR`; TypeScript and Java since 2026-12-22). Across machines,
+use an online guard (`AMTHE_GUARD_ONLINE=host:port`, in every SDK;
+2026-12-22). Since 2026-12-03, the long-running guards do so by default, since a
 restart otherwise made still-valid tokens usable again:
 - `amthe-gate` keeps it in `<config>.replay.db`;
 - `amthe-a2a-proxy` keeps it in `~/.amthe/a2a_replay_<name>.db`;
@@ -3196,8 +3200,6 @@ itself. What blocks a tool call before the MCP server runs it is
   environment; it runs in CI);
 - receipts, OAuth and the framework guards in Go and Java (TypeScript has
   them since 2026-12-21);
-- durable replay memory and `AMTHE_GUARD_ONLINE` in the TypeScript and Java
-  guards (see `docs/THREAT_MODEL.md`, section 4);
 - certifications and production maturity.
 
 **Not code:** recognition by others (an independent audit, a listing in
