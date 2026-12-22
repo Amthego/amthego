@@ -1,8 +1,13 @@
-# Several active servers on PostgreSQL: plan (not done)
+# Several active servers: status and plan
 
-Status, 2026-12-22: one server per database is now enforced (lock file);
-guards accept several server keys. The `Store` trait, PostgreSQL and real
-concurrency across servers are not done.
+Status, 2026-12-22 (evening):
+
+- **Done: several servers on one machine, one SQLite file.** Start each with
+  `AMTHE_SHARED_DATABASE=1`. Tested with real processes
+  (`sdk/python/test_shared_database_live.py`), see "What makes it safe" below.
+- **Not done: several machines.** That needs a database server (PostgreSQL)
+  behind a `Store` trait; plan below. SQLite on a network file system is not
+  supported: its locks are not reliable there.
 
 Written 2026-12-22. Nothing below exists yet. Today one server process
 handles all decisions, on SQLite, with a verified warm standby promoted by
@@ -59,28 +64,48 @@ the same database refuses to start (`tests/single_server_lock_test.rs`).
 The lock is per machine: it may not protect two machines sharing a network
 file system.
 
-What several servers need, in order of risk, from this experiment:
+What several servers needed, in order of risk, from this experiment, and
+what was done the same day:
 1. the audit chain head read and written in one database transaction, not
-   kept in memory;
-2. the agent registry read from the database (today a restart or a second
-   process does not see a registration made elsewhere);
-3. the per-process caches (`authors_cache`, the knowledge-base entity cache)
-   invalidated, or removed.
+   kept in memory: **done** (`AdnStore::append_audit`);
+2. the agent registry read from the database: **done** (reloaded when
+   another connection wrote, `PRAGMA data_version`);
+3. the per-process caches: **checked**. `authors_cache` maps a stored
+   message hash to its verified author; a stored message never changes, so
+   it stays true for every server. The knowledge-base entity cache holds
+   answers from an outside service, not from the database.
+
+## What makes it safe (several servers, one SQLite file)
+
+| Shared state | How | Test (`test_shared_database_live.py`) |
+|---|---|---|
+| Audit chain | Each new entry: `BEGIN IMMEDIATE`, read the entries other servers wrote after the known head, check each link, append, write, commit. An entry that cannot be written closes the connection: no answer for a missing entry. | 128 requests from 16 processes on two servers: one unbroken chain, every decision in it |
+| Cumulative caps | Read the totals, decide and record the amount in one write transaction (`AdnStore::write_tx`); no transaction, no token (`store_busy`). Without it, 16 tokens passed a cap of 15 (shown by mutation). | exactly 15 tokens out of 128 requests |
+| Single use of a token | `UPDATE ... WHERE used_at IS NULL`, atomic | one token presented to both servers at once: one run |
+| Single-use mandate | `UPDATE ... uses_left > 0`, atomic | 12 processes, one mandate: one token |
+| Agent keys | Registry reloaded when another server wrote; revocations read from the database | key revoked and replaced on A: B refuses the old key, accepts the new one |
+| Emergency stop, rules, approvals | Read from the database for each decision | stop set on A: B refuses at once |
+| Exclusive and shared servers | A shared server takes a shared lock, a normal one an exclusive lock: they never run together | `test_exclusive_and_shared_servers_never_mix` |
+
+Limits: the per-minute anomaly and alert counters
+(`AMTHE_ANOMALY_MAX_PER_MIN`, `AMTHE_ALERT_DENIALS_PER_MIN`) count per
+server. Every decision takes the database write lock, so two servers do not
+decide faster than one; they give a second process to keep answering if
+one stops.
 
 Guards are ready for several servers with different keys: since 2026-12-22,
 every SDK's guard accepts several server public keys, separated by commas or
 spaces (`conformance/vectors.json`, `server_keys`).
 
-## Steps
+## Steps for several machines (PostgreSQL), not done
 
 1. A `Store` trait over today's `AdnStore`, with SQLite as the only
    implementation. No change in behaviour; all suites must pass unchanged.
 2. A PostgreSQL implementation behind a cargo feature, tested against a
    throwaway PostgreSQL (`/usr/lib/postgresql/16/bin/initdb` is present in
    this container), running the same server test suite.
-3. Concurrency tests with two server processes on one database: the same
-   token consumed twice, caps pushed past their limit from both sides, the
-   chain checked after a mixed run (`--verify-replica`).
+3. The same concurrency tests as `test_shared_database_live.py`, against
+   servers on PostgreSQL (the SQLite version of these tests exists).
 4. A red-team round on the result, with the same rules as the others.
 
 Rough estimate: steps 1 and 2 are the bulk, several days of work each; step
@@ -88,6 +113,7 @@ Rough estimate: steps 1 and 2 are the bulk, several days of work each; step
 
 ## Until then
 
-- One active server; `amthe-replica` for a verified copy.
+- Several servers on one machine with `AMTHE_SHARED_DATABASE=1`, or one
+  server; `amthe-replica` for a verified copy on another machine.
 - `AMTHE_SQLITE_SYNC=normal` trades the last decisions on a power cut for
   throughput (about 750 to 800 per second).

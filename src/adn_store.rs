@@ -384,6 +384,33 @@ pub struct AdnStore {
     /// Cle du serveur et premier `seq` qui doit etre signe (2026-11-20) :
     /// `save_audit_entry` signe chaque maillon, `verify_integrity` verifie.
     audit_signer: Option<AuditSigner>,
+    /// `PRAGMA data_version` vu la derniere fois (2026-12-22) : change quand
+    /// une AUTRE connexion (un autre serveur) a ecrit dans la base.
+    seen_version: std::sync::atomic::AtomicI64,
+}
+
+/// Voir `AdnStore::write_tx`.
+pub struct WriteTx<'a> {
+    store: &'a AdnStore,
+    began: bool,
+    ok: bool,
+}
+
+impl WriteTx<'_> {
+    pub fn ok(&self) -> bool {
+        self.ok
+    }
+}
+
+impl Drop for WriteTx<'_> {
+    fn drop(&mut self) {
+        if self.began {
+            if let Err(e) = self.store.conn.execute_batch("COMMIT") {
+                log::error!("[AdnStore] COMMIT failed: {e}");
+                let _ = self.store.conn.execute_batch("ROLLBACK");
+            }
+        }
+    }
 }
 
 /// Cle du serveur, seuil de signature et dernier maillon attendu (marqueur
@@ -1225,6 +1252,7 @@ impl AdnStore {
             conn,
             authors_cache: std::sync::Mutex::new(HashMap::new()),
             audit_signer: None,
+            seen_version: std::sync::atomic::AtomicI64::new(-1),
         })
     }
 
@@ -1368,6 +1396,7 @@ impl AdnStore {
             conn,
             authors_cache: std::sync::Mutex::new(HashMap::new()),
             audit_signer: None,
+            seen_version: std::sync::atomic::AtomicI64::new(-1),
         })
     }
 
@@ -4419,7 +4448,33 @@ impl AdnStore {
         out
     }
 
+    /// Transaction d'ecriture tenue jusqu'a la fin de la portee (2026-12-22) :
+    /// `BEGIN IMMEDIATE` prend le verrou d'ecriture de la base, donc aussi
+    /// contre un autre serveur. Deja dans une transaction : rien de plus.
+    /// `ok()` faux : le verrou n'a pas pu etre pris (base occupee au-dela du
+    /// delai) ; l'appelant refuse.
+    pub fn write_tx(&self) -> WriteTx<'_> {
+        if !self.conn.is_autocommit() {
+            return WriteTx {
+                store: self,
+                began: false,
+                ok: true,
+            };
+        }
+        let began = self.conn.execute_batch("BEGIN IMMEDIATE").is_ok();
+        WriteTx {
+            store: self,
+            began,
+            ok: began,
+        }
+    }
+
     pub fn save_audit_entry(&self, entry: &AuditEntry) -> Result<(), rusqlite::Error> {
+        self.insert_audit_entry(entry).map(|_| ())
+    }
+
+    /// Ecrit un maillon ; vrai s'il a ete ecrit (faux : deja present).
+    fn insert_audit_entry(&self, entry: &AuditEntry) -> Result<bool, rusqlite::Error> {
         let signature = self.audit_signer.as_ref().map(|AuditSigner { key, .. }| {
             key.sign_hex(
                 crate::server::server_key::audit_message(
@@ -4479,13 +4534,101 @@ impl AdnStore {
                 entry.seq, entry.hash
             );
         }
-        Ok(())
+        Ok(rows_affected > 0)
     }
 
     /// Charge toute la chaine d'audit persistee depuis `audit_trail`, du
     /// plus ancien au plus recent -- utilise au demarrage du serveur pour
     /// que `seq`/`parent_hash` survivent a un redemarrage reel (voir
     /// `server/mod.rs::with_data_path`).
+    /// Ajoute un maillon a la chaine d'audit, partagee entre serveurs
+    /// (2026-12-22). Dans UNE transaction d'ecriture (`BEGIN IMMEDIATE`, ou
+    /// celle de l'appelant) : rattrape les maillons ecrits par un autre
+    /// processus sur la meme base, verifie qu'ils suivent la tete connue,
+    /// puis calcule et ecrit le nouveau. Avant, chaque serveur gardait la tete
+    /// en memoire : un second serveur reprenait un `seq` deja pris, et
+    /// `INSERT OR IGNORE` perdait son maillon sans erreur.
+    /// Un maillon qui n'a pas pu etre ecrit est une erreur (`chain_conflict`).
+    pub fn append_audit(
+        &self,
+        chain: &mut HashChain,
+        payload: &crate::server::parser::AmthePayload,
+    ) -> Result<(AuditEntry, bool), rusqlite::Error> {
+        let began = self.conn.is_autocommit() && self.conn.execute_batch("BEGIN IMMEDIATE").is_ok();
+        let out = self.append_audit_in_tx(chain, payload);
+        if began {
+            match &out {
+                Ok(_) => self.conn.execute_batch("COMMIT")?,
+                Err(_) => {
+                    let _ = self.conn.execute_batch("ROLLBACK");
+                }
+            }
+        }
+        out
+    }
+
+    fn append_audit_in_tx(
+        &self,
+        chain: &mut HashChain,
+        payload: &crate::server::parser::AmthePayload,
+    ) -> Result<(AuditEntry, bool), rusqlite::Error> {
+        self.catch_up_chain(chain)?;
+        let (entry, replay) = chain.append_with_replay_flag(payload);
+        if !replay && !self.insert_audit_entry(&entry)? {
+            // Le maillon n'a pas ete ecrit : on le retire de la memoire, pour
+            // ne jamais annoncer un maillon absent de la base.
+            chain.entries.pop();
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
+                Some("chain_conflict: audit entry not written".into()),
+            ));
+        }
+        Ok((entry, replay))
+    }
+
+    /// Ajoute a `chain` les maillons de la base posterieurs a sa tete, en
+    /// verifiant chaque lien. Un maillon qui ne suit pas est une erreur.
+    pub fn catch_up_chain(&self, chain: &mut HashChain) -> Result<usize, rusqlite::Error> {
+        let after: i64 = chain.entries.last().map(|e| e.seq as i64).unwrap_or(-1);
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT seq, hash, parent_hash, sender, receiver, purpose
+             FROM audit_trail WHERE seq > ?1 ORDER BY seq",
+        )?;
+        let rows = stmt
+            .query_map([after], |row| {
+                Ok(AuditEntry {
+                    hash: row.get(1)?,
+                    parent_hash: row.get(2)?,
+                    sender: row.get(3)?,
+                    receiver: row.get(4)?,
+                    purpose: row.get(5)?,
+                    seq: row.get(0)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let n = rows.len();
+        for e in rows {
+            let (want_seq, want_parent) = chain
+                .entries
+                .last()
+                .map(|l| (l.seq + 1, l.hash.clone()))
+                .unwrap_or((0, "root".to_string()));
+            if e.seq != want_seq || e.parent_hash != want_parent {
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT),
+                    Some(format!(
+                        "chain_conflict: seq {} does not follow the known head (seq {}, parent {})",
+                        e.seq,
+                        want_seq,
+                        &want_parent[..want_parent.len().min(23)]
+                    )),
+                ));
+            }
+            chain.entries.push(e);
+        }
+        Ok(n)
+    }
+
     pub fn load_chain(&self) -> Result<HashChain, rusqlite::Error> {
         let mut chain = HashChain::new();
 
@@ -4894,6 +5037,21 @@ impl AdnStore {
             out.push(r?);
         }
         Ok(out)
+    }
+
+    /// Vrai si une AUTRE connexion a ecrit dans la base depuis l'appel
+    /// precedent (`PRAGMA data_version`, 2026-12-22). Le premier appel donne
+    /// vrai : l'etat en memoire est alors rafraichi une fois de plus. Une
+    /// erreur de lecture donne vrai aussi (rafraichir est sans danger).
+    pub fn changed_elsewhere(&self) -> bool {
+        let v: i64 = self
+            .conn
+            .query_row("PRAGMA data_version", [], |r| r.get(0))
+            .unwrap_or(-2);
+        let prev = self
+            .seen_version
+            .swap(v, std::sync::atomic::Ordering::SeqCst);
+        v == -2 || prev != v
     }
 
     /// Tous les emergence_proofs enregistres, du plus ancien au plus recent.
@@ -8676,5 +8834,83 @@ mod tests {
             results[0].1, searchable,
             "Retrieved payload should match original"
         );
+    }
+
+    fn payload(sender: &str, n: u32) -> crate::server::parser::AmthePayload {
+        let mut meta = HashMap::new();
+        meta.insert("encoder".to_string(), "t".to_string());
+        meta.insert("produced_by".to_string(), "t".to_string());
+        let mut intent = HashMap::new();
+        intent.insert("purpose".to_string(), "inform".to_string());
+        intent.insert("sender".to_string(), sender.to_string());
+        intent.insert("receiver".to_string(), "server".to_string());
+        intent.insert("msg_id".to_string(), format!("m{n}"));
+        crate::server::parser::AmthePayload {
+            version: "v5.0.0".to_string(),
+            mode: "A".to_string(),
+            meta,
+            intent,
+            relations: vec![],
+            defines: vec![],
+            parse_warnings: vec![],
+            guardrail_reports: vec![],
+            scope_lock: None,
+            error_signal_request: None,
+            uncertainty: vec![],
+            raw: String::new(),
+        }
+    }
+
+    /// Deux serveurs sur une meme base (2026-12-22) : chacun garde sa chaine
+    /// en memoire, mais chaque ajout rattrape d'abord les maillons de l'autre.
+    /// Aucun maillon perdu, `seq` continus, chaque parent est le precedent.
+    #[test]
+    fn two_processes_on_one_database_keep_one_unbroken_chain() {
+        let dir = std::env::temp_dir().join(format!("amthe_chain_two_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("amthe_adn.db");
+        let path = path.to_str().unwrap();
+        let a = AdnStore::open(path).unwrap();
+        let b = AdnStore::open(path).unwrap();
+        let (mut ca, mut cb) = (a.load_chain().unwrap(), b.load_chain().unwrap());
+        let mut hashes = Vec::new();
+        for n in 0..10 {
+            let (store, chain, who) = if n % 3 == 0 {
+                (&b, &mut cb, "b")
+            } else {
+                (&a, &mut ca, "a")
+            };
+            let (e, replay) = store.append_audit(chain, &payload(who, n)).unwrap();
+            assert!(!replay);
+            assert_eq!(e.seq, n as u64, "seq continu");
+            hashes.push(e.hash);
+        }
+        let on_disk = AdnStore::open(path).unwrap().load_chain().unwrap();
+        assert_eq!(on_disk.entries.len(), 10, "aucun maillon perdu");
+        for (i, e) in on_disk.entries.iter().enumerate() {
+            assert_eq!(e.hash, hashes[i]);
+            let parent = if i == 0 {
+                "root".to_string()
+            } else {
+                hashes[i - 1].clone()
+            };
+            assert_eq!(e.parent_hash, parent);
+        }
+        // Un renvoi deja ecrit par l'autre processus reste un renvoi.
+        let (e, replay) = a.append_audit(&mut ca, &payload("b", 0)).unwrap();
+        assert!(replay);
+        assert_eq!(e.seq, 0);
+        // Un maillon de la base qui ne suit pas la tete connue : refus.
+        b.conn
+            .execute(
+                "INSERT INTO audit_trail (seq, hash, parent_hash, sender, receiver, purpose)
+                 VALUES (10, 'sha256:forged', 'sha256:not_the_head', 'x', 'server', 'inform')",
+                [],
+            )
+            .unwrap();
+        let err = a.append_audit(&mut ca, &payload("a", 99)).unwrap_err();
+        assert!(err.to_string().contains("chain_conflict"), "{err}");
+        assert_eq!(ca.entries.len(), 10, "rien ajoute en memoire");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

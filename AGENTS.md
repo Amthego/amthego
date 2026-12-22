@@ -3380,3 +3380,20 @@ something is unused.
   argument as before. Shared vectors: `conformance/vectors.json`,
   `server_keys`; each SDK's conformance test runs every `binding` case under
   each key list.
+
+## Several servers on one SQLite file (2026-12-22)
+
+- `AMTHE_SHARED_DATABASE=1`: `main` takes a SHARED lock (`server_lock(db, true)`);
+  without it, an exclusive lock. They never mix.
+- Every audit entry goes through `AdnStore::append_audit(&mut chain, &payload)`:
+  never `chain.append*` then `save_audit_entry` again. Lock order everywhere:
+  `adn_store`, then `chain`, then `agent_registry`.
+- `sync_with_peers(ctx)` (handler.rs) runs before each message's signature
+  check: if `changed_elsewhere()` (`PRAGMA data_version`), it reloads the
+  agent registry and catches up the chain. Only the handler calls
+  `changed_elsewhere()` (it consumes the change flag); REST uses
+  `catch_up_chain` directly.
+- The cap decision holds `store.write_tx()` (BEGIN IMMEDIATE) from reading the
+  totals to recording the amount; `!write_tx.ok()` refuses with `store_busy`.
+- Tests: `sdk/python/test_shared_database_live.py`. Report:
+  `docs/RED_TEAM_2026-12-22_MULTI.md`.

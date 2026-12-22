@@ -163,6 +163,17 @@ pub struct ApiState {
     pub sigma_calibrator: Arc<Mutex<SigmaCalibrator>>,
 }
 
+/// La chaine d'audit, avec les maillons qu'un autre serveur de la meme base a
+/// pu ecrire (2026-12-22). Base puis chaine : le meme ordre que le handler.
+async fn chain_snapshot(state: &ApiState) -> audit::HashChain {
+    let store = state.adn_store.lock().await;
+    let mut chain = state.chain.lock().await;
+    if let Err(e) = store.catch_up_chain(&mut chain) {
+        log::error!("[REST] chaine d'audit : {e}");
+    }
+    chain.clone()
+}
+
 /// Health check endpoint
 async fn health_check(State(state): State<ApiState>) -> impl IntoResponse {
     let adn_store = state.adn_store.lock().await;
@@ -380,7 +391,7 @@ async fn graph_inputs(
 /// pendant toute la construction du `GraphifyPayload` -- cette derniere
 /// n'a besoin d'aucun etat partage apres le snapshot.
 async fn graphify_export(State(state): State<ApiState>) -> impl IntoResponse {
-    let chain_snapshot = { state.chain.lock().await.clone() };
+    let chain_snapshot = chain_snapshot(&state).await;
     let exporter = GraphifyExporter::new(chain_snapshot);
     let payload = {
         let (rows, prov, keys) = graph_inputs(&state).await;
@@ -394,7 +405,7 @@ async fn graphify_export(State(state): State<ApiState>) -> impl IntoResponse {
 /// delegue a `GraphifyExporter::get_graph_stats`, deja teste en isolation
 /// mais jusqu'ici jamais appele depuis une route reelle.
 async fn graphify_stats(State(state): State<ApiState>) -> impl IntoResponse {
-    let chain_snapshot = { state.chain.lock().await.clone() };
+    let chain_snapshot = chain_snapshot(&state).await;
     let exporter = GraphifyExporter::new(chain_snapshot);
     let payload = {
         let (rows, prov, keys) = graph_inputs(&state).await;
@@ -438,7 +449,7 @@ async fn graphify_filter(
     State(state): State<ApiState>,
     Query(params): Query<GraphifyQueryParams>,
 ) -> impl IntoResponse {
-    let chain_snapshot = { state.chain.lock().await.clone() };
+    let chain_snapshot = chain_snapshot(&state).await;
     let exporter = GraphifyExporter::new(chain_snapshot);
     let payload = {
         let (rows, prov, keys) = graph_inputs(&state).await;
@@ -467,7 +478,7 @@ async fn graphify_search(
     State(state): State<ApiState>,
     Query(params): Query<GraphifyQueryParams>,
 ) -> impl IntoResponse {
-    let chain_snapshot = { state.chain.lock().await.clone() };
+    let chain_snapshot = chain_snapshot(&state).await;
     let exporter = GraphifyExporter::new(chain_snapshot);
     let payload = {
         let (rows, prov, keys) = graph_inputs(&state).await;
@@ -491,7 +502,7 @@ async fn graphify_traverse(
     State(state): State<ApiState>,
     Query(params): Query<GraphifyQueryParams>,
 ) -> impl IntoResponse {
-    let chain_snapshot = { state.chain.lock().await.clone() };
+    let chain_snapshot = chain_snapshot(&state).await;
     let exporter = GraphifyExporter::new(chain_snapshot);
     let payload = {
         let (rows, prov, keys) = graph_inputs(&state).await;

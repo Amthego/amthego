@@ -311,6 +311,43 @@ impl std::ops::Deref for Reg<'_> {
     }
 }
 
+/// Plusieurs serveurs sur une meme base (2026-12-22) : si une AUTRE
+/// connexion a ecrit depuis la derniere fois (`PRAGMA data_version`), recharge
+/// le registre des agents depuis la base et rattrape la chaine d'audit. Sans
+/// cela, un agent enregistre ou dont la cle a change sur un autre serveur
+/// gardait ici son ancienne cle, encore acceptee. Ordre des verrous : base,
+/// puis chaine, puis registre.
+pub(crate) async fn sync_with_peers(ctx: &ServerContext) {
+    let agents = {
+        let store = ctx.adn_store.lock().await;
+        if !store.changed_elsewhere() {
+            return;
+        }
+        {
+            let mut chain = ctx.chain.lock().await;
+            if let Err(e) = store.catch_up_chain(&mut chain) {
+                error!("[Handler] chaine d'audit : {e}");
+            }
+        }
+        store.load_agents()
+    };
+    match agents {
+        Ok(rows) => {
+            let mut reg = ctx.agent_registry.write().await;
+            for (name, version, capabilities, trust_score, public_key) in rows {
+                reg.register(crate::agent_discovery::AgentCard {
+                    name,
+                    version,
+                    capabilities,
+                    trust_score,
+                    public_key,
+                });
+            }
+        }
+        Err(e) => error!("[Handler] registre des agents non recharge : {e}"),
+    }
+}
+
 async fn registry_for<'a>(ctx: &'a ServerContext, as_of: Option<&AsOf>) -> Reg<'a> {
     match as_of {
         Some(a) => Reg::At(registry_at(ctx, a.seq).await),
@@ -1701,6 +1738,10 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // sert desormais aux deux besoins (signature_required ET la
                     // comparaison de cle) au lieu de deux lookups separes comme avant.
                     let embedded_pubkey = payload.meta.get("public_key").cloned();
+                    // Un autre serveur a pu ecrire dans la meme base (2026-12-22) :
+                    // registre des agents et tete de chaine rafraichis avant
+                    // toute decision.
+                    sync_with_peers(&ctx).await;
                     let registered_pubkey_for_sender = {
                         let reg = ctx.agent_registry.read().await; // STEP 2a: lecture seule, 100+ msg/sec
                         reg.agents
@@ -4564,16 +4605,13 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         }
                         let response = match outcome {
                             Ok(fields) => {
-                                let (entry, _) =
-                                    { ctx.chain.lock().await.append_with_replay_flag(&payload) };
-                                {
+                                let entry = {
+                                    // Base puis chaine : le meme ordre partout.
                                     let store = ctx.adn_store.lock().await;
-                                    if let Err(e) = store.save_audit_entry(&entry) {
-                                        error!(
-                                            "[Handler] {}: save_audit_entry failed: {}",
-                                            purpose, e
-                                        );
-                                    }
+                                    let (entry, _) = {
+                                        let mut chain = ctx.chain.lock().await;
+                                        store.append_audit(&mut chain, &payload)?
+                                    };
                                     if let Err(e) = store.put(
                                         &entry.hash,
                                         &raw_payload,
@@ -4586,7 +4624,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     ) {
                                         error!("[Handler] {}: put failed: {}", purpose, e);
                                     }
-                                }
+                                    entry
+                                };
                                 warn!("[Handler] {} by '{}': {}", purpose, sender, fields);
                                 let done = match purpose.as_str() {
                                     "key_revoke" => "key_revoked",
@@ -5147,6 +5186,11 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // MEME verrou. Sinon deux demandes simultanees pourraient
                             // chacune passer sous le plafond et le depasser ensemble.
                             let store = ctx.adn_store.lock().await;
+                            // Entre serveurs sur une meme base (2026-12-22) : le verrou
+                            // ci-dessus ne vaut que dans ce processus. Une transaction
+                            // d'ecriture couvre la lecture des totaux, la decision et
+                            // l'inscription du montant ; sans elle, refus.
+                            let write_tx = store.write_tx();
                             // Historique lu SEULEMENT si une regle de cette action s'en sert
                             // (2026-12-05, scripts/load_benchmark.py) : le relire a chaque
                             // demande coutait de plus en plus cher a mesure qu'il grandit.
@@ -5187,6 +5231,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             };
                             let d = if cumulative_unreadable {
                                 refuse("store_error", "cumulative_state", d)
+                            } else if !write_tx.ok() {
+                                refuse("store_busy", "cumulative_state", d)
                             } else {
                                 d
                             };
@@ -6145,13 +6191,13 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 d
                             }
                         };
-                        let (entry, _) =
-                            { ctx.chain.lock().await.append_with_replay_flag(&payload) };
-                        // Maillon d'audit, message et decision : une seule transaction.
-                        ctx.adn_store.lock().await.batch(|store| {
-                            if let Err(e) = store.save_audit_entry(&entry) {
-                                error!("[Handler] action_request: save_audit_entry failed: {}", e);
-                            }
+                        // Maillon d'audit, message et decision : une seule transaction,
+                        // qui rattrape d'abord les maillons d'un autre serveur
+                        // (2026-12-22). Base puis chaine : le meme ordre partout.
+                        let store_guard = ctx.adn_store.lock().await;
+                        let mut chain_guard = ctx.chain.lock().await;
+                        let entry = store_guard.batch(|store| {
+                            let (entry, _) = store.append_audit(&mut chain_guard, &payload)?;
                             if let Err(e) = store.put(
                                 &entry.hash,
                                 &raw_payload,
@@ -6182,7 +6228,10 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     error!("[Handler] record_decision failed: {}", e);
                                 }
                             }
-                        });
+                            Ok::<_, rusqlite::Error>(entry)
+                        })?;
+                        drop(chain_guard);
+                        drop(store_guard);
                         if let Some(a) = action
                             .as_deref()
                             .filter(|a| super::action_authorization::is_valid_action(a))
@@ -7514,28 +7563,14 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
 
                     // AUDIT: le serveur (orchestrateur) calcule le vrai SHA-256.
                     // L'agent envoie PARENT_HASH=root; on le remplace ici.
-                    let (entry, is_replay) =
-                        { ctx.chain.lock().await.append_with_replay_flag(&payload) };
-
-                    // Persistance de la chaine (Couche 5/8, cable live le
-                    // 2026-09-04). Sans cet appel, `chain.append()` ci-dessus
-                    // reste PUREMENT en memoire et un redemarrage du serveur
-                    // romprait silencieusement la continuite seq/parent_hash,
-                    // alors meme que adn_store.put() (plus bas) persiste deja
-                    // le payload avec ce meme hash. Echec loggue, jamais
-                    // bloquant -- meme politique que le reste du pipeline de
-                    // stockage (adn_store.put/put_relations ci-dessous).
-                    // Depuis la fusion du 2026-09-04 (ex server/audit_store.rs,
-                    // deuxieme Connection SQLite vers le meme fichier), cet
-                    // appel passe par adn_store -- une seule Connection, un
-                    // seul verrou. adn_store n'est tenu nulle part ailleurs a
-                    // ce point du pipeline, donc pas de double-lock ici.
-                    if let Err(e) = ctx.adn_store.lock().await.save_audit_entry(&entry) {
-                        error!(
-                            "[Handler] adn_store.save_audit_entry failed (chain persistence): {}",
-                            e
-                        );
-                    }
+                    // Rattrape les maillons d'un autre serveur puis ecrit, dans une
+                    // transaction (2026-12-22). Un maillon non ecrit coupe la
+                    // connexion : jamais de reponse pour un maillon absent.
+                    let (entry, is_replay) = {
+                        let store = ctx.adn_store.lock().await;
+                        let mut chain = ctx.chain.lock().await;
+                        store.append_audit(&mut chain, &payload)?
+                    };
 
                     // STEP 3: Extract routing info
                     let receiver = payload

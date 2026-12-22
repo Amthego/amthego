@@ -146,3 +146,63 @@ def test_server_key_rotation_keeps_the_history(workdir, monkeypatch, tmp_path):
     if up:
         stop(proc)
     assert not up
+
+
+def test_rotation_without_a_gap_with_a_guard_holding_both_keys(workdir, monkeypatch, tmp_path):
+    """Rotation de bout en bout (2026-12-22) : un garde qui tient l'ancienne ET
+    la nouvelle cle accepte le jeton delivre avant la rotation et celui delivre
+    apres, hors ligne et en ligne ; un jeton n'est execute qu'une fois ; une
+    troisieme cle n'est pas acceptee."""
+    from amthe_guard import AmtheGuard, Unauthorized
+    name = f"bot_{uuid.uuid4().hex[:8]}"
+    proc, up = start(workdir)
+    assert up
+    try:
+        bot = agent(monkeypatch, tmp_path / "bot", name)
+        assert bot.register()
+        before = [bot.authorize("read_logs") for _ in range(3)]
+    finally:
+        stop(proc)
+    old_key = (workdir / "amthe_adn.db.server_key.pub").read_text().strip()
+    rot = subprocess.run([str(BINARY), "--rotate-server-key"], cwd=workdir, env=BASE_ENV, capture_output=True, text=True, timeout=60)
+    assert rot.returncode == 0, rot.stderr[-1500:]
+    new_key = (workdir / "amthe_adn.db.server_key.pub").read_text().strip()
+    both = f"{old_key},{new_key}"
+    proc, up = start(workdir, {"AMTHE_SERVER_PUBLIC_KEY": new_key})
+    assert up, (workdir / "server.log").read_text()[-2000:]
+    try:
+        bot = agent(monkeypatch, tmp_path / "bot", name)
+        after = [bot.authorize("read_logs") for _ in range(2)]
+        kw = dict(require_proof=False, require_args=False)
+        # Hors ligne : les deux epoques passent sous les deux cles, une fois.
+        offline = AmtheGuard(both, **kw)
+        for t in (before[0], after[0]):
+            assert offline.run(t, "read_logs", lambda: "ok") == "ok"
+            with pytest.raises(Unauthorized, match="already_used"):
+                offline.run(t, "read_logs", lambda: "ok")
+        # Une seule cle : l'autre epoque est refusee.
+        with pytest.raises(Unauthorized, match="bad_signature"):
+            AmtheGuard(new_key, **kw).check(before[1], "read_logs")
+        with pytest.raises(Unauthorized, match="bad_signature"):
+            AmtheGuard(old_key, **kw).check(after[1], "read_logs")
+        # Une troisieme cle, valide mais etrangere : rien ne passe.
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives import serialization
+        third = Ed25519PrivateKey.generate().public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
+        with pytest.raises(Unauthorized, match="bad_signature"):
+            AmtheGuard(third, **kw).check(after[1], "read_logs")
+        # En ligne : le serveur (nouvelle cle) signe le statut et consomme,
+        # pour le jeton d'avant comme pour celui d'apres.
+        online = AmtheGuard(both, online=("127.0.0.1", PORT), **kw)
+        for t in (before[1], after[1]):
+            assert online.run(t, "read_logs", lambda: "ok") == "ok"
+        fresh = AmtheGuard(both, online=("127.0.0.1", PORT), **kw)
+        with pytest.raises(Unauthorized, match="used"):
+            fresh.run(before[1], "read_logs", lambda: "ok")
+        # Un garde en ligne qui ne tient que l'ancienne cle : le jeton d'avant
+        # passe la signature, mais le statut est signe par la nouvelle cle.
+        with pytest.raises(Unauthorized, match="status_unavailable"):
+            AmtheGuard(old_key, online=("127.0.0.1", PORT), **kw).run(before[2], "read_logs", lambda: "ok")
+    finally:
+        stop(proc)

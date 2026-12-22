@@ -782,6 +782,13 @@ mod tests {
 /// Le verrou est local a la machine : sur un systeme de fichiers reseau, il
 /// peut ne pas proteger deux machines.
 pub fn single_server_lock(db_path: &str) -> Result<std::fs::File, String> {
+    server_lock(db_path, false)
+}
+
+/// `shared` (AMTHE_SHARED_DATABASE=1, 2026-12-22) : verrou PARTAGE. Plusieurs
+/// serveurs partages coexistent ; un serveur exclusif et un serveur partage,
+/// jamais (l'exclusif ne rattrape pas la chaine des autres).
+pub fn server_lock(db_path: &str, shared: bool) -> Result<std::fs::File, String> {
     let path = format!("{db_path}.server.lock");
     let f = std::fs::OpenOptions::new()
         .create(true)
@@ -789,7 +796,12 @@ pub fn single_server_lock(db_path: &str) -> Result<std::fs::File, String> {
         .write(true)
         .open(&path)
         .map_err(|e| format!("{path} : {e}"))?;
-    match f.try_lock() {
+    let got = if shared {
+        f.try_lock_shared()
+    } else {
+        f.try_lock()
+    };
+    match got {
         Ok(()) => Ok(f),
         Err(std::fs::TryLockError::WouldBlock) => Err(format!(
             "un autre serveur utilise deja cette base ({path} est verrouille). \
@@ -811,7 +823,21 @@ mod single_server_lock_tests {
         let first = super::single_server_lock(db).unwrap();
         let err = super::single_server_lock(db).unwrap_err();
         assert!(err.contains("un autre serveur"), "{err}");
+        assert!(
+            super::server_lock(db, true).is_err(),
+            "partage pendant un exclusif"
+        );
         drop(first);
+        super::single_server_lock(db).unwrap();
+        // Plusieurs partages ensemble ; pas d'exclusif tant qu'il en reste un.
+        let (s1, s2) = (
+            super::server_lock(db, true).unwrap(),
+            super::server_lock(db, true).unwrap(),
+        );
+        assert!(super::single_server_lock(db).is_err());
+        drop(s1);
+        assert!(super::single_server_lock(db).is_err());
+        drop(s2);
         super::single_server_lock(db).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
