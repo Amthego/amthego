@@ -134,12 +134,31 @@ fn vector_auth(t: &serde_json::Value) -> Authorization {
 
 #[test]
 fn binding_vectors_match_the_server() {
+    let v = vectors();
+    run_binding(&v, v["token"]["server_public_key"].as_str().unwrap(), None);
+}
+
+/// Plusieurs cles du serveur (2026-12-22) : memes verdicts, ou
+/// bad_signature, ou pas de garde.
+#[test]
+fn server_keys_vectors_match_the_server() {
+    use amthe_parser::server::guard::Guard;
+    let v = vectors();
+    for k in v["server_keys"]["cases"].as_array().unwrap() {
+        let keys = k["keys"].as_str().unwrap();
+        match k["expect"].as_str().unwrap() {
+            "bad_key" => assert!(Guard::new(keys).is_err(), "{}", k["case"]),
+            "same" => run_binding(&v, keys, None),
+            other => run_binding(&v, keys, Some(other)),
+        }
+    }
+}
+
+fn run_binding(v: &serde_json::Value, server: &str, force: Option<&str>) {
     use amthe_parser::server::guard::{parse_args, Call, Guard, Token};
     use amthe_parser::server::server_key::proof_message;
     use sha2::{Digest, Sha256};
-    let v = vectors();
     let b = &v["binding"];
-    let server = v["token"]["server_public_key"].as_str().unwrap();
     let bound = vector_auth(&b["bound"]);
     let body_hash = hex::encode(Sha256::digest(br#"{"amount":80,"order_id":42}"#));
     assert_eq!(
@@ -174,7 +193,8 @@ fn binding_vectors_match_the_server() {
             Ok(()) => "ok",
             Err(e) => e.as_str(),
         };
-        assert_eq!(got, c["expect"].as_str().unwrap(), "{}", c["case"]);
+        let want = force.unwrap_or_else(|| c["expect"].as_str().unwrap());
+        assert_eq!(got, want, "{} [{server}]", c["case"]);
     }
 }
 

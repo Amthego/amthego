@@ -390,7 +390,7 @@ function headerValue(h: HeaderSource | null | undefined, name: string): string |
 }
 
 export class AmtheGuard {
-  private readonly key: string;
+  private readonly keys: string[];
   private readonly skew: number;
   private readonly maxAge: number;
   private readonly clock: () => number;
@@ -409,8 +409,11 @@ export class AmtheGuard {
 
   /** `serverPublicKeyHex` : cle publique du serveur, obtenue HORS BANDE (<base>.server_key.pub). */
   constructor(serverPublicKeyHex: string, opts: GuardOptions = {}) {
-    publicKeyFromHex(serverPublicKeyHex);
-    this.key = serverPublicKeyHex.trim();
+    // Plusieurs cles (2026-12-22) : separees par des virgules ou des espaces (rotation de
+    // la cle du serveur, plusieurs serveurs). Une signature est valide sous l'une d'elles.
+    this.keys = serverPublicKeyHex.trim().split(/[\s,]+/).filter((k) => k);
+    if (this.keys.length === 0) publicKeyFromHex("");
+    for (const k of this.keys) publicKeyFromHex(k);
     this.skew = opts.skew ?? 5;
     this.clock = opts.clock ?? (() => Date.now() / 1000);
     this.online = opts.online ?? onlineFromEnv();
@@ -440,6 +443,10 @@ export class AmtheGuard {
 
   /** Records a run step in `replayDir`; "" when it is new. Synchronous on
    *  purpose: no other run of this process can slip in between. */
+  private verifyAny(msg: Uint8Array, signature: string): boolean {
+    return this.keys.some((k) => verifyHex(msg, signature, k));
+  }
+
   private claimStep(key: string, keep: number, now: number): "" | "already_used" | "replay_store_unavailable" {
     try {
       mkdirSync(this.replayDir, { recursive: true, mode: 0o700 });
@@ -558,7 +565,7 @@ export class AmtheGuard {
     if (consume && f.consume !== "true") return "status_unavailable";
     const msg = Buffer.from(`amthe-token-status-v1\naudit_hash=${t.audit_hash}\nstatus=${f.status}\nnonce=${nonce}\nchecked_at=${f.checked_at}`
       + (consume ? "\nconsume=true" : ""), "utf8");
-    if (!verifyHex(msg, f.signature ?? "", this.key)) return "status_unavailable";
+    if (!this.verifyAny(msg, f.signature ?? "")) return "status_unavailable";
     if (f.status === "used") return "already_used";
     return (["valid", "expired", "revoked", "stopped", "unknown", "policy_changed"] as const).find((v) => v === f.status) ?? "status_unavailable";
   }
@@ -567,7 +574,7 @@ export class AmtheGuard {
   check(t: AuthorizationToken | null | undefined, action: string, agent?: string | null, amount?: string | number | null,
         proof?: string | null, body: Buffer | string = "", args?: unknown): void {
     if (!t) throw new Unauthorized("no_token");
-    if (!isSingleLine(t) || !verifyHex(tokenMessage(t), t.signature, this.key)) throw new Unauthorized("bad_signature");
+    if (!isSingleLine(t) || !this.verifyAny(tokenMessage(t), t.signature)) throw new Unauthorized("bad_signature");
     if (t.action !== action) throw new Unauthorized("wrong_action");
     if (agent !== undefined && agent !== null && t.agent !== agent) throw new Unauthorized("wrong_agent");
     const tokenHas = t.amount !== undefined && t.amount !== null;

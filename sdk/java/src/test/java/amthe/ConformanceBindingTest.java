@@ -35,8 +35,28 @@ class ConformanceBindingTest {
     @SuppressWarnings("unchecked")
     void bindingVectors() throws Exception {
         Map<String, Object> v = VectorsTest.vectors();
+        runBinding(v, (String) ((Map<String, Object>) v.get("token")).get("server_public_key"), null);
+    }
+
+    /** Several server keys (2026-12-22): same verdicts, or bad_signature, or no guard. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void serverKeysVectors() throws Exception {
+        Map<String, Object> v = VectorsTest.vectors();
+        for (Object o : (List<Object>) ((Map<String, Object>) v.get("server_keys")).get("cases")) {
+            Map<String, Object> k = (Map<String, Object>) o;
+            String keys = (String) k.get("keys"), expect = (String) k.get("expect");
+            if (expect.equals("bad_key")) {
+                org.junit.jupiter.api.Assertions.assertThrows(Exception.class, () -> new Guard(keys), (String) k.get("case"));
+            } else {
+                runBinding(v, keys, expect.equals("same") ? null : expect);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    static void runBinding(Map<String, Object> v, String server, String force) throws Exception {
         Map<String, Object> b = (Map<String, Object>) v.get("binding");
-        String server = (String) ((Map<String, Object>) v.get("token")).get("server_public_key");
         Token bound = token(b.get("bound")), unbound = token(b.get("unbound"));
         assertEquals(b.get("proof_message"),
                 new String(bound.proofMessage("{\"amount\":80,\"order_id\":42}".getBytes(StandardCharsets.UTF_8)), StandardCharsets.UTF_8));
@@ -58,7 +78,7 @@ class ConformanceBindingTest {
             } catch (Unauthorized e) {
                 got = e.reason;
             }
-            assertEquals(c.get("expect"), got, (String) c.get("case"));
+            assertEquals(force != null ? force : c.get("expect"), got, c.get("case") + " [" + server + "]");
         }
     }
 

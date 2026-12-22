@@ -1100,5 +1100,45 @@
    "b": "12345678901234567890123.0",
    "equal": true
   }
- ]
+ ],
+ "server_keys": {
+  "note": "Plusieurs cles du serveur (2026-12-22) : separees par des virgules ou des espaces. 'same' : chaque cas de `binding` donne son verdict ; 'bad_signature' : chaque cas donne bad_signature ; 'bad_key' : le garde refuse d'etre construit.",
+  "cases": [
+   {
+    "case": "autre cle puis la bonne",
+    "keys": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737,a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+    "expect": "same"
+   },
+   {
+    "case": "la bonne puis une autre, espaces",
+    "keys": "  a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0  d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737 ",
+    "expect": "same"
+   },
+   {
+    "case": "virgule et saut de ligne",
+    "keys": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737,\na09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+    "expect": "same"
+   },
+   {
+    "case": "seulement une autre cle",
+    "keys": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+    "expect": "bad_signature"
+   },
+   {
+    "case": "une cle invalide dans la liste",
+    "keys": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0,zz",
+    "expect": "bad_key"
+   },
+   {
+    "case": "cle trop courte dans la liste",
+    "keys": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737 a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4",
+    "expect": "bad_key"
+   },
+   {
+    "case": "liste vide",
+    "keys": " , ",
+    "expect": "bad_key"
+   }
+  ]
+ }
 }

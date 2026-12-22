@@ -34,7 +34,7 @@ public final class Guard {
         public Call resolvers(Map<String, Snapshot.Resolver> r) { resolvers = r; return this; }
     }
 
-    private final String key;
+    private final java.util.List<String> keys;
     public double skew = 5;
     /** Refuse (expired) a token issued more than this many seconds ago, whatever its expiry (2026-12-19).
      *  Shortens the window in which an offline guard still accepts a token after a revocation or a stop.
@@ -85,6 +85,11 @@ public final class Guard {
         int p = port.matches("[0-9]{1,5}") ? Integer.parseInt(port) : -1;
         if (p <= 0 || p > 65535) return new Object[] {"invalid-AMTHE_GUARD_ONLINE.invalid", 1};
         return new Object[] {host, p};
+    }
+
+    private boolean verifyAny(byte[] msg, String signature) {
+        for (String k : keys) if (Signing.verifyHex(msg, signature, k)) return true;
+        return false;
     }
 
     private static java.nio.file.Path replayFile(String dir, String key) {
@@ -239,8 +244,13 @@ public final class Guard {
     }
 
     public Guard(String serverPublicKeyHex) {
-        Signing.publicKeyFromHex(serverPublicKeyHex);
-        this.key = serverPublicKeyHex.strip();
+        // Several keys (2026-12-22), separated by commas or spaces: a rotation of the server key,
+        // or several servers. A signature is valid under any one.
+        java.util.List<String> ks = new java.util.ArrayList<>();
+        for (String k : serverPublicKeyHex.strip().split("[\\s,]+")) if (!k.isEmpty()) ks.add(k);
+        if (ks.isEmpty()) ks.add("");
+        for (String k : ks) Signing.publicKeyFromHex(k);
+        this.keys = java.util.List.copyOf(ks);
         Object[] o = onlineFromEnv(System.getenv("AMTHE_GUARD_ONLINE"));
         if (o != null) online((String) o[0], (Integer) o[1]);
     }
@@ -296,7 +306,7 @@ public final class Guard {
     public void check(Token t, String action, Call c) throws Unauthorized {
         if (c == null) c = new Call();
         if (t == null) throw new Unauthorized("no_token");
-        if (!t.isSingleLine() || !Signing.verifyHex(t.message(), t.signature, key)) throw new Unauthorized("bad_signature");
+        if (!t.isSingleLine() || !verifyAny(t.message(), t.signature)) throw new Unauthorized("bad_signature");
         if (!t.action.equals(action)) throw new Unauthorized("wrong_action");
         if (c.agent != null && !t.agent.equals(c.agent)) throw new Unauthorized("wrong_agent");
         if (t.amount != null || c.amount != null) {
@@ -402,7 +412,7 @@ public final class Guard {
         if (consume && !"true".equals(f.get("consume"))) return "status_unavailable";
         String msg = "amthe-token-status-v1\naudit_hash=" + t.auditHash + "\nstatus=" + f.get("status") + "\nnonce=" + nonce
             + "\nchecked_at=" + f.get("checked_at") + (consume ? "\nconsume=true" : "");
-        if (!Signing.verifyHex(msg.getBytes(StandardCharsets.UTF_8), f.get("signature"), key)) return "status_unavailable";
+        if (!verifyAny(msg.getBytes(StandardCharsets.UTF_8), f.get("signature"))) return "status_unavailable";
         String st = f.get("status");
         if ("used".equals(st)) return "already_used";
         return switch (st == null ? "" : st) {

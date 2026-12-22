@@ -244,4 +244,48 @@ class ReceiptsOAuthTest {
             server.destroy();
         }
     }
+
+    /** Required evidence (2026-12-22): declared by its source only, compared with the arguments, voided. */
+    @Test
+    void liveRequiredEvidence() throws Exception {
+        assumeTrue(Files.exists(LiveTest.BINARY), "cargo build --bin amthe_parser requis");
+        Path dir = Files.createTempDirectory("amthe_java_ev_");
+        int port = LiveTest.freePort();
+        Process server = LiveTest.start(dir, port, "AMTHE_EVIDENCE_SOURCES=invoice:reader_*",
+            "AMTHE_EVIDENCE_REQUIRED=deliver_*:invoice(invoice_id;to_iban,amount)");
+        try {
+            String key = Files.readString(dir.resolve("amthe_adn.db.server_key.pub")).strip();
+            Agent owner = LiveTest.agent(dir, "owner_ev", port), co = LiveTest.agent(dir, "owner_ev2", port),
+                bot = LiveTest.agent(dir, "bot_ev", port), reader = LiveTest.agent(dir, "reader_ev", port);
+            for (Agent a : List.of(owner, co, bot, reader)) assertTrue(a.register());
+            List<Map<String, String>> rule = List.of(Map.of("type", "PERFORM", "subject", "bot_ev", "object", "deliver_order",
+                "modality", "MAY", "amount_at_most", "1000"));
+            owner.publishPolicy(rule, key, 3);
+            co.publishPolicy(rule, key, 3);
+            assertThrows(PolicyNotConfirmed.class, () -> owner.publishPolicy(rule, "00".repeat(32), 1));
+            String inv = "F-" + UUID.randomUUID();
+            String iban = "FR7630006000011234567890189";
+            java.util.function.IntFunction<String[]> tryPay = amount -> {
+                try {
+                    bot.authorize("deliver_order", new Agent.Options().amount(String.valueOf(amount))
+                        .args(Map.of("invoice_id", inv, "to_iban", iban, "amount", amount)));
+                    return new String[] {"allowed", null};
+                } catch (ActionDenied e) {
+                    return new String[] {e.reason, e.rule};
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            };
+            assertEquals("evidence_missing", tryPay.apply(500)[0]);
+            assertEquals("not_authorized", assertThrows(ControlDenied.class,
+                () -> bot.submitEvidence("invoice", inv, Map.of("to_iban", iban, "amount", 500), null, null)).reason);
+            reader.submitEvidence("invoice", inv, Map.of("to_iban", iban, "amount", 500), null, null);
+            assertEquals(List.of("evidence_mismatch", "evidence:invoice.amount"), List.of(tryPay.apply(900)));
+            assertEquals("allowed", tryPay.apply(500)[0]);
+            reader.voidEvidence("invoice", inv, "facture annulee");
+            assertTrue(!"allowed".equals(tryPay.apply(500)[0]));
+        } finally {
+            server.destroy();
+        }
+    }
 }

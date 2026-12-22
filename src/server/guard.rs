@@ -92,7 +92,9 @@ impl<'a> Call<'a> {
 /// aussi chaque jeton aupres du serveur, partage entre machines, et refuse un
 /// jeton revoque ou sous arret d'urgence.
 pub struct Guard {
-    key: VerifyingKey,
+    /// Plusieurs cles (2026-12-22) : rotation de la cle du serveur, ou
+    /// plusieurs serveurs. Une signature est valide sous l'une d'elles.
+    keys: Vec<VerifyingKey>,
     require_proof: bool,
     require_args: bool,
     skew: u64,
@@ -120,13 +122,23 @@ impl Guard {
     /// `server_public_hex` : la cle publique du serveur, recue hors bande
     /// (`<db>.server_key.pub`), jamais celle qu'une reponse annonce.
     pub fn new(server_public_hex: &str) -> Result<Self, AuthzError> {
-        let bytes: [u8; 32] = hex::decode(server_public_hex.trim())
-            .ok()
-            .and_then(|b| b.try_into().ok())
-            .ok_or(AuthzError::BadKey)?;
-        let key = VerifyingKey::from_bytes(&bytes).map_err(|_| AuthzError::BadKey)?;
+        // Separees par des virgules ou des espaces.
+        let keys = server_public_hex
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|k| !k.is_empty())
+            .map(|k| {
+                let bytes: [u8; 32] = hex::decode(k)
+                    .ok()
+                    .and_then(|b| b.try_into().ok())
+                    .ok_or(AuthzError::BadKey)?;
+                VerifyingKey::from_bytes(&bytes).map_err(|_| AuthzError::BadKey)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if keys.is_empty() {
+            return Err(AuthzError::BadKey);
+        }
         let mut g = Guard {
-            key,
+            keys,
             require_proof: true,
             require_args: true,
             skew: 5,
@@ -302,6 +314,11 @@ impl Guard {
         })
     }
 
+    /// Vrai si l'une des cles du serveur valide `sig`.
+    fn verifies(&self, msg: &[u8], sig: &Signature) -> bool {
+        self.keys.iter().any(|k| k.verify(msg, sig).is_ok())
+    }
+
     /// Verifie le jeton pour cet appel, a l'instant `now` (secondes unix),
     /// SANS le consommer. Ordre de la spec, section 7.3.
     pub fn check_at(&self, t: &Token, call: &Call, now: u64) -> Result<(), AuthzError> {
@@ -313,9 +330,9 @@ impl Guard {
             .ok()
             .and_then(|b| b.try_into().ok())
             .ok_or(AuthzError::BadSignature)?;
-        self.key
-            .verify(a.message().as_bytes(), &Signature::from_bytes(&sig))
-            .map_err(|_| AuthzError::BadSignature)?;
+        if !self.verifies(a.message().as_bytes(), &Signature::from_bytes(&sig)) {
+            return Err(AuthzError::BadSignature);
+        }
         if a.action != call.action {
             return Err(AuthzError::WrongAction);
         }
@@ -481,11 +498,7 @@ impl Guard {
         let sig: Option<[u8; 64]> = hex::decode(get("signature"))
             .ok()
             .and_then(|b| b.try_into().ok());
-        if !sig.is_some_and(|s| {
-            self.key
-                .verify(msg.as_bytes(), &Signature::from_bytes(&s))
-                .is_ok()
-        }) {
+        if !sig.is_some_and(|s| self.verifies(msg.as_bytes(), &Signature::from_bytes(&s))) {
             return "status_unavailable";
         }
         match get("status") {
@@ -1653,6 +1666,61 @@ mod tests {
             })
             .unwrap();
         assert_eq!(latest, far as i64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 2026-12-22 : le garde Rust lit l'heure UNE fois par admission
+    /// (`admit` -> `admit_at(.., unix_now())`) : elle ne change pas entre la
+    /// verification et l'inscription. Ici, elle saute entre les presentations
+    /// (deux jours en arriere, en avant, aller-retour), en memoire et sur un
+    /// fichier partage : le jeton passe une fois au plus.
+    #[test]
+    fn a_clock_that_jumps_between_presentations_never_runs_a_token_twice() {
+        let fx = Fixture::new();
+        let open = || {
+            fx.guard()
+                .allow_unbound_tokens()
+                .allow_unbound_args()
+                .skew(5)
+        };
+        let dir = std::env::temp_dir().join(format!("amthe_jump_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = timed(&fx, "move", 200_000);
+        for (i, jumps) in [
+            vec![200_010, 200_010 - 2 * 86_400],
+            vec![200_010, 200_010 + 2 * 86_400],
+            vec![200_010, 199_900, 200_010],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for durable in [false, true] {
+                let db = dir.join(format!("r{i}.db"));
+                let _ = std::fs::remove_file(&db);
+                let mk = || {
+                    if durable {
+                        open().replay_db(db.to_str().unwrap()).unwrap()
+                    } else {
+                        open()
+                    }
+                };
+                let (g, other) = (mk(), mk());
+                let mut runs = 0;
+                for now in jumps.iter().chain(jumps.iter()) {
+                    if verdict(&g, &t, *now) == "ok" {
+                        runs += 1;
+                    }
+                }
+                if durable {
+                    for _ in 0..3 {
+                        if verdict(&other, &t, 200_010) == "ok" {
+                            runs += 1;
+                        }
+                    }
+                }
+                assert!(runs <= 1, "{jumps:?} durable={durable} : {runs} executions");
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -163,6 +163,8 @@ même mémoire. Il ne s'exécute jamais plus d'une fois.
 
 ## Non fait
 
-- Ce même test en Go, en Java et en Rust.
+- ~~Ce même test en Go, en Java et en Rust.~~ Fait le même jour
+  (`guard_clock_test.go`, `GuardClockTest.java`, `src/server/guard.rs`) :
+  aucun jeton exécuté deux fois.
 - Un répertoire anti-rejeu sur un système de fichiers réseau (NFS) : la
   création exclusive et le renommage atomique y dépendent du montage.

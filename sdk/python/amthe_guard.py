@@ -516,8 +516,14 @@ class AmtheGuard:
         couvre (`stopped`), si le serveur ne le connait pas (`unknown`) ou s'il
         ne repond pas (`status_unavailable`, ferme par defaut). La reponse est
         verifiee sous la cle du serveur, avec un nonce neuf."""
+        # Plusieurs cles (2026-12-22) : separees par des virgules ou des espaces,
+        # pour une rotation de la cle du serveur ou plusieurs serveurs. Une
+        # signature est valide sous l'une d'elles.
+        parts = [p for p in re.split(r"[\s,]+", server_public_key_hex.strip()) if p]
+        if not parts:
+            raise ValueError("cle publique du serveur invalide : vide")
         try:
-            self._key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(server_public_key_hex.strip()))
+            self._keys = [Ed25519PublicKey.from_public_bytes(bytes.fromhex(p)) for p in parts]
         except ValueError as e:
             raise ValueError(f"cle publique du serveur invalide : {e}") from e
         self.skew, self.clock = skew, clock
@@ -602,7 +608,7 @@ class AmtheGuard:
         if not token.is_single_line():
             raise Unauthorized("bad_signature")
         try:
-            self._key.verify(bytes.fromhex(token.signature), token.message())
+            self._verify(bytes.fromhex(token.signature), token.message())
         except (InvalidSignature, ValueError):
             raise Unauthorized("bad_signature")
         if token.action != action:
@@ -714,10 +720,20 @@ class AmtheGuard:
                     or fields.get("audit_hash") != token.audit_hash \
                     or (consume and fields.get("consume") != "true"):
                 return "status_unavailable"
-            self._key.verify(bytes.fromhex(fields.get("signature", "")), msg.encode())
+            self._verify(bytes.fromhex(fields.get("signature", "")), msg.encode())
         except (InvalidSignature, ValueError):
             return "status_unavailable"
         return status if status in ("valid", "used", "expired", "revoked", "stopped", "unknown", "policy_changed") else "status_unavailable"
+
+    def _verify(self, signature, message):
+        """Leve InvalidSignature si aucune cle du serveur ne valide `signature`."""
+        for k in self._keys:
+            try:
+                k.verify(signature, message)
+                return
+            except InvalidSignature:
+                pass
+        raise InvalidSignature()
 
     def _tls_context(self):
         """Contexte TLS d'apres l'environnement, ou None (TCP en clair)."""

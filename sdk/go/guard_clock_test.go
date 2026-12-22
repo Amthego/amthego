@@ -74,3 +74,50 @@ func TestManipulatedClock(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(bad, "clock"), []byte("x"), 0o600)
 	expect(run(mk(bad), tok("Z", 1000)), "replay_store_unavailable", "clock illisible")
 }
+
+// A clock that jumps DURING a run, between the token check and its record
+// (2026-12-22): whatever the verdict, the token never runs twice, in this
+// guard or in another on the same ReplayDir.
+func TestClockJumpingDuringARunNeverRunsATokenTwice(t *testing.T) {
+	seed := make([]byte, 32)
+	seed[0] = 23
+	priv := ed25519.NewKeyFromSeed(seed)
+	pub := hex.EncodeToString(priv.Public().(ed25519.PublicKey))
+	tk := &Token{Agent: "bot", Action: "pay", RequestID: "move", IssuedAt: 1000, ExpiresAt: 1060,
+		AuditHash: "sha256:" + hex.EncodeToString(make([]byte, 32))}
+	tk.Signature = hex.EncodeToString(ed25519.Sign(priv, TokenMessage(tk)))
+	for _, jumps := range [][]float64{{1010, 1010 - 2*86400}, {1010, 1010 + 2*86400}, {1010, 900, 1010}} {
+		for _, durable := range []bool{false, true} {
+			dir := ""
+			if durable {
+				dir = t.TempDir()
+			}
+			seq := append([]float64(nil), jumps...)
+			g, _ := NewGuard(pub)
+			g.RequireProof, g.RequireArgs, g.Skew, g.ReplayDir = false, false, 5, dir
+			g.Clock = func() float64 {
+				if len(seq) > 1 {
+					v := seq[0]
+					seq = seq[1:]
+					return v
+				}
+				return seq[0]
+			}
+			runs := 0
+			for i := 0; i < 3; i++ {
+				_ = g.Run(tk, "pay", func() error { runs++; return nil }, CheckOptions{})
+			}
+			if durable {
+				o, _ := NewGuard(pub)
+				o.RequireProof, o.RequireArgs, o.Skew, o.ReplayDir = false, false, 5, dir
+				o.Clock = func() float64 { return 1010 }
+				for i := 0; i < 3; i++ {
+					_ = o.Run(tk, "pay", func() error { runs++; return nil }, CheckOptions{})
+				}
+			}
+			if runs > 1 {
+				t.Fatalf("%v durable=%v : %d executions", jumps, durable, runs)
+			}
+		}
+	}
+}

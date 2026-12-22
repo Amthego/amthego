@@ -38,6 +38,13 @@ type bindingFile struct {
 			Expect       string  `json:"expect"`
 		} `json:"cases"`
 	} `json:"binding"`
+	ServerKeys struct {
+		Cases []struct {
+			Case   string `json:"case"`
+			Keys   string `json:"keys"`
+			Expect string `json:"expect"`
+		} `json:"cases"`
+	} `json:"server_keys"`
 	Args []struct {
 		Body   string  `json:"body"`
 		SHA256 *string `json:"sha256"`
@@ -60,6 +67,29 @@ func vectorToken(f map[string]any, sig string) Token {
 func TestBindingVectors(t *testing.T) {
 	var v bindingFile
 	loadJSON(t, filepath.Join("..", "..", "conformance", "vectors.json"), &v)
+	runBinding(t, &v, v.Token.ServerPublicKey, "")
+}
+
+// Several server keys (2026-12-22): same verdicts, or bad_signature, or no guard.
+func TestServerKeysVectors(t *testing.T) {
+	var v bindingFile
+	loadJSON(t, filepath.Join("..", "..", "conformance", "vectors.json"), &v)
+	for _, k := range v.ServerKeys.Cases {
+		if k.Expect == "bad_key" {
+			if _, err := NewGuard(k.Keys); err == nil {
+				t.Fatalf("%s : garde construit", k.Case)
+			}
+			continue
+		}
+		force := ""
+		if k.Expect == "bad_signature" {
+			force = "bad_signature"
+		}
+		runBinding(t, &v, k.Keys, force)
+	}
+}
+
+func runBinding(t *testing.T, v *bindingFile, keys, force string) {
 	b := v.Binding
 	bound := vectorToken(b.Bound.Fields, b.Bound.Signature)
 	unbound := vectorToken(b.Unbound.Fields, b.Unbound.Signature)
@@ -74,7 +104,10 @@ func TestBindingVectors(t *testing.T) {
 		if c.Token == "unbound" {
 			tok = unbound
 		}
-		g, _ := NewGuard(v.Token.ServerPublicKey)
+		g, err := NewGuard(keys)
+		if err != nil {
+			t.Fatal(err)
+		}
 		g.Skew, g.Clock = 0, func() float64 { return 1010 }
 		g.RequireProof, g.RequireArgs = c.RequireProof, c.RequireArgs
 		o := CheckOptions{Agent: "bot", Amount: "80", Body: []byte(c.Body)}
@@ -95,8 +128,12 @@ func TestBindingVectors(t *testing.T) {
 		} else if err != nil {
 			t.Fatal(err)
 		}
-		if got != c.Expect {
-			t.Fatalf("%s : %s, attendu %s", c.Case, got, c.Expect)
+		want := c.Expect
+		if force != "" {
+			want = force
+		}
+		if got != want {
+			t.Fatalf("%s [%s] : %s, attendu %s", c.Case, keys, got, want)
 		}
 	}
 }

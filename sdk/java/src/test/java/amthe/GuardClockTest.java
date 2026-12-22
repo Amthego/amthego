@@ -60,4 +60,45 @@ class GuardClockTest {
         Files.writeString(bad.resolve("clock"), "1e9");
         assertEquals("replay_store_unavailable", run(guard(bad), token("Z", 1000)));
     }
+
+    /**
+     * A clock that jumps DURING a run, between the token check and its record (2026-12-22): the
+     * token never runs twice, in this guard or another on the same replayDir.
+     */
+    @Test
+    void aClockThatJumpsDuringARunNeverRunsATokenTwice(@TempDir Path base) throws Exception {
+        Token t = token("move", 1000);
+        double[][] all = {{1010, 1010 - 2 * 86400}, {1010, 1010 + 2 * 86400}, {1010, 900, 1010}};
+        int n = 0;
+        for (double[] jumps : all) {
+            for (boolean durable : new boolean[] {false, true}) {
+                Path dir = durable ? java.nio.file.Files.createDirectories(base.resolve("d" + n++)) : null;
+                java.util.ArrayDeque<Double> seq = new java.util.ArrayDeque<>();
+                for (double j : jumps) seq.add(j);
+                Guard g = guard(dir);
+                g.clock = () -> seq.size() > 1 ? seq.poll() : seq.peek();
+                int[] runs = {0};
+                for (int i = 0; i < 3; i++) {
+                    try {
+                        g.run(t, "pay", () -> ++runs[0], new Guard.Call());
+                    } catch (Unauthorized e) {
+                        // refused
+                    }
+                }
+                if (durable) {
+                    Guard o = guard(dir);
+                    o.clock = () -> 1010;
+                    for (int i = 0; i < 3; i++) {
+                        try {
+                            o.run(t, "pay", () -> ++runs[0], new Guard.Call());
+                        } catch (Unauthorized e) {
+                            // refused
+                        }
+                    }
+                }
+                org.junit.jupiter.api.Assertions.assertTrue(runs[0] <= 1,
+                    java.util.Arrays.toString(jumps) + " durable=" + durable + " : " + runs[0]);
+            }
+        }
+    }
 }

@@ -163,4 +163,6 @@ le délai : aucun défaut.
 
 ## Non fait
 
-- Le faux serveur TLS contre les gardes TypeScript, Go et Java.
+- ~~Le faux serveur TLS contre les gardes TypeScript, Go et Java.~~ Fait le
+  même jour, voir `RED_TEAM_2026-12-22_ROUND2.md` : la faille Java sous TLS y
+  est démontrée (blocage de 86 s sans la coupure ajoutée ici).

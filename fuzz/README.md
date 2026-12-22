@@ -34,6 +34,11 @@ CI runs each target for 60 seconds on every push to `main` and once a week
 (`.github/workflows/fuzz.yml`). To run it longer, use the workflow's
 **Run workflow** button with a number of seconds.
 
+Long run, 2026-12-22: `parse_args` ran for one hour (3,601 s, 23,916,224
+inputs, about 6,600 per second, 2,830 edges covered, 3,495 corpus entries,
+peak memory 646 MB). No crash and no property failure: `fuzz/artifacts/parse_args/`
+stayed empty.
+
 ## Found so far
 
 Each finding below was fixed, with a test in every language it touched
