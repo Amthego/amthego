@@ -1655,7 +1655,7 @@ Python and Rust (`replay_db=`, `AMTHE_REPLAY_DB`), a directory of files
 created exclusively in TypeScript, Go and Java (`replayDir` / `ReplayDir`,
 `AMTHE_REPLAY_DIR`; TypeScript and Java since 2026-12-22). Across machines,
 use an online guard (`AMTHE_GUARD_ONLINE=host:port`, in every SDK;
-2026-12-22). Since 2026-12-03, the long-running guards do so by default, since a
+TypeScript and Java since 2026-12-22). Since 2026-12-03, the long-running guards do so by default, since a
 restart otherwise made still-valid tokens usable again:
 - `amthe-gate` keeps it in `<config>.replay.db`;
 - `amthe-a2a-proxy` keeps it in `~/.amthe/a2a_replay_<name>.db`;
