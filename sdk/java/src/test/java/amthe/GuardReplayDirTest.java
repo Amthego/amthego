@@ -71,7 +71,7 @@ class GuardReplayDirTest {
         // Without a directory the same case ran again: the gap this closes.
         assertEquals("ok", reason(() -> guard(null).run(t, "pay", () -> 1, null)));
         try (var s = Files.list(d)) {
-            assertEquals(1, s.count());
+            assertEquals(1, s.filter(p -> p.getFileName().toString().matches("[0-9a-f]{64}")).count());
         }
     }
 
@@ -84,7 +84,7 @@ class GuardReplayDirTest {
         g.run(t, "pay", () -> 1, null);
         g.forget("bot", "r1");
         try (var s = Files.list(d)) {
-            assertEquals(0, s.count());
+            assertEquals(0, s.filter(p -> p.getFileName().toString().matches("[0-9a-f]{64}")).count());
         }
         Guard again = guard(d);
         again.stepMemory = 0;

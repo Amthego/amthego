@@ -47,6 +47,11 @@ becomes `...992`).
 args, err := amthe.ParseArgs(body)   // *amthe.ArgsError: refuse the call
 ```
 
+Clock (2026-12-22): once a token has been accepted, a clock sent back further
+than `Skew` is refused (`clock_went_back`). The latest accepted time is kept in
+`ReplayDir/clock`, shared with the TypeScript and Java guards. After a real
+clock incident, fix the clock, wait for tokens to expire, then delete that file.
+
 Single use beyond one process (2026-12-18): by default the guard remembers
 used tokens in memory, so another process, or a restart, would accept the same
 token again. Set `guard.ReplayDir` (or `AMTHE_REPLAY_DIR`) to a directory to

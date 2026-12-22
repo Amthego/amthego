@@ -55,6 +55,10 @@ public final class Guard {
      * run the action twice. 86400 by default (AMTHE_STEP_MEMORY_SECS). */
     public double stepMemory = stepMemoryFromEnv();
     private final Map<String, Long> used = new HashMap<>();
+    /** Latest time a token was accepted (2026-12-22): a clock back further than {@code skew} is
+     *  refused ({@code clock_went_back}). Otherwise, after a jump forward, pruning forgot tokens
+     *  that became valid again on return. Guarded by {@code used}. */
+    private double latest;
     /** A directory where every run step is also recorded as a file created exclusively
      * (2026-12-22, like the Go guard): single use then holds across processes on this
      * machine and after a restart. AMTHE_REPLAY_DIR sets it; null or "" turns it off.
@@ -135,6 +139,37 @@ public final class Guard {
             return null;
         }
         return "already_used";
+    }
+
+    /** replayDir/clock, the latest accepted time shared with the TypeScript and Go guards: 0 if
+     *  absent, null if unreadable (refused). */
+    private Long readClock() {
+        java.nio.file.Path p = java.nio.file.Path.of(replayDir, "clock");
+        try {
+            String text = java.nio.file.Files.readString(p, StandardCharsets.UTF_8).trim();
+            return text.matches("[0-9]{1,16}") ? Long.valueOf(text) : null;
+        } catch (java.nio.file.NoSuchFileException e) {
+            return 0L;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Replaces replayDir/clock whole (write then rename): a reader never sees half a number. */
+    private void writeClock(long now) {
+        java.nio.file.Path tmp = null;
+        try {
+            tmp = java.nio.file.Files.createTempFile(java.nio.file.Path.of(replayDir), ".clock.", "");
+            java.nio.file.Files.writeString(tmp, Long.toString(now), StandardCharsets.UTF_8);
+            java.nio.file.Files.move(tmp, java.nio.file.Path.of(replayDir, "clock"),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (Exception e) {
+            try {
+                if (tmp != null) java.nio.file.Files.deleteIfExists(tmp);
+            } catch (Exception ignored) {
+                // left behind: ignored by readers
+            }
+        }
     }
 
     /** Drops step files whose memory has run out. */
@@ -290,13 +325,19 @@ public final class Guard {
             double now = clock.getAsDouble();
             if (used.size() > 10000) used.values().removeIf(exp -> exp + skew < now);
             if (used.containsKey(k)) throw new Unauthorized("already_used");
+            if (now < latest - skew) throw new Unauthorized("clock_went_back");
             long keep = Math.max(t.expiresAt, (long) (now + stepMemory));
             if (replayDir != null && !replayDir.isBlank()) {
+                Long stored = readClock();
+                if (stored == null) throw new Unauthorized("replay_store_unavailable");
+                if (now < stored - skew) throw new Unauthorized("clock_went_back");
                 if (++runs % 1024 == 0) pruneReplayDir(now);
                 String r = claimStep(k, keep, now);
                 if (r != null) throw new Unauthorized(r);
+                if ((long) now > stored) writeClock((long) now);
             }
             used.put(k, keep);
+            latest = Math.max(latest, now);
         }
         if (onlineHost != null) {
             String st = liveStatus(t, true);

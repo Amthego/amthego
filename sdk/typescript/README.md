@@ -92,6 +92,9 @@ refusé. Pour désactiver une vérification, il faut le dire :
     plusieurs processus de la même machine (un fichier créé de façon
     exclusive par étape, comme le garde Go). Sans cela, la mémoire est dans
     le processus.
+    Une horloge renvoyée plus loin en arrière que `skew` après un jeton
+    accepté est refusée (`clock_went_back`) ; l'heure la plus récente est
+    gardée dans `replayDir/clock`, partagé avec les gardes Go et Java.
 - **Données :**
   - `sendTree`, `fetchTree`, `commitTree` : arbres JSON imbriqués, avec les
     mêmes relations et la même empreinte que le SDK Python (vecteurs dans

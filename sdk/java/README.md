@@ -43,6 +43,11 @@ guard.run(token, "refund_order", () -> doIt(),   // Unauthorized otherwise; body
     new Guard.Call().amount("80").args(args).proof(bot.prove(token, body), body));
 ```
 
+Clock (2026-12-22): once a token has been accepted, a clock sent back further
+than `skew` is refused (`clock_went_back`). The latest accepted time is kept in
+`replayDir/clock`, shared with the TypeScript and Go guards. After a real clock
+incident, fix the clock, wait for tokens to expire, then delete that file.
+
 On the executing side, read the request body with `Json.parseArgs(body)`, or
 `new Guard.Call().argsFromBody(body)`, and run the tool with what it returns:
 the very value the guard hashes (2026-12-22). It refuses a repeated key, an
