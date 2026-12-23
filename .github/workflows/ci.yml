@@ -259,8 +259,6 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       AMTHE_TEST_PG_URL: postgres://postgres@127.0.0.1:5432/postgres
-      # Tests de panne : redemarre le conteneur PostgreSQL du job.
-      AMTHE_TEST_PG_RESTART: docker restart ${{ job.services.postgres.id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -290,6 +288,11 @@ jobs:
 
       - name: Deux serveurs, une base (SQLite et PostgreSQL)
         working-directory: sdk/python
+        env:
+          # Tests de panne : redemarre le conteneur PostgreSQL du job. Le
+          # contexte `job` n'est permis que dans une etape, pas dans le env
+          # du job (sinon GitHub refuse tout le fichier).
+          AMTHE_TEST_PG_RESTART: docker restart ${{ job.services.postgres.id }}
         run: |
           pip install -r requirements-dev.txt
           sudo apt-get install -y postgresql-client
