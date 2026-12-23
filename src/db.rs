@@ -1073,6 +1073,9 @@ pub mod pg {
         release_pending: bool,
         /// Transaction annulee par PostgreSQL : COMMIT doit echouer.
         tx_failed: bool,
+        /// BEGIN et le verrou d'ecriture pas encore envoyes : ils partent avec
+        /// la premiere requete de la transaction (2026-12-23).
+        begin_pending: bool,
         translated: HashMap<String, Vec<Kind>>,
         pks: HashMap<String, Vec<String>>,
         in_tx: bool,
@@ -1101,6 +1104,7 @@ pub mod pg {
                     self.in_tx = false;
                     self.release_pending = false;
                     self.tx_failed = false;
+                    self.begin_pending = false;
                     log::warn!("[db] connexion PostgreSQL retablie");
                     if let Some(sql) = &self.relock {
                         let got = self
@@ -1149,6 +1153,7 @@ pub mod pg {
                         stmts: HashMap::new(),
                         release_pending: false,
                         tx_failed: false,
+                        begin_pending: false,
                         translated: HashMap::new(),
                         pks: HashMap::new(),
                         in_tx: false,
@@ -1227,7 +1232,12 @@ pub mod pg {
 
         pub fn native(&self, sql: &str) -> Result<()> {
             let sql = sql.to_string();
-            self.call(move |st| st.client.batch_execute(&sql).map_err(map_err))?
+            self.call(move |st| {
+                if std::mem::take(&mut st.begin_pending) {
+                    st.client.batch_execute(BEGIN_SQL).map_err(map_err)?;
+                }
+                st.client.batch_execute(&sql).map_err(map_err)
+            })?
         }
 
         pub fn in_transaction(&self) -> bool {
@@ -1265,6 +1275,9 @@ pub mod pg {
             })?
         }
     }
+
+    const BEGIN_SQL: &str =
+        "BEGIN; SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':amthe_write'))";
 
     /// Client PostgreSQL du fil de la connexion (2026-12-23) : tokio-postgres
     /// sur un moteur tokio a lui, pour envoyer plusieurs requetes d'un coup
@@ -1536,15 +1549,12 @@ pub mod pg {
                         ));
                     }
                     // Un seul ecrivain a la fois, tous serveurs confondus. BEGIN
-                    // et le verrou : un seul aller et retour (2026-12-23).
+                    // et le verrou partent avec la premiere requete (2026-12-23) :
+                    // un aller et retour de moins, verrou tenu. Base occupee :
+                    // cette requete echoue (`SQLITE_BUSY`), puis le COMMIT.
                     self.release_pending = false;
                     self.tx_failed = false;
-                    if let Err(e) = self.client.batch_execute(
-                        "BEGIN; SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':amthe_write'))",
-                    ) {
-                        let _ = self.client.batch_execute("ROLLBACK");
-                        return Err(map_err(e));
-                    }
+                    self.begin_pending = true;
                     self.in_tx = true;
                     Ok(none)
                 }
@@ -1557,6 +1567,10 @@ pub mod pg {
                     }
                     self.in_tx = false;
                     self.release_pending = false;
+                    if std::mem::take(&mut self.begin_pending) {
+                        // Rien n'a ete envoye : rien a valider.
+                        return Ok(none);
+                    }
                     if self.tx_failed {
                         // PostgreSQL repondrait ROLLBACK a ce COMMIT, sans erreur.
                         let _ = self.client.batch_execute("ROLLBACK");
@@ -1577,7 +1591,11 @@ pub mod pg {
                             "cannot rollback - no transaction is active".into(),
                         ));
                     }
-                    let r = self.client.batch_execute("ROLLBACK").map_err(map_err);
+                    let r = if std::mem::take(&mut self.begin_pending) {
+                        Ok(())
+                    } else {
+                        self.client.batch_execute("ROLLBACK").map_err(map_err)
+                    };
                     self.in_tx = false;
                     self.release_pending = false;
                     self.tx_failed = false;
@@ -1598,12 +1616,8 @@ pub mod pg {
             if !self.in_tx {
                 return f(self).map_err(map_err);
             }
-            let pre = if std::mem::take(&mut self.release_pending) {
-                "RELEASE SAVEPOINT amthe_sp; SAVEPOINT amthe_sp"
-            } else {
-                "SAVEPOINT amthe_sp"
-            };
-            if let Err(e) = self.client.batch_execute(pre) {
+            let pre = self.prefix();
+            if let Err(e) = self.client.batch_execute(&pre) {
                 self.tx_failed = true;
                 return Err(map_err(e));
             }
@@ -1625,6 +1639,22 @@ pub mod pg {
                     Err(map_err(e))
                 }
             }
+        }
+
+        /// Ce qui part avant la requete, dans le meme envoi : BEGIN et le
+        /// verrou s'ils sont en attente, le relachement du point de sauvegarde
+        /// precedent, le nouveau point de sauvegarde.
+        fn prefix(&mut self) -> String {
+            let mut pre = String::new();
+            if std::mem::take(&mut self.begin_pending) {
+                pre.push_str(BEGIN_SQL);
+                pre.push_str("; ");
+            }
+            if std::mem::take(&mut self.release_pending) {
+                pre.push_str("RELEASE SAVEPOINT amthe_sp; ");
+            }
+            pre.push_str("SAVEPOINT amthe_sp");
+            pre
         }
 
         fn statement(
@@ -1671,17 +1701,13 @@ pub mod pg {
             want_rows: bool,
         ) -> Result<(Rows, u64)> {
             let st = self.statement(sql, vals).map_err(map_err)?;
-            let pre = if self.release_pending {
-                "RELEASE SAVEPOINT amthe_sp; SAVEPOINT amthe_sp"
-            } else {
-                "SAVEPOINT amthe_sp"
-            };
+            let pre = self.prefix();
             let ins: Vec<In<'_>> = vals.iter().map(In).collect();
             let refs: Vec<&(dyn ToSql + Sync)> =
                 ins.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
             let n = st.params().len();
             let refs = &refs[..n.min(refs.len())];
-            let (sp, res) = self.client.pipelined(pre, &st, refs, want_rows);
+            let (sp, res) = self.client.pipelined(&pre, &st, refs, want_rows);
             if let Err(e) = sp {
                 // Pas de point de sauvegarde : la transaction est perdue.
                 self.tx_failed = true;

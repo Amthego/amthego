@@ -4702,45 +4702,47 @@ impl AdnStore {
     /// Ajoute a `chain` les maillons de la base posterieurs a sa tete, en
     /// verifiant chaque lien. Un maillon qui ne suit pas est une erreur.
     pub fn catch_up_chain(&self, chain: &mut HashChain) -> Result<usize, rusqlite::Error> {
+        // Une seule lecture dans le cas courant (2026-12-23, latence) : la tete
+        // connue et ce qui la suit. La tete doit y etre, avec son empreinte.
+        //
         // Tete connue absente de la base (2026-12-23, panne de PostgreSQL) :
         // un maillon ajoute en memoire dont l'ecriture a ete perdue (COMMIT
         // jamais arrive). On recule jusqu'au dernier maillon vraiment ecrit ;
         // sinon le maillon suivant pointerait vers un maillon inexistant.
-        while let Some(last) = chain.entries.last() {
-            let stored: Option<String> = self
-                .conn
-                .query_row(
-                    "SELECT hash FROM audit_trail WHERE seq = ?1",
-                    [last.seq as i64],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if stored.as_deref() == Some(last.hash.as_str()) {
-                break;
+        let rows = loop {
+            let from: i64 = chain.entries.last().map(|e| e.seq as i64).unwrap_or(-1);
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT seq, hash, parent_hash, sender, receiver, purpose
+                 FROM audit_trail WHERE seq >= ?1 ORDER BY seq",
+            )?;
+            let mut rows = stmt
+                .query_map([from], |row| {
+                    Ok(AuditEntry {
+                        hash: row.get(1)?,
+                        parent_hash: row.get(2)?,
+                        sender: row.get(3)?,
+                        receiver: row.get(4)?,
+                        purpose: row.get(5)?,
+                        seq: row.get(0)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let Some(last) = chain.entries.last() else {
+                break rows;
+            };
+            if rows
+                .first()
+                .is_some_and(|r| r.seq == last.seq && r.hash == last.hash)
+            {
+                rows.remove(0);
+                break rows;
             }
             log::warn!(
                 "[audit] maillon seq={} absent de la base (ecriture perdue) : retire de la memoire",
                 last.seq
             );
             chain.entries.pop();
-        }
-        let after: i64 = chain.entries.last().map(|e| e.seq as i64).unwrap_or(-1);
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT seq, hash, parent_hash, sender, receiver, purpose
-             FROM audit_trail WHERE seq > ?1 ORDER BY seq",
-        )?;
-        let rows = stmt
-            .query_map([after], |row| {
-                Ok(AuditEntry {
-                    hash: row.get(1)?,
-                    parent_hash: row.get(2)?,
-                    sender: row.get(3)?,
-                    receiver: row.get(4)?,
-                    purpose: row.get(5)?,
-                    seq: row.get(0)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        };
         let n = rows.len();
         for e in rows {
             let (want_seq, want_parent) = chain
