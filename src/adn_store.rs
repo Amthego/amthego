@@ -5178,7 +5178,13 @@ impl AdnStore {
     /// precedent, ecrit par n'importe quel serveur (2026-12-23, version tenue
     /// par un declencheur). Le premier appel donne vrai. Une erreur de
     /// lecture donne vrai aussi (relire est sans danger).
-    pub fn registry_changed(&self) -> bool {
+    ///
+    /// Some(version) si le registre a change : l'appelant le relit, puis
+    /// appelle `registry_seen(version)` SEULEMENT si la relecture a reussi
+    /// (revue 2026-12-23 : marquee vue avant, une relecture ratee laissait le
+    /// registre perime jusqu'au changement suivant). Some("?") si la version
+    /// est illisible : relire est sans danger.
+    pub fn registry_changed(&self) -> Option<String> {
         let Ok(v) = self
             .conn
             .query_row("SELECT v FROM registry_version WHERE id = 1", [], |r| {
@@ -5186,12 +5192,17 @@ impl AdnStore {
             })
             .map(|v| v.to_string())
         else {
-            return true;
+            return Some("?".into());
         };
-        let mut seen = self.seen_version.lock().unwrap_or_else(|p| p.into_inner());
-        let changed = seen.as_deref() != Some(v.as_str());
-        *seen = Some(v);
-        changed
+        let seen = self.seen_version.lock().unwrap_or_else(|p| p.into_inner());
+        (seen.as_deref() != Some(v.as_str())).then_some(v)
+    }
+
+    /// Le registre de cette version a ete relu.
+    pub fn registry_seen(&self, version: String) {
+        if version != "?" {
+            *self.seen_version.lock().unwrap_or_else(|p| p.into_inner()) = Some(version);
+        }
     }
 
     /// Compte un evenement `kind` (`request`, `denial`) de `agent` a `now`
@@ -5199,13 +5210,37 @@ impl AdnStore {
     /// (2026-12-23). Renvoie les raisons des evenements de la fenetre, dans
     /// l'ordre. Une seule transaction d'ecriture : deux serveurs qui comptent
     /// en meme temps voient chacun l'autre.
+    ///
+    /// Au plus `cap + 1` evenements comptes et renvoyes (revue 2026-12-23) :
+    /// une fois la limite depassee, rien n'est plus ecrit et la lecture est
+    /// bornee ; un flot ne coute pas plus cher a chaque demande.
     pub fn rate_window_record(
         &self,
         kind: &str,
         agent: &str,
         now: i64,
         reason: &str,
+        cap: usize,
     ) -> Result<Vec<String>, rusqlite::Error> {
+        let limit = cap.saturating_add(1).min(100_000) as i64;
+        let read = |store: &Self| -> Result<Vec<String>, rusqlite::Error> {
+            let mut st = store.conn.prepare_cached(
+                "SELECT reason FROM rate_events WHERE kind = ?1 AND agent = ?2 AND at > ?3 \
+                 ORDER BY at DESC, id DESC LIMIT ?4",
+            )?;
+            let mut rows = st
+                .query_map(params![kind, agent, now - 60, limit], |r| {
+                    r.get::<_, Option<String>>(0).map(|v| v.unwrap_or_default())
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows.reverse();
+            Ok(rows)
+        };
+        // Fenetre deja pleine : rien a ecrire (ni verrou d'ecriture).
+        let current = read(self)?;
+        if current.len() as i64 >= limit {
+            return Ok(current);
+        }
         let tx = self.write_tx();
         if !tx.ok() {
             return Err(rusqlite::Error::SqliteFailure(
@@ -5222,13 +5257,31 @@ impl AdnStore {
             "INSERT INTO rate_events (kind, agent, at, reason) VALUES (?1, ?2, ?3, ?4)",
             params![kind, agent, now, reason],
         )?;
-        let mut st = self.conn.prepare_cached(
-            "SELECT reason FROM rate_events WHERE kind = ?1 AND agent = ?2 AND at > ?3 ORDER BY at, id",
-        )?;
-        let rows = st.query_map(params![kind, agent, now - 60], |r| {
-            r.get::<_, Option<String>>(0).map(|v| v.unwrap_or_default())
-        })?;
-        rows.collect()
+        let out = read(self)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// Evenements gardes pour `kind`/`agent` (tests, mesures).
+    pub fn rate_events_count(&self, kind: &str, agent: &str) -> Result<i64, rusqlite::Error> {
+        self.conn.query_row(
+            "SELECT COUNT(*) FROM rate_events WHERE kind = ?1 AND agent = ?2",
+            params![kind, agent],
+            |r| r.get(0),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn registry_bump_for_test(&self) {
+        self.conn
+            .execute("UPDATE registry_version SET v = v + 1 WHERE id = 1", [])
+            .unwrap();
+    }
+
+    /// Nombre d'alertes gardees (tests, mesures).
+    pub fn rate_alerts_count(&self) -> Result<i64, rusqlite::Error> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM rate_alerts", [], |r| r.get(0))
     }
 
     /// Vide la fenetre `kind` de `agent` (arret leve par un auteur).
@@ -5248,6 +5301,12 @@ impl AdnStore {
         now: i64,
         every: i64,
     ) -> Result<bool, rusqlite::Error> {
+        // Une ligne par agent alerte, gardee une heure (red team 3 : sans
+        // purge, la table gardait chaque nom alerte pour toujours).
+        self.conn.execute(
+            "DELETE FROM rate_alerts WHERE last_at <= ?1",
+            params![now - 3600],
+        )?;
         let n = self.conn.execute(
             "INSERT INTO rate_alerts (agent, last_at) VALUES (?1, ?2) \
              ON CONFLICT(agent) DO UPDATE SET last_at = excluded.last_at \
@@ -6084,6 +6143,18 @@ pub type KnownValue = (Option<f64>, Option<i64>);
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn registry_version_counts_as_seen_only_once_reloaded() {
+        let s = AdnStore::open(":memory:").unwrap();
+        let v = s.registry_changed().expect("premier appel : a relire");
+        // Relecture ratee : pas de registry_seen, la version reste a relire.
+        assert!(s.registry_changed().is_some(), "toujours a relire");
+        s.registry_seen(v);
+        assert!(s.registry_changed().is_none());
+        s.registry_bump_for_test();
+        assert!(s.registry_changed().is_some(), "nouvelle version");
+    }
+
     use super::*;
 
     /// Suite lancee contre PostgreSQL (AMTHE_TEST_PG_URL, feature `postgres`) :

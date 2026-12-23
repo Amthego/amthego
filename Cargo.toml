@@ -280,8 +280,8 @@ default-features = false
 # PostgreSQL (2026-12-22, docs/MULTI_SERVER_PLAN.md) : plusieurs serveurs sur
 # plusieurs machines. Optionnel : `cargo build --features postgres`, puis
 # AMTHE_DATABASE_URL=postgres://... Sans la feature, rien ne change.
-[dependencies.postgres]
-version = "0.19"
+[dependencies.tokio-postgres]
+version = "0.7"
 optional = true
 
 [dependencies.regex]
@@ -294,4 +294,4 @@ optional = true
 
 [features]
 default = []
-postgres = ["dep:postgres", "dep:regex", "dep:tokio-postgres-rustls"]
+postgres = ["dep:tokio-postgres", "dep:regex", "dep:tokio-postgres-rustls"]

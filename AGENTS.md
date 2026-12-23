@@ -3406,8 +3406,19 @@ something is unused.
   --features postgres`. Avoid scalar `MAX(a,b)`, booleans summed, an untyped
   `? IS NULL` (write `CAST(? AS INTEGER) IS NULL`), and `rowid` on a table not
   listed in `AdnStore::init_schema`.
-- The PostgreSQL client runs on its own thread per connection (the sync
-  `postgres` crate cannot run inside tokio).
+- The PostgreSQL client (tokio-postgres) runs on its own thread and its own
+  current-thread runtime per connection. Inside a transaction, the savepoint
+  is sent with the statement (pipelined); a COMMIT after a lost savepoint
+  returns an error. It reconnects when the connection closed and takes the
+  server lock again; `server_lock_held()` is false if that failed (the server
+  then exits with code 3).
+- `AdnStore::batch(|s| ...)` returns `Result`: a failed BEGIN or COMMIT is an
+  error, never only a log line. `WriteTx::commit()` likewise; the cap decision
+  refuses with `store_error` when it fails.
+- `AMTHE_TEST_PG_RESTART` (tests only): the shell command that restarts the
+  test PostgreSQL; enables the outage tests in `test_shared_database_live.py`.
+- `registry_changed()` returns the version to reload; call `registry_seen(v)`
+  only after the reload succeeded.
 - A throwaway PostgreSQL for tests: `initdb -U amthe --auth=trust`, then
   `pg_ctl -o "-p 55432 -c listen_addresses=127.0.0.1"` (as a non-root user).
 

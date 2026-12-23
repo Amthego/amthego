@@ -162,6 +162,33 @@ from more servers on one machine; PostgreSQL gains while the servers' own
 work (signatures, rules) is the bottleneck, here up to 4 servers. On real
 machines, the network to PostgreSQL adds its round trips.
 
+With the network in between (2026-12-23, `scripts/latency_proxy.py` adds a
+delay each way between the servers and PostgreSQL; release build, 8
+clients). Decisions per second:
+
+| Round trip to PostgreSQL | 1 server | 2 servers | 4 servers |
+|---|---|---|---|
+| none (relay with no delay) | 190 | | 353 |
+| 2 ms | 14 | 26 | 38 |
+| 10 ms | 4 | 7 | 11 |
+| 40 ms | 1.6 | 2 | 3 |
+
+A decision makes about 39 queries, one after the other, on the server's one
+connection: its time is about 39 round trips. Statements inside a
+transaction go with their savepoint in one round trip (pipelined) since
+2026-12-23: about 1.5 times more decisions with a round trip of 2 to 10 ms,
+and 15 to 25 % more without one (240 to 274 with one server, 370 to 458
+with four). **Put PostgreSQL in the same data centre as the servers (well
+under 1 ms round trip).** More decisions over a slower network would need
+several connections per server; not done.
+
+All the guarantees hold with a 10 ms round trip: the whole of
+`test_shared_database_live.py` passes through the relay.
+
+Flood (`scripts/flood_rate_tables.py`, 20 addresses, 60 s): `rate_events`
+keeps at most limit + 1 rows per agent and minute, deleted after 10
+minutes; `rate_alerts` keeps one hour.
+
 Agent registry: a server reloads it only when it changed (a trigger on
 `agents` bumps `registry_version`). Before, any write by another server
 reloaded it, so with 2 servers almost every message did. With 2,000
@@ -201,7 +228,12 @@ after (`--idle-agents 2000`).
   PostgreSQL, use PostgreSQL's own backups and replication.
 - Every decision takes the one write lock: more servers give availability,
   not more decisions per second.
-- Tested against PostgreSQL 16 only.
+- Tested against PostgreSQL 15, 16 and 17 (CI runs all three).
+- PostgreSQL restarting: each server reconnects before its next query and
+  takes its lock again; requests during the outage are refused, never
+  answered without their audit entry (tested, also during a race on a
+  cumulative cap). A server whose exclusive lock was taken by another
+  server during the outage stops (exit code 3).
 
 ## Until then (SQLite)
 

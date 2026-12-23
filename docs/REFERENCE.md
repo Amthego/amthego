@@ -730,6 +730,7 @@ since.
 | `AMTHE_DATABASE_SCHEMA` | PostgreSQL schema for the server's tables (letters, digits, `_`), created if missing. Default: the user's default (`public`). |
 | `AMTHE_DATABASE_CA` / `AMTHE_DATABASE_CERT` / `AMTHE_DATABASE_KEY` | PEM files: the authority that signs PostgreSQL's certificate (TLS required with it), and a client certificate and key if PostgreSQL asks for one. A database on another host without `AMTHE_DATABASE_CA` is refused. |
 | `AMTHE_DATABASE_INSECURE` | `1`: allows a PostgreSQL on another host without TLS (private network, knowingly). |
+| `AMTHE_TEST_PG_RESTART` | Tests only: a shell command that restarts the test PostgreSQL (`docker restart ...`). Enables the outage tests of `test_shared_database_live.py`. |
 | `AMTHE_TEST_PG_URL` | Tests only (`cargo test --features postgres`, `test_shared_database_live.py`): run the suites against this PostgreSQL. The server binary ignores it. |
 | `AMTHE_SPIFFE_TRUST_DOMAIN` / `AMTHE_OIDC_ISSUER` / `AMTHE_FEDERATION_PEERS` | Standard identities and federation. |
 | `AMTHE_WITNESS_URL` / `AMTHE_SERVER_PUBLIC_KEY` | External witness of the audit (https, or http to this machine only; `AMTHE_WITNESS_ENROLL=1` for the first start with a new witness), pinned server key. |
