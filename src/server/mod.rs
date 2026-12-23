@@ -796,8 +796,30 @@ pub enum ServerLock {
     /// SQLite : `<db>.server.lock`.
     File(std::fs::File),
     /// PostgreSQL : verrou consultatif de la session (libere si le serveur
-    /// meurt : PostgreSQL ferme sa session).
-    Database(crate::db::Conn),
+    /// meurt : PostgreSQL ferme sa session). Tenu par un fil de garde.
+    Database(std::thread::JoinHandle<()>),
+}
+
+/// Garde du verrou PostgreSQL (2026-12-23). Le verrou vit avec la session :
+/// si PostgreSQL redemarre, il disparait. Toutes les 2 s, la connexion du
+/// verrou est verifiee (et refaite, verrou repris, si elle est tombee). Si
+/// un autre serveur a pris le verrou pendant la panne, ce serveur s'arrete :
+/// deux serveurs exclusifs sur une base, chacun avec sa tete de chaine en
+/// tete, casseraient la chaine d'audit.
+fn guard_database_lock(conn: crate::db::Conn) -> std::thread::JoinHandle<()> {
+    std::thread::Builder::new()
+        .name("amthe-db-lock".into())
+        .spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            if let Ok(false) = conn.server_lock_held() {
+                eprintln!(
+                    "❌ Verrou de la base perdu pendant une panne de PostgreSQL et pris par un \
+                     autre serveur : arret de ce serveur (un seul serveur exclusif par base)."
+                );
+                std::process::exit(3);
+            }
+        })
+        .expect("fil de garde du verrou")
 }
 
 /// Verrou du serveur sur la base de `data_path` (ou AMTHE_DATABASE_URL).
@@ -809,7 +831,7 @@ pub fn lock_database(data_path: &str, shared: bool) -> Result<ServerLock, String
     let conn = crate::db::Conn::open(&location)
         .map_err(|e| format!("base PostgreSQL injoignable : {e}"))?;
     match conn.try_server_lock(shared) {
-        Ok(true) => Ok(ServerLock::Database(conn)),
+        Ok(true) => Ok(ServerLock::Database(guard_database_lock(conn))),
         Ok(false) => Err(if shared {
             "un autre serveur utilise deja cette base en exclusif (sans AMTHE_SHARED_DATABASE=1)"
                 .into()

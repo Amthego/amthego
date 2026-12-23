@@ -6212,6 +6212,11 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             }
                             if not_recorded {
                                 refuse("store_error", "cumulative_state", d)
+                            } else if let Err(e) = write_tx.commit() {
+                                // Montants non inscrits (COMMIT perdu) : un jeton
+                                // delivre ne compterait pas dans le plafond.
+                                error!("[Handler] action_request: commit failed: {}", e);
+                                refuse("store_error", "cumulative_state", d)
                             } else {
                                 d
                             }

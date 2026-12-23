@@ -402,6 +402,23 @@ impl WriteTx<'_> {
     pub fn ok(&self) -> bool {
         self.ok
     }
+
+    /// Valide maintenant (2026-12-23). Err si le COMMIT echoue : ce qui a
+    /// ete ecrit (montants des plafonds) est perdu, l'appelant refuse.
+    pub fn commit(mut self) -> Result<(), rusqlite::Error> {
+        if !self.began {
+            return Ok(());
+        }
+        self.began = false;
+        match self.store.conn.execute_batch("COMMIT") {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                log::error!("[AdnStore] COMMIT failed: {e}");
+                let _ = self.store.conn.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
+    }
 }
 
 impl Drop for WriteTx<'_> {
@@ -4514,18 +4531,34 @@ impl AdnStore {
     /// Plusieurs ecritures, UNE transaction (2026-12-05, scripts/load_benchmark.py) :
     /// en WAL avec `synchronous=FULL`, chaque transaction attend le disque ;
     /// les ecritures d'une decision (audit, message, decision) n'en font plus
-    /// qu'une. Si `BEGIN` echoue (deja dans une transaction), `f` s'execute
-    /// tel quel, ecriture par ecriture, comme avant.
-    pub fn batch<T>(&self, f: impl FnOnce(&Self) -> T) -> T {
-        let began = self.conn.execute_batch("BEGIN IMMEDIATE").is_ok();
-        let out = f(self);
-        if began {
-            if let Err(e) = self.conn.execute_batch("COMMIT") {
-                log::error!("[AdnStore] COMMIT failed: {e}");
+    /// qu'une. Deja dans une transaction : `f` s'y execute.
+    ///
+    /// Err si la transaction n'a pas pu commencer ou si son `COMMIT` echoue
+    /// (2026-12-23, panne de PostgreSQL : un COMMIT perdu etait seulement
+    /// journalise, et l'appelant delivrait un jeton dont le maillon d'audit
+    /// n'existait pas). Rien n'est alors ecrit, et l'appelant refuse.
+    pub fn batch<T>(
+        &self,
+        f: impl FnOnce(&Self) -> Result<T, rusqlite::Error>,
+    ) -> Result<T, rusqlite::Error> {
+        if !self.conn.is_autocommit() {
+            return f(self);
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        match f(self) {
+            Ok(v) => match self.conn.execute_batch("COMMIT") {
+                Ok(()) => Ok(v),
+                Err(e) => {
+                    log::error!("[AdnStore] COMMIT failed: {e}");
+                    let _ = self.conn.execute_batch("ROLLBACK");
+                    Err(e)
+                }
+            },
+            Err(e) => {
                 let _ = self.conn.execute_batch("ROLLBACK");
+                Err(e)
             }
         }
-        out
     }
 
     /// Transaction d'ecriture tenue jusqu'a la fin de la portee (2026-12-22) :
@@ -4669,6 +4702,28 @@ impl AdnStore {
     /// Ajoute a `chain` les maillons de la base posterieurs a sa tete, en
     /// verifiant chaque lien. Un maillon qui ne suit pas est une erreur.
     pub fn catch_up_chain(&self, chain: &mut HashChain) -> Result<usize, rusqlite::Error> {
+        // Tete connue absente de la base (2026-12-23, panne de PostgreSQL) :
+        // un maillon ajoute en memoire dont l'ecriture a ete perdue (COMMIT
+        // jamais arrive). On recule jusqu'au dernier maillon vraiment ecrit ;
+        // sinon le maillon suivant pointerait vers un maillon inexistant.
+        while let Some(last) = chain.entries.last() {
+            let stored: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT hash FROM audit_trail WHERE seq = ?1",
+                    [last.seq as i64],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if stored.as_deref() == Some(last.hash.as_str()) {
+                break;
+            }
+            log::warn!(
+                "[audit] maillon seq={} absent de la base (ecriture perdue) : retire de la memoire",
+                last.seq
+            );
+            chain.entries.pop();
+        }
         let after: i64 = chain.entries.last().map(|e| e.seq as i64).unwrap_or(-1);
         let mut stmt = self.conn.prepare_cached(
             "SELECT seq, hash, parent_hash, sender, receiver, purpose
@@ -6369,10 +6424,11 @@ mod tests {
             .unwrap();
         s.batch(|st| {
             for i in 0..10_050u64 {
-                st.record_authorization("bot", "read_issues", 0.0, 200 + i, &format!("r{i}"))
-                    .unwrap();
+                st.record_authorization("bot", "read_issues", 0.0, 200 + i, &format!("r{i}"))?;
             }
-        });
+            Ok(())
+        })
+        .unwrap();
         let h = s
             .authorized_history("bot", &["read_secrets", "send_payment"], 0)
             .unwrap();

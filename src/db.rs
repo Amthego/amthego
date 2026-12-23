@@ -433,21 +433,17 @@ impl Conn {
         match self {
             Conn::Sqlite(_) => Err(rusqlite::Error::InvalidQuery),
             #[cfg(feature = "postgres")]
-            Conn::Pg(c) => {
-                let f = if shared {
-                    "pg_try_advisory_lock_shared"
-                } else {
-                    "pg_try_advisory_lock"
-                };
-                let (_, rows) = c.query(
-                    &format!("SELECT {f}(hashtext(current_schema() || ':amthe_server'))"),
-                    Vec::new(),
-                )?;
-                Ok(matches!(
-                    rows.first().and_then(|r| r.first()),
-                    Some(Value::Integer(1))
-                ))
-            }
+            Conn::Pg(c) => c.server_lock(shared),
+        }
+    }
+
+    /// Le verrou du serveur est-il toujours a lui (PostgreSQL : repris
+    /// apres une panne) ? Ok(true) en SQLite (verrou de fichier).
+    pub fn server_lock_held(&self) -> Result<bool> {
+        match self {
+            Conn::Sqlite(_) => Ok(true),
+            #[cfg(feature = "postgres")]
+            Conn::Pg(c) => c.server_lock_held(),
         }
     }
 
@@ -1076,6 +1072,45 @@ pub mod pg {
         translated: HashMap<String, Vec<Kind>>,
         pks: HashMap<String, Vec<String>>,
         in_tx: bool,
+        url: String,
+        schema: Option<String>,
+        /// Verrou de session du serveur a reprendre apres une reconnexion.
+        relock: Option<String>,
+        /// Verrou repris par un autre serveur pendant la panne.
+        lock_lost: bool,
+    }
+
+    impl State {
+        /// PostgreSQL redemarre ou la connexion tombe (2026-12-23) : nouvelle
+        /// connexion avant la requete suivante. Une transaction en cours est
+        /// perdue (PostgreSQL l'a annulee) : la requete qui la suivait echoue,
+        /// et l'appelant refuse. Sans reconnexion, le serveur refusait tout
+        /// jusqu'a son redemarrage.
+        fn reconnect_if_closed(&mut self) {
+            if !self.client.is_closed() {
+                return;
+            }
+            match connect_client(&self.url, self.schema.as_deref()) {
+                Ok(c) => {
+                    self.client = c;
+                    self.stmts.clear();
+                    self.in_tx = false;
+                    log::warn!("[db] connexion PostgreSQL retablie");
+                    if let Some(sql) = &self.relock {
+                        let got = self
+                            .client
+                            .query_one(sql.as_str(), &[])
+                            .map(|r| r.get::<_, bool>(0))
+                            .unwrap_or(false);
+                        if !got {
+                            self.lock_lost = true;
+                            log::error!("[db] verrou du serveur repris par un autre serveur");
+                        }
+                    }
+                }
+                Err(e) => log::error!("[db] reconnexion PostgreSQL impossible : {e}"),
+            }
+        }
     }
 
     type Job = Box<dyn FnOnce(&mut State) + Send>;
@@ -1109,8 +1144,13 @@ pub mod pg {
                         translated: HashMap::new(),
                         pks: HashMap::new(),
                         in_tx: false,
+                        url,
+                        schema,
+                        relock: None,
+                        lock_lost: false,
                     };
                     while let Ok(job) = rx.recv() {
+                        st.reconnect_if_closed();
                         job(&mut st);
                     }
                 })
@@ -1185,6 +1225,37 @@ pub mod pg {
         pub fn in_transaction(&self) -> bool {
             self.in_tx.get()
         }
+
+        /// Prend le verrou de session du serveur, et le reprend a chaque
+        /// reconnexion.
+        pub fn server_lock(&self, shared: bool) -> Result<bool> {
+            let f = if shared {
+                "pg_try_advisory_lock_shared"
+            } else {
+                "pg_try_advisory_lock"
+            };
+            let sql = format!("SELECT {f}(hashtext(current_schema() || ':amthe_server'))");
+            self.call(move |st| {
+                let got = st
+                    .client
+                    .query_one(sql.as_str(), &[])
+                    .map(|r| r.get::<_, bool>(0))
+                    .map_err(map_err)?;
+                if got {
+                    st.relock = Some(sql);
+                }
+                Ok(got)
+            })?
+        }
+
+        /// Faux si le verrou du serveur a ete pris par un autre serveur
+        /// pendant une panne. Err : base injoignable pour l'instant.
+        pub fn server_lock_held(&self) -> Result<bool> {
+            self.call(|st| {
+                st.client.simple_query("SELECT 1").map_err(map_err)?;
+                Ok(!st.lock_lost)
+            })?
+        }
     }
 
     fn env_file(name: &str) -> Result<Option<Vec<u8>>> {
@@ -1208,6 +1279,12 @@ pub mod pg {
     fn connect_client(url: &str, schema: Option<&str>) -> Result<postgres::Client> {
         use std::str::FromStr;
         let mut config = postgres::Config::from_str(url).map_err(map_err)?;
+        // Base injoignable (reseau coupe) : echec en 5 s, pas d'attente sans fin.
+        if config.get_connect_timeout().is_none() {
+            config.connect_timeout(std::time::Duration::from_secs(5));
+        }
+        config.keepalives(true);
+        config.keepalives_idle(std::time::Duration::from_secs(30));
         let local = config.get_hosts().iter().all(|h| match h {
             postgres::config::Host::Tcp(n) => {
                 matches!(n.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]")

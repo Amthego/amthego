@@ -241,11 +241,15 @@ jobs:
   # schema), puis deux vrais serveurs sur deux dossiers et une base commune
   # (plafonds, usage unique, une seule chaine d'audit).
   postgres:
-    name: PostgreSQL (suite Rust + deux serveurs)
+    name: PostgreSQL ${{ matrix.pg }} (suite Rust + deux serveurs)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ["15", "16", "17"]
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.pg }}
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
@@ -255,6 +259,8 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       AMTHE_TEST_PG_URL: postgres://postgres@127.0.0.1:5432/postgres
+      # Tests de panne : redemarre le conteneur PostgreSQL du job.
+      AMTHE_TEST_PG_RESTART: docker restart ${{ job.services.postgres.id }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
