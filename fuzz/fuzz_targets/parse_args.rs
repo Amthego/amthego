@@ -16,5 +16,9 @@ fuzz_target!(|data: &[u8]| {
     // Pas `back == v` : `-0` se lit -0.0 et s'ecrit `0`, comme dans les quatre
     // autres SDK (meme empreinte) ; c'est la forme canonique qui doit tenir.
     let back = parse_args(c.as_bytes()).expect("la forme canonique doit se relire");
-    assert_eq!(canonical_args(&back).unwrap(), c, "forme canonique instable");
+    assert_eq!(
+        canonical_args(&back).unwrap(),
+        c,
+        "forme canonique instable"
+    );
 });
