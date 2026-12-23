@@ -26,7 +26,7 @@ jobs:
       matrix:
         target: [parse_message, json_message, token_fields, token_message, canonical_args, parse_args, policy_expr, rule_conditions, sql_translate]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: nightly
