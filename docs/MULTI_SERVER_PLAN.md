@@ -189,6 +189,11 @@ under the lock; with four servers, 15 to 27 % more decisions with a round
 trip, about the same without (main and this change measured one after the
 other: 207 and 207 with one server, 331 and 380 with four).
 
+The revoked keys are read once per authorization request for the rules,
+the request context and the entities (were read up to three times), never
+kept from one request to the next: one server, 243 decisions per second
+instead of 225 without latency.
+
 **Put PostgreSQL in the same data centre as the servers (well under 1 ms
 round trip).**
 
