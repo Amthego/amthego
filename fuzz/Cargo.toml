@@ -15,7 +15,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
 serde_json = "1"
-amthe_parser = { path = ".." }
+amthe_parser = { path = "..", features = ["postgres"] }
 
 # Hors de l'espace de travail du depot : ne compile pas avec `cargo build`.
 [workspace]
@@ -76,6 +76,13 @@ bench = false
 [[bin]]
 name = "parse_args"
 path = "fuzz_targets/parse_args.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sql_translate"
+path = "fuzz_targets/sql_translate.rs"
 test = false
 doc = false
 bench = false

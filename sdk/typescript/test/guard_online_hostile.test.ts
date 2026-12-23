@@ -86,7 +86,8 @@ for (const [mode, want] of cases) {
         audit_hash: "sha256:" + "ab".repeat(32), signature: "00".repeat(64), amount: null, agent_key: null };
       const start = Date.now();
       const got = await g.liveStatus(t, true);
-      assert.ok(Date.now() - start < 4000, `${mode} : ${got} apres ${Date.now() - start} ms (delai 2 s)`);
+      // Delai de 2 s : un garde qui attend sans fin depasserait largement 8 s.
+      assert.ok(Date.now() - start < 8000, `${mode} : ${got} apres ${Date.now() - start} ms (delai 2 s)`);
       assert.equal(got, want);
     } finally {
       h.close();

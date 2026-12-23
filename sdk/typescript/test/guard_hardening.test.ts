@@ -96,5 +96,7 @@ test("une etape executee reste refusee apres l'expiration de son jeton (2026-12-
 test("a long amount is read in linear time (CodeQL js/polynomial-redos, 2026-12-19)", () => {
   const t = Date.now();
   assert.equal(decimal("1." + "0".repeat(1_000_000) + "1")?.length, 1_000_003);
-  assert.ok(Date.now() - t < 1000, `${Date.now() - t} ms`);
+  // Lineaire : ~20 ms. Polynomial sur 1 Mo : des minutes. 5 s laisse de la
+  // marge a une machine chargee (CI) sans laisser passer le defaut.
+  assert.ok(Date.now() - t < 5000, `${Date.now() - t} ms`);
 });

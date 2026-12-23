@@ -3389,9 +3389,9 @@ something is unused.
   never `chain.append*` then `save_audit_entry` again. Lock order everywhere:
   `adn_store`, then `chain`, then `agent_registry`.
 - `sync_with_peers(ctx)` (handler.rs) runs before each message's signature
-  check: if `changed_elsewhere()` (`PRAGMA data_version`), it reloads the
+  check: if `registry_changed()` (version bumped by a trigger on `agents`), it reloads the
   agent registry and catches up the chain. Only the handler calls
-  `changed_elsewhere()` (it consumes the change flag); REST uses
+  `registry_changed()` (it consumes the change flag); REST uses
   `catch_up_chain` directly.
 - The cap decision holds `store.write_tx()` (BEGIN IMMEDIATE) from reading the
   totals to recording the amount; `!write_tx.ok()` refuses with `store_busy`.
@@ -3410,3 +3410,17 @@ something is unused.
   `postgres` crate cannot run inside tokio).
 - A throwaway PostgreSQL for tests: `initdb -U amthe --auth=trust`, then
   `pg_ctl -o "-p 55432 -c listen_addresses=127.0.0.1"` (as a non-root user).
+
+## Shared counters and registry version (2026-12-23)
+
+- `rate_events` / `rate_alerts`: the 60-second windows of
+  `emergency::record_request` and `record_denial`, shared by all servers.
+  `record_request` returns `Err` when the database could not count: the
+  handler refuses with `store_busy` and never sets a stop on that error.
+- `registry_version` is bumped by triggers on `agents` (SQLite: three
+  triggers; PostgreSQL: one statement trigger, created with
+  `Conn::execute_native`, which skips translation). `sync_with_peers` catches
+  up the chain every message and reloads the registry only when the version
+  changed.
+- Throughput: `scripts/bench_multi_server.py` (release build).
+- PostgreSQL TLS end to end: `scripts/pg_tls_test.sh` (run by CI).

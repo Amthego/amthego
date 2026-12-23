@@ -32,8 +32,8 @@ BASE_ENV = {k: v for k, v in os.environ.items() if k not in ("AMTHE_DEV_MODE", "
 
 def start(workdir, extra=None):
     env = {**BASE_ENV, "AMTHE_PORT": str(PORT), "AMTHE_REST_PORT": str(REST), **(extra or {})}
-    log = open(workdir / "server.log", "a")
-    proc = subprocess.Popen([str(BINARY)], cwd=workdir, env=env, stdout=log, stderr=subprocess.STDOUT)
+    with open(workdir / "server.log", "a") as log:  # le processus garde sa copie
+        proc = subprocess.Popen([str(BINARY)], cwd=workdir, env=env, stdout=log, stderr=subprocess.STDOUT)
     for _ in range(120):
         if proc.poll() is not None:
             return proc, False

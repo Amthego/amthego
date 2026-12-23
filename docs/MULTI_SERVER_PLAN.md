@@ -70,7 +70,7 @@ what was done the same day:
 1. the audit chain head read and written in one database transaction, not
    kept in memory: **done** (`AdnStore::append_audit`);
 2. the agent registry read from the database: **done** (reloaded when
-   another connection wrote, `PRAGMA data_version`);
+   the registry changed: version bumped by a trigger on `agents`, 2026-12-23);
 3. the per-process caches: **checked**. `authors_cache` maps a stored
    message hash to its verified author; a stored message never changes, so
    it stays true for every server. The knowledge-base entity cache holds
@@ -142,8 +142,31 @@ test database as its own PostgreSQL schema. Three tests that open the SQLite
 file themselves are skipped there; the audit tampering tests write to
 PostgreSQL directly instead. CI runs both (job `postgres`).
 
-Measured on this container (debug build, one client in a loop): 19 ms per
-authorization on SQLite, 26 ms on PostgreSQL on the same machine.
+### Measured (2026-12-23)
+
+`scripts/bench_multi_server.py`, release build, 8 clients (separate
+processes, one agent each), 10 seconds per line, servers and database on
+the same 4-core container. Each decision writes a signed audit entry.
+
+| Database | Servers | Decisions/s | Median | p95 |
+|---|---|---|---|---|
+| SQLite | 1 | 483 | 16 ms | 21 ms |
+| SQLite | 2 | 433 | 9 ms | 63 ms |
+| SQLite | 4 | 455 | 5 ms | 83 ms |
+| PostgreSQL 16 | 1 | 240 | 33 ms | 40 ms |
+| PostgreSQL 16 | 2 | 333 | 24 ms | 29 ms |
+| PostgreSQL 16 | 4 | 370 | 21 ms | 28 ms |
+
+Read it as: one write at a time across all servers, so SQLite gains nothing
+from more servers on one machine; PostgreSQL gains while the servers' own
+work (signatures, rules) is the bottleneck, here up to 4 servers. On real
+machines, the network to PostgreSQL adds its round trips.
+
+Agent registry: a server reloads it only when it changed (a trigger on
+`agents` bumps `registry_version`). Before, any write by another server
+reloaded it, so with 2 servers almost every message did. With 2,000
+registered agents, 2 servers on PostgreSQL: 138 decisions/s before, 313
+after (`--idle-agents 2000`).
 
 ### Setting it up
 
@@ -169,7 +192,11 @@ authorization on SQLite, 26 ms on PostgreSQL on the same machine.
 - The operator's stop file (`<db>.emergency_stop`) is per machine. A stop
   for all machines is the signed one (`emergency_stop` message), which is
   in the database.
-- Per-minute anomaly and alert counters count per server (as with SQLite).
+- Per-minute counters (`AMTHE_ANOMALY_MAX_PER_MIN`,
+  `AMTHE_ALERT_DENIALS_PER_MIN`) are in the database since 2026-12-23: all
+  servers count together, and a burst of denials spread over servers gives
+  one alert, not one per server (tested). The 60-second window follows
+  each server's clock: keep the machines on NTP.
 - `amthe-replica` and `snapshot_to` (`VACUUM INTO`) are SQLite only; with
   PostgreSQL, use PostgreSQL's own backups and replication.
 - Every decision takes the one write lock: more servers give availability,

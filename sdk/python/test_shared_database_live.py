@@ -69,9 +69,9 @@ class Cluster:
                     shutil.copy2(f, d / f.name)
         return d
 
-    def start(self, machine="a", shared=True):
+    def start(self, machine="a", shared=True, **extra):
         port = free()
-        env = dict(BASE, AMTHE_PORT=str(port), AMTHE_REST_PORT=str(free()))
+        env = dict(BASE, AMTHE_PORT=str(port), AMTHE_REST_PORT=str(free()), **extra)
         if shared:
             env["AMTHE_SHARED_DATABASE"] = "1"
         if self.backend == "postgres":
@@ -399,3 +399,83 @@ def test_postgres_tls_with_the_right_authority_only(cl):
         assert not up_b, "demarrage avec une autre autorite"
     finally:
         BASE.pop("AMTHE_DATABASE_CA", None)
+
+
+def test_per_minute_limits_count_across_servers(cl):
+    """Compteurs par minute (2026-12-23) : un agent qui alterne entre A et B
+    est arrete des que le TOTAL depasse AMTHE_ANOMALY_MAX_PER_MIN, et une
+    rafale de refus repartie sur A et B donne UNE alerte, pas une par serveur.
+    Avant, chaque serveur comptait seul : 2 fois la limite passait."""
+    from amthe_llm_agent import ActionDenied
+    limits = dict(AMTHE_ANOMALY_MAX_PER_MIN="6", AMTHE_ALERT_DENIALS_PER_MIN="4")
+    a, pa, up_a = cl.start("a", **limits)
+    b, pb, up_b = cl.start("b", **limits)
+    try:
+        assert up_a and up_b
+        name = f"bot_{uuid.uuid4().hex[:6]}"
+        owner = agent(cl, "owner_r", pa)
+        assert owner.register() and agent(cl, name, pa).register()
+        owner.send_relations("server", [{"type": "PERFORM", "subject": name, "object": "read", "modality": "MAY"}])
+        outcomes = []
+        for i in range(8):
+            try:
+                agent(cl, name, (pa, pb)[i % 2]).authorize("read", bind_key=False)
+                outcomes.append("allowed")
+            except ActionDenied as e:
+                outcomes.append(e.reason)
+        # 6 permises (3 par serveur), la 7e arrete l'agent sur les deux.
+        assert outcomes[:6] == ["allowed"] * 6, outcomes
+        assert all(o != "allowed" for o in outcomes[6:]), outcomes
+        assert any("stop" in o for o in outcomes[6:]), outcomes
+        # Rafale de refus d'un autre agent, sur A et B : une seule alerte.
+        other = f"bot_{uuid.uuid4().hex[:6]}"
+        assert agent(cl, other, pa).register()
+        for i in range(10):
+            with pytest.raises(ActionDenied):
+                agent(cl, other, (pa, pb)[i % 2]).authorize("wipe_disk", bind_key=False)
+    finally:
+        stop(a, b)
+    logs = "".join(p.read_text() for p in cl.root.rglob("server_*.log"))
+    assert logs.count(f"denial spike") == 1, logs.count("denial spike")
+
+
+def test_postgres_busy_database_does_not_stop_an_innocent_agent(cl):
+    """Red team 3 (2026-12-23) : les compteurs par minute sont dans la base.
+    Si elle est occupee (verrou d'ecriture tenu plus de 5 s), la demande est
+    refusee, mais l'agent ne doit PAS etre arrete pour autant : un arret
+    d'urgence est persistant et seul un auteur le leve. Une base lente ne
+    doit pas permettre d'arreter n'importe quel agent."""
+    if cl.backend != "postgres":
+        pytest.skip("PostgreSQL seulement")
+    from amthe_llm_agent import ActionDenied
+    a, pa, up = cl.start("a", AMTHE_ANOMALY_MAX_PER_MIN="50")
+    try:
+        assert up
+        name = f"bot_{uuid.uuid4().hex[:6]}"
+        owner = agent(cl, "owner_x", pa)
+        assert owner.register() and agent(cl, name, pa).register()
+        owner.send_relations("server", [{"type": "PERFORM", "subject": name, "object": "read", "modality": "MAY"}])
+        assert agent(cl, name, pa).authorize("read", bind_key=False)
+        psql = shutil.which("psql") or "/usr/lib/postgresql/16/bin/psql"
+        holder = subprocess.Popen(
+            [psql, PG_URL, "-q", "-c",
+             f"BEGIN; SELECT pg_advisory_xact_lock(hashtext('{cl.schema}' || ':amthe_write')); "
+             "SELECT pg_sleep(8); COMMIT;"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1)
+        try:
+            agent(cl, name, pa).authorize("read", bind_key=False)
+            outcome = "allowed"
+        except ActionDenied as e:
+            outcome = e.reason
+        except Exception as e:  # noqa: BLE001
+            outcome = type(e).__name__
+        holder.wait(timeout=30)
+        assert outcome != "allowed", "decision sans le verrou d'ecriture"
+        stops = subprocess.run([psql, PG_URL, "-At", "-c",
+                                f"SELECT scope FROM {cl.schema}.emergency_stops"],
+                               capture_output=True, text=True).stdout.split()
+        assert f"agent:{name}" not in stops, f"agent arrete par une base occupee ({outcome})"
+        assert agent(cl, name, pa).authorize("read", bind_key=False), "repart apres"
+    finally:
+        stop(a)
