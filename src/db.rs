@@ -416,22 +416,12 @@ impl Conn {
         }
     }
 
-    /// Change quand la base a ete ecrite (par un autre serveur, ou -- en
-    /// PostgreSQL -- par n'importe qui, ce serveur compris : on relit alors
-    /// pour rien, jamais trop peu).
-    pub fn data_version(&self) -> Result<String> {
+    /// Script sans traduction (SQL propre a la base : declencheurs).
+    pub fn execute_native(&self, sql: &str) -> Result<()> {
         match self {
-            Conn::Sqlite(c) => c
-                .query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
-                .map(|v| v.to_string()),
+            Conn::Sqlite(c) => c.execute_batch(sql),
             #[cfg(feature = "postgres")]
-            Conn::Pg(c) => {
-                let (_, rows) = c.query("SELECT pg_current_wal_lsn()::text", Vec::new())?;
-                match rows.first().and_then(|r| r.first()) {
-                    Some(Value::Text(s)) => Ok(s.clone()),
-                    _ => Err(rusqlite::Error::QueryReturnedNoRows),
-                }
-            }
+            Conn::Pg(c) => c.native(sql),
         }
     }
 
@@ -555,8 +545,21 @@ pub mod pg {
         let abs = std::env::current_dir()
             .map(|d| d.join(location))
             .unwrap_or_else(|_| std::path::PathBuf::from(location));
+        // Un schema par execution des tests : un fichier de test "efface"
+        // d'une execution a l'autre l'est aussi ici (sinon les donnees de
+        // l'execution precedente restaient, vu le 2026-12-23). Le meme
+        // chemin, rouvert dans la meme execution, retrouve ses donnees.
+        static RUN: std::sync::OnceLock<(u32, u128)> = std::sync::OnceLock::new();
+        let run = RUN.get_or_init(|| {
+            let t = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            (std::process::id(), t)
+        });
         let mut h = std::collections::hash_map::DefaultHasher::new();
         abs.hash(&mut h);
+        run.hash(&mut h);
         format!("tfile_{:016x}", h.finish())
     }
 
@@ -938,6 +941,9 @@ pub mod pg {
         })
     }
 
+    /// Plus grand numero de parametre accepte par PostgreSQL.
+    pub const MAX_PARAMS: usize = 65_535;
+
     /// Traduit une requete SQLite. `primary_key(table)` donne la cle
     /// primaire (pour `INSERT OR REPLACE`).
     pub fn translate(
@@ -1023,19 +1029,31 @@ pub mod pg {
                 .is_param
                 .replace_all(&t, "IS NOT DISTINCT FROM ?")
                 .into_owned();
+            // PostgreSQL : au plus 65 535 parametres (fuzzing 2026-12-23 :
+            // `?18446744073709551615` puis `?` faisait deborder le compteur).
+            let mut too_many = false;
             t = r
                 .placeholder
                 .replace_all(&t, |c: &regex::Captures| {
-                    if c[1].is_empty() {
-                        n += 1;
-                        format!("${n}")
+                    let k = if c[1].is_empty() {
+                        n + 1
                     } else {
-                        let k: usize = c[1].parse().unwrap_or(0);
-                        n = n.max(k);
-                        format!("${k}")
+                        c[1].parse::<usize>().unwrap_or(usize::MAX)
+                    };
+                    if k == 0 || k > MAX_PARAMS {
+                        too_many = true;
+                        return String::new();
                     }
+                    n = n.max(k);
+                    format!("${k}")
                 })
                 .into_owned();
+            if too_many {
+                return Err(failure(
+                    rusqlite::ffi::SQLITE_RANGE,
+                    format!("parametre hors limite (1 a {MAX_PARAMS})"),
+                ));
+            }
             out.push_str(&t);
         }
         if let Some(c) = conflict {
@@ -1157,6 +1175,11 @@ pub mod pg {
                 self.run(&s, Vec::new(), false)?;
             }
             Ok(())
+        }
+
+        pub fn native(&self, sql: &str) -> Result<()> {
+            let sql = sql.to_string();
+            self.call(move |st| st.client.batch_execute(&sql).map_err(map_err))?
         }
 
         pub fn in_transaction(&self) -> bool {
@@ -1491,6 +1514,23 @@ pub mod pg {
                 t("CREATE TRIGGER IF NOT EXISTS t BEFORE DELETE ON a BEGIN SELECT RAISE(ABORT, 'no way'); END;"),
                 Kind::Script(_)
             ));
+        }
+
+        #[test]
+        fn placeholder_numbers_are_bounded() {
+            let mut pk = |_: &str| Ok(vec!["id".to_string()]);
+            for bad in [
+                "SELECT ?18446744073709551615, ?",
+                "SELECT ?0",
+                "SELECT ?65536",
+                "SELECT ?65535, ?",
+            ] {
+                assert!(translate(bad, &mut pk).is_err(), "{bad}");
+            }
+            assert_eq!(
+                translate("SELECT ?2, ?", &mut pk).unwrap(),
+                Kind::Plain("SELECT $2, $3".to_string())
+            );
         }
 
         /// Red team (2026-12-22) : une base sur une autre machine, sans CA,

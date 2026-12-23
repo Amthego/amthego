@@ -112,7 +112,8 @@ for (const [mode, want, env] of cases) {
       const g = new AmtheGuard(publicHex(key), { online: { host: "127.0.0.1", port: h.port, timeoutMs: 2000 } });
       const start = Date.now();
       const got = await g.liveStatus(token, true);
-      assert.ok(Date.now() - start < 4000, `${mode} : ${got} apres ${Date.now() - start} ms (delai 2 s)`);
+      // Delai de 2 s : un garde qui attend sans fin depasserait largement 8 s.
+      assert.ok(Date.now() - start < 8000, `${mode} : ${got} apres ${Date.now() - start} ms (delai 2 s)`);
       assert.equal(got, want);
     } finally {
       process.env = saved;

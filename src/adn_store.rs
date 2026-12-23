@@ -387,8 +387,7 @@ pub struct AdnStore {
     /// Cle du serveur et premier `seq` qui doit etre signe (2026-11-20) :
     /// `save_audit_entry` signe chaque maillon, `verify_integrity` verifie.
     audit_signer: Option<AuditSigner>,
-    /// `PRAGMA data_version` vu la derniere fois (2026-12-22) : change quand
-    /// une AUTRE connexion (un autre serveur) a ecrit dans la base.
+    /// Version du registre des agents vue la derniere fois (2026-12-23).
     seen_version: std::sync::Mutex<Option<String>>,
 }
 
@@ -1262,6 +1261,48 @@ impl AdnStore {
                 );
             }
         }
+        // Version du registre des agents (2026-12-23) : augmente a chaque
+        // ecriture dans `agents`, de n'importe quel serveur. Un serveur ne
+        // relit le registre que si elle a change (avant : a chaque ecriture
+        // dans la base, donc presque a chaque message).
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS registry_version (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);
+             INSERT OR IGNORE INTO registry_version (id, v) VALUES (1, 0);",
+        )?;
+        if conn.is_postgres() {
+            conn.execute_native(
+                "CREATE OR REPLACE FUNCTION amthe_registry_bump() RETURNS trigger LANGUAGE plpgsql AS $$ \
+                 BEGIN UPDATE registry_version SET v = v + 1 WHERE id = 1; RETURN NULL; END $$; \
+                 CREATE OR REPLACE TRIGGER trg_agents_registry_version AFTER INSERT OR UPDATE OR DELETE \
+                 ON agents FOR EACH STATEMENT EXECUTE FUNCTION amthe_registry_bump();",
+            )?;
+        } else {
+            conn.execute_native(
+                "CREATE TRIGGER IF NOT EXISTS trg_agents_rv_ins AFTER INSERT ON agents \
+                 BEGIN UPDATE registry_version SET v = v + 1 WHERE id = 1; END; \
+                 CREATE TRIGGER IF NOT EXISTS trg_agents_rv_upd AFTER UPDATE ON agents \
+                 BEGIN UPDATE registry_version SET v = v + 1 WHERE id = 1; END; \
+                 CREATE TRIGGER IF NOT EXISTS trg_agents_rv_del AFTER DELETE ON agents \
+                 BEGIN UPDATE registry_version SET v = v + 1 WHERE id = 1; END;",
+            )?;
+        }
+        // Fenetres de 60 s partagees entre serveurs (2026-12-23) : demandes
+        // (detecteur d'anomalie) et refus (alerte) par agent.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS rate_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                agent TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                reason TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_rate_events ON rate_events(kind, agent, at);
+            CREATE INDEX IF NOT EXISTS idx_rate_events_at ON rate_events(at);
+            CREATE TABLE IF NOT EXISTS rate_alerts (
+                agent TEXT PRIMARY KEY,
+                last_at INTEGER NOT NULL
+            );",
+        )?;
         // PostgreSQL n'a pas de `rowid` implicite : une colonne pour les
         // tables triees par ordre d'insertion.
         if conn.is_postgres() {
@@ -5078,18 +5119,87 @@ impl AdnStore {
         Ok(out)
     }
 
-    /// Vrai si une AUTRE connexion a ecrit dans la base depuis l'appel
-    /// precedent (`PRAGMA data_version`, 2026-12-22). Le premier appel donne
-    /// vrai : l'etat en memoire est alors rafraichi une fois de plus. Une
-    /// erreur de lecture donne vrai aussi (rafraichir est sans danger).
-    pub fn changed_elsewhere(&self) -> bool {
-        let Ok(v) = self.conn.data_version() else {
+    /// Vrai si le registre des agents (`agents`) a change depuis l'appel
+    /// precedent, ecrit par n'importe quel serveur (2026-12-23, version tenue
+    /// par un declencheur). Le premier appel donne vrai. Une erreur de
+    /// lecture donne vrai aussi (relire est sans danger).
+    pub fn registry_changed(&self) -> bool {
+        let Ok(v) = self
+            .conn
+            .query_row("SELECT v FROM registry_version WHERE id = 1", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .map(|v| v.to_string())
+        else {
             return true;
         };
         let mut seen = self.seen_version.lock().unwrap_or_else(|p| p.into_inner());
         let changed = seen.as_deref() != Some(v.as_str());
         *seen = Some(v);
         changed
+    }
+
+    /// Compte un evenement `kind` (`request`, `denial`) de `agent` a `now`
+    /// dans la fenetre de 60 s commune a tous les serveurs de la base
+    /// (2026-12-23). Renvoie les raisons des evenements de la fenetre, dans
+    /// l'ordre. Une seule transaction d'ecriture : deux serveurs qui comptent
+    /// en meme temps voient chacun l'autre.
+    pub fn rate_window_record(
+        &self,
+        kind: &str,
+        agent: &str,
+        now: i64,
+        reason: &str,
+    ) -> Result<Vec<String>, rusqlite::Error> {
+        let tx = self.write_tx();
+        if !tx.ok() {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                Some("rate window: database busy".into()),
+            ));
+        }
+        // Effacement avec 10 minutes de marge : un serveur dont l'horloge
+        // avance n'efface pas trop tot ce que les autres viennent d'ecrire
+        // (red team 3, R2). Le compte, lui, ne prend que les 60 s.
+        self.conn
+            .execute("DELETE FROM rate_events WHERE at <= ?1", params![now - 600])?;
+        self.conn.execute(
+            "INSERT INTO rate_events (kind, agent, at, reason) VALUES (?1, ?2, ?3, ?4)",
+            params![kind, agent, now, reason],
+        )?;
+        let mut st = self.conn.prepare_cached(
+            "SELECT reason FROM rate_events WHERE kind = ?1 AND agent = ?2 AND at > ?3 ORDER BY at, id",
+        )?;
+        let rows = st.query_map(params![kind, agent, now - 60], |r| {
+            r.get::<_, Option<String>>(0).map(|v| v.unwrap_or_default())
+        })?;
+        rows.collect()
+    }
+
+    /// Vide la fenetre `kind` de `agent` (arret leve par un auteur).
+    pub fn rate_window_reset(&self, kind: &str, agent: &str) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "DELETE FROM rate_events WHERE kind = ?1 AND agent = ?2",
+            params![kind, agent],
+        )?;
+        Ok(())
+    }
+
+    /// Prend le droit d'alerter pour `agent` : vrai pour un seul serveur, et
+    /// au plus une fois par `every` secondes.
+    pub fn claim_rate_alert(
+        &self,
+        agent: &str,
+        now: i64,
+        every: i64,
+    ) -> Result<bool, rusqlite::Error> {
+        let n = self.conn.execute(
+            "INSERT INTO rate_alerts (agent, last_at) VALUES (?1, ?2) \
+             ON CONFLICT(agent) DO UPDATE SET last_at = excluded.last_at \
+             WHERE rate_alerts.last_at <= ?3",
+            params![agent, now, now - every],
+        )?;
+        Ok(n > 0)
     }
 
     /// Tous les emergence_proofs enregistres, du plus ancien au plus recent.

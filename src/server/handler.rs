@@ -311,23 +311,25 @@ impl std::ops::Deref for Reg<'_> {
     }
 }
 
-/// Plusieurs serveurs sur une meme base (2026-12-22) : si une AUTRE
-/// connexion a ecrit depuis la derniere fois (`PRAGMA data_version`), recharge
-/// le registre des agents depuis la base et rattrape la chaine d'audit. Sans
+/// Plusieurs serveurs sur une meme base (2026-12-22) : rattrape la chaine
+/// d'audit et, si le registre des agents a change (2026-12-23, version tenue
+/// par un declencheur), le recharge depuis la base. Sans
 /// cela, un agent enregistre ou dont la cle a change sur un autre serveur
 /// gardait ici son ancienne cle, encore acceptee. Ordre des verrous : base,
 /// puis chaine, puis registre.
 pub(crate) async fn sync_with_peers(ctx: &ServerContext) {
     let agents = {
         let store = ctx.adn_store.lock().await;
-        if !store.changed_elsewhere() {
-            return;
-        }
         {
+            // Une requete sur la cle primaire : les maillons ecrits par les
+            // autres serveurs depuis le dernier connu.
             let mut chain = ctx.chain.lock().await;
             if let Err(e) = store.catch_up_chain(&mut chain) {
                 error!("[Handler] chaine d'audit : {e}");
             }
+        }
+        if !store.registry_changed() {
+            return;
         }
         store.load_agents()
     };
@@ -4515,7 +4517,8 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             } else if !matches!(state.as_str(), "on" | "off") {
                                 Err("invalid_state")
                             } else {
-                                match ctx.adn_store.lock().await.set_emergency_stop(
+                                let store = ctx.adn_store.lock().await;
+                                match store.set_emergency_stop(
                                     &scope,
                                     state == "on",
                                     &sender,
@@ -4526,7 +4529,7 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                         if let (Some(a), "off") =
                                             (scope.strip_prefix("agent:"), state.as_str())
                                         {
-                                            super::emergency::reset_window(a);
+                                            super::emergency::reset_window(&store, a);
                                         }
                                         Ok(format!("scope={scope}, state={state}"))
                                     }
@@ -5033,11 +5036,22 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                         // Detection de comportement anormal (2026-11-25, emergency.rs) :
                         // trop de demandes d'un agent PROUVE en 60 s -> arret d'urgence
                         // sur cet agent, persiste, jusqu'a ce qu'un auteur le leve.
+                        let mut rate_busy = false;
                         if let (Some(max), true) =
                             (super::emergency::anomaly_max_per_min(), identity_proven)
                         {
                             let now = chrono::Utc::now().timestamp();
-                            if super::emergency::record_request(&sender, now, max) {
+                            let tripped = {
+                                let store = ctx.adn_store.lock().await;
+                                super::emergency::record_request(&store, &sender, now, max)
+                            };
+                            // Base occupee : refus de cette demande, pas d'arret.
+                            let tripped = tripped.unwrap_or_else(|e| {
+                                error!("[Handler] anomaly window: {e}");
+                                rate_busy = true;
+                                false
+                            });
+                            if tripped {
                                 let scope = format!("agent:{sender}");
                                 let already = ctx
                                     .adn_store
@@ -5152,6 +5166,17 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 allowed: false,
                                 reason: "emergency_stop",
                                 rule: Some(scope),
+                                conflict: false,
+                                superseded: false,
+                                ignored: 0,
+                                not_applicable: 0,
+                                rule_text: None,
+                            }
+                        } else if rate_busy {
+                            super::action_authorization::Decision {
+                                allowed: false,
+                                reason: "store_busy",
+                                rule: None,
                                 conflict: false,
                                 superseded: false,
                                 ignored: 0,
@@ -6279,9 +6304,18 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     "unverified".to_string()
                                 };
                                 let now = chrono::Utc::now().timestamp();
-                                if let Some(reasons) =
-                                    super::emergency::record_denial(&who, decision.reason, now, max)
-                                {
+                                // Verrou rendu avant la suite (qui le reprend).
+                                let alert = {
+                                    let store = ctx.adn_store.lock().await;
+                                    super::emergency::record_denial(
+                                        &store,
+                                        &who,
+                                        decision.reason,
+                                        now,
+                                        max,
+                                    )
+                                };
+                                if let Some(reasons) = alert {
                                     let total: usize = reasons.iter().map(|(_, n)| n).sum();
                                     let shown = reasons
                                         .iter()

@@ -14,6 +14,7 @@ nothing crashes.
 | `parse_args` | an argument body (bytes) | the strict reader accepts only what `serde_json` reads the same way, and its canonical form reads back to the same canonical form |
 | `policy_expr` | a `when` condition | parsing and type checking end without a panic |
 | `rule_conditions` | rule attributes | the rule text shown in a refusal stays on one line, with no separator |
+| `sql_translate` | SQL in the SQLite dialect (`db::pg`, feature `postgres`) | splitting and translating never crash, quoted strings come out unchanged and in order, and no `?` is left outside them |
 
 ## Run
 
@@ -44,10 +45,22 @@ inputs, about 3,750 per second, 1,869 edges covered, 323 corpus entries,
 peak memory 540 MB). No crash and no property failure:
 `fuzz/artifacts/token_fields/` stayed empty.
 
+Long run, 2026-12-23: `sql_translate` ran for one hour after its fix
+(3,601 s, 5,071,611 inputs, about 1,400 per second, 7,636 edges covered,
+3,308 corpus entries, peak memory 642 MB). No crash and no property
+failure: `fuzz/artifacts/sql_translate/` stayed empty.
+
 ## Found so far
 
 Each finding below was fixed, with a test in every language it touched
 (Rust, Python, TypeScript, Go, Java).
+
+- **2026-12-23, `sql_translate`, in under 5 minutes.** A numbered parameter
+  above the largest integer (`?18446744073709551615`) followed by `?` made
+  the parameter counter overflow: a panic in a debug build. The SQL
+  translated is the server's own, never a client's, so no request could
+  reach it. Parameters are now numbered 1 to 65,535 (PostgreSQL's limit);
+  anything else is an error. Test `placeholder_numbers_are_bounded`.
 
 - **2026-12-19, `canonical_args`.** The input `8e18` was read as a float and
   written as `8000000000000000000`. Read again, that is an integer above 2^53,
