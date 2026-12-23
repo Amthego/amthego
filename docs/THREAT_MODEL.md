@@ -250,7 +250,13 @@ must be configured, and the evidence.
   exists (`amthe-replica`) but is promoted by hand. PostgreSQL and several
   active servers do not exist yet; the plan and its size are in
   `docs/MULTI_SERVER_PLAN.md`.
-- A second server on the same database refuses to start (since 2026-12-22).
+- Several servers on one machine and one SQLite file, with
+  `AMTHE_SHARED_DATABASE=1` (since 2026-12-22): one audit chain, caps,
+  single use and mandates hold across servers, tested with real processes
+  racing (`sdk/python/test_shared_database_live.py`). Several machines still
+  use PostgreSQL (`AMTHE_DATABASE_URL`, `--features postgres`, same tests run
+  against it, TLS required to a remote database). Without `AMTHE_SHARED_DATABASE`, a second server
+  on the same database refuses to start (since 2026-12-22).
   Before, it started, and its decisions were missing from the audit chain
   while its tokens were issued (confirmed by experiment,
   `docs/RED_TEAM_2026-12-22_ROUND2.md`, R7). Test:

@@ -6,6 +6,8 @@ use amthe_parser::server::AmtheNativeServer;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // AMTHE_TEST_PG_URL ne vaut que pour les tests de la bibliotheque.
+    amthe_parser::db::disable_test_database();
     // Backend reel pour log::info!/warn!/error! (arbitrage.rs, quorum_wire.rs,
     // handler.rs) -- sans ca ces appels ne vont nulle part (trouvaille de
     // l'audit du 15 octobre 2026, Cargo.toml 2026-10-29). RUST_LOG=info par
@@ -36,10 +38,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // les decisions du second etaient perdues sans erreur (INSERT OR IGNORE
     // sur un seq deja pris), alors que son jeton etait delivre. Le verrou est
     // tenu jusqu'a la fin du processus. Voir docs/MULTI_SERVER_PLAN.md.
-    let _db_lock = match amthe_parser::server::single_server_lock("amthe_adn.db") {
+    // AMTHE_SHARED_DATABASE=1 (2026-12-22) : plusieurs serveurs sur la meme
+    // base, sur UNE machine (SQLite). Chaque maillon d'audit rattrape ceux des
+    // autres dans une transaction, le registre des agents est relu quand un
+    // autre serveur a ecrit, et les totaux cumules sont lus et inscrits dans
+    // une transaction d'ecriture.
+    let shared = std::env::var("AMTHE_SHARED_DATABASE").is_ok_and(|v| v.trim() == "1");
+    if shared {
+        eprintln!(
+            "🔀 AMTHE_SHARED_DATABASE=1 : d'autres serveurs partages peuvent utiliser cette base"
+        );
+    }
+    let _db_lock = match amthe_parser::server::lock_database("amthe_adn.db", shared) {
         Ok(f) => f,
         Err(msg) => {
-            eprintln!("❌ Demarrage impossible : {msg}");
+            eprintln!("❌ Demarrage impossible : {msg} (AMTHE_SHARED_DATABASE=1 sur chaque serveur pour plusieurs serveurs sur une meme base)");
             std::process::exit(1);
         }
     };
@@ -165,32 +178,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(1);
             }
             Ok(true) => {
-                let (entry, _) = server
-                    .chain
-                    .lock()
-                    .await
-                    .append_with_replay_flag(&c.payload);
                 let store = server.adn_store.lock().await;
                 let raw = c.payload.raw.clone();
-                let recorded = store
-                    .save_audit_entry(&entry)
-                    .and_then(|_| {
-                        store.put(
-                            &entry.hash,
-                            &raw,
-                            Some("amthe_config"),
-                            Some(&c.owner),
-                            1.0,
-                            Some(&entry.parent_hash),
-                            None,
-                            None,
-                        )
-                    })
-                    .and_then(|_| store.put_relations(&entry.hash, &c.payload.relations));
-                if let Err(e) = recorded {
-                    eprintln!("❌ Configuration non inscrite dans l'audit : {e}");
-                    std::process::exit(1);
+                let recorded = {
+                    let mut chain = server.chain.lock().await;
+                    store.append_audit(&mut chain, &c.payload)
                 }
+                .and_then(|(entry, _)| {
+                    store.put(
+                        &entry.hash,
+                        &raw,
+                        Some("amthe_config"),
+                        Some(&c.owner),
+                        1.0,
+                        Some(&entry.parent_hash),
+                        None,
+                        None,
+                    )?;
+                    store.put_relations(&entry.hash, &c.payload.relations)?;
+                    Ok(entry)
+                });
+                let entry = match recorded {
+                    Ok(entry) => entry,
+                    Err(e) => {
+                        eprintln!("❌ Configuration non inscrite dans l'audit : {e}");
+                        std::process::exit(1);
+                    }
+                };
                 eprintln!(
                     "🔏 Nouvelle configuration inscrite dans l'audit (seq={})",
                     entry.seq

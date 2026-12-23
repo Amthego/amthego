@@ -9,7 +9,35 @@ use amthe_parser::adn_store::AdnStore;
 use amthe_parser::server::audit::HashChain;
 use amthe_parser::server::parser::parse_payload;
 use amthe_parser::server::AmtheNativeServer;
-use rusqlite::Connection;
+/// La base telle que l'attaquant la voit : SQLite, ou PostgreSQL quand la
+/// suite tourne contre PostgreSQL (AMTHE_TEST_PG_URL). Acces direct : les
+/// cles etrangeres ne l'arretent pas.
+struct Connection;
+
+impl Connection {
+    fn open(path: &str) -> rusqlite::Result<amthe_parser::db::Conn> {
+        let c = amthe_parser::db::Conn::open(path)?;
+        if c.is_postgres() {
+            c.execute_batch("SET session_replication_role = replica")?;
+        }
+        Ok(c)
+    }
+}
+
+/// Efface la base (fichier SQLite, ou schema PostgreSQL).
+fn wipe_database(path: &str) {
+    let c = Connection::open(path).unwrap();
+    if c.is_postgres() {
+        let schema: String = c
+            .query_row("SELECT current_schema()", [], |r| r.get(0))
+            .unwrap();
+        c.execute_batch(&format!("DROP SCHEMA {schema} CASCADE"))
+            .unwrap();
+    } else {
+        drop(c);
+        std::fs::remove_file(path).unwrap();
+    }
+}
 
 fn temp_db(tag: &str) -> String {
     let p = std::env::temp_dir().join(format!(
@@ -468,7 +496,7 @@ fn marker_for_an_empty_chain_round_trips_and_a_wiped_database_restarts() {
     // Base supprimee, cle et marqueur conserves : nouveau depart, pas un refus.
     let path = temp_db("wiped");
     seed_signed(&path);
-    std::fs::remove_file(&path).unwrap();
+    wipe_database(&path);
     drop(AmtheNativeServer::try_with_data_path(0, &path).expect("base supprimee : nouveau depart"));
     let key = ServerKey::for_data_path(&path).unwrap();
     assert_eq!(

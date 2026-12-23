@@ -4,6 +4,7 @@ pub mod agent_discovery;
 pub mod ast;
 pub mod calibration;
 pub mod compression;
+pub mod db;
 pub mod domain_simulator;
 pub mod domains;
 pub mod emergence;

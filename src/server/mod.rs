@@ -358,7 +358,7 @@ impl AmtheNativeServer {
     /// de sortir proprement (`std::process::exit`) plutot que de crasher avec
     /// un panic Rust brut sur une base SQLite corrompue/verrouillee.
     pub fn try_with_data_path(port: u16, data_path: &str) -> Result<Self, String> {
-        let mut adn_store = AdnStore::open(data_path)
+        let mut adn_store = AdnStore::open(&database_location(data_path))
             .map_err(|e| format!("impossible d'ouvrir la base ADN '{data_path}': {e}"))?;
         // Seed la chaine en memoire depuis ce qui est deja persiste --
         // AVANT le 2026-09-04, ce chargement n'existait pas du tout:
@@ -781,7 +781,55 @@ mod tests {
 /// est refuse au demarrage, au lieu de perdre des maillons d'audit.
 /// Le verrou est local a la machine : sur un systeme de fichiers reseau, il
 /// peut ne pas proteger deux machines.
+/// Ou est la base (2026-12-22) : AMTHE_DATABASE_URL (PostgreSQL, feature
+/// `postgres`) si donnee, sinon le fichier SQLite `data_path`. Les fichiers
+/// du serveur (`<data_path>.server_key`, ...) restent pres de `data_path`.
+pub fn database_location(data_path: &str) -> String {
+    match std::env::var("AMTHE_DATABASE_URL") {
+        Ok(u) if !u.trim().is_empty() => u.trim().to_string(),
+        _ => data_path.to_string(),
+    }
+}
+
+/// Verrou d'un serveur sur sa base, tenu tant que la valeur vit.
+pub enum ServerLock {
+    /// SQLite : `<db>.server.lock`.
+    File(std::fs::File),
+    /// PostgreSQL : verrou consultatif de la session (libere si le serveur
+    /// meurt : PostgreSQL ferme sa session).
+    Database(crate::db::Conn),
+}
+
+/// Verrou du serveur sur la base de `data_path` (ou AMTHE_DATABASE_URL).
+pub fn lock_database(data_path: &str, shared: bool) -> Result<ServerLock, String> {
+    let location = database_location(data_path);
+    if !crate::db::is_postgres_url(&location) {
+        return server_lock(data_path, shared).map(ServerLock::File);
+    }
+    let conn = crate::db::Conn::open(&location)
+        .map_err(|e| format!("base PostgreSQL injoignable : {e}"))?;
+    match conn.try_server_lock(shared) {
+        Ok(true) => Ok(ServerLock::Database(conn)),
+        Ok(false) => Err(if shared {
+            "un autre serveur utilise deja cette base en exclusif (sans AMTHE_SHARED_DATABASE=1)"
+                .into()
+        } else {
+            "un autre serveur utilise deja cette base. Un seul serveur par base, ou \
+             AMTHE_SHARED_DATABASE=1 sur chacun (voir docs/MULTI_SERVER_PLAN.md)."
+                .into()
+        }),
+        Err(e) => Err(format!("verrou PostgreSQL impossible : {e}")),
+    }
+}
+
 pub fn single_server_lock(db_path: &str) -> Result<std::fs::File, String> {
+    server_lock(db_path, false)
+}
+
+/// `shared` (AMTHE_SHARED_DATABASE=1, 2026-12-22) : verrou PARTAGE. Plusieurs
+/// serveurs partages coexistent ; un serveur exclusif et un serveur partage,
+/// jamais (l'exclusif ne rattrape pas la chaine des autres).
+pub fn server_lock(db_path: &str, shared: bool) -> Result<std::fs::File, String> {
     let path = format!("{db_path}.server.lock");
     let f = std::fs::OpenOptions::new()
         .create(true)
@@ -789,7 +837,12 @@ pub fn single_server_lock(db_path: &str) -> Result<std::fs::File, String> {
         .write(true)
         .open(&path)
         .map_err(|e| format!("{path} : {e}"))?;
-    match f.try_lock() {
+    let got = if shared {
+        f.try_lock_shared()
+    } else {
+        f.try_lock()
+    };
+    match got {
         Ok(()) => Ok(f),
         Err(std::fs::TryLockError::WouldBlock) => Err(format!(
             "un autre serveur utilise deja cette base ({path} est verrouille). \
@@ -811,7 +864,21 @@ mod single_server_lock_tests {
         let first = super::single_server_lock(db).unwrap();
         let err = super::single_server_lock(db).unwrap_err();
         assert!(err.contains("un autre serveur"), "{err}");
+        assert!(
+            super::server_lock(db, true).is_err(),
+            "partage pendant un exclusif"
+        );
         drop(first);
+        super::single_server_lock(db).unwrap();
+        // Plusieurs partages ensemble ; pas d'exclusif tant qu'il en reste un.
+        let (s1, s2) = (
+            super::server_lock(db, true).unwrap(),
+            super::server_lock(db, true).unwrap(),
+        );
+        assert!(super::single_server_lock(db).is_err());
+        drop(s1);
+        assert!(super::single_server_lock(db).is_err());
+        drop(s2);
         super::single_server_lock(db).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
