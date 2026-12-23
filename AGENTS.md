@@ -3408,8 +3408,9 @@ something is unused.
   listed in `AdnStore::init_schema`.
 - The PostgreSQL client (tokio-postgres) runs on its own thread and its own
   current-thread runtime per connection. Inside a transaction, the savepoint
-  is sent with the statement (pipelined); a COMMIT after a lost savepoint
-  returns an error. It reconnects when the connection closed and takes the
+  is sent with the statement (pipelined), and BEGIN with the write lock goes
+  with the first statement (a busy database shows there, as SQLITE_BUSY, then
+  at COMMIT); a COMMIT after a lost savepoint returns an error. It reconnects when the connection closed and takes the
   server lock again; `server_lock_held()` is false if that failed (the server
   then exits with code 3).
 - `AdnStore::batch(|s| ...)` returns `Result`: a failed BEGIN or COMMIT is an

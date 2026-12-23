@@ -168,19 +168,29 @@ clients). Decisions per second:
 
 | Round trip to PostgreSQL | 1 server | 2 servers | 4 servers |
 |---|---|---|---|
-| none (relay with no delay) | 190 | | 353 |
-| 2 ms | 14 | 26 | 38 |
-| 10 ms | 4 | 7 | 11 |
-| 40 ms | 1.6 | 2 | 3 |
+| 2 ms | 14.6 | 25.7 | 43.9 |
+| 10 ms | 4.1 | 7.4 | 12.8 |
+| 40 ms | 1.6 | 2.4 | 3.8 |
 
-A decision makes about 39 queries, one after the other, on the server's one
-connection: its time is about 39 round trips. Statements inside a
-transaction go with their savepoint in one round trip (pipelined) since
-2026-12-23: about 1.5 times more decisions with a round trip of 2 to 10 ms,
-and 15 to 25 % more without one (240 to 274 with one server, 370 to 458
-with four). **Put PostgreSQL in the same data centre as the servers (well
-under 1 ms round trip).** More decisions over a slower network would need
-several connections per server; not done.
+A decision makes about 30 round trips to PostgreSQL, one after the other,
+on the server's one connection; 8 of them hold the write lock shared by
+all servers. So:
+
+- one server: about 30 round trips per decision;
+- all servers together: at most one decision per 8 round trips, whatever
+  the number of servers or connections (about 12 per second with a 10 ms
+  round trip). More connections per server would not lift that ceiling;
+  fewer round trips under the lock do.
+
+Done on 2026-12-23: statements in a transaction go with their savepoint
+(pipelined), BEGIN and the lock go with the first statement, and catching
+up the audit chain is one query instead of two. From 10 to 8 round trips
+under the lock; with four servers, 15 to 27 % more decisions with a round
+trip, about the same without (main and this change measured one after the
+other: 207 and 207 with one server, 331 and 380 with four).
+
+**Put PostgreSQL in the same data centre as the servers (well under 1 ms
+round trip).**
 
 All the guarantees hold with a 10 ms round trip: the whole of
 `test_shared_database_live.py` passes through the relay.
