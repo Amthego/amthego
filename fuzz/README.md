@@ -45,6 +45,11 @@ inputs, about 3,750 per second, 1,869 edges covered, 323 corpus entries,
 peak memory 540 MB). No crash and no property failure:
 `fuzz/artifacts/token_fields/` stayed empty.
 
+Long run, 2026-12-23: `sql_translate` ran for one hour after its fix
+(3,601 s, 5,071,611 inputs, about 1,400 per second, 7,636 edges covered,
+3,308 corpus entries, peak memory 642 MB). No crash and no property
+failure: `fuzz/artifacts/sql_translate/` stayed empty.
+
 ## Found so far
 
 Each finding below was fixed, with a test in every language it touched
