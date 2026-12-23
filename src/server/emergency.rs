@@ -113,10 +113,13 @@ pub fn anomaly_max_per_min() -> Option<usize> {
 
 /// Un auteur leve l'arret de `agent` : son compteur repart de zero (sinon la
 /// demande suivante le redeclencherait aussitot).
-pub fn reset_window(store: &crate::adn_store::AdnStore, agent: &str) {
-    if let Err(e) = store.rate_window_reset("request", agent) {
-        log::error!("[Emergency] rate window reset failed: {e}");
-    }
+/// Err : la fenetre n'a pas ete videe ; l'appelant ne leve pas l'arret
+/// (revue 2026-12-23 : sinon l'agent etait arrete de nouveau aussitot).
+pub fn reset_window(
+    store: &crate::adn_store::AdnStore,
+    agent: &str,
+) -> Result<(), rusqlite::Error> {
+    store.rate_window_reset("request", agent)
 }
 
 /// Compte une demande de `agent` a `now` ; true si la limite est depassee.
@@ -132,7 +135,7 @@ pub fn record_request(
     max: usize,
 ) -> Result<bool, rusqlite::Error> {
     store
-        .rate_window_record("request", agent, now, "")
+        .rate_window_record("request", agent, now, "", max)
         .map(|w| w.len() > max)
 }
 
@@ -150,9 +153,16 @@ pub fn denial_alert_max() -> Option<usize> {
 
 /// Un refus qui compte pour l'alerte : pas une demande d'accord en cours.
 pub fn denial_counts(reason: &str) -> bool {
+    // Base occupee ou illisible : pas la faute de l'agent. Compter ces refus
+    // permettait d'arreter un agent innocent en ralentissant la base (revue
+    // 2026-12-23, meme attaque que R1 par la voie des refus).
     !matches!(
         reason,
-        "approval_required" | "approval_pending" | "approval_waiting"
+        "approval_required"
+            | "approval_pending"
+            | "approval_waiting"
+            | "store_busy"
+            | "store_error"
     )
 }
 
@@ -168,7 +178,7 @@ pub fn record_denial(
     max: usize,
 ) -> Option<Vec<(String, usize)>> {
     let reason: String = reason.chars().take(64).collect();
-    let w = match store.rate_window_record("denial", agent, now, &reason) {
+    let w = match store.rate_window_record("denial", agent, now, &reason, max) {
         Ok(w) => w,
         Err(e) => {
             log::error!("[Emergency] denial window failed: {e}");
@@ -223,10 +233,23 @@ mod tests {
             "10 minutes plus tard, nouvelle alerte"
         );
         assert!(record_denial(s, "someone_else", "no_rule", 1003, 3).is_none());
+        // Les alertes de plus d'une heure sont oubliees.
+        for i in 0..4 {
+            let _ = record_denial(s, "old_agent", "no_rule", 10 + i, 3);
+        }
+        let rows = |st: &crate::adn_store::AdnStore| st.rate_alerts_count().unwrap();
+        assert!(rows(s) >= 1);
+        // Une nouvelle alerte (4 refus) purge celles de plus d'une heure.
+        for i in 0..4 {
+            let _ = record_denial(s, "late", "no_rule", 10_000 + i, 3);
+        }
+        assert_eq!(rows(s), 1, "seule l'alerte recente reste");
         assert!(
             !denial_counts("approval_required")
                 && denial_counts("approval_rejected")
                 && denial_counts("no_rule")
+                && !denial_counts("store_busy")
+                && !denial_counts("store_error")
         );
     }
 
@@ -255,6 +278,12 @@ mod tests {
         }
         assert!(!record_request(s, "other_clock", 5120, 3).unwrap());
         assert!(record_request(s, &b, 5003, 3).unwrap(), "fenetre intacte");
+        // Un flot ne fait pas grandir la fenetre : au plus max + 1 lignes.
+        let f = format!("flood_test_{}", std::process::id());
+        for i in 0..50 {
+            let _ = record_request(s, &f, 7000 + i % 5, 3);
+        }
+        assert!(s.rate_events_count("request", &f).unwrap() <= 4);
     }
 
     use super::*;

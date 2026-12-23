@@ -328,23 +328,27 @@ pub(crate) async fn sync_with_peers(ctx: &ServerContext) {
                 error!("[Handler] chaine d'audit : {e}");
             }
         }
-        if !store.registry_changed() {
+        let Some(version_seen) = store.registry_changed() else {
             return;
-        }
-        store.load_agents()
+        };
+        store.load_agents().map(|rows| (rows, version_seen))
     };
     match agents {
-        Ok(rows) => {
-            let mut reg = ctx.agent_registry.write().await;
-            for (name, version, capabilities, trust_score, public_key) in rows {
-                reg.register(crate::agent_discovery::AgentCard {
-                    name,
-                    version,
-                    capabilities,
-                    trust_score,
-                    public_key,
-                });
+        Ok((rows, version_seen)) => {
+            {
+                let mut reg = ctx.agent_registry.write().await;
+                for (name, version, capabilities, trust_score, public_key) in rows {
+                    reg.register(crate::agent_discovery::AgentCard {
+                        name,
+                        version,
+                        capabilities,
+                        trust_score,
+                        public_key,
+                    });
+                }
             }
+            // Marquee vue seulement une fois le registre relu.
+            ctx.adn_store.lock().await.registry_seen(version_seen);
         }
         Err(e) => error!("[Handler] registre des agents non recharge : {e}"),
     }
@@ -4518,24 +4522,29 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 Err("invalid_state")
                             } else {
                                 let store = ctx.adn_store.lock().await;
-                                match store.set_emergency_stop(
-                                    &scope,
-                                    state == "on",
-                                    &sender,
-                                    reason_text.as_deref(),
-                                    now,
-                                ) {
-                                    Ok(()) => {
-                                        if let (Some(a), "off") =
-                                            (scope.strip_prefix("agent:"), state.as_str())
-                                        {
-                                            super::emergency::reset_window(&store, a);
+                                // Lever l'arret d'un agent : vider d'abord sa fenetre ;
+                                // si elle ne peut pas l'etre, l'arret reste (sinon il
+                                // repartirait a la demande suivante).
+                                let reset = match (scope.strip_prefix("agent:"), state.as_str()) {
+                                    (Some(a), "off") => super::emergency::reset_window(&store, a),
+                                    _ => Ok(()),
+                                };
+                                if let Err(e) = reset {
+                                    error!("[Handler] rate window reset failed: {}", e);
+                                    Err("store_error")
+                                } else {
+                                    match store.set_emergency_stop(
+                                        &scope,
+                                        state == "on",
+                                        &sender,
+                                        reason_text.as_deref(),
+                                        now,
+                                    ) {
+                                        Ok(()) => Ok(format!("scope={scope}, state={state}")),
+                                        Err(e) => {
+                                            error!("[Handler] set_emergency_stop failed: {}", e);
+                                            Err("store_error")
                                         }
-                                        Ok(format!("scope={scope}, state={state}"))
-                                    }
-                                    Err(e) => {
-                                        error!("[Handler] set_emergency_stop failed: {}", e);
-                                        Err("store_error")
                                     }
                                 }
                             }
@@ -6211,6 +6220,11 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 }
                             }
                             if not_recorded {
+                                refuse("store_error", "cumulative_state", d)
+                            } else if let Err(e) = write_tx.commit() {
+                                // Montants non inscrits (COMMIT perdu) : un jeton
+                                // delivre ne compterait pas dans le plafond.
+                                error!("[Handler] action_request: commit failed: {}", e);
                                 refuse("store_error", "cumulative_state", d)
                             } else {
                                 d

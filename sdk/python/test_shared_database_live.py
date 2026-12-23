@@ -479,3 +479,130 @@ def test_postgres_busy_database_does_not_stop_an_innocent_agent(cl):
         assert agent(cl, name, pa).authorize("read", bind_key=False), "repart apres"
     finally:
         stop(a)
+
+
+def _pg_restart():
+    subprocess.run(os.environ["AMTHE_TEST_PG_RESTART"], shell=True, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+    psql = shutil.which("psql") or "/usr/lib/postgresql/16/bin/psql"
+    for _ in range(120):
+        if subprocess.run([psql, PG_URL, "-Atc", "select 1"], capture_output=True).returncode == 0:
+            return
+        time.sleep(0.5)
+    raise AssertionError("PostgreSQL ne repart pas")
+
+
+def test_postgres_restart_recovers_and_keeps_the_lock(cl):
+    """Panne de PostgreSQL (2026-12-23) : la base redemarre pendant que des
+    agents demandent des autorisations.
+    - aucune autorisation donnee sans son entree dans la chaine d'audit ;
+    - le serveur repart tout seul (reconnexion), sans redemarrage ;
+    - un serveur exclusif reprend son verrou : un second serveur exclusif
+      ne peut pas demarrer apres la panne (le verrou PostgreSQL disparait
+      avec la session). AMTHE_TEST_PG_RESTART : la commande qui redemarre
+      la base de AMTHE_TEST_PG_URL."""
+    if cl.backend != "postgres" or not os.environ.get("AMTHE_TEST_PG_RESTART"):
+        pytest.skip("PostgreSQL et AMTHE_TEST_PG_RESTART requis")
+    from amthe_llm_agent import ActionDenied
+    a, pa, up = cl.start("a", shared=False)
+    allowed, stop_flag = [], threading.Event()
+    try:
+        assert up
+        name = f"bot_{uuid.uuid4().hex[:6]}"
+        owner = agent(cl, "owner_p", pa)
+        assert owner.register() and agent(cl, name, pa).register()
+        owner.send_relations("server", [{"type": "PERFORM", "subject": name, "object": "read", "modality": "MAY"}])
+
+        def load():
+            while not stop_flag.is_set():
+                try:
+                    allowed.append(agent(cl, name, pa).authorize("read", bind_key=False).audit_hash)
+                except (ActionDenied, OSError, ValueError, RuntimeError, ConnectionError):
+                    time.sleep(0.05)
+                except Exception:  # noqa: BLE001 -- refus sous toutes ses formes
+                    time.sleep(0.05)
+
+        ts = [threading.Thread(target=load) for _ in range(4)]
+        for t in ts:
+            t.start()
+        time.sleep(1.5)
+        before = len(allowed)
+        _pg_restart()
+        # Le serveur repart sans redemarrage.
+        deadline, after = time.time() + 30, None
+        while time.time() < deadline:
+            if len(allowed) > before + 5:
+                after = len(allowed)
+                break
+            time.sleep(0.5)
+        stop_flag.set()
+        for t in ts:
+            t.join(30)
+        assert after, f"aucune autorisation apres la panne ({len(allowed)} en tout, {before} avant)"
+        # Un seul serveur exclusif apres la panne : soit A a repris son
+        # verrou et B est refuse, soit B l'a pris avant lui (A reprend son
+        # verrou au plus tard 2 s apres la panne) et A s'arrete (code 3).
+        b, _, up_b = cl.start("b", shared=False)
+        time.sleep(4)
+        a_alive, b_alive = a.poll() is None, b.poll() is None
+        stop(b)
+        assert not (a_alive and b_alive), "deux serveurs exclusifs sur la meme base apres la panne"
+        if up_b:
+            assert a.returncode == 3, f"A devait s'arreter (code 3), code {a.returncode}"
+    finally:
+        stop_flag.set()
+        stop(a)
+    rows = cl.chain()
+    assert [r[0] for r in rows] == list(range(len(rows))), "seq continus"
+    for i, (_, _, parent) in enumerate(rows):
+        assert parent == ("root" if i == 0 else rows[i - 1][1]), f"lien casse a seq={i}"
+    hashes = {r[1] for r in rows}
+    missing = [h for h in allowed if h not in hashes]
+    assert not missing, f"{len(missing)} autorisation(s) sans entree d'audit"
+
+
+def test_postgres_restart_during_a_cap_race_keeps_the_cap(cl):
+    """Panne de PostgreSQL pendant une course sur un plafond cumule
+    (2026-12-23) : deux serveurs partages, 16 processus, plafond de 150 par
+    tranches de 10, la base redemarre au milieu. Au plus 15 jetons, chacun
+    avec son entree dans une chaine d'audit continue."""
+    if cl.backend != "postgres" or not os.environ.get("AMTHE_TEST_PG_RESTART"):
+        pytest.skip("PostgreSQL et AMTHE_TEST_PG_RESTART requis")
+    a, pa, up_a = cl.start("a")
+    b, pb, up_b = cl.start("b")
+    try:
+        assert up_a and up_b
+        name = f"bot_{uuid.uuid4().hex[:6]}"
+        owner = agent(cl, "owner_q", pa)
+        assert owner.register() and agent(cl, name, pa).register()
+        owner.send_relations("server", [{"type": "PERFORM", "subject": name, "object": "pay", "modality": "MAY",
+                                         "amount_at_most": "100", "total_at_most": "150", "total_window_secs": "86400"}])
+        code = (
+            "import sys, time; sys.path.insert(0, sys.argv[1])\n"
+            "from amthe_llm_agent import AmtheAgent\n"
+            "a = AmtheAgent(sys.argv[2], port=int(sys.argv[3]), keyfile=sys.argv[4])\n"
+            "end = time.time() + 12\n"
+            "while time.time() < end:\n"
+            "    try:\n"
+            "        print('allowed', a.authorize('pay', amount='10', bind_key=False).audit_hash, flush=True)\n"
+            "    except Exception:\n"
+            "        time.sleep(0.2)\n"
+        )
+        procs = [subprocess.Popen([sys.executable, "-c", code, str(SDK), name, str((pa, pb)[i % 2]),
+                                   str(cl.root / "keys" / f"{name}.key")],
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) for i in range(16)]
+        time.sleep(0.3)
+        _pg_restart()
+        allowed = []
+        for p in procs:
+            out, _ = p.communicate(timeout=120)
+            allowed += [l.split()[1] for l in out.splitlines() if l.startswith("allowed")]
+        assert len(allowed) <= 15, f"{len(allowed)} jetons sur un plafond de 15"
+    finally:
+        stop(a, b)
+    rows = cl.chain()
+    assert [r[0] for r in rows] == list(range(len(rows))), "seq continus"
+    for i, (_, _, parent) in enumerate(rows):
+        assert parent == ("root" if i == 0 else rows[i - 1][1]), f"lien casse a seq={i}"
+    hashes = {r[1] for r in rows}
+    assert not [h for h in allowed if h not in hashes], "jeton sans entree d'audit"

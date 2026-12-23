@@ -433,21 +433,17 @@ impl Conn {
         match self {
             Conn::Sqlite(_) => Err(rusqlite::Error::InvalidQuery),
             #[cfg(feature = "postgres")]
-            Conn::Pg(c) => {
-                let f = if shared {
-                    "pg_try_advisory_lock_shared"
-                } else {
-                    "pg_try_advisory_lock"
-                };
-                let (_, rows) = c.query(
-                    &format!("SELECT {f}(hashtext(current_schema() || ':amthe_server'))"),
-                    Vec::new(),
-                )?;
-                Ok(matches!(
-                    rows.first().and_then(|r| r.first()),
-                    Some(Value::Integer(1))
-                ))
-            }
+            Conn::Pg(c) => c.server_lock(shared),
+        }
+    }
+
+    /// Le verrou du serveur est-il toujours a lui (PostgreSQL : repris
+    /// apres une panne) ? Ok(true) en SQLite (verrou de fichier).
+    pub fn server_lock_held(&self) -> Result<bool> {
+        match self {
+            Conn::Sqlite(_) => Ok(true),
+            #[cfg(feature = "postgres")]
+            Conn::Pg(c) => c.server_lock_held(),
         }
     }
 
@@ -475,18 +471,18 @@ impl Conn {
 
 #[cfg(feature = "postgres")]
 pub mod pg {
-    //! PostgreSQL. Le client `postgres` (synchrone) cree son propre moteur
+    //! PostgreSQL. Le client (tokio-postgres) tourne sur son propre moteur
     //! tokio : il ne peut pas tourner sur un fil du serveur (deja dans tokio).
     //! Chaque connexion a donc son fil ; les requetes y passent par un canal.
 
     use super::Result;
-    use postgres::types::{to_sql_checked, FromSql, IsNull, ToSql, Type};
     use regex::Regex;
     use rusqlite::types::Value;
     use std::cell::Cell;
     use std::collections::HashMap;
     use std::sync::mpsc;
     use std::sync::OnceLock;
+    use tokio_postgres::types::{to_sql_checked, FromSql, IsNull, ToSql, Type};
 
     type BoxErr = Box<dyn std::error::Error + Sync + Send>;
 
@@ -494,7 +490,7 @@ pub mod pg {
         rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), Some(msg))
     }
 
-    fn map_err(e: postgres::Error) -> rusqlite::Error {
+    fn map_err(e: tokio_postgres::Error) -> rusqlite::Error {
         match e.as_db_error() {
             Some(db) => {
                 let code = db.code().code();
@@ -525,7 +521,7 @@ pub mod pg {
         }
     }
 
-    fn pg_code(e: &postgres::Error) -> Option<String> {
+    fn pg_code(e: &tokio_postgres::Error) -> Option<String> {
         e.as_db_error().map(|d| d.code().code().to_string())
     }
 
@@ -605,7 +601,7 @@ pub mod pg {
         fn to_sql(
             &self,
             ty: &Type,
-            out: &mut postgres::types::private::BytesMut,
+            out: &mut tokio_postgres::types::private::BytesMut,
         ) -> std::result::Result<IsNull, BoxErr> {
             let v = self.0;
             if matches!(v, Value::Null) {
@@ -737,7 +733,7 @@ pub mod pg {
 
     fn encode_numeric(
         s: &str,
-        out: &mut postgres::types::private::BytesMut,
+        out: &mut tokio_postgres::types::private::BytesMut,
     ) -> std::result::Result<(), BoxErr> {
         let (neg, body) = match s.strip_prefix('-') {
             Some(b) => (true, b),
@@ -1071,11 +1067,56 @@ pub mod pg {
     // ── Fil de la connexion ──────────────────────────────────────────────
 
     struct State {
-        client: postgres::Client,
-        stmts: HashMap<String, postgres::Statement>,
+        client: PgClient,
+        stmts: HashMap<String, tokio_postgres::Statement>,
+        /// Point de sauvegarde a relacher, envoye avec la requete suivante.
+        release_pending: bool,
+        /// Transaction annulee par PostgreSQL : COMMIT doit echouer.
+        tx_failed: bool,
         translated: HashMap<String, Vec<Kind>>,
         pks: HashMap<String, Vec<String>>,
         in_tx: bool,
+        url: String,
+        schema: Option<String>,
+        /// Verrou de session du serveur a reprendre apres une reconnexion.
+        relock: Option<String>,
+        /// Verrou repris par un autre serveur pendant la panne.
+        lock_lost: bool,
+    }
+
+    impl State {
+        /// PostgreSQL redemarre ou la connexion tombe (2026-12-23) : nouvelle
+        /// connexion avant la requete suivante. Une transaction en cours est
+        /// perdue (PostgreSQL l'a annulee) : la requete qui la suivait echoue,
+        /// et l'appelant refuse. Sans reconnexion, le serveur refusait tout
+        /// jusqu'a son redemarrage.
+        fn reconnect_if_closed(&mut self) {
+            if !self.client.is_closed() {
+                return;
+            }
+            match connect_client(&self.url, self.schema.as_deref()) {
+                Ok(c) => {
+                    self.client = c;
+                    self.stmts.clear();
+                    self.in_tx = false;
+                    self.release_pending = false;
+                    self.tx_failed = false;
+                    log::warn!("[db] connexion PostgreSQL retablie");
+                    if let Some(sql) = &self.relock {
+                        let got = self
+                            .client
+                            .query_one(sql.as_str(), &[])
+                            .map(|r| r.get::<_, bool>(0))
+                            .unwrap_or(false);
+                        if !got {
+                            self.lock_lost = true;
+                            log::error!("[db] verrou du serveur repris par un autre serveur");
+                        }
+                    }
+                }
+                Err(e) => log::error!("[db] reconnexion PostgreSQL impossible : {e}"),
+            }
+        }
     }
 
     type Job = Box<dyn FnOnce(&mut State) + Send>;
@@ -1106,11 +1147,18 @@ pub mod pg {
                     let mut st = State {
                         client,
                         stmts: HashMap::new(),
+                        release_pending: false,
+                        tx_failed: false,
                         translated: HashMap::new(),
                         pks: HashMap::new(),
                         in_tx: false,
+                        url,
+                        schema,
+                        relock: None,
+                        lock_lost: false,
                     };
                     while let Ok(job) = rx.recv() {
+                        st.reconnect_if_closed();
                         job(&mut st);
                     }
                 })
@@ -1185,6 +1233,160 @@ pub mod pg {
         pub fn in_transaction(&self) -> bool {
             self.in_tx.get()
         }
+
+        /// Prend le verrou de session du serveur, et le reprend a chaque
+        /// reconnexion.
+        pub fn server_lock(&self, shared: bool) -> Result<bool> {
+            let f = if shared {
+                "pg_try_advisory_lock_shared"
+            } else {
+                "pg_try_advisory_lock"
+            };
+            let sql = format!("SELECT {f}(hashtext(current_schema() || ':amthe_server'))");
+            self.call(move |st| {
+                let got = st
+                    .client
+                    .query_one(sql.as_str(), &[])
+                    .map(|r| r.get::<_, bool>(0))
+                    .map_err(map_err)?;
+                if got {
+                    st.relock = Some(sql);
+                }
+                Ok(got)
+            })?
+        }
+
+        /// Faux si le verrou du serveur a ete pris par un autre serveur
+        /// pendant une panne. Err : base injoignable pour l'instant.
+        pub fn server_lock_held(&self) -> Result<bool> {
+            self.call(|st| {
+                st.client.simple_query("SELECT 1").map_err(map_err)?;
+                Ok(!st.lock_lost)
+            })?
+        }
+    }
+
+    /// Client PostgreSQL du fil de la connexion (2026-12-23) : tokio-postgres
+    /// sur un moteur tokio a lui, pour envoyer plusieurs requetes d'un coup
+    /// (pipeline) ; le client synchrone attendait chaque reponse.
+    pub(super) struct PgClient {
+        rt: tokio::runtime::Runtime,
+        c: tokio_postgres::Client,
+    }
+
+    type PgResult<T> = std::result::Result<T, tokio_postgres::Error>;
+
+    fn rows_of(st: &tokio_postgres::Statement, rows: Vec<tokio_postgres::Row>) -> PgResult<Rows> {
+        let names: Vec<String> = st.columns().iter().map(|c| c.name().to_string()).collect();
+        let mut out = Vec::with_capacity(rows.len());
+        for r in &rows {
+            let mut v = Vec::with_capacity(names.len());
+            for i in 0..names.len() {
+                v.push(r.try_get::<_, Out>(i)?.0);
+            }
+            out.push(v);
+        }
+        Ok((names, out))
+    }
+
+    impl PgClient {
+        fn connect_with<T>(config: &tokio_postgres::Config, tls: T) -> Result<PgClient>
+        where
+            T: tokio_postgres::tls::MakeTlsConnect<tokio_postgres::Socket> + Send + 'static,
+            T::Stream: Send + 'static,
+        {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| failure(rusqlite::ffi::SQLITE_IOERR, format!("postgres: {e}")))?;
+            let (c, conn) = rt.block_on(config.connect(tls)).map_err(map_err)?;
+            rt.spawn(async move {
+                if let Err(e) = conn.await {
+                    log::warn!("[db] connexion PostgreSQL fermee : {e}");
+                }
+            });
+            Ok(PgClient { rt, c })
+        }
+
+        pub(super) fn is_closed(&self) -> bool {
+            self.c.is_closed()
+        }
+
+        pub(super) fn batch_execute(&self, sql: &str) -> PgResult<()> {
+            self.rt.block_on(self.c.batch_execute(sql))
+        }
+
+        pub(super) fn simple_query(&self, sql: &str) -> PgResult<()> {
+            self.rt.block_on(self.c.simple_query(sql)).map(|_| ())
+        }
+
+        pub(super) fn query_one(
+            &self,
+            sql: &str,
+            params: &[&(dyn ToSql + Sync)],
+        ) -> PgResult<tokio_postgres::Row> {
+            self.rt.block_on(self.c.query_one(sql, params))
+        }
+
+        pub(super) fn query(
+            &self,
+            sql: &str,
+            params: &[&(dyn ToSql + Sync)],
+        ) -> PgResult<Vec<tokio_postgres::Row>> {
+            self.rt.block_on(self.c.query(sql, params))
+        }
+
+        pub(super) fn prepare(&self, sql: &str) -> PgResult<tokio_postgres::Statement> {
+            self.rt.block_on(self.c.prepare(sql))
+        }
+
+        pub(super) fn prepare_typed(
+            &self,
+            sql: &str,
+            types: &[Type],
+        ) -> PgResult<tokio_postgres::Statement> {
+            self.rt.block_on(self.c.prepare_typed(sql, types))
+        }
+
+        fn run(
+            &self,
+            st: &tokio_postgres::Statement,
+            params: &[&(dyn ToSql + Sync)],
+            want_rows: bool,
+        ) -> PgResult<(Rows, u64)> {
+            self.rt.block_on(async {
+                if want_rows {
+                    let rows = self.c.query(st, params).await?;
+                    Ok((rows_of(st, rows)?, 0))
+                } else {
+                    let k = self.c.execute(st, params).await?;
+                    Ok(((Vec::new(), Vec::new()), k))
+                }
+            })
+        }
+
+        /// `pre` (sans parametre) puis la requete, envoyes ensemble.
+        fn pipelined(
+            &self,
+            pre: &str,
+            st: &tokio_postgres::Statement,
+            params: &[&(dyn ToSql + Sync)],
+            want_rows: bool,
+        ) -> (PgResult<()>, PgResult<(Rows, u64)>) {
+            self.rt.block_on(async {
+                let first = self.c.batch_execute(pre);
+                let second = async {
+                    if want_rows {
+                        let rows = self.c.query(st, params).await?;
+                        Ok((rows_of(st, rows)?, 0))
+                    } else {
+                        let k = self.c.execute(st, params).await?;
+                        Ok(((Vec::new(), Vec::new()), k))
+                    }
+                };
+                tokio::join!(first, second)
+            })
+        }
     }
 
     fn env_file(name: &str) -> Result<Option<Vec<u8>>> {
@@ -1205,15 +1407,21 @@ pub mod pg {
     /// client si PostgreSQL l'exige. Sans CA, une base distante est refusee :
     /// les regles, les jetons et l'audit y passent en clair sinon.
     /// AMTHE_DATABASE_INSECURE=1 : reseau prive, en connaissance de cause.
-    fn connect_client(url: &str, schema: Option<&str>) -> Result<postgres::Client> {
+    fn connect_client(url: &str, schema: Option<&str>) -> Result<PgClient> {
         use std::str::FromStr;
-        let mut config = postgres::Config::from_str(url).map_err(map_err)?;
+        let mut config = tokio_postgres::Config::from_str(url).map_err(map_err)?;
+        // Base injoignable (reseau coupe) : echec en 5 s, pas d'attente sans fin.
+        if config.get_connect_timeout().is_none() {
+            config.connect_timeout(std::time::Duration::from_secs(5));
+        }
+        config.keepalives(true);
+        config.keepalives_idle(std::time::Duration::from_secs(30));
         let local = config.get_hosts().iter().all(|h| match h {
-            postgres::config::Host::Tcp(n) => {
+            tokio_postgres::config::Host::Tcp(n) => {
                 matches!(n.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]")
             }
             #[cfg(unix)]
-            postgres::config::Host::Unix(_) => true,
+            tokio_postgres::config::Host::Unix(_) => true,
         });
         if let Some(sc) = schema {
             if sc.is_empty() || !sc.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
@@ -1224,7 +1432,7 @@ pub mod pg {
             }
         }
         let ca = env_file("AMTHE_DATABASE_CA")?;
-        let mut client = match ca {
+        let client = match ca {
             Some(ca) => {
                 let cert = env_file("AMTHE_DATABASE_CERT")?;
                 let key = env_file("AMTHE_DATABASE_KEY")?;
@@ -1235,9 +1443,9 @@ pub mod pg {
                         format!("TLS PostgreSQL : {e}"),
                     )
                 })?;
-                config.ssl_mode(postgres::config::SslMode::Require);
+                config.ssl_mode(tokio_postgres::config::SslMode::Require);
                 let tls = tokio_postgres_rustls::MakeRustlsConnect::new((*tls).clone());
-                config.connect(tls).map_err(map_err)?
+                PgClient::connect_with(&config, tls)?
             }
             None => {
                 let insecure =
@@ -1250,7 +1458,7 @@ pub mod pg {
                             .into(),
                     ));
                 }
-                config.connect(postgres::NoTls).map_err(map_err)?
+                PgClient::connect_with(&config, tokio_postgres::NoTls)?
             }
         };
         // Attente d'un verrou (un autre serveur ecrit) : 5 s au plus, comme
@@ -1327,17 +1535,17 @@ pub mod pg {
                             "cannot start a transaction within a transaction".into(),
                         ));
                     }
-                    self.client.batch_execute("BEGIN").map_err(map_err)?;
-                    self.in_tx = true;
-                    // Un seul ecrivain a la fois, tous serveurs confondus.
-                    if let Err(e) = self
-                        .client
-                        .batch_execute("SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':amthe_write'))")
-                    {
+                    // Un seul ecrivain a la fois, tous serveurs confondus. BEGIN
+                    // et le verrou : un seul aller et retour (2026-12-23).
+                    self.release_pending = false;
+                    self.tx_failed = false;
+                    if let Err(e) = self.client.batch_execute(
+                        "BEGIN; SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':amthe_write'))",
+                    ) {
                         let _ = self.client.batch_execute("ROLLBACK");
-                        self.in_tx = false;
                         return Err(map_err(e));
                     }
+                    self.in_tx = true;
                     Ok(none)
                 }
                 Kind::Commit => {
@@ -1347,9 +1555,20 @@ pub mod pg {
                             "cannot commit - no transaction is active".into(),
                         ));
                     }
-                    let r = self.client.batch_execute("COMMIT").map_err(map_err);
                     self.in_tx = false;
-                    r.map(|_| none)
+                    self.release_pending = false;
+                    if self.tx_failed {
+                        // PostgreSQL repondrait ROLLBACK a ce COMMIT, sans erreur.
+                        let _ = self.client.batch_execute("ROLLBACK");
+                        return Err(failure(
+                            rusqlite::ffi::SQLITE_ABORT,
+                            "postgres: transaction annulee, rien n'a ete ecrit".into(),
+                        ));
+                    }
+                    self.client
+                        .batch_execute("COMMIT")
+                        .map_err(map_err)
+                        .map(|_| none)
                 }
                 Kind::Rollback => {
                     if !self.in_tx {
@@ -1360,13 +1579,13 @@ pub mod pg {
                     }
                     let r = self.client.batch_execute("ROLLBACK").map_err(map_err);
                     self.in_tx = false;
+                    self.release_pending = false;
+                    self.tx_failed = false;
                     r.map(|_| none)
                 }
                 Kind::Script(s) => self.guarded(|st| st.client.batch_execute(s).map(|_| none)),
-                Kind::Plain(s) => {
-                    let s = s.clone();
-                    self.guarded(|st| st.plain(&s, vals, want_rows))
-                }
+                Kind::Plain(s) if self.in_tx => self.plain_in_tx(s, vals, want_rows),
+                Kind::Plain(s) => self.plain(s, vals, want_rows).map_err(map_err),
             }
         }
 
@@ -1374,14 +1593,20 @@ pub mod pg {
         /// echoue (point de sauvegarde), comme en SQLite.
         fn guarded<T>(
             &mut self,
-            f: impl FnOnce(&mut State) -> std::result::Result<T, postgres::Error>,
+            f: impl FnOnce(&mut State) -> std::result::Result<T, tokio_postgres::Error>,
         ) -> Result<T> {
             if !self.in_tx {
                 return f(self).map_err(map_err);
             }
-            self.client
-                .batch_execute("SAVEPOINT amthe_sp")
-                .map_err(map_err)?;
+            let pre = if std::mem::take(&mut self.release_pending) {
+                "RELEASE SAVEPOINT amthe_sp; SAVEPOINT amthe_sp"
+            } else {
+                "SAVEPOINT amthe_sp"
+            };
+            if let Err(e) = self.client.batch_execute(pre) {
+                self.tx_failed = true;
+                return Err(map_err(e));
+            }
             match f(self) {
                 Ok(v) => {
                     self.client
@@ -1390,9 +1615,13 @@ pub mod pg {
                     Ok(v)
                 }
                 Err(e) => {
-                    let _ = self.client.batch_execute(
-                        "ROLLBACK TO SAVEPOINT amthe_sp; RELEASE SAVEPOINT amthe_sp",
-                    );
+                    if self
+                        .client
+                        .batch_execute("ROLLBACK TO SAVEPOINT amthe_sp; RELEASE SAVEPOINT amthe_sp")
+                        .is_err()
+                    {
+                        self.tx_failed = true;
+                    }
                     Err(map_err(e))
                 }
             }
@@ -1402,7 +1631,7 @@ pub mod pg {
             &mut self,
             sql: &str,
             vals: &[Value],
-        ) -> std::result::Result<postgres::Statement, postgres::Error> {
+        ) -> std::result::Result<tokio_postgres::Statement, tokio_postgres::Error> {
             if let Some(s) = self.stmts.get(sql) {
                 return Ok(s.clone());
             }
@@ -1431,35 +1660,63 @@ pub mod pg {
             Ok(st)
         }
 
+        /// Dans une transaction (2026-12-23) : le point de sauvegarde (et le
+        /// relachement du precedent) part dans le meme envoi que la requete
+        /// (pipeline). Avant : trois allers et retours par requete, ce qui,
+        /// verrou d'ecriture tenu, divisait le debit par la latence du reseau.
+        fn plain_in_tx(
+            &mut self,
+            sql: &str,
+            vals: &[Value],
+            want_rows: bool,
+        ) -> Result<(Rows, u64)> {
+            let st = self.statement(sql, vals).map_err(map_err)?;
+            let pre = if self.release_pending {
+                "RELEASE SAVEPOINT amthe_sp; SAVEPOINT amthe_sp"
+            } else {
+                "SAVEPOINT amthe_sp"
+            };
+            let ins: Vec<In<'_>> = vals.iter().map(In).collect();
+            let refs: Vec<&(dyn ToSql + Sync)> =
+                ins.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
+            let n = st.params().len();
+            let refs = &refs[..n.min(refs.len())];
+            let (sp, res) = self.client.pipelined(pre, &st, refs, want_rows);
+            if let Err(e) = sp {
+                // Pas de point de sauvegarde : la transaction est perdue.
+                self.tx_failed = true;
+                self.release_pending = false;
+                return Err(map_err(e));
+            }
+            self.release_pending = true;
+            match res {
+                Ok(r) => Ok(r),
+                Err(e) => {
+                    if self
+                        .client
+                        .batch_execute("ROLLBACK TO SAVEPOINT amthe_sp")
+                        .is_err()
+                    {
+                        self.tx_failed = true;
+                    }
+                    Err(map_err(e))
+                }
+            }
+        }
+
         fn plain(
             &mut self,
             sql: &str,
             vals: &[Value],
             want_rows: bool,
-        ) -> std::result::Result<(Rows, u64), postgres::Error> {
+        ) -> std::result::Result<(Rows, u64), tokio_postgres::Error> {
             let st = self.statement(sql, vals)?;
             let ins: Vec<In<'_>> = vals.iter().map(In).collect();
             let refs: Vec<&(dyn ToSql + Sync)> =
                 ins.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
             let n = st.params().len();
             let refs = &refs[..n.min(refs.len())];
-            if want_rows {
-                let names: Vec<String> =
-                    st.columns().iter().map(|c| c.name().to_string()).collect();
-                let rows = self.client.query(&st, refs)?;
-                let mut out = Vec::with_capacity(rows.len());
-                for r in &rows {
-                    let mut v = Vec::with_capacity(names.len());
-                    for i in 0..names.len() {
-                        v.push(r.try_get::<_, Out>(i)?.0);
-                    }
-                    out.push(v);
-                }
-                Ok(((names, out), 0))
-            } else {
-                let k = self.client.execute(&st, refs)?;
-                Ok(((Vec::new(), Vec::new()), k))
-            }
+            self.client.run(&st, refs, want_rows)
         }
     }
 
@@ -1568,7 +1825,7 @@ pub mod pg {
                 "0.5",
                 "99999999999",
             ] {
-                let mut b = postgres::types::private::BytesMut::new();
+                let mut b = tokio_postgres::types::private::BytesMut::new();
                 encode_numeric(s, &mut b).unwrap();
                 let v = decode_numeric(&b).unwrap();
                 let want: f64 = s.parse().unwrap();

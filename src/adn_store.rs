@@ -402,6 +402,23 @@ impl WriteTx<'_> {
     pub fn ok(&self) -> bool {
         self.ok
     }
+
+    /// Valide maintenant (2026-12-23). Err si le COMMIT echoue : ce qui a
+    /// ete ecrit (montants des plafonds) est perdu, l'appelant refuse.
+    pub fn commit(mut self) -> Result<(), rusqlite::Error> {
+        if !self.began {
+            return Ok(());
+        }
+        self.began = false;
+        match self.store.conn.execute_batch("COMMIT") {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                log::error!("[AdnStore] COMMIT failed: {e}");
+                let _ = self.store.conn.execute_batch("ROLLBACK");
+                Err(e)
+            }
+        }
+    }
 }
 
 impl Drop for WriteTx<'_> {
@@ -4514,18 +4531,34 @@ impl AdnStore {
     /// Plusieurs ecritures, UNE transaction (2026-12-05, scripts/load_benchmark.py) :
     /// en WAL avec `synchronous=FULL`, chaque transaction attend le disque ;
     /// les ecritures d'une decision (audit, message, decision) n'en font plus
-    /// qu'une. Si `BEGIN` echoue (deja dans une transaction), `f` s'execute
-    /// tel quel, ecriture par ecriture, comme avant.
-    pub fn batch<T>(&self, f: impl FnOnce(&Self) -> T) -> T {
-        let began = self.conn.execute_batch("BEGIN IMMEDIATE").is_ok();
-        let out = f(self);
-        if began {
-            if let Err(e) = self.conn.execute_batch("COMMIT") {
-                log::error!("[AdnStore] COMMIT failed: {e}");
+    /// qu'une. Deja dans une transaction : `f` s'y execute.
+    ///
+    /// Err si la transaction n'a pas pu commencer ou si son `COMMIT` echoue
+    /// (2026-12-23, panne de PostgreSQL : un COMMIT perdu etait seulement
+    /// journalise, et l'appelant delivrait un jeton dont le maillon d'audit
+    /// n'existait pas). Rien n'est alors ecrit, et l'appelant refuse.
+    pub fn batch<T>(
+        &self,
+        f: impl FnOnce(&Self) -> Result<T, rusqlite::Error>,
+    ) -> Result<T, rusqlite::Error> {
+        if !self.conn.is_autocommit() {
+            return f(self);
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        match f(self) {
+            Ok(v) => match self.conn.execute_batch("COMMIT") {
+                Ok(()) => Ok(v),
+                Err(e) => {
+                    log::error!("[AdnStore] COMMIT failed: {e}");
+                    let _ = self.conn.execute_batch("ROLLBACK");
+                    Err(e)
+                }
+            },
+            Err(e) => {
                 let _ = self.conn.execute_batch("ROLLBACK");
+                Err(e)
             }
         }
-        out
     }
 
     /// Transaction d'ecriture tenue jusqu'a la fin de la portee (2026-12-22) :
@@ -4669,6 +4702,28 @@ impl AdnStore {
     /// Ajoute a `chain` les maillons de la base posterieurs a sa tete, en
     /// verifiant chaque lien. Un maillon qui ne suit pas est une erreur.
     pub fn catch_up_chain(&self, chain: &mut HashChain) -> Result<usize, rusqlite::Error> {
+        // Tete connue absente de la base (2026-12-23, panne de PostgreSQL) :
+        // un maillon ajoute en memoire dont l'ecriture a ete perdue (COMMIT
+        // jamais arrive). On recule jusqu'au dernier maillon vraiment ecrit ;
+        // sinon le maillon suivant pointerait vers un maillon inexistant.
+        while let Some(last) = chain.entries.last() {
+            let stored: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT hash FROM audit_trail WHERE seq = ?1",
+                    [last.seq as i64],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if stored.as_deref() == Some(last.hash.as_str()) {
+                break;
+            }
+            log::warn!(
+                "[audit] maillon seq={} absent de la base (ecriture perdue) : retire de la memoire",
+                last.seq
+            );
+            chain.entries.pop();
+        }
         let after: i64 = chain.entries.last().map(|e| e.seq as i64).unwrap_or(-1);
         let mut stmt = self.conn.prepare_cached(
             "SELECT seq, hash, parent_hash, sender, receiver, purpose
@@ -5123,7 +5178,13 @@ impl AdnStore {
     /// precedent, ecrit par n'importe quel serveur (2026-12-23, version tenue
     /// par un declencheur). Le premier appel donne vrai. Une erreur de
     /// lecture donne vrai aussi (relire est sans danger).
-    pub fn registry_changed(&self) -> bool {
+    ///
+    /// Some(version) si le registre a change : l'appelant le relit, puis
+    /// appelle `registry_seen(version)` SEULEMENT si la relecture a reussi
+    /// (revue 2026-12-23 : marquee vue avant, une relecture ratee laissait le
+    /// registre perime jusqu'au changement suivant). Some("?") si la version
+    /// est illisible : relire est sans danger.
+    pub fn registry_changed(&self) -> Option<String> {
         let Ok(v) = self
             .conn
             .query_row("SELECT v FROM registry_version WHERE id = 1", [], |r| {
@@ -5131,12 +5192,17 @@ impl AdnStore {
             })
             .map(|v| v.to_string())
         else {
-            return true;
+            return Some("?".into());
         };
-        let mut seen = self.seen_version.lock().unwrap_or_else(|p| p.into_inner());
-        let changed = seen.as_deref() != Some(v.as_str());
-        *seen = Some(v);
-        changed
+        let seen = self.seen_version.lock().unwrap_or_else(|p| p.into_inner());
+        (seen.as_deref() != Some(v.as_str())).then_some(v)
+    }
+
+    /// Le registre de cette version a ete relu.
+    pub fn registry_seen(&self, version: String) {
+        if version != "?" {
+            *self.seen_version.lock().unwrap_or_else(|p| p.into_inner()) = Some(version);
+        }
     }
 
     /// Compte un evenement `kind` (`request`, `denial`) de `agent` a `now`
@@ -5144,13 +5210,37 @@ impl AdnStore {
     /// (2026-12-23). Renvoie les raisons des evenements de la fenetre, dans
     /// l'ordre. Une seule transaction d'ecriture : deux serveurs qui comptent
     /// en meme temps voient chacun l'autre.
+    ///
+    /// Au plus `cap + 1` evenements comptes et renvoyes (revue 2026-12-23) :
+    /// une fois la limite depassee, rien n'est plus ecrit et la lecture est
+    /// bornee ; un flot ne coute pas plus cher a chaque demande.
     pub fn rate_window_record(
         &self,
         kind: &str,
         agent: &str,
         now: i64,
         reason: &str,
+        cap: usize,
     ) -> Result<Vec<String>, rusqlite::Error> {
+        let limit = cap.saturating_add(1).min(100_000) as i64;
+        let read = |store: &Self| -> Result<Vec<String>, rusqlite::Error> {
+            let mut st = store.conn.prepare_cached(
+                "SELECT reason FROM rate_events WHERE kind = ?1 AND agent = ?2 AND at > ?3 \
+                 ORDER BY at DESC, id DESC LIMIT ?4",
+            )?;
+            let mut rows = st
+                .query_map(params![kind, agent, now - 60, limit], |r| {
+                    r.get::<_, Option<String>>(0).map(|v| v.unwrap_or_default())
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows.reverse();
+            Ok(rows)
+        };
+        // Fenetre deja pleine : rien a ecrire (ni verrou d'ecriture).
+        let current = read(self)?;
+        if current.len() as i64 >= limit {
+            return Ok(current);
+        }
         let tx = self.write_tx();
         if !tx.ok() {
             return Err(rusqlite::Error::SqliteFailure(
@@ -5167,13 +5257,31 @@ impl AdnStore {
             "INSERT INTO rate_events (kind, agent, at, reason) VALUES (?1, ?2, ?3, ?4)",
             params![kind, agent, now, reason],
         )?;
-        let mut st = self.conn.prepare_cached(
-            "SELECT reason FROM rate_events WHERE kind = ?1 AND agent = ?2 AND at > ?3 ORDER BY at, id",
-        )?;
-        let rows = st.query_map(params![kind, agent, now - 60], |r| {
-            r.get::<_, Option<String>>(0).map(|v| v.unwrap_or_default())
-        })?;
-        rows.collect()
+        let out = read(self)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// Evenements gardes pour `kind`/`agent` (tests, mesures).
+    pub fn rate_events_count(&self, kind: &str, agent: &str) -> Result<i64, rusqlite::Error> {
+        self.conn.query_row(
+            "SELECT COUNT(*) FROM rate_events WHERE kind = ?1 AND agent = ?2",
+            params![kind, agent],
+            |r| r.get(0),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn registry_bump_for_test(&self) {
+        self.conn
+            .execute("UPDATE registry_version SET v = v + 1 WHERE id = 1", [])
+            .unwrap();
+    }
+
+    /// Nombre d'alertes gardees (tests, mesures).
+    pub fn rate_alerts_count(&self) -> Result<i64, rusqlite::Error> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM rate_alerts", [], |r| r.get(0))
     }
 
     /// Vide la fenetre `kind` de `agent` (arret leve par un auteur).
@@ -5193,6 +5301,12 @@ impl AdnStore {
         now: i64,
         every: i64,
     ) -> Result<bool, rusqlite::Error> {
+        // Une ligne par agent alerte, gardee une heure (red team 3 : sans
+        // purge, la table gardait chaque nom alerte pour toujours).
+        self.conn.execute(
+            "DELETE FROM rate_alerts WHERE last_at <= ?1",
+            params![now - 3600],
+        )?;
         let n = self.conn.execute(
             "INSERT INTO rate_alerts (agent, last_at) VALUES (?1, ?2) \
              ON CONFLICT(agent) DO UPDATE SET last_at = excluded.last_at \
@@ -6029,6 +6143,18 @@ pub type KnownValue = (Option<f64>, Option<i64>);
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn registry_version_counts_as_seen_only_once_reloaded() {
+        let s = AdnStore::open(":memory:").unwrap();
+        let v = s.registry_changed().expect("premier appel : a relire");
+        // Relecture ratee : pas de registry_seen, la version reste a relire.
+        assert!(s.registry_changed().is_some(), "toujours a relire");
+        s.registry_seen(v);
+        assert!(s.registry_changed().is_none());
+        s.registry_bump_for_test();
+        assert!(s.registry_changed().is_some(), "nouvelle version");
+    }
+
     use super::*;
 
     /// Suite lancee contre PostgreSQL (AMTHE_TEST_PG_URL, feature `postgres`) :
@@ -6369,10 +6495,11 @@ mod tests {
             .unwrap();
         s.batch(|st| {
             for i in 0..10_050u64 {
-                st.record_authorization("bot", "read_issues", 0.0, 200 + i, &format!("r{i}"))
-                    .unwrap();
+                st.record_authorization("bot", "read_issues", 0.0, 200 + i, &format!("r{i}"))?;
             }
-        });
+            Ok(())
+        })
+        .unwrap();
         let h = s
             .authorized_history("bot", &["read_secrets", "send_payment"], 0)
             .unwrap();

@@ -46,8 +46,8 @@ def start(work, port, rest):
     env = {k: v for k, v in os.environ.items() if not k.startswith("AMTHE_")}
     env.update({"AMTHE_PORT": str(port), "AMTHE_REST_PORT": str(rest), "AMTHE_KB_VERIFY": "off",
                 "AMTHE_POLICY_AUTHORS": "owner_*", "AMTHE_ACTION_DEFAULT": "deny"})
-    log = open(work / "server.log", "ab")
-    proc = subprocess.Popen([str(BINARY)], cwd=work, env=env, stdout=log, stderr=log)
+    with open(work / "server.log", "ab") as log:  # le processus garde sa copie
+        proc = subprocess.Popen([str(BINARY)], cwd=work, env=env, stdout=log, stderr=log)
     for _ in range(240):
         if proc.poll() is not None:
             raise AssertionError((work / "server.log").read_text()[-2000:])
@@ -115,8 +115,10 @@ def test_verified_standby_replica_and_failover(monkeypatch):
         bad.mkdir()
         for n in (rep.DB, rep.MARKER):
             shutil.copy(standby / n, bad / n)
-        with sqlite3.connect(bad / rep.DB) as c:
+        c = sqlite3.connect(bad / rep.DB)
+        with c:  # "with" valide la transaction, sans fermer la connexion
             c.execute("UPDATE audit_trail SET sender = 'intrus' WHERE seq = (SELECT MAX(seq) FROM audit_trail)")
+        c.close()
         report = rep.verify(binary, bad / rep.DB, pub)
         assert not report["ok"] and any("signature" in p for p in report["problems"]), report
 
