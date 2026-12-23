@@ -200,6 +200,11 @@ jobs:
       # ToolCallingManager de Spring AI appellent l'outil garde ; permis, il
       # s'execute une fois ; au-dessus du plafond, il ne s'execute pas.
       # Projets separes : le SDK publie ne depend d'aucun cadre.
+      # LangChainGo 0.1.18 demande Go 1.26 ; le SDK reste teste en 1.24 plus haut.
+      - name: Installe Go 1.26 (LangChainGo)
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.26"
       - name: Cadres Go (LangChainGo)
         working-directory: sdk/go/integration/langchaingo
         run: go test -count=1 ./...
