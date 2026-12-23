@@ -78,7 +78,11 @@ fuzz_target!(|data: &[u8]| {
     }
     if !sql.contains("--") && !sql.to_ascii_uppercase().contains("TRIGGER") {
         let whole: Vec<String> = parts.iter().flat_map(|p| literals(p).0).collect();
-        assert_eq!(whole, literals(sql).0, "split_statements a change une chaine");
+        assert_eq!(
+            whole,
+            literals(sql).0,
+            "split_statements a change une chaine"
+        );
     }
     for stmt in &parts {
         let mut pk = |_: &str| Ok(vec!["id".to_string()]);
