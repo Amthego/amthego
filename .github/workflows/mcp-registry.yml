@@ -15,7 +15,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Check that server.json's version is on PyPI
         run: |
           v=$(python3 -c 'import json;print(json.load(open("server.json"))["version"])')
