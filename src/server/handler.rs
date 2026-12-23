@@ -384,7 +384,7 @@ async fn load_policy_rules(
     authors: &super::action_authorization::PolicyAuthors,
     sender: &str,
 ) -> Vec<super::action_authorization::Rule> {
-    load_policy_rules_as_of(ctx, authors, sender, None).await
+    load_policy_rules_as_of(ctx, authors, sender, None, None).await
 }
 
 async fn load_policy_rules_as_of(
@@ -392,6 +392,7 @@ async fn load_policy_rules_as_of(
     authors: &super::action_authorization::PolicyAuthors,
     sender: &str,
     as_of: Option<&AsOf>,
+    pre: Option<&std::collections::HashSet<String>>,
 ) -> Vec<super::action_authorization::Rule> {
     let rows = {
         let store = ctx.adn_store.lock().await;
@@ -402,11 +403,20 @@ async fn load_policy_rules_as_of(
                 Vec::new()
             })
     };
-    let revoked = revoked_keys_at(ctx, as_of.map(|a| (a.at, a.seq))).await;
+    // Deja lues pour cette requete (2026-12-23) : une lecture de moins.
+    // Jamais gardees d'une requete a l'autre : une revocation compte aussitot.
+    let owned;
+    let revoked = match pre {
+        Some(r) => r,
+        None => {
+            owned = revoked_keys_at(ctx, as_of.map(|a| (a.at, a.seq))).await;
+            &owned
+        }
+    };
     let reg = registry_for(ctx, as_of).await;
     let proven: Vec<bool> = rows
         .iter()
-        .map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none())
+        .map(|r| why_not_authorized(r, authors, &reg, revoked).is_none())
         .collect();
     let waiting = match as_of {
         Some(a) => {
@@ -417,7 +427,7 @@ async fn load_policy_rules_as_of(
     rows.into_iter()
         .zip(waiting)
         .map(|(r, wait)| {
-            let why_ignored = why_not_authorized(&r, authors, &reg, &revoked)
+            let why_ignored = why_not_authorized(&r, authors, &reg, revoked)
                 .or(wait.then_some("awaiting_second_author"));
             super::action_authorization::Rule {
                 conditions: super::action_authorization::Conditions::from_attrs(&r.attrs),
@@ -633,15 +643,15 @@ async fn replay_policy_decision(
     settings: &super::replay::Settings,
 ) -> (super::action_authorization::Decision, String) {
     use super::action_authorization as aa;
-    let rules = load_policy_rules_as_of(ctx, authors, sender, as_of).await;
-    let mut req_ctx = load_request_context_as_of(ctx, authors, sender, amount, as_of).await;
+    let rules = load_policy_rules_as_of(ctx, authors, sender, as_of, None).await;
+    let mut req_ctx = load_request_context_as_of(ctx, authors, sender, amount, as_of, None).await;
     req_ctx.now = at.max(0) as u64;
     let uses_entities = resource.is_some()
         || rules
             .iter()
             .any(|r| r.conditions.when.is_some() || r.conditions.resource_type.is_some());
     if uses_entities {
-        load_entities_as_of(ctx, authors, sender, resource, &mut req_ctx, as_of).await;
+        load_entities_as_of(ctx, authors, sender, resource, &mut req_ctx, as_of, None).await;
     }
     let unreadable = {
         let store = ctx.adn_store.lock().await;
@@ -1006,7 +1016,7 @@ async fn load_request_context(
     sender: &str,
     amount: Option<f64>,
 ) -> super::action_authorization::RequestContext {
-    load_request_context_as_of(ctx, authors, sender, amount, None).await
+    load_request_context_as_of(ctx, authors, sender, amount, None, None).await
 }
 
 async fn load_request_context_as_of(
@@ -1015,6 +1025,7 @@ async fn load_request_context_as_of(
     sender: &str,
     amount: Option<f64>,
     as_of: Option<&AsOf>,
+    pre: Option<&std::collections::HashSet<String>>,
 ) -> super::action_authorization::RequestContext {
     let rows = {
         let store = ctx.adn_store.lock().await;
@@ -1025,14 +1036,23 @@ async fn load_request_context_as_of(
                 Vec::new()
             })
     };
-    let revoked = revoked_keys_at(ctx, as_of.map(|a| (a.at, a.seq))).await;
+    // Deja lues pour cette requete (2026-12-23) : une lecture de moins.
+    // Jamais gardees d'une requete a l'autre : une revocation compte aussitot.
+    let owned;
+    let revoked = match pre {
+        Some(r) => r,
+        None => {
+            owned = revoked_keys_at(ctx, as_of.map(|a| (a.at, a.seq))).await;
+            &owned
+        }
+    };
     let reg = registry_for(ctx, as_of).await;
     let mut out = super::action_authorization::RequestContext::now();
     out.amount = amount;
     let enforced = matches!(authors, super::action_authorization::PolicyAuthors::Only(_));
     let proven: Vec<bool> = rows
         .iter()
-        .map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none())
+        .map(|r| why_not_authorized(r, authors, &reg, revoked).is_none())
         .collect();
     let waiting = match as_of {
         Some(a) => declarations_awaiting_second_author_with(
@@ -1149,7 +1169,7 @@ async fn load_entities(
     resource: Option<&str>,
     out: &mut super::action_authorization::RequestContext,
 ) {
-    load_entities_as_of(ctx, authors, sender, resource, out, None).await
+    load_entities_as_of(ctx, authors, sender, resource, out, None, None).await
 }
 
 async fn load_entities_as_of(
@@ -1159,6 +1179,7 @@ async fn load_entities_as_of(
     resource: Option<&str>,
     out: &mut super::action_authorization::RequestContext,
     as_of: Option<&AsOf>,
+    pre: Option<&std::collections::HashSet<String>>,
 ) {
     use super::policy_expr::Entity;
     let principal_id = format!("agent:{sender}");
@@ -1175,7 +1196,16 @@ async fn load_entities_as_of(
                 Vec::new()
             })
     };
-    let revoked = revoked_keys_at(ctx, as_of.map(|a| (a.at, a.seq))).await;
+    // Deja lues pour cette requete (2026-12-23) : une lecture de moins.
+    // Jamais gardees d'une requete a l'autre : une revocation compte aussitot.
+    let owned;
+    let revoked = match pre {
+        Some(r) => r,
+        None => {
+            owned = revoked_keys_at(ctx, as_of.map(|a| (a.at, a.seq))).await;
+            &owned
+        }
+    };
     let reg = registry_for(ctx, as_of).await;
     let enforced = matches!(authors, super::action_authorization::PolicyAuthors::Only(_));
     let mut attrs: std::collections::HashMap<String, std::collections::HashMap<String, String>> =
@@ -1184,7 +1214,7 @@ async fn load_entities_as_of(
         std::collections::HashMap::new();
     let proven: Vec<bool> = rows
         .iter()
-        .map(|r| why_not_authorized(r, authors, &reg, &revoked).is_none())
+        .map(|r| why_not_authorized(r, authors, &reg, revoked).is_none())
         .collect();
     let waiting = match as_of {
         Some(a) => declarations_awaiting_second_author_with(
@@ -4907,15 +4937,32 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             && sig_check == SignatureCheck::Valid
                             && embedded_pubkey == registered_pubkey_for_sender;
                         let authors = super::action_authorization::PolicyAuthors::from_env();
-                        let rules = load_policy_rules(&ctx, &authors, &sender).await;
+                        // Cles revoquees lues une fois pour les regles, le contexte et
+                        // les entites de CETTE demande (2026-12-23).
+                        let revoked_now = revoked_keys_at(&ctx, None).await;
+                        let rules = load_policy_rules_as_of(
+                            &ctx,
+                            &authors,
+                            &sender,
+                            None,
+                            Some(&revoked_now),
+                        )
+                        .await;
                         // Montant de la demande (2026-11-21), pour les regles
                         // `amount_above` / `amount_at_most`. Illisible -> refus.
                         let amount_raw = payload.intent.get("amount").cloned();
                         let amount = amount_raw
                             .as_deref()
                             .map(super::action_authorization::parse_amount);
-                        let mut req_ctx =
-                            load_request_context(&ctx, &authors, &sender, amount.flatten()).await;
+                        let mut req_ctx = load_request_context_as_of(
+                            &ctx,
+                            &authors,
+                            &sender,
+                            amount.flatten(),
+                            None,
+                            Some(&revoked_now),
+                        )
+                        .await;
                         // Ressource (2026-12-06) : `resource=<type>:<id>`. Illisible -> refus
                         // (plus bas, comme un montant illisible).
                         let resource_raw = payload.intent.get("resource").cloned();
@@ -4927,12 +4974,14 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 r.conditions.when.is_some() || r.conditions.resource_type.is_some()
                             });
                         if resource_ok && uses_entities {
-                            load_entities(
+                            load_entities_as_of(
                                 &ctx,
                                 &authors,
                                 &sender,
                                 resource_raw.as_deref(),
                                 &mut req_ctx,
+                                None,
+                                Some(&revoked_now),
                             )
                             .await;
                         }
