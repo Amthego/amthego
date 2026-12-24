@@ -215,8 +215,14 @@ jobs:
         run: |
           set -eu
           case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "etiquette $TAG : pas vX.Y.Z, rien a faire"; exit 0;; esac
-          git tag "sdk/go/$TAG" "$GITHUB_SHA"
-          git push origin "sdk/go/$TAG"
+          # A release published again keeps the Go tag it already has (the Go
+          # proxy never forgets a version).
+          if git ls-remote --exit-code --tags origin "refs/tags/sdk/go/$TAG" >/dev/null; then
+            echo "sdk/go/$TAG existe deja : gardee"
+          else
+            git tag "sdk/go/$TAG" "$GITHUB_SHA"
+            git push origin "sdk/go/$TAG"
+          fi
           mod="github.com/${GITHUB_REPOSITORY}/sdk/go"
           for i in 1 2 3 4 5; do
             GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$mod@$TAG" && exit 0
@@ -302,7 +308,8 @@ jobs:
         with:
           subject-path: "out/*"
       - name: Installe cosign
-        uses: sigstore/cosign-installer@v4
+        # Pinned: cosign-installer has no moving v4 tag (v4 made the 0.2.18 run fail).
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Signature sans cle de SHA256SUMS
         run: |
           set -eu
