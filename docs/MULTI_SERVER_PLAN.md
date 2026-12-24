@@ -1,5 +1,8 @@
 # Several active servers: status and plan
 
+To set it up, read [SEVERAL_SERVERS.md](SEVERAL_SERVERS.md). This page is
+the design record: how it was built, found and measured.
+
 Status, 2026-12-22 (evening):
 
 - **Done: several servers on one machine, one SQLite file.** Start each with
@@ -241,8 +244,9 @@ after (`--idle-agents 2000`).
   each server's clock: keep the machines on NTP.
 - `amthe-replica` and `snapshot_to` (`VACUUM INTO`) are SQLite only; with
   PostgreSQL, use PostgreSQL's own backups and replication.
-- Every decision takes the one write lock: more servers give availability,
-  not more decisions per second.
+- Every decision takes the one write lock for part of its work: more
+  servers add decisions per second up to that lock's ceiling (about 8
+  round trips per decision; numbers above).
 - Tested against PostgreSQL 15, 16 and 17 (CI runs all three).
 - PostgreSQL restarting: each server reconnects before its next query and
   takes its lock again; requests during the outage are refused, never
