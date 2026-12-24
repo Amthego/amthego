@@ -47,6 +47,15 @@ export function render(m: Message): string {
   return out + "---END---\n";
 }
 
+/** Leading and trailing quotes off, in linear time (CodeQL js/polynomial-redos). */
+function stripQuotes(v: string): string {
+  let a = 0;
+  let b = v.length;
+  while (a < b && v[a] === '"') a++;
+  while (b > a && v[b - 1] === '"') b--;
+  return v.slice(a, b);
+}
+
 /** Section 3.3 : virgules hors guillemets, premier "=", espaces et guillemets retires. */
 export function splitFields(content: string): Fields {
   const parts: string[] = [];
@@ -64,7 +73,7 @@ export function splitFields(content: string): Fields {
   for (const p of parts) {
     const i = p.indexOf("=");
     if (i < 0) continue;
-    put(out, p.slice(0, i).trim(), p.slice(i + 1).trim().replace(/^"+|"+$/g, ""));
+    put(out, p.slice(0, i).trim(), stripQuotes(p.slice(i + 1).trim()));
   }
   return out;
 }
