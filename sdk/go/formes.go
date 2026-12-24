@@ -306,7 +306,7 @@ func scanJString(s string, i int) (string, int, error) {
 			if at+4 > len(s) {
 				return 0, false
 			}
-			v, err := strconv.ParseUint(s[at:at+4], 16, 32)
+			v, err := strconv.ParseUint(s[at:at+4], 16, 16)
 			return rune(v), err == nil
 		}
 		r, ok := hex4(j + 2)
@@ -2320,6 +2320,13 @@ func listIndex(d []any, k string, insert bool) (int, error) {
 	i64, err := pyInt(k)
 	if err != nil {
 		return 0, &impossible{"index invalide : " + pyString(k)}
+	}
+	// Clamped to just outside the list before the int conversion
+	// (CodeQL go/incorrect-integer-conversion); the checks below decide.
+	if n := int64(len(d)); i64 > n+1 {
+		i64 = n + 1
+	} else if i64 < -n-1 {
+		i64 = -n - 1
 	}
 	i := int(i64)
 	if i < 0 {

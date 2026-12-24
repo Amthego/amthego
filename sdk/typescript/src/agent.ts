@@ -4,7 +4,7 @@
 import { connect, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { randomBytes, randomUUID, createHash, createPrivateKey } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, statSync, openSync, fstatSync, fchmodSync, closeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { KeyObject } from "node:crypto";
@@ -26,10 +26,17 @@ export function keyPassphrase(): string | undefined {
 }
 
 export function readPrivateKeyFile(file: string): KeyObject {
+  // One descriptor for the check, the fix and the read (CodeQL js/file-system-race).
+  const fd = openSync(file, "r");
+  let data: Buffer;
   try {
-    if ((statSync(file).mode & 0o077) !== 0) chmodSync(file, 0o600);
-  } catch { /* systeme sans droits POSIX */ }
-  const data = readFileSync(file);
+    try {
+      if ((fstatSync(fd).mode & 0o077) !== 0) fchmodSync(fd, 0o600);
+    } catch { /* systeme sans droits POSIX */ }
+    data = readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
   if (data.subarray(0, 37).toString() === "-----BEGIN ENCRYPTED PRIVATE KEY-----") {
     const passphrase = keyPassphrase();
     if (!passphrase) throw new Error(`${file} est chiffree : definir AMTHE_KEY_PASSPHRASE ou AMTHE_KEY_PASSPHRASE_FILE`);
@@ -189,8 +196,13 @@ export function ledgerAmount(x: string | number): string {
     point = 0;
   }
   if (point > digits.length) digits += "0".repeat(point - digits.length);
-  const int = digits.slice(0, point).replace(/^0+/, "") || "0";
-  const frac = digits.slice(point).replace(/0+$/, "");
+  // Loops, not /0+$/: linear on a long run of zeros (CodeQL js/polynomial-redos).
+  let a = 0;
+  while (a < point && digits[a] === "0") a++;
+  let b = digits.length;
+  while (b > point && digits[b - 1] === "0") b--;
+  const int = digits.slice(a, point) || "0";
+  const frac = digits.slice(point, b);
   const out = frac ? `${int}.${frac}` : int;
   return out === "0" || m[1] !== "-" ? out : "-" + out;
 }
@@ -450,7 +462,13 @@ export class AmtheAgent {
 
   /** Sequence strictement croissante, partagee avec le SDK Python (meme fichier). */
   private nextSeq(): string {
-    const last = existsSync(this.seqFile) ? BigInt(readFileSync(this.seqFile, "utf8").trim() || "0") : 0n;
+    // Read without a prior existsSync check (CodeQL js/file-system-race).
+    let last = 0n;
+    try {
+      last = BigInt(readFileSync(this.seqFile, "utf8").trim() || "0");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    }
     const now = BigInt(Date.now()) * 1000n;
     const seq = now > last ? now : last + 1n;
     mkdirSync(join(this.seqFile, ".."), { recursive: true });
