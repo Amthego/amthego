@@ -204,6 +204,7 @@ The full list: [known limitations](docs/REFERENCE.md#known-limitations).
 | [Quickstart](docs/QUICKSTART.md) | put one risky action of an existing system under control |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | understand a refusal or an error message |
 | [Reference](docs/REFERENCE.md) | settings, formats, every feature, comparisons |
+| [Several servers](docs/SEVERAL_SERVERS.md) | run several servers on one machine (SQLite) or several machines (PostgreSQL) |
 | [Control spec](docs/AMTHE_CONTROL_SPEC_v1_EN.md) and [OpenAPI](docs/openapi.yaml) | write a client, a guard or a server |
 | [Pilot guide](docs/PILOT.md) | run a two-to-four-week trial on one real action |
 | [AGENTS.md](AGENTS.md) | (for AI agents reading this repo) commands to run now, with real outputs |

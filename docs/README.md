@@ -12,6 +12,7 @@ project's working language; the ones a new user needs are in English.
 | [QUICKSTART.md](QUICKSTART.md) | EN | one risky action of an existing system, with a separate server |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | EN | every refusal reason and error message, and what to do |
 | [REFERENCE.md](REFERENCE.md) | EN | settings, formats, features, measurements, comparisons, limitations |
+| [SEVERAL_SERVERS.md](SEVERAL_SERVERS.md) | EN | several servers on one machine (SQLite) or several machines (PostgreSQL): setup, TLS, outages, throughput |
 | [PILOT.md](PILOT.md) | EN | a two-to-four-week trial on one real action |
 | [CLAUDE_AI.md](CLAUDE_AI.md) | FR | Amthego as a claude.ai connector (`amthe mcp-remote`) |
 | [../AGENTS.md](../AGENTS.md) | EN | for an AI agent reading the repository: commands with real outputs |
@@ -37,6 +38,8 @@ project's working language; the ones a new user needs are in English.
 |---|---|---|
 | [BREAK_ME_HALL_OF_FAME.md](BREAK_ME_HALL_OF_FAME.md) | EN | attacks that got through, and their fixes |
 | [RED_TEAM_2026-11-27.md](RED_TEAM_2026-11-27.md), [RED_TEAM_2026-12-02.md](RED_TEAM_2026-12-02.md), [RED_TEAM_2026-12-05.md](RED_TEAM_2026-12-05.md), [RED_TEAM_2026-12-22.md](RED_TEAM_2026-12-22.md), [RED_TEAM_2026-12-22_CLOCK.md](RED_TEAM_2026-12-22_CLOCK.md), [RED_TEAM_2026-12-22_ONLINE.md](RED_TEAM_2026-12-22_ONLINE.md) | FR | internal attack reviews |
+| [RED_TEAM_2026-12-22_MULTI.md](RED_TEAM_2026-12-22_MULTI.md), [RED_TEAM_2026-12-22_ROUND2.md](RED_TEAM_2026-12-22_ROUND2.md), [RED_TEAM_2026-12-23.md](RED_TEAM_2026-12-23.md) | EN | internal attack reviews: several servers, PostgreSQL, outages, code review |
+| [MULTI_SERVER_PLAN.md](MULTI_SERVER_PLAN.md) | EN | how several servers were built and measured (design record) |
 | [AUDIT_SCOPE.md](AUDIT_SCOPE.md) | EN | scope and brief for an external security review |
 | [THREAT_MODEL.md](THREAT_MODEL.md) | EN | what Amthego blocks and does not block, and the guarantees of each SDK's guard |
 | [releases/](releases) | EN | release notes, with the fixes of each version |
