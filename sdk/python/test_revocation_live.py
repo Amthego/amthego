@@ -157,7 +157,7 @@ def test_emergency_stop_wins_over_every_rule_by_scope(m):
     owner.send_relations("server", [{"type": "PERFORM", "subject": bot.name, "object": "refund_order", "modality": "MAY"}])
     assert allowed(bot, "refund_order", 10)[0] and allowed(bot, "read_logs")[0]
 
-    owner.emergency_stop(f"action:refund_*", reason="fraude")
+    owner.emergency_stop("action:refund_*", reason="fraude")
     assert allowed(bot, "refund_order", 10) == (False, "emergency_stop")
     assert allowed(bot, "read_logs")[0]
     owner.emergency_stop(f"agent:{other.name}")
@@ -166,13 +166,13 @@ def test_emergency_stop_wins_over_every_rule_by_scope(m):
     assert "action:refund_*" in bot.policy()["emergency_stop"]
 
     with pytest.raises(m.ControlDenied) as e:
-        bot.emergency_stop(f"action:refund_*", on=False)  # un agent ne leve pas un arret
+        bot.emergency_stop("action:refund_*", on=False)  # un agent ne leve pas un arret
     assert e.value.reason == "not_authorized"
     with pytest.raises(m.ControlDenied) as e:
         owner.emergency_stop("tout")
     assert e.value.reason == "invalid_scope"
 
-    owner.emergency_stop(f"action:refund_*", on=False)
+    owner.emergency_stop("action:refund_*", on=False)
     owner.emergency_stop(f"agent:{other.name}", on=False)
     assert allowed(bot, "refund_order", 10)[0] and allowed(other, "read_logs")[0]
 

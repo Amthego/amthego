@@ -103,7 +103,6 @@ def ask(agent, action, amount=None):
 
 
 def test_replay_separates_agent_policy_change_and_ambiguity(server, mk):
-    import amthe_llm_agent as m
     owner, bot = mk("owner_ops"), mk("bot")
     n = bot.name
     rules(owner,

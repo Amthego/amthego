@@ -4,11 +4,10 @@ Registre de concepts partagés avec compression via tokens @NNN
 Permet payload ET trace de référencer des concepts sans duplication.
 Handshake initial coûteux → économies récurrentes sur chaque réutilisation.
 """
-import hashlib
 import json
 import time
 from dataclasses import dataclass, asdict
-from typing import Optional, Dict, List, Tuple
+from typing import Optional, Dict, Tuple
 from pathlib import Path
 
 

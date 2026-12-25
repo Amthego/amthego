@@ -7,14 +7,10 @@ Tests export/import roundtrip and graph synchronization
 import json
 import tempfile
 from pathlib import Path
-from typing import Dict, Any
 
 from amthe_obsidian_bridge import (
     AgentCard,
     AgentGraph,
-    GraphNode,
-    GraphEdge,
-    NodeType,
     EdgeType,
     ObsidianBridge,
     AmtheGraphifySync,

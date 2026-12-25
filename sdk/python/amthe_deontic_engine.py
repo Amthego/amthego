@@ -1,12 +1,10 @@
 import hashlib
-import hmac
 import json
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from enum import Enum
-from typing import Dict, List, Optional, Tuple
-from collections import defaultdict
+from typing import Dict, List, Optional
 import threading
 import queue
 
@@ -336,7 +334,7 @@ class AmtheDeonticEngine:
 
     def _handle_queue_overflow(self, event: DeonticEvent) -> List[DeonticExecution]:
         try:
-            old_event = self.event_queue.get_nowait()
+            self.event_queue.get_nowait()  # drop the oldest event
             self.event_queue.put_nowait(event)
             return self._process_event(event)
         except queue.Empty:

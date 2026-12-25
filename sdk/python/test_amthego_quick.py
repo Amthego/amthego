@@ -45,7 +45,7 @@ def _tar(files):
 
 
 def _fake_release(monkeypatch, archive, sums_name=None, sha=None):
-    name = f"amthe_parser-9.9.9-linux-x86_64.tar.gz"
+    name = "amthe_parser-9.9.9-linux-x86_64.tar.gz"
     sha = sha or hashlib.sha256(archive).hexdigest()
     sums = f"{sha}  {sums_name or name}\n".encode()
     seen = []

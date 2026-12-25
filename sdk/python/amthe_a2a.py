@@ -38,7 +38,6 @@ QUELLE methode est appelee sur QUEL agent, pas le contenu du message ; pas de
 montant. Test en direct : test_a2a_proxy_live.py.
 """
 import argparse
-import base64
 import json
 import os
 import re

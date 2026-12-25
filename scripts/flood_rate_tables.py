@@ -12,12 +12,10 @@ de `rate_events` et `rate_alerts` et la taille du fichier.
 """
 import argparse
 import json
-import os
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 import uuid
 from pathlib import Path
 

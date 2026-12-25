@@ -1,7 +1,5 @@
 import pytest
 import json
-import time
-from datetime import datetime, timezone
 from amthe_deontic_engine import (
     AmtheDeonticEngine,
     DeonticEvent,

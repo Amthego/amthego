@@ -115,7 +115,7 @@ def gen(kind, n, seed):
                   "En AMTHE : type=TASK, subject = id, object = assignee.")
         a = rnd.choice(AGENTS)
         done = {r["id"] for r in recs if r["status"] == "done"}
-        q = [(f"Combien de taches de priorite 1 ne sont pas au statut done ?",
+        q = [("Combien de taches de priorite 1 ne sont pas au statut done ?",
               sum(r["priority"] == 1 and r["status"] != "done" for r in recs)),
              (f"Quelles taches de {a} dependent d'une tache qui n'est pas au statut done ? (liste d'id)",
               sorted(r["id"] for r in recs if r["assignee"] == a and r.get("depends_on") and r["depends_on"] not in done)),

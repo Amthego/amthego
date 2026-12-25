@@ -13,11 +13,9 @@ c'est le cout mesure. Resultat : decisions par seconde et latence mediane.
 """
 import argparse
 import json
-import os
 import subprocess
 import sys
 import tempfile
-import time
 import uuid
 from pathlib import Path
 

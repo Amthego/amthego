@@ -4,7 +4,7 @@
 import { connect, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { randomBytes, randomUUID, createHash, createPrivateKey } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, statSync, openSync, fstatSync, fchmodSync, closeSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync, openSync, fstatSync, fchmodSync, closeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { KeyObject } from "node:crypto";

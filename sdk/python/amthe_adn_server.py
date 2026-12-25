@@ -5,11 +5,9 @@ Exposes ADN store audit trail via HTTP endpoints
 """
 
 import sqlite3
-import json
 from datetime import datetime, timezone
-from typing import Optional, List, Dict, Any
+from typing import Optional, Dict, Any
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import JSONResponse
 import uvicorn
 import asyncio
 import logging
@@ -293,8 +291,6 @@ async def query_audit_trail(
     try:
         db = get_db_connection()
 
-        # Build dynamic query based on filters
-        where_clauses = []
         params = []
 
         # Query audit_trail table first

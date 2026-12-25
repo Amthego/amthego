@@ -8,9 +8,8 @@ Toute dérive casse silencieusement TOUTES les signatures produites en Python.
 Dependencies: cryptography (Ed25519), unicodedata (NFC normalization)
 """
 import json
-import hashlib
 import unicodedata
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, Tuple
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
 

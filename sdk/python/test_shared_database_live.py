@@ -128,7 +128,6 @@ def agent(cl, name, port):
 
 def test_two_shared_servers_keep_caps_single_use_and_one_chain(cl):
     from amthe_guard import AmtheGuard, Unauthorized
-    from amthe_llm_agent import ActionDenied
     a, pa, up_a = cl.start("a")
     b, pb, up_b = cl.start("b")
     try:
@@ -436,7 +435,7 @@ def test_per_minute_limits_count_across_servers(cl):
     finally:
         stop(a, b)
     logs = "".join(p.read_text() for p in cl.root.rglob("server_*.log"))
-    assert logs.count(f"denial spike") == 1, logs.count("denial spike")
+    assert logs.count("denial spike") == 1, logs.count("denial spike")
 
 
 def test_postgres_busy_database_does_not_stop_an_innocent_agent(cl):
