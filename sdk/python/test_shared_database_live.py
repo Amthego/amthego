@@ -250,6 +250,38 @@ def test_a_key_changed_on_one_server_is_enforced_on_the_other(cl):
         stop(a, b)
 
 
+def test_a_rule_written_on_one_server_is_enforced_at_once_on_the_other(cl):
+    """Regles, cles revoquees et arrets gardes en memoire (2026-12-25) : une
+    interdiction posee sur A vaut sur B a la demande suivante, meme si B vient
+    de lire les regles ; une cle revoquee sur A est refusee sur B aussitot."""
+    from amthe_llm_agent import ActionDenied
+    a, pa, up_a = cl.start("a")
+    b, pb, up_b = cl.start("b")
+    try:
+        assert up_a and up_b
+        name = f"bot_{uuid.uuid4().hex[:6]}"
+        owner = agent(cl, "owner_r", pa)
+        assert owner.register() and agent(cl, name, pa).register()
+        owner.send_relations("server", [{"type": "PERFORM", "subject": name, "object": "read", "modality": "MAY"}])
+        on_b = agent(cl, name, pb)
+        for _ in range(5):  # B lit et garde les regles
+            assert on_b.authorize("read", bind_key=False)
+        owner.send_relations("server", [{"type": "PERFORM", "subject": name, "object": "read", "modality": "MUST_NOT"}])
+        with pytest.raises(ActionDenied) as e:
+            agent(cl, name, pb).authorize("read", bind_key=False)
+        assert e.value.reason == "forbidden", e.value.reason
+        # Cle revoquee sur A, juste apres une demande acceptee sur B.
+        other = f"bot_{uuid.uuid4().hex[:6]}"
+        assert agent(cl, other, pa).register()
+        owner.send_relations("server", [{"type": "PERFORM", "subject": other, "object": "read", "modality": "MAY"}])
+        assert agent(cl, other, pb).authorize("read", bind_key=False)
+        owner.revoke_key(agent=other, reason="cle volee")
+        with pytest.raises(ActionDenied):
+            agent(cl, other, pb).authorize("read", bind_key=False)
+    finally:
+        stop(a, b)
+
+
 def test_stop_and_single_use_mandate_hold_across_servers(cl):
     """Red team (2026-12-22) : un arret d'urgence pose sur A vaut sur B tout de
     suite ; un mandat a usage unique, presente a A et B en meme temps par

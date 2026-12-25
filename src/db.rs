@@ -237,6 +237,37 @@ impl Statement<'_> {
     }
 }
 
+/// Ecritures de ce processus dans les tables dont les lectures sont gardees
+/// en memoire (`AdnStore`, 2026-12-25) : regles, cles revoquees, arrets
+/// d'urgence, registre. Chaque ecriture l'augmente ; une lecture gardee avant
+/// n'est plus servie. Les ecritures des autres serveurs, elles, se voient a la
+/// version tenue par un declencheur (`registry_version`).
+static TOUCHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+const WATCHED: [&str; 4] = [
+    "adn_relations",
+    "revoked_keys",
+    "emergency_stops",
+    "registry_version",
+];
+
+pub fn touched() -> u64 {
+    TOUCHED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Note une ecriture eventuelle dans une table surveillee (prudent : tout
+/// ce qui n'est pas une simple lecture compte).
+fn touch(sql: &str) {
+    let t = sql.trim_start();
+    if t.len() >= 6 && t[..6].eq_ignore_ascii_case("select") {
+        return;
+    }
+    let low = sql.to_ascii_lowercase();
+    if WATCHED.iter().any(|w| low.contains(w)) {
+        TOUCHED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub struct Transaction<'c> {
     conn: &'c Conn,
     done: bool,
@@ -339,6 +370,7 @@ impl Conn {
     }
 
     pub fn execute<P: Params>(&self, sql: &str, params: P) -> Result<usize> {
+        touch(sql);
         let vals = params.into_values()?;
         match self {
             Conn::Sqlite(c) => c.execute(sql, rusqlite::params_from_iter(vals.iter())),
@@ -347,7 +379,26 @@ impl Conn {
         }
     }
 
+    /// Ecriture dont l'appelant n'attend pas le resultat (2026-12-25). En
+    /// SQLite : executee tout de suite. En PostgreSQL, dans une transaction :
+    /// envoyee avec la requete suivante ou avec le COMMIT, dans le meme envoi
+    /// (un aller et retour de moins, verrou d'ecriture tenu). Son echec annule
+    /// toute la transaction : le COMMIT echoue, rien n'est ecrit. Hors
+    /// transaction : executee tout de suite.
+    pub fn execute_deferred<P: Params>(&self, sql: &str, params: P) -> Result<()> {
+        touch(sql);
+        let vals = params.into_values()?;
+        match self {
+            Conn::Sqlite(c) => c
+                .execute(sql, rusqlite::params_from_iter(vals.iter()))
+                .map(|_| ()),
+            #[cfg(feature = "postgres")]
+            Conn::Pg(c) => c.execute_deferred(sql, vals),
+        }
+    }
+
     pub fn execute_batch(&self, sql: &str) -> Result<()> {
+        touch(sql);
         match self {
             Conn::Sqlite(c) => c.execute_batch(sql),
             #[cfg(feature = "postgres")]
@@ -363,6 +414,8 @@ impl Conn {
     }
 
     pub fn prepare(&self, sql: &str) -> Result<Statement<'_>> {
+        // Une ecriture preparee compte (prudent : meme si elle n'est pas executee).
+        touch(sql);
         Ok(Statement {
             inner: match self {
                 Conn::Sqlite(c) => StmtInner::Sqlite(c.prepare(sql)?),
@@ -373,6 +426,8 @@ impl Conn {
     }
 
     pub fn prepare_cached(&self, sql: &str) -> Result<Statement<'_>> {
+        // Une ecriture preparee compte (prudent : meme si elle n'est pas executee).
+        touch(sql);
         Ok(Statement {
             inner: match self {
                 Conn::Sqlite(c) => StmtInner::SqliteCached(c.prepare_cached(sql)?),
@@ -418,6 +473,7 @@ impl Conn {
 
     /// Script sans traduction (SQL propre a la base : declencheurs).
     pub fn execute_native(&self, sql: &str) -> Result<()> {
+        touch(sql);
         match self {
             Conn::Sqlite(c) => c.execute_batch(sql),
             #[cfg(feature = "postgres")]
@@ -1076,6 +1132,9 @@ pub mod pg {
         /// BEGIN et le verrou d'ecriture pas encore envoyes : ils partent avec
         /// la premiere requete de la transaction (2026-12-23).
         begin_pending: bool,
+        /// Ecritures differees de la transaction (`execute_deferred`), pas
+        /// encore envoyees : elles partent avant la requete suivante.
+        deferred: Vec<(tokio_postgres::Statement, Vec<Value>)>,
         translated: HashMap<String, Vec<Kind>>,
         pks: HashMap<String, Vec<String>>,
         in_tx: bool,
@@ -1105,6 +1164,7 @@ pub mod pg {
                     self.release_pending = false;
                     self.tx_failed = false;
                     self.begin_pending = false;
+                    self.deferred.clear();
                     log::warn!("[db] connexion PostgreSQL retablie");
                     if let Some(sql) = &self.relock {
                         let got = self
@@ -1154,6 +1214,7 @@ pub mod pg {
                         release_pending: false,
                         tx_failed: false,
                         begin_pending: false,
+                        deferred: Vec::new(),
                         translated: HashMap::new(),
                         pks: HashMap::new(),
                         in_tx: false,
@@ -1223,6 +1284,16 @@ pub mod pg {
             self.run(sql, vals, false).map(|(_, n)| n as usize)
         }
 
+        pub fn execute_deferred(&self, sql: &str, vals: Vec<Value>) -> Result<()> {
+            let sql = sql.to_string();
+            let (res, in_tx) = self.call(move |st| {
+                let r = st.defer(&sql, vals);
+                (r, st.in_tx)
+            })?;
+            self.in_tx.set(in_tx);
+            res
+        }
+
         pub fn batch(&self, sql: &str) -> Result<()> {
             for s in split_statements(sql) {
                 self.run(&s, Vec::new(), false)?;
@@ -1233,6 +1304,9 @@ pub mod pg {
         pub fn native(&self, sql: &str) -> Result<()> {
             let sql = sql.to_string();
             self.call(move |st| {
+                if !st.deferred.is_empty() {
+                    st.flush_with(None)?;
+                }
                 if std::mem::take(&mut st.begin_pending) {
                     st.client.batch_execute(BEGIN_SQL).map_err(map_err)?;
                 }
@@ -1288,6 +1362,16 @@ pub mod pg {
     }
 
     type PgResult<T> = std::result::Result<T, tokio_postgres::Error>;
+
+    /// Un envoi d'un pipeline : un script sans parametre, ou une requete preparee.
+    enum Step<'a> {
+        Batch(String),
+        Exec(
+            &'a tokio_postgres::Statement,
+            Vec<&'a (dyn ToSql + Sync)>,
+            bool,
+        ),
+    }
 
     fn rows_of(st: &tokio_postgres::Statement, rows: Vec<tokio_postgres::Row>) -> PgResult<Rows> {
         let names: Vec<String> = st.columns().iter().map(|c| c.name().to_string()).collect();
@@ -1375,6 +1459,35 @@ pub mod pg {
                     let k = self.c.execute(st, params).await?;
                     Ok(((Vec::new(), Vec::new()), k))
                 }
+            })
+        }
+
+        /// Plusieurs envois d'un coup (2026-12-25), dans l'ordre, sans
+        /// attendre chaque reponse : un seul aller et retour.
+        fn send_all(&self, steps: &[Step<'_>]) -> Vec<PgResult<(Rows, u64)>> {
+            use futures_util::future::{join_all, BoxFuture, FutureExt};
+            self.rt.block_on(async {
+                let futs: Vec<BoxFuture<'_, PgResult<(Rows, u64)>>> = steps
+                    .iter()
+                    .map(|step| match step {
+                        Step::Batch(sql) => async move {
+                            self.c.batch_execute(sql).await?;
+                            Ok(((Vec::new(), Vec::new()), 0))
+                        }
+                        .boxed(),
+                        Step::Exec(st, params, want_rows) => async move {
+                            if *want_rows {
+                                let rows = self.c.query(*st, params).await?;
+                                Ok((rows_of(st, rows)?, 0))
+                            } else {
+                                let k = self.c.execute(*st, params).await?;
+                                Ok(((Vec::new(), Vec::new()), k))
+                            }
+                        }
+                        .boxed(),
+                    })
+                    .collect();
+                join_all(futs).await
             })
         }
 
@@ -1555,6 +1668,7 @@ pub mod pg {
                     self.release_pending = false;
                     self.tx_failed = false;
                     self.begin_pending = true;
+                    self.deferred.clear();
                     self.in_tx = true;
                     Ok(none)
                 }
@@ -1566,6 +1680,29 @@ pub mod pg {
                         ));
                     }
                     self.in_tx = false;
+                    if !self.deferred.is_empty() && !self.tx_failed {
+                        // Ecritures differees et COMMIT : un seul envoi. Une
+                        // ecriture refusee : PostgreSQL repond ROLLBACK au
+                        // COMMIT, sans erreur ; c'est donc ici qu'on echoue.
+                        let r = self.flush_with(Some(Step::Batch("COMMIT".into())));
+                        self.release_pending = false;
+                        self.tx_failed = false;
+                        return match r {
+                            Ok(Some(Ok(_))) => Ok(none),
+                            Ok(Some(Err(e))) => Err(map_err(e)),
+                            Ok(None) => Ok(none),
+                            Err(e) => {
+                                let _ = self.client.batch_execute("ROLLBACK");
+                                Err(failure(
+                                    rusqlite::ffi::SQLITE_ABORT,
+                                    format!(
+                                        "postgres: transaction annulee, rien n'a ete ecrit ({e})"
+                                    ),
+                                ))
+                            }
+                        };
+                    }
+                    self.deferred.clear();
                     self.release_pending = false;
                     if std::mem::take(&mut self.begin_pending) {
                         // Rien n'a ete envoye : rien a valider.
@@ -1591,6 +1728,7 @@ pub mod pg {
                             "cannot rollback - no transaction is active".into(),
                         ));
                     }
+                    self.deferred.clear();
                     let r = if std::mem::take(&mut self.begin_pending) {
                         Ok(())
                     } else {
@@ -1616,6 +1754,9 @@ pub mod pg {
             if !self.in_tx {
                 return f(self).map_err(map_err);
             }
+            if !self.deferred.is_empty() {
+                self.flush_with(None)?;
+            }
             let pre = self.prefix();
             if let Err(e) = self.client.batch_execute(&pre) {
                 self.tx_failed = true;
@@ -1639,6 +1780,77 @@ pub mod pg {
                     Err(map_err(e))
                 }
             }
+        }
+
+        /// `execute_deferred` : mise en attente dans une transaction, executee
+        /// tout de suite sinon (ou si elle n'est pas une requete simple).
+        fn defer(&mut self, sql: &str, vals: Vec<Value>) -> Result<()> {
+            if !self.in_tx {
+                return self.run_sql(sql, &vals, false).map(|_| ());
+            }
+            let kinds = self.translate_all(sql)?;
+            let [Kind::Plain(q)] = kinds.as_slice() else {
+                return self.run_sql(sql, &vals, false).map(|_| ());
+            };
+            let st = self.statement(q, &vals).map_err(map_err)?;
+            self.deferred.push((st, vals));
+            Ok(())
+        }
+
+        /// BEGIN et le verrou s'ils sont en attente, puis le relachement du
+        /// point de sauvegarde precedent : ce qui part en tete d'un envoi.
+        fn head(&mut self) -> String {
+            let mut pre = String::new();
+            if std::mem::take(&mut self.begin_pending) {
+                pre.push_str(BEGIN_SQL);
+                pre.push_str("; ");
+            }
+            if std::mem::take(&mut self.release_pending) {
+                pre.push_str("RELEASE SAVEPOINT amthe_sp; ");
+            }
+            pre
+        }
+
+        /// La tete, les ecritures differees, puis `tail` (s'il y en a), d'un
+        /// seul envoi. Err si l'une des ecritures echoue : la transaction est
+        /// alors perdue (`tx_failed`). Renvoie le resultat de `tail`.
+        fn flush_with(
+            &mut self,
+            tail: Option<Step<'_>>,
+        ) -> std::result::Result<Option<PgResult<(Rows, u64)>>, rusqlite::Error> {
+            let head = self.head();
+            let deferred = std::mem::take(&mut self.deferred);
+            let ins: Vec<Vec<In<'_>>> = deferred
+                .iter()
+                .map(|(_, vals)| vals.iter().map(In).collect())
+                .collect();
+            let mut steps: Vec<Step<'_>> = Vec::new();
+            if !head.is_empty() {
+                steps.push(Step::Batch(head));
+            }
+            let first_deferred = steps.len();
+            for ((st, _), vals) in deferred.iter().zip(ins.iter()) {
+                let refs: Vec<&(dyn ToSql + Sync)> =
+                    vals.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
+                let n = st.params().len();
+                steps.push(Step::Exec(st, refs[..n.min(refs.len())].to_vec(), false));
+            }
+            let has_tail = tail.is_some();
+            if let Some(t) = tail {
+                steps.push(t);
+            }
+            let mut res = self.client.send_all(&steps);
+            let tail_res = if has_tail { res.pop() } else { None };
+            for (i, r) in res.into_iter().enumerate() {
+                if let Err(e) = r {
+                    self.tx_failed = true;
+                    if i >= first_deferred {
+                        log::warn!("[db] ecriture differee refusee : {e}");
+                    }
+                    return Err(map_err(e));
+                }
+            }
+            Ok(tail_res)
         }
 
         /// Ce qui part avant la requete, dans le meme envoi : BEGIN et le
@@ -1701,6 +1913,16 @@ pub mod pg {
             want_rows: bool,
         ) -> Result<(Rows, u64)> {
             let st = self.statement(sql, vals).map_err(map_err)?;
+            if !self.deferred.is_empty() {
+                // Ecritures differees, point de sauvegarde, requete : un envoi.
+                let ins: Vec<In<'_>> = vals.iter().map(In).collect();
+                let refs: Vec<&(dyn ToSql + Sync)> =
+                    ins.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
+                let n = st.params().len();
+                let refs = refs[..n.min(refs.len())].to_vec();
+                let sp_and_stmt = self.flush_and_run(&st, refs, want_rows);
+                return sp_and_stmt;
+            }
             let pre = self.prefix();
             let ins: Vec<In<'_>> = vals.iter().map(In).collect();
             let refs: Vec<&(dyn ToSql + Sync)> =
@@ -1716,6 +1938,59 @@ pub mod pg {
             }
             self.release_pending = true;
             match res {
+                Ok(r) => Ok(r),
+                Err(e) => {
+                    if self
+                        .client
+                        .batch_execute("ROLLBACK TO SAVEPOINT amthe_sp")
+                        .is_err()
+                    {
+                        self.tx_failed = true;
+                    }
+                    Err(map_err(e))
+                }
+            }
+        }
+
+        /// `plain_in_tx` avec des ecritures differees : tete, ecritures, point
+        /// de sauvegarde et requete partent ensemble.
+        fn flush_and_run(
+            &mut self,
+            st: &tokio_postgres::Statement,
+            refs: Vec<&(dyn ToSql + Sync)>,
+            want_rows: bool,
+        ) -> Result<(Rows, u64)> {
+            // Le point de sauvegarde est un envoi a part, juste avant la requete.
+            let head = self.head();
+            let deferred = std::mem::take(&mut self.deferred);
+            let ins: Vec<Vec<In<'_>>> = deferred
+                .iter()
+                .map(|(_, vals)| vals.iter().map(In).collect())
+                .collect();
+            let mut steps: Vec<Step<'_>> = Vec::new();
+            if !head.is_empty() {
+                steps.push(Step::Batch(head));
+            }
+            for ((d, _), vals) in deferred.iter().zip(ins.iter()) {
+                let r: Vec<&(dyn ToSql + Sync)> =
+                    vals.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
+                let n = d.params().len();
+                steps.push(Step::Exec(d, r[..n.min(r.len())].to_vec(), false));
+            }
+            steps.push(Step::Batch("SAVEPOINT amthe_sp".into()));
+            steps.push(Step::Exec(st, refs, want_rows));
+            let mut res = self.client.send_all(&steps);
+            let last = res.pop().expect("requete");
+            for r in res {
+                if let Err(e) = r {
+                    // Une ecriture differee (ou la tete) refusee : transaction perdue.
+                    self.tx_failed = true;
+                    self.release_pending = false;
+                    return Err(map_err(e));
+                }
+            }
+            self.release_pending = true;
+            match last {
                 Ok(r) => Ok(r),
                 Err(e) => {
                     if self
