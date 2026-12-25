@@ -389,6 +389,49 @@ pub struct AdnStore {
     audit_signer: Option<AuditSigner>,
     /// Version du registre des agents vue la derniere fois (2026-12-23).
     seen_version: std::sync::Mutex<Option<String>>,
+    /// Lectures gardees tant que leur table n'a pas change (2026-12-25).
+    read_cache: std::sync::Mutex<ReadCache>,
+}
+
+/// Lectures gardees en memoire (2026-12-25, latence) : les regles, les cles
+/// revoquees et les arrets d'urgence etaient relus a CHAQUE demande, jusqu'a
+/// six allers et retours vers PostgreSQL. Un declencheur augmente la version
+/// d'une table a chaque ecriture, de n'importe quel serveur ; la version est
+/// lue en debut de message (`registry_changed`, la meme requete qu'avant).
+/// Une lecture n'est servie de la memoire que si :
+/// - la version de sa table est celle lue en debut de message ;
+/// - cette version a ete lue il y a moins d'une seconde ;
+/// - ce processus n'a rien ecrit dans ces tables depuis (`db::touched`).
+///
+/// Sinon, relue dans la base, comme avant.
+#[derive(Default)]
+struct ReadCache {
+    /// Les declencheurs existent (base ouverte par `open`).
+    enabled: bool,
+    /// Versions (registre, regles, revocations, arrets), quand, et `db::touched()` alors.
+    snap: Option<(std::time::Instant, [i64; 4], u64)>,
+    rules: HashMap<(String, Vec<String>), (i64, Vec<DeonticRuleRow>)>,
+    revoked: Option<(i64, std::collections::HashSet<String>)>,
+    stops: Option<(i64, Vec<EmergencyStop>)>,
+}
+
+/// (scope, auteur, raison) d'un arret d'urgence.
+type EmergencyStop = (String, String, Option<String>);
+
+/// Indices des versions dans `ReadCache::snap`.
+const V_RULES: usize = 1;
+const V_REVOKED: usize = 2;
+const V_STOPS: usize = 3;
+
+impl ReadCache {
+    /// La version de la table `i` si une lecture gardee peut etre servie.
+    fn version(&self, i: usize) -> Option<i64> {
+        let (at, v, touched) = self.snap.as_ref()?;
+        (self.enabled
+            && at.elapsed() < std::time::Duration::from_millis(250)
+            && *touched == crate::db::touched())
+        .then_some(v[i])
+    }
 }
 
 /// Voir `AdnStore::write_tx`.
@@ -1284,16 +1327,43 @@ impl AdnStore {
         // dans la base, donc presque a chaque message).
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS registry_version (id INTEGER PRIMARY KEY, v INTEGER NOT NULL);
-             INSERT OR IGNORE INTO registry_version (id, v) VALUES (1, 0);",
+             INSERT OR IGNORE INTO registry_version (id, v) VALUES (1, 0);
+             INSERT OR IGNORE INTO registry_version (id, v) VALUES (2, 0);
+             INSERT OR IGNORE INTO registry_version (id, v) VALUES (3, 0);
+             INSERT OR IGNORE INTO registry_version (id, v) VALUES (4, 0);",
         )?;
+        // Versions des regles (2), des cles revoquees (3) et des arrets
+        // d'urgence (4), 2026-12-25 : voir `ReadCache`.
         if conn.is_postgres() {
             conn.execute_native(
                 "CREATE OR REPLACE FUNCTION amthe_registry_bump() RETURNS trigger LANGUAGE plpgsql AS $$ \
                  BEGIN UPDATE registry_version SET v = v + 1 WHERE id = 1; RETURN NULL; END $$; \
                  CREATE OR REPLACE TRIGGER trg_agents_registry_version AFTER INSERT OR UPDATE OR DELETE \
-                 ON agents FOR EACH STATEMENT EXECUTE FUNCTION amthe_registry_bump();",
+                 ON agents FOR EACH STATEMENT EXECUTE FUNCTION amthe_registry_bump(); \
+                 CREATE OR REPLACE FUNCTION amthe_version_bump() RETURNS trigger LANGUAGE plpgsql AS $$ \
+                 BEGIN UPDATE registry_version SET v = v + 1 WHERE id = TG_ARGV[0]::int; RETURN NULL; END $$; \
+                 CREATE OR REPLACE TRIGGER trg_relations_version AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE \
+                 ON adn_relations FOR EACH STATEMENT EXECUTE FUNCTION amthe_version_bump(2); \
+                 CREATE OR REPLACE TRIGGER trg_revoked_version AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE \
+                 ON revoked_keys FOR EACH STATEMENT EXECUTE FUNCTION amthe_version_bump(3); \
+                 CREATE OR REPLACE TRIGGER trg_stops_version AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE \
+                 ON emergency_stops FOR EACH STATEMENT EXECUTE FUNCTION amthe_version_bump(4);",
             )?;
         } else {
+            let mut sql = String::new();
+            for (t, id) in [
+                ("adn_relations", 2),
+                ("revoked_keys", 3),
+                ("emergency_stops", 4),
+            ] {
+                for (op, ev) in [("ins", "INSERT"), ("upd", "UPDATE"), ("del", "DELETE")] {
+                    sql.push_str(&format!(
+                        "CREATE TRIGGER IF NOT EXISTS trg_{t}_v_{op} AFTER {ev} ON {t} \
+                         BEGIN UPDATE registry_version SET v = v + 1 WHERE id = {id}; END; "
+                    ));
+                }
+            }
+            conn.execute_native(&sql)?;
             conn.execute_native(
                 "CREATE TRIGGER IF NOT EXISTS trg_agents_rv_ins AFTER INSERT ON agents \
                  BEGIN UPDATE registry_version SET v = v + 1 WHERE id = 1; END; \
@@ -1339,6 +1409,10 @@ impl AdnStore {
             authors_cache: std::sync::Mutex::new(HashMap::new()),
             audit_signer: None,
             seen_version: std::sync::Mutex::new(None),
+            read_cache: std::sync::Mutex::new(ReadCache {
+                enabled: true,
+                ..ReadCache::default()
+            }),
         })
     }
 
@@ -1484,6 +1558,7 @@ impl AdnStore {
             authors_cache: std::sync::Mutex::new(HashMap::new()),
             audit_signer: None,
             seen_version: std::sync::Mutex::new(None),
+            read_cache: std::sync::Mutex::new(ReadCache::default()),
         })
     }
 
@@ -1534,7 +1609,7 @@ impl AdnStore {
             (payload.as_bytes().to_vec(), false)
         };
 
-        self.conn.execute(
+        self.conn.execute_deferred(
             "INSERT OR IGNORE INTO adn_store
                 (hash, payload, payload_compressed, encoder, produced_by, sigma, parent_hash, conversation_id, turn, committed, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10)",
@@ -2603,7 +2678,7 @@ impl AdnStore {
         ts: u64,
         audit_hash: &str,
     ) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
+        self.conn.execute_deferred(
             "INSERT INTO authorizations (agent, action, amount, ts, audit_hash) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![agent, action, amount, ts as i64, audit_hash],
         )?;
@@ -2664,7 +2739,7 @@ impl AdnStore {
         ts: u64,
         audit_hash: &str,
     ) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
+        self.conn.execute_deferred(
             "INSERT INTO authorization_values (agent, action, arg, value_key, amount, ts, audit_hash) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![agent, action, arg, value_key, amount, ts as i64, audit_hash],
         )?;
@@ -2858,6 +2933,9 @@ impl AdnStore {
     }
 
     pub fn is_key_revoked(&self, public_key: &str) -> Result<bool, rusqlite::Error> {
+        if let Some(set) = self.cached_revoked() {
+            return Ok(set.contains(&public_key.to_ascii_lowercase()));
+        }
         Ok(self
             .conn
             .query_row(
@@ -2871,6 +2949,27 @@ impl AdnStore {
 
     pub fn revoked_keys(&self) -> Result<std::collections::HashSet<String>, rusqlite::Error> {
         self.revoked_keys_at(None)
+    }
+
+    /// Les cles revoquees gardees en memoire, si elles sont a jour
+    /// (`ReadCache`) ; relues et gardees sinon, si la version est connue.
+    fn cached_revoked(&self) -> Option<std::collections::HashSet<String>> {
+        let (version, touched) = {
+            let c = self.read_cache.lock().unwrap_or_else(|p| p.into_inner());
+            let v = c.version(V_REVOKED)?;
+            if let Some((tag, set)) = &c.revoked {
+                if *tag == v {
+                    return Some(set.clone());
+                }
+            }
+            (v, crate::db::touched())
+        };
+        let set = self.revoked_keys_read(None).ok()?;
+        let mut c = self.read_cache.lock().unwrap_or_else(|p| p.into_inner());
+        if crate::db::touched() == touched {
+            c.revoked = Some((version, set.clone()));
+        }
+        Some(set)
     }
 
     /// Dernier maillon de la chaine d'audit (0 si vide ou sans table).
@@ -2888,6 +2987,18 @@ impl AdnStore {
     /// l'etaient deja pour le maillon `seq` (dernier maillon a la revocation
     /// < seq ; revocations d'avant cette colonne : `at` au plus tard).
     pub fn revoked_keys_at(
+        &self,
+        as_of: Option<(i64, i64)>,
+    ) -> Result<std::collections::HashSet<String>, rusqlite::Error> {
+        if as_of.is_none() {
+            if let Some(set) = self.cached_revoked() {
+                return Ok(set);
+            }
+        }
+        self.revoked_keys_read(as_of)
+    }
+
+    fn revoked_keys_read(
         &self,
         as_of: Option<(i64, i64)>,
     ) -> Result<std::collections::HashSet<String>, rusqlite::Error> {
@@ -4042,7 +4153,7 @@ impl AdnStore {
         audit_hash: &str,
         settings: Option<&str>,
     ) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
+        self.conn.execute_deferred(
             "INSERT INTO decisions (at, agent, action, amount, allowed, reason, rule, audit_hash, settings) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![at, agent, action, amount, allowed as i64, reason, rule, audit_hash, settings],
         )?;
@@ -4180,6 +4291,29 @@ impl AdnStore {
     pub fn emergency_stops(
         &self,
     ) -> Result<Vec<(String, String, Option<String>)>, rusqlite::Error> {
+        let (version, touched) = {
+            let c = self.read_cache.lock().unwrap_or_else(|p| p.into_inner());
+            let v = c.version(V_STOPS);
+            if let (Some(v), Some((tag, stops))) = (v, &c.stops) {
+                if *tag == v {
+                    return Ok(stops.clone());
+                }
+            }
+            (v, crate::db::touched())
+        };
+        let stops = self.emergency_stops_read()?;
+        if let Some(v) = version {
+            let mut c = self.read_cache.lock().unwrap_or_else(|p| p.into_inner());
+            if crate::db::touched() == touched {
+                c.stops = Some((v, stops.clone()));
+            }
+        }
+        Ok(stops)
+    }
+
+    fn emergency_stops_read(
+        &self,
+    ) -> Result<Vec<(String, String, Option<String>)>, rusqlite::Error> {
         let mut st = self
             .conn
             .prepare("SELECT scope, set_by, reason FROM emergency_stops ORDER BY at, scope")?;
@@ -4220,6 +4354,38 @@ impl AdnStore {
     }
 
     fn authored_relations(
+        &self,
+        where_sql: &str,
+        args: &[&str],
+    ) -> Result<Vec<DeonticRuleRow>, rusqlite::Error> {
+        let key = (
+            where_sql.to_string(),
+            args.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
+        );
+        let (version, touched) = {
+            let c = self.read_cache.lock().unwrap_or_else(|p| p.into_inner());
+            let v = c.version(V_RULES);
+            if let (Some(v), Some((tag, rows))) = (v, c.rules.get(&key)) {
+                if *tag == v {
+                    return Ok(rows.clone());
+                }
+            }
+            (v, crate::db::touched())
+        };
+        let rows = self.authored_relations_read(where_sql, args)?;
+        if let Some(v) = version {
+            let mut c = self.read_cache.lock().unwrap_or_else(|p| p.into_inner());
+            if crate::db::touched() == touched {
+                if c.rules.len() > 256 {
+                    c.rules.clear();
+                }
+                c.rules.insert(key, (v, rows.clone()));
+            }
+        }
+        Ok(rows)
+    }
+
+    fn authored_relations_read(
         &self,
         where_sql: &str,
         args: &[&str],
@@ -5187,15 +5353,35 @@ impl AdnStore {
     /// registre perime jusqu'au changement suivant). Some("?") si la version
     /// est illisible : relire est sans danger.
     pub fn registry_changed(&self) -> Option<String> {
-        let Ok(v) = self
+        // Toutes les versions d'une seule lecture (2026-12-25) : celle du
+        // registre, et celles des lectures gardees (`ReadCache`).
+        let touched = crate::db::touched();
+        let read = self
             .conn
-            .query_row("SELECT v FROM registry_version WHERE id = 1", [], |r| {
-                r.get::<_, i64>(0)
-            })
-            .map(|v| v.to_string())
-        else {
-            return Some("?".into());
+            .prepare_cached("SELECT id, v FROM registry_version WHERE id <= 4")
+            .and_then(|mut st| {
+                st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?
+                    .collect::<Result<Vec<_>, _>>()
+            });
+        let mut versions = [-1i64; 4];
+        let ok = match &read {
+            Ok(rows) => {
+                for (id, v) in rows {
+                    if (1..=4).contains(id) {
+                        versions[(*id - 1) as usize] = *v;
+                    }
+                }
+                versions.iter().all(|v| *v >= 0)
+            }
+            Err(_) => false,
         };
+        if let Ok(mut c) = self.read_cache.lock() {
+            c.snap = ok.then(|| (std::time::Instant::now(), versions, touched));
+        }
+        if read.is_err() || versions[0] < 0 {
+            return Some("?".into());
+        }
+        let v = versions[0].to_string();
         let seen = self.seen_version.lock().unwrap_or_else(|p| p.into_inner());
         (seen.as_deref() != Some(v.as_str())).then_some(v)
     }
@@ -6697,6 +6883,144 @@ mod tests {
         let mut got = s.group_payments("acme").unwrap();
         got.sort_by(|a, b| a.total_cmp(b));
         assert_eq!(got, vec![90.0, 100.0, 120.0]);
+    }
+
+    /// Ecritures differees (2026-12-25) : lues dans la meme transaction, et
+    /// une seule refusee annule tout (le COMMIT echoue en PostgreSQL ;
+    /// l'ecriture echoue tout de suite en SQLite). Rien n'est ecrit.
+    #[test]
+    fn a_refused_deferred_write_cancels_the_whole_transaction() {
+        let tmp =
+            std::env::temp_dir().join(format!("amthe_test_deferred_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let s = AdnStore::open(tmp.to_str().unwrap()).unwrap();
+        s.conn
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS t_def (x INTEGER NOT NULL); DELETE FROM t_def;",
+            )
+            .unwrap();
+        // Ordre garde : une lecture voit les ecritures differees d'avant.
+        {
+            let tx = s.conn.transaction().unwrap();
+            s.conn
+                .execute_deferred("INSERT INTO t_def (x) VALUES (?1)", [1i64])
+                .unwrap();
+            s.conn
+                .execute_deferred("INSERT INTO t_def (x) VALUES (?1)", [2i64])
+                .unwrap();
+            let n: i64 = s
+                .conn
+                .query_row("SELECT COUNT(*) FROM t_def", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(n, 2);
+            s.conn
+                .execute_deferred("INSERT INTO t_def (x) VALUES (?1)", [3i64])
+                .unwrap();
+            tx.commit().unwrap();
+        }
+        let n: i64 = s
+            .conn
+            .query_row("SELECT COUNT(*) FROM t_def", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 3);
+        // Une ecriture refusee : tout est annule.
+        let failed = {
+            let tx = s.conn.transaction().unwrap();
+            let a = s
+                .conn
+                .execute_deferred("INSERT INTO t_def (x) VALUES (?1)", [4i64]);
+            let b = s.conn.execute_deferred(
+                "INSERT INTO t_def (x) VALUES (?1)",
+                [rusqlite::types::Value::Null],
+            );
+            if a.is_err() || b.is_err() {
+                drop(tx); // SQLite : refusee aussitot, l'appelant annule
+                true
+            } else {
+                tx.commit().is_err()
+            }
+        };
+        assert!(
+            failed,
+            "l'ecriture refusee doit faire echouer la transaction"
+        );
+        let n: i64 = s
+            .conn
+            .query_row("SELECT COUNT(*) FROM t_def", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 3, "rien de la transaction refusee n'est ecrit");
+        // La connexion reste utilisable.
+        {
+            let tx = s.conn.transaction().unwrap();
+            s.conn
+                .execute_deferred("INSERT INTO t_def (x) VALUES (?1)", [5i64])
+                .unwrap();
+            tx.commit().unwrap();
+        }
+        let n: i64 = s
+            .conn
+            .query_row("SELECT COUNT(*) FROM t_def", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 4);
+        drop(s);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    /// Lectures gardees (2026-12-25) : une ecriture d'un AUTRE processus
+    /// (connexion directe, sans passer par ce serveur) est vue des la
+    /// relecture de la version en debut de message. SQLite seulement : la
+    /// connexion directe ouvre le fichier.
+    #[test]
+    fn kept_reads_see_writes_from_another_process_at_the_next_message() {
+        if pg_test_mode() {
+            return;
+        }
+        let tmp = std::env::temp_dir().join(format!("amthe_test_kept_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let p = tmp.to_str().unwrap();
+        let s = AdnStore::open(p).unwrap();
+        s.registry_changed();
+        assert!(!s.is_key_revoked("abcd").unwrap());
+        assert!(s.emergency_stops().unwrap().is_empty());
+        assert!(s.deontic_rules_with_authors().unwrap().is_empty());
+        let other = rusqlite::Connection::open(p).unwrap();
+        other
+            .execute(
+                "INSERT INTO revoked_keys (public_key, agent, revoked_by, reason, at) VALUES ('abcd', 'bot', 'owner', NULL, 1)",
+                [],
+            )
+            .unwrap();
+        other
+            .execute(
+                "INSERT INTO emergency_stops (scope, set_by, reason, at) VALUES ('all', 'owner', NULL, 1)",
+                [],
+            )
+            .unwrap();
+        s.registry_changed(); // message suivant
+        assert!(s.is_key_revoked("abcd").unwrap(), "revocation vue");
+        assert_eq!(s.emergency_stops().unwrap().len(), 1, "arret vu");
+        assert_eq!(s.revoked_keys().unwrap().len(), 1);
+        drop(other);
+        // Une ecriture de CE processus est vue tout de suite, sans relire la version.
+        s.revoke_key("ef01", "bot2", "owner", None, 2).unwrap();
+        assert!(s.is_key_revoked("ef01").unwrap());
+        s.set_emergency_stop("all", false, "owner", None, 3)
+            .unwrap();
+        assert!(s.emergency_stops().unwrap().is_empty());
+        // Version trop ancienne (plus de 250 ms) : relue dans la base.
+        let other = rusqlite::Connection::open(p).unwrap();
+        s.registry_changed();
+        assert!(!s.is_key_revoked("ffff").unwrap());
+        other
+            .execute(
+                "INSERT INTO revoked_keys (public_key, agent, revoked_by, reason, at) VALUES ('ffff', 'bot3', 'owner', NULL, 1)",
+                [],
+            )
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(s.is_key_revoked("ffff").unwrap(), "plus de 250 ms : relue");
+        drop((s, other));
+        let _ = std::fs::remove_file(&tmp);
     }
 
     #[test]

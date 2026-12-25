@@ -292,6 +292,13 @@ optional = true
 version = "0.13"
 optional = true
 
+# Ecritures differees envoyees d'un coup (pipeline), PostgreSQL seulement.
+[dependencies.futures-util]
+version = "0.3"
+optional = true
+default-features = false
+features = ["std"]
+
 [features]
 default = []
-postgres = ["dep:tokio-postgres", "dep:regex", "dep:tokio-postgres-rustls"]
+postgres = ["dep:tokio-postgres", "dep:regex", "dep:tokio-postgres-rustls", "dep:futures-util"]

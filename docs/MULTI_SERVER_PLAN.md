@@ -197,6 +197,34 @@ the request context and the entities (were read up to three times), never
 kept from one request to the next: one server, 243 decisions per second
 instead of 225 without latency.
 
+Done on 2026-12-25, about half the round trips (measured with the
+PostgreSQL statement log, one decision):
+
+- Writes whose result nobody waits for (`Conn::execute_deferred`: the
+  authorization, the stored message, the dashboard decision) are sent with
+  the next statement or with the COMMIT, in the same send. If one is
+  refused, the COMMIT fails and nothing of the transaction is written
+  (test `a_refused_deferred_write_cancels_the_whole_transaction`). Under
+  the lock: 8 to 4 round trips.
+- The rules, the revoked keys and the emergency stops are kept in memory.
+  Triggers (PL/pgSQL `amthe_version_bump`, SQLite triggers) raise a version
+  per table on every write, from any server; the server reads all versions
+  in one query at the start of each message (the query it already made for
+  the agent registry). A kept read is served only if its table's version
+  is the one just read, that read is less than 250 ms old, and this server
+  wrote nothing to those tables since. Otherwise it is read again, as
+  before. Tests: `kept_reads_see_writes_from_another_process_at_the_next_message`,
+  `test_a_rule_written_on_one_server_is_enforced_at_once_on_the_other`.
+  Outside the lock: 11 to 7 round trips.
+
+Decisions per second after this change (same bench, 8 clients):
+
+| Round trip to PostgreSQL | 1 server | 2 servers | 4 servers |
+|---|---|---|---|
+| 2 ms | 30.5 (was 14.6) | 53.8 (25.7) | 91.0 (43.9) |
+| 10 ms | 7.8 (4.1) | 15.2 (7.4) | 26.9 (12.8) |
+| 40 ms | 2.3 (1.6) | 3.3 (2.4) | 6.9 (3.8) |
+
 **Put PostgreSQL in the same data centre as the servers (well under 1 ms
 round trip).**
 
