@@ -76,7 +76,7 @@ allows a connection in clear, for a private network, knowingly.
 
 ### Keep PostgreSQL close to the servers
 
-Every decision goes to PostgreSQL about 11 times, one after the other, and
+Every decision goes to PostgreSQL about 6 times, one after the other, and
 4 of those hold a write lock shared by all servers. So the round trip time
 between the servers and PostgreSQL sets the throughput. Measured with 8
 clients (decisions per second, `scripts/bench_multi_server.py` through
@@ -84,13 +84,13 @@ clients (decisions per second, `scripts/bench_multi_server.py` through
 
 | Round trip to PostgreSQL | 1 server | 2 servers | 4 servers |
 |---|---|---|---|
-| same machine | about 230 to 250 | | about 340 to 380 |
-| 2 ms | 30.5 | 53.8 | 91.0 |
-| 10 ms | 7.8 | 15.2 | 26.9 |
-| 40 ms | 2.3 | 3.3 | 6.9 |
+| same machine | about 300 | | about 520 |
+| 2 ms | 37.2 | 72.8 | 116.3 |
+| 10 ms | 7.6 | 20.1 | 35.1 |
+| 40 ms | 2.5 | 4.9 | 9.6 |
 
 Put PostgreSQL in the same data centre as the servers, well under 1 ms
-away. With a 10 ms round trip, all servers together stay under about 25
+away. With a 10 ms round trip, all servers together stay under about 35 to 40
 decisions per second, however many there are. The numbers and how they
 were measured are in [MULTI_SERVER_PLAN.md](MULTI_SERVER_PLAN.md).
 

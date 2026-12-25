@@ -251,6 +251,14 @@ const WATCHED: [&str; 4] = [
     "registry_version",
 ];
 
+/// Toutes les ecritures de ce processus (2026-12-25) : une lecture faite
+/// d'avance (`Conn::prefetch`) n'est plus servie apres l'une d'elles.
+static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn writes() -> u64 {
+    WRITES.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 pub fn touched() -> u64 {
     TOUCHED.load(std::sync::atomic::Ordering::SeqCst)
 }
@@ -262,6 +270,7 @@ fn touch(sql: &str) {
     if t.len() >= 6 && t[..6].eq_ignore_ascii_case("select") {
         return;
     }
+    WRITES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let low = sql.to_ascii_lowercase();
     if WATCHED.iter().any(|w| low.contains(w)) {
         TOUCHED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -394,6 +403,21 @@ impl Conn {
                 .map(|_| ()),
             #[cfg(feature = "postgres")]
             Conn::Pg(c) => c.execute_deferred(sql, vals),
+        }
+    }
+
+    /// Lectures faites d'avance, toutes d'un seul envoi (2026-12-25,
+    /// PostgreSQL ; rien en SQLite). La meme requete, avec les memes
+    /// valeurs, hors transaction, recoit ensuite ce resultat une fois, dans
+    /// les 100 ms et si ce processus n'a rien ecrit entre-temps ; sinon elle
+    /// est lue dans la base comme avant. Une erreur ici est sans effet.
+    pub fn prefetch(&self, queries: Vec<(&'static str, Vec<Value>)>) {
+        match self {
+            Conn::Sqlite(_) => {
+                let _ = queries;
+            }
+            #[cfg(feature = "postgres")]
+            Conn::Pg(c) => c.prefetch(queries),
         }
     }
 
@@ -1135,6 +1159,9 @@ pub mod pg {
         /// Ecritures differees de la transaction (`execute_deferred`), pas
         /// encore envoyees : elles partent avant la requete suivante.
         deferred: Vec<(tokio_postgres::Statement, Vec<Value>)>,
+        /// Lectures faites d'avance (`Conn::prefetch`) : (requete, valeurs) ->
+        /// (quand, `writes()` alors, resultat).
+        prefetched: HashMap<(String, String), (std::time::Instant, u64, Rows)>,
         translated: HashMap<String, Vec<Kind>>,
         pks: HashMap<String, Vec<String>>,
         in_tx: bool,
@@ -1165,6 +1192,7 @@ pub mod pg {
                     self.tx_failed = false;
                     self.begin_pending = false;
                     self.deferred.clear();
+                    self.prefetched.clear();
                     log::warn!("[db] connexion PostgreSQL retablie");
                     if let Some(sql) = &self.relock {
                         let got = self
@@ -1215,6 +1243,7 @@ pub mod pg {
                         tx_failed: false,
                         begin_pending: false,
                         deferred: Vec::new(),
+                        prefetched: HashMap::new(),
                         translated: HashMap::new(),
                         pks: HashMap::new(),
                         in_tx: false,
@@ -1284,6 +1313,10 @@ pub mod pg {
             self.run(sql, vals, false).map(|(_, n)| n as usize)
         }
 
+        pub fn prefetch(&self, queries: Vec<(&'static str, Vec<Value>)>) {
+            let _ = self.call(move |st| st.prefetch(queries));
+        }
+
         pub fn execute_deferred(&self, sql: &str, vals: Vec<Value>) -> Result<()> {
             let sql = sql.to_string();
             let (res, in_tx) = self.call(move |st| {
@@ -1304,6 +1337,7 @@ pub mod pg {
         pub fn native(&self, sql: &str) -> Result<()> {
             let sql = sql.to_string();
             self.call(move |st| {
+                st.prefetched.clear();
                 if !st.deferred.is_empty() {
                     st.flush_with(None)?;
                 }
@@ -1642,6 +1676,20 @@ pub mod pg {
         }
 
         fn run_sql(&mut self, sql: &str, vals: &[Value], want_rows: bool) -> Result<(Rows, u64)> {
+            if !self.prefetched.is_empty() {
+                if want_rows && !self.in_tx {
+                    let key = (sql.to_string(), format!("{vals:?}"));
+                    if let Some((at, w, rows)) = self.prefetched.remove(&key) {
+                        if at.elapsed() < std::time::Duration::from_millis(100)
+                            && w == crate::db::writes()
+                        {
+                            return Ok((rows, 0));
+                        }
+                    }
+                } else {
+                    self.prefetched.clear();
+                }
+            }
             let kinds = self.translate_all(sql)?;
             let mut last: (Rows, u64) = ((Vec::new(), Vec::new()), 0);
             for k in kinds {
@@ -1782,9 +1830,60 @@ pub mod pg {
             }
         }
 
+        /// `Conn::prefetch` : les lectures, d'un seul envoi, gardees pour
+        /// la requete identique qui suit.
+        fn prefetch(&mut self, queries: Vec<(&'static str, Vec<Value>)>) {
+            self.prefetched.clear();
+            if self.in_tx {
+                return;
+            }
+            let w = crate::db::writes();
+            let mut prepared = Vec::new();
+            for (sql, vals) in queries {
+                let Ok(kinds) = self.translate_all(sql) else {
+                    continue;
+                };
+                let [Kind::Plain(q)] = kinds.as_slice() else {
+                    continue;
+                };
+                let q = q.clone();
+                let Ok(st) = self.statement(&q, &vals) else {
+                    continue;
+                };
+                prepared.push((sql, st, vals));
+            }
+            if prepared.is_empty() {
+                return;
+            }
+            let ins: Vec<Vec<In<'_>>> = prepared
+                .iter()
+                .map(|(_, _, vals)| vals.iter().map(In).collect())
+                .collect();
+            let steps: Vec<Step<'_>> = prepared
+                .iter()
+                .zip(ins.iter())
+                .map(|((_, st, _), vals)| {
+                    let refs: Vec<&(dyn ToSql + Sync)> =
+                        vals.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
+                    let n = st.params().len();
+                    Step::Exec(st, refs[..n.min(refs.len())].to_vec(), true)
+                })
+                .collect();
+            let res = self.client.send_all(&steps);
+            let now = std::time::Instant::now();
+            let mut got = HashMap::new();
+            for ((sql, _, vals), r) in prepared.iter().zip(res) {
+                if let Ok((rows, _)) = r {
+                    got.insert((sql.to_string(), format!("{vals:?}")), (now, w, rows));
+                }
+            }
+            self.prefetched = got;
+        }
+
         /// `execute_deferred` : mise en attente dans une transaction, executee
         /// tout de suite sinon (ou si elle n'est pas une requete simple).
         fn defer(&mut self, sql: &str, vals: Vec<Value>) -> Result<()> {
+            self.prefetched.clear();
             if !self.in_tx {
                 return self.run_sql(sql, &vals, false).map(|_| ());
             }

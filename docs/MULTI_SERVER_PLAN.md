@@ -225,6 +225,30 @@ Decisions per second after this change (same bench, 8 clients):
 | 10 ms | 7.8 (4.1) | 15.2 (7.4) | 26.9 (12.8) |
 | 40 ms | 2.3 (1.6) | 3.3 (2.4) | 6.9 (3.8) |
 
+Then, the same day, the reads at the start of a message and the token
+write (7 to 2 round trips outside the lock):
+
+- `AdnStore::prefetch_for_message` sends, in one go, the catch-up of the
+  audit chain, the versions, and for the sender its federation expiry, its
+  receipt and its open step for the request. Each method then takes its
+  result as is (`Conn::prefetch`: same query, same values, outside a
+  transaction, within 100 ms, nothing written by this process since);
+  otherwise it reads again, as before. Test
+  `prefetched_reads_are_dropped_after_a_write` (fails with either guard
+  removed).
+- The issued token, its signature fingerprint and its arguments are one
+  write instead of three (`record_issued_token_signed`).
+
+| Round trip to PostgreSQL | 1 server | 2 servers | 4 servers |
+|---|---|---|---|
+| same machine | 299 | | 520 |
+| 2 ms | 37.2 (30.5) | 72.8 (53.8) | 116.3 (91.0) |
+| 10 ms | 7.6 (7.8) | 20.1 (15.2) | 35.1 (26.9) |
+| 40 ms | 2.5 (2.3) | 4.9 (3.3) | 9.6 (6.9) |
+
+One busy server gains little: with 8 clients, the other requests write in
+between, and a read made in advance is then dropped and made again.
+
 **Put PostgreSQL in the same data centre as the servers (well under 1 ms
 round trip).**
 

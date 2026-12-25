@@ -317,13 +317,20 @@ impl std::ops::Deref for Reg<'_> {
 /// cela, un agent enregistre ou dont la cle a change sur un autre serveur
 /// gardait ici son ancienne cle, encore acceptee. Ordre des verrous : base,
 /// puis chaine, puis registre.
-pub(crate) async fn sync_with_peers(ctx: &ServerContext) {
+/// Et les lectures que ce message fera ensuite pour
+/// `sender` (et `request_id`), toutes d'un seul envoi (2026-12-25).
+pub(crate) async fn sync_with_peers_for(
+    ctx: &ServerContext,
+    sender: Option<&str>,
+    request_id: Option<&str>,
+) {
     let agents = {
         let store = ctx.adn_store.lock().await;
         {
             // Une requete sur la cle primaire : les maillons ecrits par les
             // autres serveurs depuis le dernier connu.
             let mut chain = ctx.chain.lock().await;
+            store.prefetch_for_message(&chain, sender, request_id);
             if let Err(e) = store.catch_up_chain(&mut chain) {
                 error!("[Handler] chaine d'audit : {e}");
             }
@@ -1777,7 +1784,16 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                     // Un autre serveur a pu ecrire dans la meme base (2026-12-22) :
                     // registre des agents et tete de chaine rafraichis avant
                     // toute decision.
-                    sync_with_peers(&ctx).await;
+                    sync_with_peers_for(
+                        &ctx,
+                        Some(sig_sender.as_str()),
+                        payload
+                            .intent
+                            .get("request_id")
+                            .map(String::as_str)
+                            .filter(|r| super::action_authorization::is_valid_action(r)),
+                    )
+                    .await;
                     let registered_pubkey_for_sender = {
                         let reg = ctx.agent_registry.read().await; // STEP 2a: lecture seule, 100+ msg/sec
                         reg.agents
@@ -6565,7 +6581,10 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                             // Pour la verification en direct (purpose=token_status).
                             {
                                 let store = ctx.adn_store.lock().await;
-                                if let Err(e) = store.record_issued_token(
+                                // Jeton, empreinte de sa signature (sans elle, `consume=true`
+                                // est refuse : ferme par defaut) et arguments exacts (pour le
+                                // rapprochement avec le grand livre) : une seule ecriture.
+                                if let Err(e) = store.record_issued_token_signed(
                                     &auth.audit_hash,
                                     &auth.agent,
                                     &auth.action,
@@ -6575,20 +6594,10 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                     auth.amount.as_deref(),
                                     auth.mandate.as_deref(),
                                     Some(auth.request_id.as_str()),
+                                    &super::server_key::consume_proof(&sig),
+                                    args_b64.as_deref(),
                                 ) {
                                     error!("[Handler] record_issued_token failed: {}", e);
-                                } else if let Err(e) = store.set_issued_token_sig(
-                                    &auth.audit_hash,
-                                    &super::server_key::consume_proof(&sig),
-                                ) {
-                                    // Sans empreinte, `consume=true` sera refuse : ferme par defaut.
-                                    error!("[Handler] set_issued_token_sig failed: {}", e);
-                                } else if let Some(b) = args_b64.as_deref() {
-                                    // Arguments exacts, pour le rapprochement avec le grand livre.
-                                    if let Err(e) = store.set_issued_token_args(&auth.audit_hash, b)
-                                    {
-                                        error!("[Handler] set_issued_token_args failed: {}", e);
-                                    }
                                 }
                             }
                             format!(
