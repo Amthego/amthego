@@ -2,12 +2,10 @@
 
 import json
 import sqlite3
-import hashlib
 from datetime import datetime, timezone
-from typing import Dict, List, Optional, Tuple, Set
+from typing import Dict, List, Optional, Tuple
 from collections import defaultdict
 import threading
-import time
 
 class GraphifyNode:
     def __init__(self, node_id: str, node_type: str, label: str, metadata: Dict = None):
@@ -351,7 +349,7 @@ class GraphifyExporter:
 
         md = f"# {node.label}\n\n"
         md += f"**Agent ID**: {node.id}\n"
-        md += f"**Type**: agent\n"
+        md += "**Type**: agent\n"
         md += f"**Created**: {node.created_at}\n\n"
 
         if node.metadata.get("public_key"):

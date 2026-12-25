@@ -32,7 +32,6 @@ Options : --kind commandes|organisation|contrats  --size 8|24  --seed 1|2
 les memes options).
 """
 import argparse
-import json
 import sys
 from pathlib import Path
 

@@ -1,8 +1,6 @@
 """Tests des formes specialisees (amthe_formes.py, 2026-11-24) : chacune se
 relit a l'identique, refuse ce qu'elle ne sait pas representer, et rejoint le
 AMTHE polymorphe."""
-import json
-import random
 import subprocess
 import sys
 from pathlib import Path

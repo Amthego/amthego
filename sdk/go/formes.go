@@ -1488,9 +1488,7 @@ func decodeConversation(text string) (any, error) {
 			if !open || !inBody {
 				return nil, fErr("ligne " + strconv.Itoa(n) + " : texte hors d'un message")
 			}
-			if strings.HasPrefix(ln, `\`) {
-				ln = ln[1:]
-			}
+			ln = strings.TrimPrefix(ln, `\`)
 			body = append(body, ln)
 		}
 	}

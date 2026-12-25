@@ -6,12 +6,11 @@ Auto-sync on agent_register / relay events
 """
 
 import json
-import socket
 import requests
 import hashlib
 from pathlib import Path
-from typing import Optional, Dict, List, Tuple, Any
-from dataclasses import dataclass, asdict
+from typing import Optional, Dict, List, Any
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 
@@ -618,7 +617,7 @@ def cli_sync_obsidian(json_path: Path = None, vault_path: Path = None) -> None:
             sync.graph.add_agent_node(agent)
 
     result = sync.sync_to_obsidian()
-    print(f"\n✓ Sync complete:")
+    print("\n✓ Sync complete:")
     print(f"  - Agents synced: {result['agents_synced']}")
     print(f"  - Notes written: {result['notes_written']}")
     if result['errors']:

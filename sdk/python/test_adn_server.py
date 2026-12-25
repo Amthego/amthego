@@ -7,7 +7,6 @@ Tests basic connectivity and endpoint structure
 import sqlite3
 import os
 import tempfile
-from pathlib import Path
 
 def _create_test_db(db_path):
     """Base minimale (meme schema que les tables lues par amthe_adn_server)."""

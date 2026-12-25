@@ -11,7 +11,6 @@ import os
 import json
 import urllib.error
 import urllib.request
-import socket
 import time
 import argparse
 import base64

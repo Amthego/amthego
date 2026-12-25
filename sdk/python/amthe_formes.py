@@ -33,8 +33,7 @@ import datetime as _dt
 import json
 import re
 
-from amthe_compact import (CompactError, _icell, _icell_in, _iname, _inamed, _is_named, _inline,
-                          _iscalar_out, _raw_tokens, _split, _iscalar_in)
+from amthe_compact import (CompactError, _icell, _icell_in, _iname, _inamed, _raw_tokens)
 
 _J = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))  # noqa: E731
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
