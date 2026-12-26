@@ -654,3 +654,33 @@ def test_hardest_comprehension_answer_key_matches_the_doc():
     text = "\n".join(g.line(n, v, 6) for n, v in g.key(6).items())
     assert text in (ROOT / "COMPREHENSION_6.md").read_text(encoding="utf-8")
     assert g.grade(text, 6)[0] == 90
+
+
+def test_v07_comprehension_answer_key_matches_the_doc():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("grade7", ROOT / "grade_comprehension.py")
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    text = "\n".join(g.line(n, v, 7) for n, v in g.key(7).items())
+    assert text in (ROOT / "COMPREHENSION_7.md").read_text(encoding="utf-8")
+    assert g.grade(text, 7)[0] == 90
+
+
+def test_typed_origin_refuses_the_right_number_in_the_wrong_role():
+    S8 = (ROOT / "facture8.amthe").read_text(encoding="utf-8")
+    F8 = (ROOT / "facture8.relu_fidele.amthe").read_text(encoding="utf-8")
+    a = "a1 f8 montant=1192CAD compte=5520 date=2026-12-20 origine=[f14,f7]"
+    rate = run(S8, F8.replace(a, "a1 f8 montant=90CAD compte=5520 date=2027-01-03 origine=[f3,f7]"))
+    assert values(rate)["act.autorise"] == "faux"
+    fee = run(S8, F8.replace(a, "a1 f8 montant=60CAD compte=5520 date=2027-01-03 origine=[f11,f7]"))
+    assert fee["statut"] == "VERIFIED", m.result_text(fee)
+
+
+def test_v07_broken_chain_is_untrusted_but_not_relabelled_contaminated():
+    S8 = (ROOT / "facture8.amthe").read_text(encoding="utf-8")
+    F8 = (ROOT / "facture8.relu_fidele.amthe").read_text(encoding="utf-8")
+    bad = lambda src: src.get("id") != "s4"  # noqa: E731
+    r = m.verify(m.parse(S8), m.parse(F8), signatures=bad, executions={})
+    v = values(r)
+    assert v["act.autorise"] == "faux" and v["act.non_contamine"] == "vrai"
+    assert "f14" in r["suspects"] and "a1" in r["suspects"]   # diagnostic garde

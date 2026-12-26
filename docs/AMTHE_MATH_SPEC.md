@@ -30,7 +30,7 @@ serveur.
 |---|---|---|
 | `@imports` | id module | `sha256=` obligatoire (module épinglé) ; les contraintes du module s'ajoutent, préfixées par l'id (`fid.forces`) |
 | `@sources` | id genre emetteur | `sig=` ; genre `agent`, `politique` ou `externe` |
-| `@portees` | id source action | `ressource=` (motif, `*` final), `max=`, `fenetre=[début,fin]`, `quand="..."` (langage des règles Amthe, `amthe_expr`) ; l'action `affirmer` permet d'affirmer des faits sur la ressource |
+| `@portees` | id source action | `ressource=` (motif, `*` final), `max=`, `fenetre=[début,fin]`, `quand="..."` (langage des règles Amthe, `amthe_expr`), `<champ>_de=[prédicats]` (v0.7 : la valeur `<champ>=` de l'action doit venir, par `origine=`, d'un fait de l'un de ces prédicats) ; l'action `affirmer` permet d'affirmer des faits sur la ressource |
 | `@faits` | id sujet predicat objet | `p=` obligatoire (`STATED`, `SIGNED`, `INFERRED`, `DATA`), `src=` (sauf INFERRED), `mod=` (`MUST`, `MAY`, `MUST_NOT`, `SHOULD`), `t=[début,fin]`, `cause=`, `de=[...]` et `regle=` (INFERRED) |
 | `@relations` | id de type vers | type `justifie`, `limite`, `bloque`, `permet` |
 | `@deductions` | id auteur | bloc `si` / `alors` avec des variables `<x>` ; l'objet de la conclusion peut calculer : `add`, `sub`, `mul`, `min`, `max` (ex. `sub(<m>,<x>)`) ; l'auteur doit être une source `politique` |
@@ -170,6 +170,13 @@ résultat inconnu (cause `signature`), jamais vrai. Conséquences :
   suspecte (le faux positif disparaît), et déclarer le courriel comme origine
   la refuse. Sans déclaration, tous les faits qui portent la valeur sont des
   ancêtres (prudent).
+- **v0.7 : plus d'origine implicite pour une déduction cassée.** Depuis que
+  `origine=` est obligatoire (v0.6), une déduction qui ne se rejoue pas rend
+  déjà l'action non autorisée (faux) ou inconnue ; chercher l'origine de ses
+  valeurs ne changeait aucun statut (vérifié sur les tests 5 et 6). En
+  v0.7, cette recherche n'est plus qu'un diagnostic (`suspects` dans le
+  résultat), hors des contraintes. Les messages v0.4 à v0.6 gardent la règle
+  ci-dessous.
 - **Ancêtres possibles (Kleene).** Si une déduction est inconnue (signature
   invérifiable), les faits trouvés par l'origine de ses valeurs ne sont que
   des ancêtres possibles : non fiables, ils rendent l'autorisation et la

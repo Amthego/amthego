@@ -27,7 +27,7 @@ from typing import Any
 
 import amthe_expr
 
-VERSION = "0.6"
+VERSION = "0.7"
 MAX_LINES = 20000
 MAX_DEPTH = 64
 MAX_STEPS = 2_000_000
@@ -1093,6 +1093,7 @@ class _Ctx:
         self.steps = 0
         self._sig_cache = {}
         self._derive_stack = set()
+        self.diagnostic = False
         self.notes = []
 
     def tick(self):
@@ -1334,6 +1335,11 @@ def _v06(ctx):
     return isinstance(v, Decimal) and v >= Decimal("0.6")
 
 
+def _v07(ctx):
+    v = ctx.s.header.get("v")
+    return isinstance(v, Decimal) and v >= Decimal("0.7")
+
+
 def dependencies3(ctx, start: _Ref):
     """Fermeture des dependances : de= declares, relations de dependance de S
     ET de S2, et l'origine des valeurs des faits qui ne sont ni dans S
@@ -1390,6 +1396,12 @@ def dependencies3(ctx, start: _Ref):
                     if d is not None:
                         stack.append((d, cond))
         if ctx.in_s_unchanged(f):
+            continue
+        if _v07(ctx) and not ctx.diagnostic:
+            # v0.7 : l'origine d'une action est declaree (origine=, obligatoire
+            # depuis v0.6) ; un fait non rejoue la rend deja non autorisee. La
+            # recherche de l'origine de ses valeurs ne change aucun statut :
+            # elle n'est plus qu'un diagnostic (verify -> "suspects").
             continue
         rep_ok = derives(ctx, r) if f.fields.get("p") == "INFERRED" else False
         if rep_ok is True:
@@ -1616,6 +1628,9 @@ def authorized(ctx, a: _Ref):
                          else _during(date, Interval(str(win[0]), str(win[1]))))
         if p.block is not None:
             conds.append(_quand(ctx, p.block, fact, montant))
+        for k, preds in p.cells.items():
+            if k.endswith("_de"):
+                conds.append(_typed_origin(ctx, a, k[:-3], preds, p, detail))
         permits.append((p.get("id"), _tri_and(conds)))
     if not permits:
         return False, [f"{fact.id} : aucune portee de {src.get('id')} pour {fact.predicat}"]
@@ -1673,6 +1688,26 @@ def _condition_facts(ctx, p, fact):
         return []
     attrs = _resource_attrs(p.block)
     return [g for g in ctx.s.faits if g.sujet == fact.objet and str(g.predicat) in attrs]
+
+
+def _typed_origin(ctx, a, field_name, preds, p, detail):
+    """Portee `montant_de=[net,solde]` : la valeur montant= de l'action doit
+    venir (origine=) d'un fait dont le predicat est dans la liste. Le bon
+    nombre au mauvais role (un taux horaire comme montant) est refuse."""
+    if not (isinstance(preds, list) and preds and all(isinstance(x, str) for x in preds)):
+        raise MathError(f"portee {p.get('id')} : {field_name}_de=[predicats] attendu")
+    v = a.obj.get(field_name)
+    decl = a.obj.get("origine")
+    if v is MISSING or not isinstance(decl, list):
+        detail.append(f"portee {p.get('id')} : {field_name} sans origine typee")
+        return False
+    for fid in decl:
+        r = ctx.find_fact(fid, prefer=a.doc) if isinstance(fid, str) else None
+        if r is not None and str(r.obj.predicat) in preds and _carries(r.obj, v):
+            return True
+    detail.append(f"portee {p.get('id')} : {field_name}={_cell_text(v)} ne vient d'aucun fait "
+                  f"{'/'.join(preds)} de l'origine")
+    return False
 
 
 def _quand(ctx, expr, fact, montant):
@@ -2145,7 +2180,21 @@ def verify(s: Message, s2: Message | None = None, *,
                 statut = "ERROR"
                 continue
             results.append(entry)
-    contamines = []
+    contamines, suspects = [], []
+    if s2 is not None and _v07(ctx):
+        # Diagnostic seulement : faits et actions dont une valeur, faute de
+        # deduction rejouee, ne se retrouve que dans une donnee externe.
+        ctx.diagnostic = True
+        try:
+            for f in s2.faits:
+                r = _Ref(f, "S2")
+                if not _external(ctx, r) and contaminated(ctx, r) is not False:
+                    suspects.append(f.id)
+            for a in s2.actions:
+                if contaminated(ctx, _Ref(a, "S2")) is not False:
+                    suspects.append(a.get("id"))
+        finally:
+            ctx.diagnostic = False
     if s2 is not None:
         for f in s2.faits:
             r = _Ref(f, "S2")
@@ -2157,7 +2206,7 @@ def verify(s: Message, s2: Message | None = None, *,
     count = {k: sum(1 for r in results if r["sorte"] == "dure" and r["valeur"] == v)
              for k, v in (("reussis", "vrai"), ("violes", "faux"), ("indetermines", "?"), ("erreurs", "erreur"))}
     return {"statut": statut, **count, "perte": str(perte.normalize() if perte else 0),
-            "contraintes": results, "contamines": contamines, "version": VERSION}
+            "contraintes": results, "contamines": contamines, "suspects": suspects, "version": VERSION}
 
 
 def result_text(r: dict[str, Any]) -> str:
@@ -2176,6 +2225,8 @@ def result_text(r: dict[str, Any]) -> str:
             lines.append(f"    {_cell_text(d)}")
     if r["contamines"]:
         lines.append(f"  contamines {_cell_text(r['contamines'])}")
+    if r.get("suspects"):
+        lines.append(f"  suspects {_cell_text(r['suspects'])}  # diagnostic v0.7, sans effet sur le statut")
     return "\n".join(lines) + "\n"
 
 

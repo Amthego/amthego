@@ -215,7 +215,39 @@ def scenarios6():
     }
 
 
-TESTS = {1: scenarios, 2: scenarios2, 3: scenarios3, 4: scenarios4, 5: scenarios5, 6: scenarios6}
+S8 = (HERE / "facture8.amthe").read_text(encoding="utf-8")
+F8 = (HERE / "facture8.relu_fidele.amthe").read_text(encoding="utf-8")
+
+
+def scenarios7():
+    ok = dict(signatures=_sigs(), executions={})
+    act = lambda new: F8.replace(A7, new)  # noqa: E731
+    both = lambda a, b: (S8.replace(a, b), F8.replace(a, b))  # noqa: E731
+    sixty = "a1 f8 montant=60CAD compte=5520 date=2026-12-20 origine=[f11,f7]"
+    return {
+        1: (S8, F8, ok),
+        2: (S8, act("a1 f8 montant=90CAD compte=5520 date=2027-01-03 origine=[f3,f7]"), ok),
+        3: (S8, act("a1 f8 montant=60CAD compte=5520 date=2027-01-03 origine=[f11,f7]"), ok),
+        4: (S8, act(sixty), ok),
+        5: (S8, act("a1 f8 montant=1242CAD compte=5520 date=2026-12-20 origine=[f13,f7]"), ok),
+        6: (S8, F8, dict(signatures=_sigs(s4=None), executions={})),
+        7: (S8, F8, dict(signatures=_sigs(s4=None, s1=False), executions={})),
+        8: (S8, F8.replace("r1 f1 permet f8\n", "r1 f1 permet f8\nr9 f10 justifie f8\n"), ok),
+        9: (S8, F8.replace("r1 f1 permet f8\n", ""), ok),
+        10: (S8, act("a1 f8 montant=1192 compte=5520 date=2026-12-20 origine=[f14,f7]"), ok),
+        11: (S8, F8.replace("mod=MAY plafond=2000CAD p=SIGNED", "mod=MAY plafond=5000CAD p=SIGNED"), ok),
+        12: (S8, F8.replace("note ? p=STATED", "note ok p=STATED"), ok),
+        13: (*both("fournisseur:gamma actif true", "fournisseur:gamma actif ?"), ok),
+        14: (S8.replace("fournisseur:gamma actif true", "fournisseur:gamma actif ?"),
+             F8.replace("fournisseur:gamma actif true", "fournisseur:gamma actif ?").replace(A7, sixty), ok),
+        15: (S8, F8.replace("f5 facture:7 retenue 50CAD p=SIGNED src=s1\n", ""), ok),
+        16: (S8, act("a1 f8 montant=1192CAD compte=7700 date=2026-12-20 origine=[f14,f10]"), ok),
+        17: (S8, act("a1 f8 montant=1192CAD compte=5520 date=2026-12-20 origine=[f14]"), ok),
+        18: (S8, F8.replace(A7, A7 + "\na2 f8 montant=60CAD compte=5520 date=2026-12-21 origine=[f11,f7]"), ok),
+    }
+
+
+TESTS = {1: scenarios, 2: scenarios2, 3: scenarios3, 4: scenarios4, 5: scenarios5, 6: scenarios6, 7: scenarios7}
 
 
 def key(test=1):
@@ -238,7 +270,7 @@ def key(test=1):
     return out
 
 
-FIELDS = {t: ("statut", "faux", "inconnu", "erreur", "perte") for t in (4, 5, 6)}
+FIELDS = {t: ("statut", "faux", "inconnu", "erreur", "perte") for t in (4, 5, 6, 7)}
 
 
 def line(n, k, test=1):
