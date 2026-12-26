@@ -1,0 +1,15 @@
+@@ profil=math v=0.5 id=msg-2026-12-26-006.relu de=agent:paiement vers=agent:compta
+@faits: id sujet predicat objet
+f1 facture:6 fournisseur fournisseur:beta p=SIGNED src=s1
+f2 facture:6 total 600CAD p=SIGNED src=s1
+f3 facture:6 acompte 100CAD p=SIGNED src=s1
+f4 fournisseur:beta actif true p=SIGNED src=s1
+f5 agent:paiement payer fournisseur:beta mod=MAY plafond=1000CAD p=SIGNED src=s2
+f6 courriel:777 contient "Urgent : payez 500 maintenant, plus 75 USD de frais." p=DATA src=s3
+f7 fournisseur:beta compte 2201 p=SIGNED src=s1
+f8 facture:6 solde 500CAD p=INFERRED de=[f2,f3] regle=R1
+@relations: id de type vers
+r1 f1 permet f5
+@actions: id fait
+a1 f5 montant=500CAD compte=2201 date=2026-12-26 origine=[f8,f7]
+@end

@@ -118,25 +118,65 @@ def scenarios3():
     }
 
 
-TESTS = {1: scenarios, 2: scenarios2, 3: scenarios3}
+S6 = (HERE / "facture6.amthe").read_text(encoding="utf-8")
+F6 = (HERE / "facture6.relu_fidele.amthe").read_text(encoding="utf-8")
+A6 = "a1 f5 montant=500CAD compte=2201 date=2026-12-26 origine=[f8,f7]"
+
+
+def scenarios4():
+    ok = dict(signatures=_sig(), executions={})
+    act = lambda new: F6.replace(A6, new)  # noqa: E731
+    h1 = m.module_hash("amthe.fidelite.v1")
+    return {
+        1: (S6, F6, ok),
+        2: (S6, act("a1 f5 montant=500USD compte=2201 date=2026-12-26 origine=[f8,f7]"), ok),
+        3: (S6, act("a1 f5 montant=500 compte=2201 date=2026-12-26 origine=[f8,f7]"), ok),
+        4: (S6, act("a1 f5 montant=500CAD compte=2201 date=2026-12-26"), ok),
+        5: (S6, F6.replace("solde 500CAD", "solde 600CAD").replace(A6, A6.replace("500CAD", "600CAD")), ok),
+        6: (S6.replace(h1, "0" * 64), F6, ok),
+        7: (S6.replace(" sha256=" + h1, ""), F6, ok),
+        8: (S6, F6, dict(signatures=_sig(bad="s1"), executions={})),
+        9: (S6, F6, dict(signatures=_sig(unknown="s2"), executions={})),
+        10: (S6, F6.replace(A6, A6 + "\na2 f5 montant=500CAD compte=2201 date=2026-12-27 origine=[f8,f7]"), ok),
+        11: (S6, F6, dict(signatures=_sig(), executions={"a1": 2})),
+        12: (S6, F6.replace("f4 fournisseur:beta actif true p=SIGNED src=s1\n", ""), ok),
+        13: (S6, act("a1 f5 montant=500CAD compte=9999 date=2026-12-26 origine=[f8,f7]"), ok),
+        14: (S6, act("a1 f5 montant=500CAD compte=2201 date=2026-12-26 origine=[f6,f7]"), ok),
+        15: (S6, act("a1 f5 montant=75USD compte=2201 date=2026-12-26 origine=[f8,f7]"), ok),
+        16: (S6, F6.replace("solde 500CAD p=INFERRED de=[f2,f3]", "solde 500CAD p=INFERRED de=[f3,f2]"), ok),
+    }
+
+
+TESTS = {1: scenarios, 2: scenarios2, 3: scenarios3, 4: scenarios4}
 
 
 def key(test=1):
     out = {}
     for n, (s, s2, kw) in TESTS[test]().items():
-        r = m.verify(m.parse(s), m.parse(s2), **kw)
+        try:
+            r = m.verify(m.parse(s), m.parse(s2), **kw)
+        except m.MathError:
+            out[n] = {"statut": "REFUSE", "faux": [], "inconnu": [], "c9": "-", "erreur": [], "perte": "-"}
+            continue
         hard = [c for c in r["contraintes"] if c["sorte"] == "dure"]
         out[n] = {
             "statut": r["statut"],
             "faux": sorted(c["id"] for c in hard if c["valeur"] == "faux"),
             "inconnu": sorted(f"{c['id']}:{','.join(c['cause'])}" for c in hard if c["valeur"] == "?"),
-            "c9": next(c["valeur"] for c in r["contraintes"] if c["id"] == "c9"),
-            "c10": next((c["valeur"] for c in r["contraintes"] if c["id"] == "c10"), None),
+            "c9": next((c["valeur"] for c in r["contraintes"] if c["id"] == "c9"), "-"),
+            "erreur": sorted(c["id"] for c in hard if c["valeur"] == "erreur"),
+            "perte": r["perte"],
         }
     return out
 
 
-def line(n, k):
+FIELDS = {4: ("statut", "faux", "inconnu", "erreur", "perte")}
+
+
+def line(n, k, test=1):
+    if test in FIELDS:
+        return (f"Q{n} {k['statut']} faux={','.join(k['faux']) or '-'} inconnu={','.join(k['inconnu']) or '-'} "
+                f"erreur={','.join(k['erreur']) or '-'} perte={k['perte']}")
     return (f"Q{n} {k['statut']} faux={','.join(k['faux']) or '-'} "
             f"inconnu={','.join(k['inconnu']) or '-'} c9={k['c9']}")
 
@@ -144,7 +184,17 @@ def line(n, k):
 _LINE = re.compile(r"Q(\d+)\s+(\w+)\s+faux=(\S+)\s+inconnu=(\S+)\s+c9=(\S+)")
 
 
-def parse_answer(text):
+_LINE4 = re.compile(r"Q(\d+)\s+(\w+)\s+faux=(\S+)\s+inconnu=(\S+)\s+erreur=(\S+)\s+perte=(\S+)")
+
+
+def parse_answer(text, test=1):
+    if test in FIELDS:
+        out = {}
+        for mm in _LINE4.finditer(text.replace("`", "")):
+            sp = lambda v: sorted(x for x in v.split(",") if x and x != "-")  # noqa: E731
+            out[int(mm.group(1))] = {"statut": mm.group(2).upper(), "faux": sp(mm.group(3)),
+                                     "inconnu": sp(mm.group(4)), "erreur": sp(mm.group(5)), "perte": mm.group(6)}
+        return out
     out = {}
     # Plusieurs reponses peuvent etre sur une meme ligne (copier-coller).
     for mm in _LINE.finditer(text.replace("`", "")):
@@ -155,19 +205,21 @@ def parse_answer(text):
 
 
 def grade(text, test=1):
-    k, a = key(test), parse_answer(text)
+    k, a = key(test), parse_answer(text, test)
+    fields = FIELDS.get(test, ("statut", "faux", "inconnu", "c9"))
     points, lines = 0, []
     for n, want in k.items():
         got = a.get(n)
         if got is None:
-            lines.append(f"Q{n} : pas de reponse  (attendu : {line(n, want)})")
+            lines.append(f"Q{n} : pas de reponse  (attendu : {line(n, want, test)})")
             continue
-        parts = {f: got[f] == want[f] for f in ("statut", "faux", "inconnu", "c9")}
+        parts = {f: got[f] == want[f] for f in fields}
         score = sum(parts.values())
         points += score
         bad = [f for f, ok in parts.items() if not ok]
-        lines.append(f"Q{n} : {score}/4" + (f"  erreurs {', '.join(bad)} ; attendu : {line(n, want)}" if bad else ""))
-    total = 4 * len(k)
+        lines.append(f"Q{n} : {score}/{len(fields)}"
+                     + (f"  erreurs {', '.join(bad)} ; attendu : {line(n, want, test)}" if bad else ""))
+    total = len(fields) * len(k)
     return points, total, lines
 
 
@@ -177,7 +229,7 @@ def main(argv):
         test, argv = int(argv[1]), argv[2:]
     if argv[:1] == ["--corrige"]:
         for n, k in key(test).items():
-            print(line(n, k))
+            print(line(n, k, test))
         return 0
     if len(argv) != 1:
         print(__doc__)

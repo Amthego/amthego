@@ -576,3 +576,16 @@ def test_reordering_facts_keeps_signatures_valid():
     r = m.verify(m.parse("\n".join(lines)), m.parse(_typed_relu("a1 f5 montant=150CAD date=2026-12-26 origine=[f2]")),
                  signatures=_ring(keys), executions={})
     assert r["statut"] == "VERIFIED", m.result_text(r)
+
+
+def test_v05_comprehension_answer_key_matches_the_doc():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("grade4", ROOT / "grade_comprehension.py")
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    text = "\n".join(g.line(n, v, 4) for n, v in g.key(4).items())
+    doc = (ROOT / "COMPREHENSION_4.md").read_text(encoding="utf-8")
+    assert text in doc
+    assert g.grade(text, 4)[0] == 80
+    # Les modules montres dans l'enonce sont ceux dont l'empreinte est epinglee.
+    assert m.module_text("amthe.actions.v1").rstrip() in doc
