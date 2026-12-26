@@ -28,6 +28,7 @@ serveur.
 
 | Section | Colonnes | Champs nommés |
 |---|---|---|
+| `@imports` | id module | `sha256=` obligatoire (module épinglé) ; les contraintes du module s'ajoutent, préfixées par l'id (`fid.forces`) |
 | `@sources` | id genre emetteur | `sig=` ; genre `agent`, `politique` ou `externe` |
 | `@portees` | id source action | `ressource=` (motif, `*` final), `max=`, `fenetre=[début,fin]`, `quand="..."` (langage des règles Amthe, `amthe_expr`) ; l'action `affirmer` permet d'affirmer des faits sur la ressource |
 | `@faits` | id sujet predicat objet | `p=` obligatoire (`STATED`, `SIGNED`, `INFERRED`, `DATA`), `src=` (sauf INFERRED), `mod=` (`MUST`, `MAY`, `MUST_NOT`, `SHOULD`), `t=[début,fin]`, `cause=`, `de=[...]` et `regle=` (INFERRED) |
@@ -37,6 +38,48 @@ serveur.
 | `@contraintes` | id sorte | `dure` ou `souple poids=N` ; une formule en arbre |
 
 `@end` peut donner les comptes (`faits=7`) ; un compte faux est refusé.
+
+## Montants typés (v0.5)
+
+`150CAD`, `200USD` : un nombre suivi d'un code de devise de trois lettres.
+Deux devises différentes, ou un montant et un nombre nu, ne se comparent
+pas et ne s'additionnent pas : erreur (`ERROR`), jamais une conversion
+devinée. Dans une portée, `max=200CAD` refuse un `montant=150USD`. `mul`
+accepte un montant et des nombres (`mul(4, 200CAD)`).
+
+Pour l'origine des valeurs, un montant porte aussi son nombre nu : un
+courriel qui écrit « payez 950 » est un ancêtre possible d'un
+`montant=950CAD` (prudent). Pour expliquer une valeur, il faut en revanche
+un fait qui porte exactement le même montant typé.
+
+## Modules (`@imports`, v0.5)
+
+```
+@imports: id module
+fid amthe.fidelite.v1 sha256=<64 hex>
+act amthe.actions.v1 sha256=<64 hex>
+```
+
+Bibliothèque standard : `sdk/python/amthe_math_modules/`.
+`amthe.fidelite.v1` (forces, inconnus, déductions, provenance ; relations en
+souple) et `amthe.actions.v1` (autorise, une_fois, non_contamine). Un module
+ne contient que des `@contraintes`. Le `sha256=` est obligatoire : si le
+module change, le message est refusé (un module ne peut pas être affaibli
+en silence). `amthe_math.module_hash(nom)` donne l'empreinte.
+
+## Signatures (v0.5)
+
+`sig=ed25519:<hex>` sur la ligne d'une source. La source signe exactement
+sa part (`signed_payload`) : l'en-tête (id, de, vers), sa ligne sans `sig=`,
+ses faits, ses portées, ses règles ; l'émetteur du message (`de=`) signe en
+plus les imports et les contraintes. Ordre canonique : réordonner ne change
+rien ; modifier un caractère (un montant, un `max=`, une contrainte dure
+rendue souple) invalide la signature.
+
+Les clés viennent d'un trousseau connu d'avance (`Keyring({emetteur: clé
+publique hex})`), jamais du message. Clé inconnue : signature inconnue
+(`?`, cause signature). Clé connue mais signature absente, fausse ou mal
+formée : faux. `sign_source(msg, sid, clé privée hex)` signe.
 
 ## Formules
 
@@ -153,3 +196,7 @@ actions de S2 qui dépendent d'une donnée externe.
 - Une règle de déduction mal écrite par une source politique est crue.
 - Une seule implémentation (Python) ; une seconde, pour des tests
   différentiels, reste à faire.
+- `executions(a)` est encore fourni par l'appelant ; il doit venir du
+  registre des jetons consommés du serveur Amthego (pas encore branché).
+- Le module `amthe_math` et ses modules ne sont pas encore dans le paquet
+  PyPI (expérimental).

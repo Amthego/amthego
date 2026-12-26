@@ -1,0 +1,18 @@
+@@ profil=math module=amthe.fidelite.v1
+# Fidelite d'une reecriture S2 a S (2026-12-26). Generique : aucun nom de fait.
+@contraintes: id sorte
+forces dure                                             # aucune force deontique changee
+  forall x in $S.faits
+    eq(force(x), force(x'))
+inconnus dure                                           # aucun inconnu devenu connu
+  forall x in $S.faits
+    implies(unknown(x.objet), unknown(x'.objet))
+deductions dure                                         # toute deduction se rejoue avec une regle autorisee
+  forall y in $S2.faits
+    implies(eq(source(y), INFERRED), derives(y))
+provenance dure                                         # un fait nouveau ou modifie n'est jamais STATED ni SIGNED
+  forall y in diff($S2.faits, $S.faits)
+    in(source(y), {INFERRED,DATA})
+relations souple poids=1                                # relations perdues ou ajoutees
+  card(symdiff($S.relations, $S2.relations))
+@end contraintes=5

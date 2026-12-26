@@ -43,6 +43,7 @@ ACTION_META = ("id", "fait", "date", "origine")
 CAUSES = ("info", "evenement", "signature")
 
 SECTIONS = {
+    "imports": ("id", "module"),
     "sources": ("id", "genre", "emetteur"),
     "portees": ("id", "source", "action"),
     "faits": ("id", "sujet", "predicat", "objet"),
@@ -96,6 +97,69 @@ class Interval:
     end: str
 
 
+@dataclass(frozen=True)
+class Money:
+    """Montant type : 150CAD. Deux devises differentes ne se comparent pas
+    et ne s'additionnent pas (erreur, jamais une conversion devinee)."""
+    amount: Decimal
+    currency: str
+
+    def __repr__(self):
+        return f"{format(self.amount, 'f')}{self.currency}"
+
+
+_MONEY = re.compile(r"(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?)([A-Z]{3})")
+
+
+def _loose(v):
+    """Pour chercher une origine : un montant porte aussi son nombre nu
+    (un courriel ecrit << payez 950 >> sans devise)."""
+    v = _norm(v)
+    return v.amount if isinstance(v, Money) else v
+
+
+def arith(op, vals):
+    """add sub mul min max sur nombres ou montants d'une meme devise."""
+    vals = [_norm(v) for v in vals]
+    cur = {v.currency for v in vals if isinstance(v, Money)}
+    if not all(isinstance(v, (Decimal, Money)) for v in vals):
+        raise MathError(f"{op} : nombres ou montants attendus, lus {vals!r}")
+    if len(cur) > 1:
+        raise MathError(f"{op} : devises differentes {sorted(cur)}")
+    nums = [v.amount if isinstance(v, Money) else v for v in vals]
+    if op == "mul":
+        if sum(isinstance(v, Money) for v in vals) > 1:
+            raise MathError("mul : un seul montant, les autres sont des nombres")
+        out = Decimal(1)
+        for x in nums:
+            out *= x
+    elif cur and not all(isinstance(v, Money) for v in vals):
+        raise MathError(f"{op} : melange de montant et de nombre nu {vals!r}")
+    elif op == "add":
+        out = sum(nums, Decimal(0))
+    elif op == "sub":
+        out = nums[0] - nums[1]
+    elif op == "min":
+        out = min(nums)
+    elif op == "max":
+        out = max(nums)
+    else:
+        raise MathError(f"operation {op} inconnue")
+    return Money(out.normalize(), cur.pop()) if cur else out
+
+
+def compare_values(a, b):
+    """-1, 0 ou 1 ; MathError si les types ou les devises different."""
+    a, b = _norm(a), _norm(b)
+    if isinstance(a, Money) or isinstance(b, Money):
+        if not (isinstance(a, Money) and isinstance(b, Money)):
+            raise MathError(f"comparaison d'un montant et d'un nombre nu : {a!r}, {b!r}")
+        if a.currency != b.currency:
+            raise MathError(f"comparaison de devises differentes : {a!r}, {b!r}")
+        a, b = a.amount, b.amount
+    return (a > b) - (a < b)
+
+
 class _Missing:
     """Le correspondant d'un fait absent de l'autre version."""
 
@@ -121,6 +185,8 @@ def _norm(v):
     """Valeur comparable : nombres exacts (Decimal normalise)."""
     if isinstance(v, Decimal):
         return v.normalize()
+    if isinstance(v, Money):
+        return Money(v.amount.normalize(), v.currency)
     if isinstance(v, (list, tuple)):
         return tuple(_norm(x) for x in v)
     return v
@@ -187,6 +253,12 @@ class Message:
     actions: list[Row] = field(default_factory=list)
     contraintes: list[Row] = field(default_factory=list)
     end: dict[str, Any] = field(default_factory=dict)
+    imports: list[Row] = field(default_factory=list)
+    # Contraintes venues des modules importes (prefixees par l'id d'import).
+    imported: list[Row] = field(default_factory=list)
+
+    def all_constraints(self):
+        return self.imported + self.contraintes
 
     def fact(self, fid):
         for f in self.faits:
@@ -348,6 +420,9 @@ def parse_cell(word):
     n = _num(word)
     if n is not None:
         return n
+    mm = _MONEY.fullmatch(word)
+    if mm:
+        return Money(Decimal(mm.group(1)).normalize(), mm.group(2))
     if any(c in word for c in '"[]{}(),='):
         raise MathError(f"mot invalide : {word}")
     return word
@@ -398,8 +473,55 @@ def _indent(line, line_no):
     return n // 2
 
 
-def parse(text: str) -> Message:
-    """Lecture stricte. Toute regle violee : MathError avec le numero de ligne."""
+MODULES_DIR = __import__("pathlib").Path(__file__).resolve().parent / "amthe_math_modules"
+_MODULE_NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z0-9_]+)*\.v[0-9]+")
+
+
+def module_text(name: str) -> str:
+    """Texte d'un module de la bibliotheque standard (amthe_math_modules/)."""
+    if not isinstance(name, str) or not _MODULE_NAME.fullmatch(name):
+        raise MathError(f"nom de module invalide : {name!r}")
+    path = MODULES_DIR / f"{name}.amthe"
+    if not path.is_file():
+        raise MathError(f"module inconnu : {name}")
+    return path.read_text(encoding="utf-8")
+
+
+def _sha256(text):
+    import hashlib
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def module_hash(name: str) -> str:
+    """Empreinte a epingler dans `@imports: ... sha256=`."""
+    return _sha256(module_text(name))
+
+
+def _load_imports(msg, loader):
+    for imp in msg.imports:
+        name, pin = imp.get("module"), imp.get("sha256")
+        if not isinstance(pin, str) or not re.fullmatch(r"[0-9a-f]{64}", pin):
+            raise MathError(f"import {imp.get('id')} : sha256=<64 hex> obligatoire (module epingle)")
+        text = loader(name)
+        got = _sha256(text)
+        if got != pin:
+            raise MathError(f"import {imp.get('id')} : le module {name} a change "
+                            f"(sha256 {got[:12]}..., epingle {pin[:12]}...)")
+        mod = parse(text, _module=True)
+        if mod.header.get("module") != name:
+            raise MathError(f"import {imp.get('id')} : le fichier ne declare pas module={name}")
+        for c in mod.contraintes:
+            cells = dict(c.cells)
+            cells["id"] = f"{imp.get('id')}.{c.get('id')}"
+            msg.imported.append(Row("contraintes", cells, c.block))
+    ids = [c.get("id") for c in msg.all_constraints()]
+    if len(ids) != len(set(ids)):
+        raise MathError("identifiant de contrainte en double (apres import)")
+
+
+def parse(text: str, modules: Callable[[str], str] | None = None, *, _module: bool = False) -> Message:
+    """Lecture stricte. Toute regle violee : MathError avec le numero de ligne.
+    modules(nom) -> texte du module ; par defaut la bibliotheque standard."""
     lines = text.split("\n")
     if len(lines) > MAX_LINES:
         raise MathError(f"message trop long (au plus {MAX_LINES} lignes)")
@@ -424,6 +546,8 @@ def parse(text: str) -> Message:
         header[nv[0]] = nv[1]
     if header.get("profil") != "math":
         raise MathError(f"ligne {n0} : profil=math attendu")
+    if _module and not isinstance(header.get("module"), str):
+        raise MathError(f"ligne {n0} : un module declare module=<nom>")
     msg = Message(header=header)
     section, cols, seen, i = None, None, set(), 1
     while i < len(items):
@@ -477,6 +601,12 @@ def parse(text: str) -> Message:
     if i < len(items):
         raise MathError(f"ligne {items[i][0]} : contenu apres @end")
     _check(msg)
+    if _module:
+        extra = [k for k in SECTIONS if k != "contraintes" and getattr(msg, k)]
+        if extra:
+            raise MathError(f"un module ne contient que @contraintes (lu @{extra[0]})")
+    else:
+        _load_imports(msg, modules or module_text)
     return msg
 
 
@@ -541,7 +671,7 @@ def _check_fact(f, n):
 
 
 def _check(msg):
-    for kind in ("sources", "portees", "relations", "deductions", "actions", "contraintes"):
+    for kind in ("imports", "sources", "portees", "relations", "deductions", "actions", "contraintes"):
         ids = [r.get("id") for r in getattr(msg, kind)]
         if len(ids) != len(set(ids)):
             raise MathError(f"identifiant en double dans @{kind}")
@@ -550,7 +680,8 @@ def _check(msg):
         raise MathError("identifiant de fait en double")
     for k, want in (("sources", len(msg.sources)), ("portees", len(msg.portees)), ("faits", len(msg.faits)),
                     ("relations", len(msg.relations)), ("deductions", len(msg.deductions)),
-                    ("actions", len(msg.actions)), ("contraintes", len(msg.contraintes))):
+                    ("actions", len(msg.actions)), ("contraintes", len(msg.contraintes)),
+                    ("imports", len(msg.imports))):
         if k in msg.end and msg.end[k] != Decimal(want):
             raise MathError(f"@end : {k}={msg.end[k]} mais {want} lus")
 
@@ -610,19 +741,10 @@ def _calc_value(t, binding):
     if t[0] == "val":
         return t[1]
     vals = [binding[a[1]] if a[0] == "var" else a[1] for a in t[2]]
-    if not all(isinstance(v, Decimal) for v in vals):
+    try:
+        return arith(t[1], vals)
+    except MathError:
         return None
-    op = t[1]
-    if op == "add":
-        return sum(vals, Decimal(0))
-    if op == "sub":
-        return vals[0] - vals[1]
-    if op == "mul":
-        out = Decimal(1)
-        for v in vals:
-            out *= v
-        return out
-    return min(vals) if op == "min" else max(vals)
 
 
 def _parse_rule(block, n):
@@ -856,6 +978,8 @@ def _cell_text(v):
         return "null"
     if isinstance(v, Decimal):
         return str(v)
+    if isinstance(v, Money):
+        return f"{format(v.amount, 'f')}{v.currency}"
     if isinstance(v, Interval):
         return f"[{_cell_text(_reparse(v.start))},{_cell_text(_reparse(v.end))}]"
     if isinstance(v, (list, tuple)):
@@ -864,7 +988,8 @@ def _cell_text(v):
         return "{" + ",".join(sorted(_cell_text(x) for x in v)) + "}"
     s = str(v)
     if (s == "" or s in ("true", "false", "null", "?") or _num(s) is not None
-            or any(c in s for c in ' \t"#=[]{}(),\\') or s.startswith(("?", "@", "<"))):
+            or any(c in s for c in ' \t"#=[]{}(),\\') or s.startswith(("?", "@", "<"))
+            or _MONEY.fullmatch(s)):
         return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
     return s
 
@@ -1008,13 +1133,89 @@ class _Ctx:
             return self._sig_cache[sid]
         if src_row.get("genre") == "externe":
             v = False
-        elif self.signatures is None or not isinstance(src_row.get("sig"), str):
+        elif self.signatures is None or (not hasattr(self.signatures, "verify_source")
+                                         and not isinstance(src_row.get("sig"), str)):
             v = Unknown(frozenset({"signature"}))
         else:
-            r = self.signatures(src_row)
+            if hasattr(self.signatures, "verify_source"):
+                r = self.signatures.verify_source(self.s, src_row)
+            else:
+                r = self.signatures(src_row)
             v = Unknown(frozenset({"signature"})) if r is None else bool(r)
         self._sig_cache[sid] = v
         return v
+
+
+# ------------------------------------------------------------------ signatures
+
+SIG_DOMAIN = "amthe-math-sig-v1"
+
+
+def _canon_cells(cells, skip=()):
+    return "|".join(f"{k}={_cell_text(v)}" for k, v in sorted(cells.items()) if k not in skip)
+
+
+def signed_payload(msg: Message, sid: str) -> bytes:
+    """Octets que signe la source sid : l'en-tete (id, de, vers), sa ligne
+    (sans sig=), ses faits (src=sid), ses portees, ses regles de deduction ;
+    et, si elle est l'emetteur du message (de=), les imports et les
+    contraintes. Ordre canonique (tri) : reordonner ne change rien, modifier
+    un seul caractere invalide la signature."""
+    src = msg.source(sid)
+    if src is None:
+        raise MathError(f"source inconnue : {sid}")
+    out = [SIG_DOMAIN, "header|" + _canon_cells({k: msg.header.get(k) for k in ("id", "de", "vers")
+                                                 if k in msg.header})]
+    out.append("source|" + _canon_cells(src.cells, skip=("sig",)))
+    for f in sorted((f for f in msg.faits if f.fields.get("src") == sid), key=lambda f: f.id):
+        cells = {"id": f.id, "sujet": f.sujet, "predicat": f.predicat, "objet": f.objet, **f.fields}
+        out.append("fait|" + _canon_cells(cells))
+    for p in sorted((p for p in msg.portees if p.get("source") == sid), key=lambda p: p.get("id")):
+        out.append("portee|" + _canon_cells(p.cells))
+    for d in sorted((d for d in msg.deductions if d.get("auteur") == sid), key=lambda d: d.get("id")):
+        out.append("deduction|" + _canon_cells(d.cells) + "|si=" + ";".join(_pattern_text(x) for x in d.block["si"])
+                   + "|alors=" + _pattern_text(d.block["alors"]))
+    if src.get("emetteur") == msg.header.get("de"):
+        for i in sorted(msg.imports, key=lambda r: r.get("id")):
+            out.append("import|" + _canon_cells(i.cells))
+        for c in sorted(msg.contraintes, key=lambda r: r.get("id")):
+            out.append("contrainte|" + _canon_cells(c.cells) + "|" + "/".join(_expr_lines(c.block, 0)))
+    return "\n".join(out).encode("utf-8")
+
+
+def sign_source(msg: Message, sid: str, private_key_hex: str) -> str:
+    """Signe la part de la source sid et ecrit sig=ed25519:<hex> sur sa ligne."""
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+    key = ed25519.Ed25519PrivateKey.from_private_bytes(bytes.fromhex(private_key_hex))
+    sig = "ed25519:" + key.sign(signed_payload(msg, sid)).hex()
+    msg.source(sid).cells["sig"] = sig
+    return sig
+
+
+class Keyring:
+    """Cles publiques connues a l'avance, par emetteur : {"auteur:finance":
+    "<hex 32 octets>"}. Jamais une cle lue dans le message lui-meme.
+    verify_source -> True (valide), False (fausse ou mal formee), None
+    (emetteur sans cle connue : pas verifiable)."""
+
+    def __init__(self, keys: dict[str, str]):
+        self.keys = dict(keys)
+
+    def verify_source(self, msg: Message, row: Row):
+        pub = self.keys.get(row.get("emetteur"))
+        if pub is None:
+            return None
+        sig = row.get("sig")
+        if not (isinstance(sig, str) and sig.startswith("ed25519:")):
+            return False
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+        try:
+            ed25519.Ed25519PublicKey.from_public_bytes(bytes.fromhex(pub)).verify(
+                bytes.fromhex(sig[8:]), signed_payload(msg, row.get("id")))
+            return True
+        except (InvalidSignature, ValueError):
+            return False
 
 
 def _tri_and(vals):
@@ -1108,7 +1309,7 @@ def values_of(f: Fact):
         if isinstance(v, str):
             out.add(v)
             out |= _text_values(v)
-        elif isinstance(v, Decimal):
+        elif isinstance(v, (Decimal, Money)):
             out.add(_norm(v))
     return out
 
@@ -1177,10 +1378,10 @@ def _origins(ctx, v, exclude, notes, who):
     """Tous les faits de S qui portent la valeur v (sur-approximation prudente)."""
     if isinstance(v, (Unknown, Interval, list, frozenset)) or v is None or isinstance(v, bool):
         return []
-    nv = _norm(v)
+    nv = _loose(v)
     out = []
     for f in ctx.s.faits:
-        if f.id != exclude and nv in values_of(f):
+        if f.id != exclude and nv in {_loose(x) for x in values_of(f)}:
             out.append(_Ref(f, "S"))
     if out:
         found = sorted(r.obj.id for r in out)
@@ -1365,8 +1566,14 @@ def authorized(ctx, a: _Ref):
         conds.append(True if res is MISSING else _match_resource(res, fact.objet))
         mx = p.get("max")
         if mx is not MISSING:
-            conds.append(Unknown(frozenset({"info"})) if montant is MISSING or isinstance(montant, Unknown)
-                         else _norm(montant) <= _norm(mx))
+            if montant is MISSING or isinstance(montant, Unknown):
+                conds.append(Unknown(frozenset({"info"})))
+            else:
+                try:
+                    conds.append(compare_values(montant, mx) <= 0)
+                except MathError as e:
+                    detail.append(f"portee {p.get('id')} : {e}")
+                    conds.append(False)
         win = p.get("fenetre")
         if win is not MISSING:
             if not (isinstance(win, list) and len(win) == 2):
@@ -1441,7 +1648,8 @@ def _quand(ctx, expr, fact, montant):
     env = amthe_expr.Env(
         resource=amthe_expr.Entity(str(fact.objet), attrs),
         principal=amthe_expr.Entity(str(fact.sujet), {}),
-        amount=None if montant is MISSING or isinstance(montant, Unknown) else float(montant),
+        amount=(None if montant is MISSING or isinstance(montant, Unknown)
+                else float(montant.amount if isinstance(montant, Money) else montant)),
     )
     r = amthe_expr.evaluate(expr, env)
     if r is None:
@@ -1605,8 +1813,9 @@ class _Eval:
             return _unk(a, b)
         if a is MISSING or b is MISSING:
             return UNKNOWN
-        if isinstance(a, Decimal) and isinstance(b, Decimal):
-            return f(a, b)
+        if isinstance(a, (Decimal, Money)) and isinstance(b, (Decimal, Money)):
+            o = compare_values(a, b)
+            return f(o, 0)
         x, y = _parse_time(a), _parse_time(b)
         if x is not None and y is not None:
             return f(x, y)
@@ -1674,41 +1883,48 @@ class _Eval:
         vals = [_sym(v) for v in vals]
         if any(isinstance(v, Unknown) or v is MISSING for v in vals):
             return _unk(*vals)
-        if not all(isinstance(v, Decimal) for v in vals):
-            raise MathError(f"{op} : nombres attendus, lus {vals!r}")
         return None
 
     def op_add(self, *v):
-        return self._nums(v, "add") or sum(v, Decimal(0))
+        u = self._nums(v, "add")
+        return u if u is not None else arith("add", v)
 
     def op_sub(self, a, b):
-        return self._nums([a, b], "sub") or a - b
+        u = self._nums([a, b], "sub")
+        return u if u is not None else arith("sub", [a, b])
 
     def op_mul(self, *v):
         u = self._nums(v, "mul")
-        if u is not None:
-            return u
-        out = Decimal(1)
-        for x in v:
-            out *= x
-        return out
+        return u if u is not None else arith("mul", v)
 
     def op_div(self, a, b):
         u = self._nums([a, b], "div")
         if u is not None:
             return u
+        if not (isinstance(a, Decimal) and isinstance(b, Decimal)):
+            raise MathError("div : nombres nus seulement")
         if b == 0:
             raise MathError("division par zero")
         return a / b
 
     def op_min(self, *v):
-        return self._nums(v, "min") or min(v)
+        u = self._nums(v, "min")
+        return u if u is not None else arith("min", v)
 
     def op_max(self, *v):
-        return self._nums(v, "max") or max(v)
+        u = self._nums(v, "max")
+        return u if u is not None else arith("max", v)
 
     def op_abs(self, a):
-        return self._nums([a], "abs") or abs(a)
+        u = self._nums([a], "abs")
+        if u is not None:
+            return u
+        a = _norm(a)
+        if isinstance(a, Money):
+            return Money(abs(a.amount), a.currency)
+        if not isinstance(a, Decimal):
+            raise MathError("abs : nombre attendu")
+        return abs(a)
 
     # temps
     def op_during(self, t, iv):
@@ -1833,7 +2049,7 @@ def verify(s: Message, s2: Message | None = None, *,
     ctx = _Ctx(s, s2, signatures, executions, now)
     results, statut = [], "VERIFIED"
     perte = Decimal(0)
-    for c in s.contraintes:
+    for c in s.all_constraints():
         ev = _Eval(ctx)
         cid, sorte = c.get("id"), c.get("sorte")
         ctx.notes = []
