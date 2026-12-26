@@ -88,6 +88,9 @@ autorise(a) =  dansS(f)                          f est dans S, inchangé
              ∧ explique(a)
              ∧ ∀ x ∈ ancetres(a) \ {f} : confiance(x)
 
+ancetres(a) comprend les faits de S lus par la condition quand= de la portée
+retenue, jugés dans leur version de S2 : les modifier casse l'autorisation.
+
 explique(a) =  ∀ valeur v de a (hors id, fait, date, origine) :
                  si origine=[...] est donnée : un fait déclaré porte v
                  sinon : un fait de S, ou une déduction rejouée de S2, porte v

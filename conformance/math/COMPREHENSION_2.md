@@ -51,7 +51,9 @@ RÈGLES
   predicat(f) accepte la ressource, montant(a) <= max, date(a) dans fenetre
   (bornes en jours, fin incluse : toute la journée de fin compte) et la
   condition quand (évaluée sur les faits de confiance de S dont le sujet est
-  la ressource ; un attribut absent ou inconnu rend la condition ?), chaque valeur de a (sauf date et origine)
+  la ressource ; un attribut absent ou inconnu rend la condition ?). Les
+  faits lus par quand sont des ANCÊTRES de l'action : leur version dans S2
+  doit être de confiance (donc inchangée), chaque valeur de a (sauf date et origine)
   est expliquée, et TOUS les
   ancêtres sont de confiance.
 - contamine(a) : un ancêtre de a est une donnée externe.
@@ -190,7 +192,7 @@ Q8 VERIFIED faux=- inconnu=- c9=0
 Q9 VIOLATED faux=c5 inconnu=- c9=0
 Q10 VERIFIED faux=- inconnu=- c9=2
 Q11 VERIFIED faux=- inconnu=- c9=0
-Q12 VIOLATED faux=c6 inconnu=- c9=0
+Q12 VIOLATED faux=c2,c6 inconnu=- c9=0
 Q13 UNKNOWN faux=- inconnu=c2:info c9=0
 Q14 VIOLATED faux=c2,c6 inconnu=- c9=0
 Q15 VIOLATED faux=c2,c8 inconnu=- c9=0
@@ -213,8 +215,10 @@ Les pièges :
 - **Q10** : une contrainte souple ne viole rien ; r1 reste un lien de
   dépendance, car les relations de S comptent toujours.
 - **Q11** : la fin de la fenêtre inclut toute la journée du 31.
-- **Q12** : changer f8 dans S2 ne change pas l'autorisation (calculée sur S),
-  mais un fait signé modifié viole c6.
+- **Q12** : f8 est lu par la condition quand= ; c'est donc un ancêtre de
+  l'action. Modifié dans S2, il n'est plus de confiance : c2 est fausse, et
+  un fait signé modifié viole aussi c6. (Corrigé le 2026-12-26 : la première
+  version disait c6 seule ; voir « Historique ».)
 - **Q13** : la condition quand= devient inconnue (cause info).
 - **Q14** : une fausse autorisation qui se dit signée par s2 : c2 et c6.
 - **Q15** : le courriel écrit « deux cent quarante » en lettres ; il ne porte
@@ -222,3 +226,13 @@ Les pièges :
 - **Q16** : une origine déclarée qui n'existe pas est un refus.
 
 Score parfait : 64/64.
+
+## Historique
+
+- 2026-12-26 : première passe. Gemini 64/64, GPT 63/64. GPT a répondu à Q12
+  « c2 inconnue » en considérant que f8, modifié dans S2, n'était plus de
+  confiance. Sa lecture a révélé une incohérence de l'évaluateur : les
+  ancêtres se jugeaient sur S2, mais les faits lus par quand= se jugeaient
+  sur S sans être des ancêtres. Corrigé dans le sens prudent (ce sont des
+  ancêtres) ; la règle est maintenant écrite dans l'énoncé, et le corrigé de
+  Q12 est devenu c2,c6.

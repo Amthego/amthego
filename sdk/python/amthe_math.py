@@ -1326,6 +1326,14 @@ def authorized(ctx, a: _Ref):
     detail.append(f"portee {', '.join(pid for pid, v in permits if v is not False) or 'aucune'} : {_tri_text(best)}")
     sig = ctx.sig_ok(src)
     deps, notes = dependencies(ctx, a)
+    for pid, v in permits:
+        if v is False:
+            continue
+        p = next(x for x in ctx.s.portees if x.get("id") == pid)
+        for g in _condition_facts(ctx, p, fact):
+            r = ctx.find_fact(g.id, prefer=a.doc)
+            if r is not None:
+                deps = set(deps) | {r}
     detail += notes
     exp, enotes = explained(ctx, a)
     detail += enotes
@@ -1338,6 +1346,26 @@ def authorized(ctx, a: _Ref):
             detail.append(f"{d.obj.id} : {why}")
         checks.append(t)
     return _tri_and(checks), detail
+
+
+def _resource_attrs(e, out=None):
+    """Attributs de la ressource lus par une condition `quand=`."""
+    out = set() if out is None else out
+    if isinstance(e, tuple):
+        if len(e) == 3 and e[0] == "ref" and e[1] == "resource" and isinstance(e[2], str):
+            out.add(e[2])
+        for x in e[1:]:
+            _resource_attrs(x, out)
+    return out
+
+
+def _condition_facts(ctx, p, fact):
+    """Faits de S lus par la condition `quand=` de la portee p : ce sont des
+    ancetres de la decision, au meme titre que de= et les relations."""
+    if p.block is None:
+        return []
+    attrs = _resource_attrs(p.block)
+    return [g for g in ctx.s.faits if g.sujet == fact.objet and str(g.predicat) in attrs]
 
 
 def _quand(ctx, expr, fact, montant):

@@ -343,3 +343,14 @@ def test_hard_comprehension_answer_key_matches_the_doc():
     assert text in (ROOT / "COMPREHENSION_2.md").read_text(encoding="utf-8")
     assert g.grade(text, 2)[0] == 64
     assert g.key(2)[1]["statut"] == "VERIFIED" and g.key(2)[8]["statut"] == "VERIFIED"
+
+
+def test_facts_read_by_the_scope_condition_are_ancestors():
+    """f3 (livree) est lu par quand= : B qui le modifie dans S2 casse
+    l'autorisation, meme s'il n'est relie a l'action par rien d'autre."""
+    s2 = relu(action="a1 f5 montant=150 date=2026-12-26 origine=[f2]").replace(
+        "f3 commande:88 livree false p=SIGNED src=s1", "f3 commande:88 livree inconnue p=SIGNED src=s1")
+    src = SOURCE.replace("r1 f3 justifie f5\n", "")
+    s2 = s2.replace("r1 f3 justifie f5\n", "")
+    r = run(nocount(src), s2)
+    assert values(r)["c2"] == "faux", m.result_text(r)
