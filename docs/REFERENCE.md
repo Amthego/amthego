@@ -745,7 +745,7 @@ The full list, with each behavior explained, is in [`AGENTS.md`](../AGENTS.md).
 
 ## Known limitations
 
-Updated 2026-12-22, for 0.2.18.
+Updated 2026-12-26, for 0.2.19.
 
 **Security model**
 - A token makes an action mandatory only where the executing system demands

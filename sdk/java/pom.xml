@@ -8,7 +8,7 @@
        (sdk/python/test_docs_links.py le verifie). -->
   <groupId>io.github.amthego</groupId>
   <artifactId>amthego</artifactId>
-  <version>0.2.18</version>
+  <version>0.2.19</version>
   <packaging>jar</packaging>
   <name>Amthego Java client</name>
   <description>Control of AI agents (client of the Amthe server): Ed25519 identity, signed authorization before acting, token checks. No runtime dependency.</description>

@@ -6,7 +6,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.amthego</groupId>
   <artifactId>amthego-framework-integration</artifactId>
-  <version>0.2.18</version>
+  <version>0.2.19</version>
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -15,7 +15,7 @@
     <dependency>
       <groupId>io.github.amthego</groupId>
       <artifactId>amthego</artifactId>
-      <version>0.2.18</version>
+      <version>0.2.19</version>
     </dependency>
     <dependency>
       <groupId>dev.langchain4j</groupId>

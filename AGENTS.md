@@ -3436,3 +3436,26 @@ something is unused.
   changed.
 - Throughput: `scripts/bench_multi_server.py` (release build).
 - PostgreSQL TLS end to end: `scripts/pg_tls_test.sh` (run by CI).
+
+## Fewer PostgreSQL round trips; 0.2.19 (2026-12-26)
+
+- `Conn::execute_deferred` (src/db.rs): a write whose result nobody waits
+  for is queued in a PostgreSQL transaction and sent with the next
+  statement or the COMMIT; a refused one fails the COMMIT (nothing
+  written). SQLite: executed at once. Used by `record_authorization`,
+  `record_authorization_value`, `put`, `record_decision`.
+- `ReadCache` (src/adn_store.rs): rules, revoked keys and emergency stops
+  kept while their version (`registry_version` ids 2 to 4, raised by
+  triggers) is the one read at the start of the message (< 250 ms) and
+  `db::touched()` has not moved. Any write through `Conn` to those tables
+  moves `touched()`.
+- `Conn::prefetch` / `AdnStore::prefetch_for_message`: the start-of-message
+  reads in one send; served once for the same SQL and values, outside a
+  transaction, within 100 ms, if `db::writes()` has not moved. The SQL text
+  is shared through the `SQL_*` constants: change both together.
+- Tests: `a_refused_deferred_write_cancels_the_whole_transaction`,
+  `kept_reads_see_writes_from_another_process_at_the_next_message`,
+  `prefetched_reads_are_dropped_after_a_write`,
+  `test_a_rule_written_on_one_server_is_enforced_at_once_on_the_other`.
+- Version 0.2.19 prepared (`docs/releases/0.2.19.md`); not tagged or
+  published.

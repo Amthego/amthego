@@ -175,9 +175,9 @@ clients). Decisions per second:
 | 10 ms | 4.1 | 7.4 | 12.8 |
 | 40 ms | 1.6 | 2.4 | 3.8 |
 
-A decision makes about 30 round trips to PostgreSQL, one after the other,
-on the server's one connection; 8 of them hold the write lock shared by
-all servers. So:
+On 2026-12-23, a decision made about 30 round trips to PostgreSQL, one
+after the other, on the server's one connection; 8 of them held the write
+lock shared by all servers (about 6 and 4 since 2026-12-25, below). So:
 
 - one server: about 30 round trips per decision;
 - all servers together: at most one decision per 8 round trips, whatever
