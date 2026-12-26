@@ -287,3 +287,17 @@ def test_cli(tmp_path, capsys):
     # Sans verificateur de signatures : UNKNOWN, code 1 (jamais un succes par defaut).
     assert m.main([str(a), str(b)]) == 1
     assert "UNKNOWN" in capsys.readouterr().out
+
+
+def test_comprehension_answer_key_matches_the_doc():
+    """Le corrige de COMPREHENSION.md est celui que calcule l'evaluateur."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("grade", ROOT / "grade_comprehension.py")
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    k = g.key()
+    text = "\n".join(g.line(n, v) for n, v in k.items())
+    assert text in (ROOT / "COMPREHENSION.md").read_text(encoding="utf-8")
+    assert g.grade(text)[0] == 40
+    wrong = text.replace("Q6 VIOLATED faux=c2,c8", "Q6 VERIFIED faux=-")
+    assert g.grade(wrong)[0] < 40
