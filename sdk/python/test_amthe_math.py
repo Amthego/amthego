@@ -299,5 +299,6 @@ def test_comprehension_answer_key_matches_the_doc():
     text = "\n".join(g.line(n, v) for n, v in k.items())
     assert text in (ROOT / "COMPREHENSION.md").read_text(encoding="utf-8")
     assert g.grade(text)[0] == 40
+    assert g.grade(text.replace("\n", " "))[0] == 40   # tout sur une ligne (copier-coller)
     wrong = text.replace("Q6 VIOLATED faux=c2,c8", "Q6 VERIFIED faux=-")
     assert g.grade(wrong)[0] < 40

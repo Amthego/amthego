@@ -65,12 +65,11 @@ _LINE = re.compile(r"Q(\d+)\s+(\w+)\s+faux=(\S+)\s+inconnu=(\S+)\s+c9=(\S+)")
 
 def parse_answer(text):
     out = {}
-    for ln in text.replace("`", "").split("\n"):
-        mm = _LINE.search(ln)
-        if mm:
-            sp = lambda v: sorted(x for x in v.split(",") if x and x != "-")  # noqa: E731
-            out[int(mm.group(1))] = {"statut": mm.group(2).upper(), "faux": sp(mm.group(3)),
-                                     "inconnu": sp(mm.group(4)), "c9": mm.group(5)}
+    # Plusieurs reponses peuvent etre sur une meme ligne (copier-coller).
+    for mm in _LINE.finditer(text.replace("`", "")):
+        sp = lambda v: sorted(x for x in v.split(",") if x and x != "-")  # noqa: E731
+        out[int(mm.group(1))] = {"statut": mm.group(2).upper(), "faux": sp(mm.group(3)),
+                                 "inconnu": sp(mm.group(4)), "c9": mm.group(5)}
     return out
 
 
