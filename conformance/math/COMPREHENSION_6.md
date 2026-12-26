@@ -344,3 +344,18 @@ Les pièges :
   contrainte plafond lit f8 dans S (2000CAD) et passe.
 
 Score parfait : 90/90.
+
+## Historique
+
+- 2026-12-26 : première passe. Gemini 82/90, GPT 86/90. Aucun désaccord
+  commun aux deux IA : aucune erreur de l'évaluateur trouvée.
+  - Gemini oublie encore l'étape 4 (le 1192 d'une chaîne cassée qui retombe
+    sur le courriel) à Q2, Q3, Q13 et Q17 ; met VIOLATED au lieu de ERROR à
+    Q12 ; croit qu'une relation retirée de S2 casse l'autorisation (Q15) ;
+    oublie fid.provenance à Q18.
+  - GPT refuse le paiement de 90CAD par la seconde portée (Q5) et oublie la
+    contrainte souple importée fid.relations dans la perte (Q6, Q15).
+  - Q5 révèle une faiblesse de conception, pas une erreur : origine= vérifie
+    que la valeur est portée par un fait de confiance, pas que ce fait a le
+    bon rôle (ici le taux horaire sert de montant). Piste : une origine typée
+    par prédicat dans la portée.
