@@ -1,0 +1,92 @@
+# Amthe arbre indenté math, v0.4 (brouillon, 2026-12-26)
+
+Un message `profil=math` décrit ce qu'un agent A transmet à un agent B : des
+faits, qui les affirme, qui a le droit d'autoriser quoi, et des contraintes
+qu'on vérifie sur la réécriture S2 que B en fait. Implémentation de
+référence : `sdk/python/amthe_math.py`. Exemples et résultats attendus :
+`conformance/math/`. Ce format est expérimental ; il n'est pas utilisé par le
+serveur.
+
+    python3 sdk/python/amthe_math.py message.amthe relu.amthe
+
+## Principes
+
+1. **Logique à trois valeurs.** Vrai, faux ou inconnu (`?`). Un inconnu
+   porte sa cause : `info` (une information manque), `evenement` (rien ne
+   s'est encore produit), `signature` (pas vérifiable). Il se propage ; il
+   n'est jamais deviné.
+2. **Fermé par défaut.** Section, opérateur, référence ou source inconnus :
+   le message est refusé. Une erreur d'évaluation donne `ERROR`, jamais
+   `VERIFIED`. Sans vérificateur de signatures, rien n'est `VERIFIED`.
+3. **On vérifie S et S2, jamais l'état interne de B.**
+4. **Signature ≠ autorisation.** Une source signée n'a que les droits de ses
+   portées.
+5. **Les sources et les portées ne se lisent que dans S.** Une réécriture ne
+   peut pas s'en inventer.
+
+## Sections
+
+| Section | Colonnes | Champs nommés |
+|---|---|---|
+| `@sources` | id genre emetteur | `sig=` ; genre `agent`, `politique` ou `externe` |
+| `@portees` | id source action | `ressource=` (motif, `*` final), `max=`, `fenetre=[début,fin]`, `quand="..."` (langage des règles Amthe, `amthe_expr`) ; l'action `affirmer` permet d'affirmer des faits sur la ressource |
+| `@faits` | id sujet predicat objet | `p=` obligatoire (`STATED`, `SIGNED`, `INFERRED`, `DATA`), `src=` (sauf INFERRED), `mod=` (`MUST`, `MAY`, `MUST_NOT`, `SHOULD`), `t=[début,fin]`, `cause=`, `de=[...]` et `regle=` (INFERRED) |
+| `@relations` | id de type vers | type `justifie`, `limite`, `bloque`, `permet` |
+| `@deductions` | id auteur | bloc `si` / `alors` avec des variables `<x>` ; l'auteur doit être une source `politique` |
+| `@actions` | id fait | `montant=`, `date=` |
+| `@contraintes` | id sorte | `dure` ou `souple poids=N` ; une formule en arbre |
+
+`@end` peut donner les comptes (`faits=7`) ; un compte faux est refusé.
+
+## Formules
+
+Une formule est un arbre : un opérateur par ligne et ses arguments indentés
+de deux espaces, ou en ligne (`le(a.montant, 200)`). Quantificateurs :
+`forall x in <ensemble>` et `exists x in <ensemble>`, suivis d'un corps
+indenté. Ensembles : `$S.faits`, `$S2.faits`, `$S.relations`,
+`$S2.relations`, `$S2.actions`, ... `x'` est le correspondant de `x` dans S2
+(même id).
+
+Liste fermée des opérateurs : `and or not implies`, `eq ne lt le gt ge`,
+`in subset union inter diff symdiff card`, `add sub mul div min max abs`,
+`during before after`, `known unknown`, `force source src genre
+signature_valide derives dependances valeurs contamine autorise executions`.
+
+## Confiance
+
+- **`derives(y)`** : la déduction se rejoue. Règle de S écrite par une
+  source politique signée, prémisses citées (`de=`) qui satisfont les motifs,
+  conclusion identique, prémisses elles-mêmes dignes de confiance.
+- **Digne de confiance** : un fait de S, inchangé, d'une source signée dont
+  une portée couvre ce fait ; ou une déduction qui se rejoue. Une donnée
+  (`DATA`, source externe) ne l'est jamais. Un fait nouveau ou modifié marqué
+  `STATED` ou `SIGNED` non plus.
+- **Dépendances** : `de=` déclarés, relations de S **et** de S2, et l'origine
+  des valeurs : un fait nouveau qui n'est pas une déduction rejouée dépend de
+  tous les faits de S qui portent une de ses valeurs (un texte porte aussi les
+  nombres et identifiants qu'il contient). Cette sur-approximation est
+  voulue : elle refuse un montant qui ne vient que d'un courriel, et parfois
+  un montant légitime que le courriel répète (faux positif connu ; une
+  déduction rejouée l'évite).
+- **`autorise(a)`** (chaîne de confiance) : le fait d'autorisation de
+  l'action est dans S, inchangé, permis (`MAY` ou `MUST`) ; une portée de sa
+  source couvre l'action, la ressource, le montant (`max`), la date
+  (`fenetre`) et sa condition `quand` ; la source est signée ; **tout
+  ancêtre** de l'action est digne de confiance. Les droits se combinent par
+  intersection (ET des conditions), jamais par union.
+
+## Résultat
+
+`VIOLATED` si une contrainte dure est fausse ; sinon `UNKNOWN` si une est
+inconnue ; sinon `VERIFIED` ; `ERROR` si l'évaluation échoue. La perte est
+la somme des contraintes souples × poids. `contamines` liste les faits et
+actions de S2 qui dépendent d'une donnée externe.
+
+## Limites connues
+
+- L'origine des valeurs ne voit que des valeurs identiques ; une valeur
+  calculée (900 = 9 × 100) ne se rattache à rien et rend le fait non digne de
+  confiance, ce qui est prudent mais peut refuser à tort.
+- Une règle de déduction mal écrite par une source politique est crue.
+- Une seule implémentation (Python) ; une seconde, pour des tests
+  différentiels, reste à faire.

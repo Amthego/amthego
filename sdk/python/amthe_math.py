@@ -1,0 +1,1804 @@
+"""amthe_math.py -- Amthe arbre indente math, v0.4 (2026-12-26).
+
+Lecture, ecriture et verification d'un message `profil=math` : des faits avec
+modalite, temps, provenance et inconnus ; des sources, des portees (qui a le
+droit d'affirmer ou d'autoriser quoi) ; des regles de deduction ; des
+contraintes ecrites en arbre avec une liste FERMEE d'operateurs. Specification :
+`docs/AMTHE_MATH_SPEC.md`. Exemples et resultats attendus :
+`conformance/math/`.
+
+    s = parse(open("message.amthe").read())          # le message de A
+    s2 = parse(open("relu.amthe").read())            # ce que B a reecrit
+    r = verify(s, s2, signatures=lambda src: True)   # verificateur de signatures
+    r["statut"]                                      # VERIFIED, VIOLATED, UNKNOWN ou ERROR
+
+Logique a trois valeurs (vrai, faux, inconnu) : un inconnu se propage, il
+n'est jamais devine. Ferme par defaut : un operateur, une section, une
+reference ou une source inconnue est une erreur ; une signature qu'on ne peut
+pas verifier est inconnue, jamais valide.
+"""
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+from typing import Any
+
+import amthe_expr
+
+VERSION = "0.4"
+MAX_LINES = 20000
+MAX_DEPTH = 64
+MAX_STEPS = 2_000_000
+
+MODALITES = ("MUST", "MAY", "MUST_NOT", "SHOULD")
+PROVENANCES = ("STATED", "SIGNED", "INFERRED", "DATA")
+GENRES = ("agent", "politique", "externe")
+DEPEND_TYPES = ("justifie", "limite", "bloque", "permet")
+# Champs d'un fait qui ne sont pas des valeurs (meta-donnees).
+META = {"id", "sujet", "predicat", "mod", "t", "p", "src", "cause", "de", "regle"}
+CAUSES = ("info", "evenement", "signature")
+
+SECTIONS = {
+    "sources": ("id", "genre", "emetteur"),
+    "portees": ("id", "source", "action"),
+    "faits": ("id", "sujet", "predicat", "objet"),
+    "relations": ("id", "de", "type", "vers"),
+    "deductions": ("id", "auteur"),
+    "actions": ("id", "fait"),
+    "contraintes": ("id", "sorte"),
+}
+BLOCK_SECTIONS = ("deductions", "contraintes")
+
+
+class MathError(ValueError):
+    """Message illisible ou invalide (avec le numero de ligne)."""
+
+
+# ------------------------------------------------------------------ valeurs
+
+@dataclass(frozen=True)
+class Unknown:
+    """Valeur inconnue, avec sa cause : `info` (une information manque),
+    `evenement` (rien ne s'est encore produit), `signature` (pas verifiable)."""
+    causes: frozenset = frozenset({"info"})
+
+    def __repr__(self):
+        return "?" if self.causes == frozenset({"info"}) else "?{" + ",".join(sorted(self.causes)) + "}"
+
+
+UNKNOWN = Unknown()
+
+
+def _unk(*vals):
+    c = set()
+    for v in vals:
+        if isinstance(v, Unknown):
+            c |= v.causes
+    return Unknown(frozenset(c or {"info"}))
+
+
+@dataclass(frozen=True)
+class Sym:
+    """Symbole : MUST, INFERRED, externe, commande:88, ..."""
+    name: str
+
+    def __repr__(self):
+        return self.name
+
+
+@dataclass(frozen=True)
+class Interval:
+    start: str
+    end: str
+
+
+class _Missing:
+    """Le correspondant d'un fait absent de l'autre version."""
+
+    def __repr__(self):
+        return "ABSENT"
+
+
+MISSING = _Missing()
+_NUM = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.:*\-/]*")
+
+
+def _num(word: str):
+    if _NUM.fullmatch(word):
+        try:
+            return Decimal(word)
+        except InvalidOperation:
+            return None
+    return None
+
+
+def _norm(v):
+    """Valeur comparable : nombres exacts (Decimal normalise)."""
+    if isinstance(v, Decimal):
+        return v.normalize()
+    if isinstance(v, (list, tuple)):
+        return tuple(_norm(x) for x in v)
+    return v
+
+
+def _veq(a, b):
+    return _norm(a) == _norm(b)
+
+
+# ------------------------------------------------------------------ modele
+
+@dataclass
+class Fact:
+    id: str
+    sujet: Any
+    predicat: Any
+    objet: Any
+    fields: dict[str, Any] = field(default_factory=dict)
+
+    def get(self, name):
+        if name in ("id", "sujet", "predicat", "objet"):
+            return getattr(self, name)
+        return self.fields.get(name, MISSING)
+
+    def key(self):
+        return (self.id, _norm(self.sujet), _norm(self.predicat), _norm(self.objet),
+                tuple(sorted((k, _norm(v)) for k, v in self.fields.items())))
+
+    def __eq__(self, other):
+        return isinstance(other, Fact) and self.key() == other.key()
+
+    def __hash__(self):
+        return hash(repr(self.key()))
+
+
+@dataclass
+class Row:
+    """Element d'une table (source, portee, relation, action, ...)."""
+    section: str
+    cells: dict[str, Any]
+    block: Any = None
+
+    def get(self, name):
+        return self.cells.get(name, MISSING)
+
+    def key(self):
+        return (self.section, tuple(sorted((k, _norm(v)) for k, v in self.cells.items())))
+
+    def __eq__(self, other):
+        return isinstance(other, Row) and self.key() == other.key()
+
+    def __hash__(self):
+        return hash(repr(self.key()))
+
+
+@dataclass
+class Message:
+    header: dict[str, Any]
+    sources: list[Row] = field(default_factory=list)
+    portees: list[Row] = field(default_factory=list)
+    faits: list[Fact] = field(default_factory=list)
+    relations: list[Row] = field(default_factory=list)
+    deductions: list[Row] = field(default_factory=list)
+    actions: list[Row] = field(default_factory=list)
+    contraintes: list[Row] = field(default_factory=list)
+    end: dict[str, Any] = field(default_factory=dict)
+
+    def fact(self, fid):
+        for f in self.faits:
+            if f.id == fid:
+                return f
+        return None
+
+    def source(self, sid):
+        for s in self.sources:
+            if s.get("id") == sid:
+                return s
+        return None
+
+
+# ------------------------------------------------------------------ lecture
+
+def _strip_comment(line):
+    out, q, i = [], False, 0
+    while i < len(line):
+        c = line[i]
+        if q:
+            out.append(c)
+            if c == "\\" and i + 1 < len(line):
+                out.append(line[i + 1])
+                i += 2
+                continue
+            if c == '"':
+                q = False
+        elif c == '"':
+            q = True
+            out.append(c)
+        elif c == "#" and (i == 0 or line[i - 1] in " \t"):
+            break
+        else:
+            out.append(c)
+        i += 1
+    if q:
+        raise MathError("guillemets non fermes")
+    return "".join(out).rstrip()
+
+
+def _split_cells(text):
+    """Coupe une ligne en cellules : espaces hors guillemets et crochets."""
+    cells, cur, depth, q, i = [], [], 0, False, 0
+    while i < len(text):
+        c = text[i]
+        if q:
+            cur.append(c)
+            if c == "\\" and i + 1 < len(text):
+                cur.append(text[i + 1])
+                i += 2
+                continue
+            if c == '"':
+                q = False
+        elif c == '"':
+            q = True
+            cur.append(c)
+        elif c in "[{(":
+            depth += 1
+            cur.append(c)
+        elif c in "]})":
+            depth -= 1
+            if depth < 0:
+                raise MathError(f"{c!r} sans ouverture")
+            cur.append(c)
+        elif c in " \t" and depth == 0:
+            if cur:
+                cells.append("".join(cur))
+                cur = []
+        else:
+            cur.append(c)
+        i += 1
+    if depth != 0 or q:
+        raise MathError("crochet ou guillemet non ferme")
+    if cur:
+        cells.append("".join(cur))
+    return cells
+
+
+def _split_commas(text):
+    parts, cur, depth, q, i = [], [], 0, False, 0
+    while i < len(text):
+        c = text[i]
+        if q:
+            cur.append(c)
+            if c == "\\" and i + 1 < len(text):
+                cur.append(text[i + 1])
+                i += 2
+                continue
+            if c == '"':
+                q = False
+        elif c == '"':
+            q = True
+            cur.append(c)
+        elif c in "[{(":
+            depth += 1
+            cur.append(c)
+        elif c in "]})":
+            depth -= 1
+            cur.append(c)
+        elif c == "," and depth == 0:
+            parts.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(c)
+        i += 1
+    tail = "".join(cur).strip()
+    if tail or parts:
+        parts.append(tail)
+    if any(p == "" for p in parts):
+        raise MathError("element vide dans une liste")
+    return parts
+
+
+def _unquote(word):
+    if len(word) < 2 or not word.endswith('"'):
+        raise MathError(f"chaine mal fermee : {word}")
+    body, out, i = word[1:-1], [], 0
+    while i < len(body):
+        c = body[i]
+        if c == "\\":
+            if i + 1 >= len(body) or body[i + 1] not in '"\\':
+                raise MathError(f"echappement invalide dans {word}")
+            out.append(body[i + 1])
+            i += 2
+            continue
+        if c == '"':
+            raise MathError(f"guillemet non echappe dans {word}")
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def parse_cell(word):
+    """Une cellule : ? nombre "texte" [liste] {ensemble} true/false/null ou un mot."""
+    if word == "?":
+        return UNKNOWN
+    if word.startswith("?{") and word.endswith("}"):
+        causes = frozenset(c.strip() for c in word[2:-1].split(",") if c.strip())
+        if not causes or not causes <= set(CAUSES):
+            raise MathError(f"cause d'inconnu invalide : {word}")
+        return Unknown(causes)
+    if word.startswith('"'):
+        return _unquote(word)
+    if word.startswith("["):
+        if not word.endswith("]"):
+            raise MathError(f"liste mal fermee : {word}")
+        return [parse_cell(p) for p in _split_commas(word[1:-1])]
+    if word.startswith("{"):
+        if not word.endswith("}"):
+            raise MathError(f"ensemble mal ferme : {word}")
+        return frozenset(_hashable(parse_cell(p)) for p in _split_commas(word[1:-1]))
+    if word == "true":
+        return True
+    if word == "false":
+        return False
+    if word == "null":
+        return None
+    n = _num(word)
+    if n is not None:
+        return n
+    if any(c in word for c in '"[]{}(),='):
+        raise MathError(f"mot invalide : {word}")
+    return word
+
+
+def _hashable(v):
+    return tuple(v) if isinstance(v, list) else v
+
+
+def _named(word):
+    """`nom=valeur` hors guillemets, ou None."""
+    if word.startswith(('"', "[", "{")):
+        return None
+    i = word.find("=")
+    if i <= 0:
+        return None
+    k = word[:i]
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
+        raise MathError(f"nom de champ invalide : {k}")
+    return k, parse_cell(word[i + 1:])
+
+
+def _row_cells(words, cols, line_no):
+    cells, pos = {}, []
+    for w in words:
+        nv = _named(w)
+        if nv is None:
+            if cells and any(k not in cols for k in cells):
+                raise MathError(f"ligne {line_no} : colonne apres un champ nomme")
+            pos.append(w)
+        else:
+            if nv[0] in cells or nv[0] in cols[:len(pos)]:
+                raise MathError(f"ligne {line_no} : champ {nv[0]} en double")
+            cells[nv[0]] = nv[1]
+    if len(pos) != len(cols):
+        raise MathError(f"ligne {line_no} : {len(cols)} colonnes attendues ({' '.join(cols)}), {len(pos)} lues")
+    for c, w in zip(cols, pos):
+        cells[c] = parse_cell(w)
+    return cells
+
+
+def _indent(line, line_no):
+    n = len(line) - len(line.lstrip(" "))
+    if line[:n].count("\t") or "\t" in line[:len(line) - len(line.lstrip())]:
+        raise MathError(f"ligne {line_no} : tabulation dans l'indentation")
+    if n % 2:
+        raise MathError(f"ligne {line_no} : indentation impaire")
+    return n // 2
+
+
+def parse(text: str) -> Message:
+    """Lecture stricte. Toute regle violee : MathError avec le numero de ligne."""
+    lines = text.split("\n")
+    if len(lines) > MAX_LINES:
+        raise MathError(f"message trop long (au plus {MAX_LINES} lignes)")
+    items = []
+    for n, raw in enumerate(lines, 1):
+        try:
+            line = _strip_comment(raw)
+        except MathError as e:
+            raise MathError(f"ligne {n} : {e}") from None
+        if line.strip():
+            items.append((n, _indent(line, n), line.strip()))
+    if not items or not items[0][2].startswith("@@"):
+        raise MathError("ligne 1 : le message commence par @@ (en-tete)")
+    n0, d0, head = items[0]
+    if d0:
+        raise MathError(f"ligne {n0} : en-tete indente")
+    header = {}
+    for w in _split_cells(head[2:]):
+        nv = _named(w)
+        if nv is None:
+            raise MathError(f"ligne {n0} : en-tete : nom=valeur attendu, lu {w}")
+        header[nv[0]] = nv[1]
+    if header.get("profil") != "math":
+        raise MathError(f"ligne {n0} : profil=math attendu")
+    msg = Message(header=header)
+    section, cols, seen, i = None, None, set(), 1
+    while i < len(items):
+        n, depth, line = items[i]
+        if line.startswith("@end"):
+            if depth:
+                raise MathError(f"ligne {n} : @end indente")
+            for w in _split_cells(line[4:]):
+                nv = _named(w)
+                if nv is None:
+                    raise MathError(f"ligne {n} : @end : nom=valeur attendu")
+                msg.end[nv[0]] = nv[1]
+            if i != len(items) - 1:
+                raise MathError(f"ligne {items[i + 1][0]} : contenu apres @end")
+            i += 1
+            break
+        if line.startswith("@"):
+            if depth:
+                raise MathError(f"ligne {n} : en-tete de section indente")
+            m = re.fullmatch(r"@([a-z_]+):(.*)", line)
+            if not m:
+                raise MathError(f"ligne {n} : en-tete de section illisible")
+            section = m.group(1)
+            if section not in SECTIONS:
+                raise MathError(f"ligne {n} : section inconnue @{section}")
+            if section in seen:
+                raise MathError(f"ligne {n} : section @{section} en double")
+            seen.add(section)
+            cols = tuple(_split_cells(m.group(2)))
+            if cols != SECTIONS[section]:
+                raise MathError(f"ligne {n} : @{section} : colonnes attendues {' '.join(SECTIONS[section])}")
+            i += 1
+            continue
+        if section is None:
+            raise MathError(f"ligne {n} : element hors section")
+        if depth:
+            raise MathError(f"ligne {n} : ligne indentee inattendue")
+        try:
+            cells = _row_cells(_split_cells(line), cols, n)
+        except MathError as e:
+            raise MathError(str(e) if str(e).startswith("ligne") else f"ligne {n} : {e}") from None
+        j = i + 1
+        block = []
+        while j < len(items) and items[j][1] > 0:
+            block.append(items[j])
+            j += 1
+        if block and section not in BLOCK_SECTIONS:
+            raise MathError(f"ligne {block[0][0]} : bloc indente interdit dans @{section}")
+        _add(msg, section, cells, block, n)
+        i = j
+    if i < len(items):
+        raise MathError(f"ligne {items[i][0]} : contenu apres @end")
+    _check(msg)
+    return msg
+
+
+def _add(msg, section, cells, block, n):
+    if not isinstance(cells.get("id"), str):
+        raise MathError(f"ligne {n} : identifiant invalide")
+    if section == "faits":
+        extra = {k: v for k, v in cells.items() if k not in ("id", "sujet", "predicat", "objet")}
+        f = Fact(cells["id"], cells["sujet"], cells["predicat"], cells["objet"], extra)
+        _check_fact(f, n)
+        msg.faits.append(f)
+        return
+    row = Row(section, cells)
+    if section == "contraintes":
+        if cells["sorte"] not in ("dure", "souple"):
+            raise MathError(f"ligne {n} : sorte dure ou souple")
+        if cells["sorte"] == "souple" and not isinstance(cells.get("poids"), Decimal):
+            raise MathError(f"ligne {n} : contrainte souple sans poids=")
+        if not block:
+            raise MathError(f"ligne {n} : contrainte sans formule")
+        row.block = parse_expr_block(block)
+    elif section == "deductions":
+        row.block = _parse_rule(block, n)
+    elif section == "sources":
+        if cells["genre"] not in GENRES:
+            raise MathError(f"ligne {n} : genre {cells['genre']} (agent, politique, externe)")
+    elif section == "relations":
+        if cells["type"] not in DEPEND_TYPES and not isinstance(cells["type"], str):
+            raise MathError(f"ligne {n} : type de relation invalide")
+    elif section == "portees":
+        q = cells.get("quand")
+        if q is not None:
+            if not isinstance(q, str):
+                raise MathError(f"ligne {n} : quand= est un texte entre guillemets")
+            try:
+                row.block = amthe_expr.parse(q)
+            except amthe_expr.ExprError as e:
+                raise MathError(f"ligne {n} : quand= : {e}") from None
+    getattr(msg, section).append(row)
+
+
+def _check_fact(f, n):
+    mod = f.fields.get("mod")
+    if mod is not None and mod not in MODALITES:
+        raise MathError(f"ligne {n} : mod={mod} ({', '.join(MODALITES)})")
+    p = f.fields.get("p")
+    if p not in PROVENANCES:
+        raise MathError(f"ligne {n} : p= obligatoire ({', '.join(PROVENANCES)})")
+    if p == "INFERRED":
+        if not isinstance(f.fields.get("de"), list) or not isinstance(f.fields.get("regle"), str):
+            raise MathError(f"ligne {n} : un fait INFERRED a de=[...] et regle=")
+    elif p != "INFERRED" and not isinstance(f.fields.get("src"), str):
+        raise MathError(f"ligne {n} : src= obligatoire hors INFERRED")
+    t = f.fields.get("t")
+    if t is not None:
+        if not (isinstance(t, list) and len(t) == 2):
+            raise MathError(f"ligne {n} : t=[debut,fin]")
+        f.fields["t"] = Interval(str(t[0]), str(t[1]))
+    c = f.fields.get("cause")
+    if c is not None and c not in CAUSES:
+        raise MathError(f"ligne {n} : cause={c} ({', '.join(CAUSES)})")
+
+
+def _check(msg):
+    for kind in ("sources", "portees", "relations", "deductions", "actions", "contraintes"):
+        ids = [r.get("id") for r in getattr(msg, kind)]
+        if len(ids) != len(set(ids)):
+            raise MathError(f"identifiant en double dans @{kind}")
+    ids = [f.id for f in msg.faits]
+    if len(ids) != len(set(ids)):
+        raise MathError("identifiant de fait en double")
+    for k, want in (("sources", len(msg.sources)), ("portees", len(msg.portees)), ("faits", len(msg.faits)),
+                    ("relations", len(msg.relations)), ("deductions", len(msg.deductions)),
+                    ("actions", len(msg.actions)), ("contraintes", len(msg.contraintes))):
+        if k in msg.end and msg.end[k] != Decimal(want):
+            raise MathError(f"@end : {k}={msg.end[k]} mais {want} lus")
+
+
+# ---------------------------------------------------------- regles de deduction
+# R1 s2
+#   si
+#     <c> livree false
+#     <c> montant <m>
+#   alors
+#     <c> montant_rembourse <m>
+
+_VAR = re.compile(r"<([a-z][a-z0-9_]*)>")
+
+
+def _pattern(line, n):
+    words = _split_cells(line)
+    if len(words) != 3:
+        raise MathError(f"ligne {n} : motif sujet predicat objet attendu")
+    out = []
+    for w in words:
+        m = _VAR.fullmatch(w)
+        out.append(("var", m.group(1)) if m else ("val", parse_cell(w)))
+    return tuple(out)
+
+
+def _parse_rule(block, n):
+    if not block:
+        raise MathError(f"ligne {n} : deduction sans si/alors")
+    si, alors, cur = [], None, None
+    for ln, depth, line in block:
+        if depth == 1:
+            if line == "si":
+                cur = si
+            elif line == "alors":
+                if alors is not None:
+                    raise MathError(f"ligne {ln} : alors en double")
+                alors, cur = [], "alors"
+            else:
+                raise MathError(f"ligne {ln} : si ou alors attendu")
+        elif depth == 2 and cur is not None:
+            p = _pattern(line, ln)
+            if cur == "alors":
+                alors.append(p)
+            else:
+                si.append(p)
+        else:
+            raise MathError(f"ligne {ln} : indentation de deduction")
+    if not si or not alors or len(alors) != 1:
+        raise MathError(f"ligne {n} : une deduction a des premisses (si) et une conclusion (alors)")
+    bound = {t[1] for p in si for t in p if t[0] == "var"}
+    if any(t[0] == "var" and t[1] not in bound for t in alors[0]):
+        raise MathError(f"ligne {n} : variable de conclusion absente des premisses")
+    return {"si": si, "alors": alors[0]}
+
+
+# --------------------------------------------------------------- expressions
+# Arbre : ("call", op, [args]) ("bind", "forall"|"exists", var, domaine, corps)
+#         ("ref", "$S.faits") ("name", nom, [champs], prime) ("lit", valeur)
+
+OPERATORS = {
+    # logique a trois valeurs
+    "and": (2, None), "or": (2, None), "not": (1, 1), "implies": (2, 2),
+    # comparaison
+    "eq": (2, 2), "ne": (2, 2), "lt": (2, 2), "le": (2, 2), "gt": (2, 2), "ge": (2, 2),
+    # ensembles
+    "in": (2, 2), "subset": (2, 2), "union": (2, 2), "inter": (2, 2), "diff": (2, 2),
+    "symdiff": (2, 2), "card": (1, 1),
+    # nombres
+    "add": (2, None), "sub": (2, 2), "mul": (2, None), "div": (2, 2), "min": (2, None),
+    "max": (2, None), "abs": (1, 1),
+    # temps
+    "during": (2, 2), "before": (2, 2), "after": (2, 2),
+    # inconnu
+    "known": (1, 1), "unknown": (1, 1),
+    # faits, provenance, confiance
+    "force": (1, 1), "source": (1, 1), "src": (1, 1), "genre": (1, 1),
+    "signature_valide": (1, 1), "derives": (1, 1), "dependances": (1, 1),
+    "valeurs": (1, 1), "contamine": (1, 1), "autorise": (1, 1), "executions": (1, 1),
+}
+REFS = ("$S.faits", "$S2.faits", "$S.relations", "$S2.relations", "$S.actions", "$S2.actions",
+        "$S.sources", "$S.deductions")
+
+
+def _tokens(s, n):
+    out, i = [], 0
+    while i < len(s):
+        c = s[i]
+        if c in " \t":
+            i += 1
+        elif c in "(),":
+            out.append(c)
+            i += 1
+        elif c in "[{\"":
+            # cellule complete (liste, ensemble, texte)
+            j, depth, q = i, 0, False
+            while j < len(s):
+                d = s[j]
+                if q:
+                    if d == "\\":
+                        j += 2
+                        continue
+                    if d == '"':
+                        q = False
+                        if depth == 0:
+                            j += 1
+                            break
+                elif d == '"':
+                    q = True
+                elif d in "[{":
+                    depth += 1
+                elif d in "]}":
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+                j += 1
+            out.append(("cell", s[i:j]))
+            i = j
+        else:
+            j = i
+            while j < len(s) and s[j] not in " \t(),":
+                j += 1
+            out.append(("word", s[i:j]))
+            i = j
+    return out
+
+
+def _parse_term(toks, pos, n):
+    if pos >= len(toks):
+        raise MathError(f"ligne {n} : terme attendu")
+    t = toks[pos]
+    if t in ("(", ")", ","):
+        raise MathError(f"ligne {n} : {t!r} inattendu")
+    if t[0] == "cell":
+        return ("lit", parse_cell(t[1])), pos + 1
+    w = t[1]
+    if pos + 1 < len(toks) and toks[pos + 1] == "(":
+        if w not in OPERATORS:
+            raise MathError(f"ligne {n} : operateur inconnu {w}")
+        args, p = [], pos + 2
+        if p < len(toks) and toks[p] == ")":
+            p += 1
+        else:
+            while True:
+                a, p = _parse_term(toks, p, n)
+                args.append(a)
+                if p >= len(toks):
+                    raise MathError(f"ligne {n} : ) attendue")
+                if toks[p] == ")":
+                    p += 1
+                    break
+                if toks[p] != ",":
+                    raise MathError(f"ligne {n} : , ou ) attendue")
+                p += 1
+        return ("call", w, args), p
+    return _atom(w, n), pos + 1
+
+
+def _atom(w, n):
+    if w.startswith("$"):
+        if w not in REFS:
+            raise MathError(f"ligne {n} : reference inconnue {w}")
+        return ("ref", w)
+    if w in OPERATORS:
+        raise MathError(f"ligne {n} : operateur {w} sans arguments")
+    if w == "?" or w.startswith(('"', "[", "{")):
+        return ("lit", parse_cell(w))
+    num = _num(w)
+    if num is not None:
+        return ("lit", num)
+    if w in ("true", "false"):
+        return ("lit", w == "true")
+    base, _, rest = w.partition(".")
+    prime = base.endswith("'")
+    if prime:
+        base = base[:-1]
+    fields = rest.split(".") if rest else []
+    if not _NAME.fullmatch(base) or any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", f) for f in fields):
+        raise MathError(f"ligne {n} : nom invalide {w}")
+    return ("name", base, fields, prime)
+
+
+def parse_expr_line(line, n):
+    m = re.fullmatch(r"(forall|exists)\s+([a-z][a-z0-9_]*)\s+in\s+(.+)", line)
+    if m:
+        toks = _tokens(m.group(3), n)
+        dom, p = _parse_term(toks, 0, n)
+        if p != len(toks):
+            raise MathError(f"ligne {n} : texte en trop apres le domaine")
+        return ("binder", m.group(1), m.group(2), dom)
+    toks = _tokens(line, n)
+    if len(toks) == 1 and toks[0][0] == "word" and toks[0][1] in OPERATORS:
+        return ("open", toks[0][1])
+    term, p = _parse_term(toks, 0, n)
+    if p != len(toks):
+        raise MathError(f"ligne {n} : texte en trop")
+    return ("term", term)
+
+
+def parse_expr_block(block):
+    """Lignes indentees (n, profondeur, texte) -> un arbre."""
+    tree, pos = _expr_node(block, 0, block[0][1], 0)
+    if pos != len(block):
+        raise MathError(f"ligne {block[pos][0]} : une contrainte a une seule formule racine")
+    return tree
+
+
+def _expr_node(block, pos, depth, level):
+    if level > MAX_DEPTH:
+        raise MathError(f"ligne {block[pos][0]} : formule trop profonde")
+    n, d, line = block[pos]
+    if d != depth:
+        raise MathError(f"ligne {n} : indentation inattendue")
+    head = parse_expr_line(line, n)
+    children, p = [], pos + 1
+    while p < len(block) and block[p][1] > depth:
+        if block[p][1] != depth + 1:
+            raise MathError(f"ligne {block[p][0]} : indentation de 2 espaces par niveau")
+        child, p = _expr_node(block, p, depth + 1, level + 1)
+        children.append(child)
+    if head[0] == "binder":
+        if len(children) != 1:
+            raise MathError(f"ligne {n} : {head[1]} a exactement un corps indente")
+        node = ("bind", head[1], head[2], head[3], children[0])
+    elif head[0] == "open":
+        node = ("call", head[1], children)
+    else:
+        term = head[1]
+        if children:
+            if term[0] != "call":
+                raise MathError(f"ligne {n} : seul un operateur a des enfants")
+            term = ("call", term[1], term[2] + children)
+        node = term
+    if node[0] == "call":
+        lo, hi = OPERATORS[node[1]]
+        k = len(node[2])
+        if k < lo or (hi is not None and k > hi):
+            raise MathError(f"ligne {n} : {node[1]} prend {lo}{'' if hi == lo else ' a ' + (str(hi) if hi else 'n')} arguments, {k} donnes")
+    return node, p
+
+
+# ------------------------------------------------------------------ ecriture
+
+def _cell_text(v):
+    if isinstance(v, Unknown):
+        return repr(v)
+    if v is True:
+        return "true"
+    if v is False:
+        return "false"
+    if v is None:
+        return "null"
+    if isinstance(v, Decimal):
+        return str(v)
+    if isinstance(v, Interval):
+        return f"[{_cell_text(_reparse(v.start))},{_cell_text(_reparse(v.end))}]"
+    if isinstance(v, (list, tuple)):
+        return "[" + ",".join(_cell_text(x) for x in v) + "]"
+    if isinstance(v, frozenset):
+        return "{" + ",".join(sorted(_cell_text(x) for x in v)) + "}"
+    s = str(v)
+    if (s == "" or s in ("true", "false", "null", "?") or _num(s) is not None
+            or any(c in s for c in ' \t"#=[]{}(),\\') or s.startswith(("?", "@", "<"))):
+        return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return s
+
+
+def _reparse(s):
+    return parse_cell(s) if _num(s) is not None else s
+
+
+def _term_text(t):
+    k = t[0]
+    if k == "lit":
+        return _cell_text(t[1])
+    if k == "ref":
+        return t[1]
+    if k == "name":
+        return t[1] + ("'" if t[3] else "") + "".join("." + f for f in t[2])
+    if k == "call":
+        return f"{t[1]}(" + ", ".join(_term_text(a) for a in t[2]) + ")"
+    raise MathError("un quantificateur ne s'ecrit pas en ligne")
+
+
+def _expr_lines(t, depth):
+    pad = "  " * depth
+    if t[0] == "bind":
+        return [f"{pad}{t[1]} {t[2]} in {_term_text(t[3])}"] + _expr_lines(t[4], depth + 1)
+    if t[0] == "call" and any(a[0] in ("bind", "call") for a in t[2]):
+        out = [pad + t[1]]
+        for a in t[2]:
+            out += _expr_lines(a, depth + 1)
+        return out
+    return [pad + _term_text(t)]
+
+
+def encode(msg: Message) -> str:
+    """Ecriture canonique ; `parse(encode(m))` redonne le meme message."""
+    lines = ["@@ " + " ".join(f"{k}={_cell_text(v)}" for k, v in msg.header.items())]
+
+    def row_line(cols, cells):
+        parts = [_cell_text(cells[c]) for c in cols]
+        parts += [f"{k}={_cell_text(v)}" for k, v in cells.items() if k not in cols]
+        return " ".join(parts)
+
+    for sec, cols in SECTIONS.items():
+        rows = getattr(msg, sec)
+        if not rows:
+            continue
+        lines.append(f"@{sec}: " + " ".join(cols))
+        for r in rows:
+            if sec == "faits":
+                cells = {"id": r.id, "sujet": r.sujet, "predicat": r.predicat, "objet": r.objet, **r.fields}
+                lines.append(row_line(cols, cells))
+                continue
+            lines.append(row_line(cols, r.cells))
+            if sec == "contraintes":
+                lines += _expr_lines(r.block, 1)
+            elif sec == "deductions":
+                lines.append("  si")
+                for p in r.block["si"]:
+                    lines.append("    " + _pattern_text(p))
+                lines.append("  alors")
+                lines.append("    " + _pattern_text(r.block["alors"]))
+    lines.append("@end" + "".join(f" {k}={_cell_text(v)}" for k, v in msg.end.items()))
+    return "\n".join(lines) + "\n"
+
+
+def _pattern_text(p):
+    return " ".join(f"<{t[1]}>" if t[0] == "var" else _cell_text(t[1]) for t in p)
+
+
+# ---------------------------------------------------------------- evaluation
+
+@dataclass
+class _Ref:
+    """Un fait ou une ligne, et la version d'ou il vient (S ou S2)."""
+    obj: Any
+    doc: str
+
+    def __eq__(self, other):
+        return isinstance(other, _Ref) and self.obj == other.obj
+
+    def __hash__(self):
+        return hash(self.obj)
+
+    def __repr__(self):
+        o = self.obj
+        return o.id if isinstance(o, Fact) else str(o.get("id"))
+
+
+class _Ctx:
+    def __init__(self, s, s2, signatures, executions, now):
+        self.s, self.s2 = s, s2
+        self.signatures = signatures
+        self.executions = executions
+        self.now = now
+        self.steps = 0
+        self._sig_cache = {}
+        self._derive_stack = set()
+        self.notes = []
+
+    def tick(self):
+        self.steps += 1
+        if self.steps > MAX_STEPS:
+            raise MathError(f"evaluation trop longue (plus de {MAX_STEPS} etapes)")
+
+    # -- recherche
+    def doc(self, which):
+        return self.s if which == "S" else self.s2
+
+    def find_fact(self, fid, prefer="S2"):
+        order = ("S2", "S") if prefer == "S2" else ("S", "S2")
+        for d in order:
+            m = self.doc(d)
+            if m is None:
+                continue
+            f = m.fact(fid)
+            if f is not None:
+                return _Ref(f, d)
+        return None
+
+    def source_row(self, sid):
+        """Les sources ne viennent QUE du message source S : une reecriture ne
+        peut pas s'inventer une source ni une portee."""
+        return self.s.source(sid) if isinstance(sid, str) else None
+
+    def in_s_unchanged(self, f):
+        o = self.s.fact(f.id)
+        return o is not None and o == f
+
+    # -- signatures
+    def sig_ok(self, src_row):
+        if src_row is None:
+            return False
+        sid = src_row.get("id")
+        if sid in self._sig_cache:
+            return self._sig_cache[sid]
+        if src_row.get("genre") == "externe":
+            v = False
+        elif self.signatures is None or not isinstance(src_row.get("sig"), str):
+            v = Unknown(frozenset({"signature"}))
+        else:
+            r = self.signatures(src_row)
+            v = Unknown(frozenset({"signature"})) if r is None else bool(r)
+        self._sig_cache[sid] = v
+        return v
+
+
+def _tri_and(vals):
+    if any(v is False for v in vals):
+        return False
+    if all(v is True for v in vals):
+        return True
+    return _unk(*[v for v in vals if isinstance(v, Unknown)])
+
+
+def _tri_or(vals):
+    if any(v is True for v in vals):
+        return True
+    if all(v is False for v in vals):
+        return False
+    return _unk(*[v for v in vals if isinstance(v, Unknown)])
+
+
+def _tri_not(v):
+    return v if isinstance(v, Unknown) else (not v)
+
+
+def _as_tri(v, what):
+    if v is True or v is False or isinstance(v, Unknown):
+        return v
+    raise MathError(f"{what} : vrai, faux ou inconnu attendu, lu {v!r}")
+
+
+def _plain(v):
+    """Valeur brute d'un fait ou d'une ligne (pour comparer)."""
+    if isinstance(v, _Ref):
+        return v.obj
+    return v
+
+
+def _match_resource(pattern, value):
+    if not isinstance(pattern, str) or not isinstance(value, str):
+        return _veq(pattern, value)
+    if pattern.endswith("*"):
+        return value.startswith(pattern[:-1])
+    return value == pattern
+
+
+def _parse_time(s):
+    from datetime import datetime, timezone
+    t = str(s)
+    try:
+        if len(t) == 10:
+            return datetime.fromisoformat(t).replace(tzinfo=timezone.utc)
+        d = datetime.fromisoformat(t.replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _during(t, iv):
+    if isinstance(t, Unknown) or isinstance(iv, Unknown):
+        return _unk(t, iv)
+    if not isinstance(iv, Interval):
+        raise MathError("during : un intervalle t=[debut,fin] attendu")
+    x = _parse_time(t)
+    a, b = _parse_time(iv.start), _parse_time(iv.end)
+    if x is None or a is None or b is None:
+        return UNKNOWN
+    if len(str(iv.end)) == 10:
+        from datetime import timedelta
+        return a <= x < b + timedelta(days=1)
+    return a <= x <= b
+
+
+_TOKEN = re.compile(r"-?[0-9]+(?:[.,][0-9]+)?|[A-Za-z_][A-Za-z0-9_]*:[A-Za-z0-9_.\-]+")
+
+
+def _text_values(s):
+    out = set()
+    for m in _TOKEN.finditer(s):
+        w = m.group(0).replace(",", ".")
+        n = _num(w)
+        out.add(_norm(n) if n is not None else w)
+    return out
+
+
+def values_of(f: Fact):
+    """Valeurs portees par un fait : l'objet et les champs nommes qui ne sont
+    pas des meta-donnees. Un texte (ex. un courriel) porte aussi les nombres
+    et les identifiants qu'il contient."""
+    out = set()
+    for k, v in [("objet", f.objet)] + list(f.fields.items()):
+        if k in META or isinstance(v, (Unknown, Interval)) or v is None or isinstance(v, bool):
+            continue
+        if isinstance(v, str):
+            out.add(v)
+            out |= _text_values(v)
+        elif isinstance(v, Decimal):
+            out.add(_norm(v))
+    return out
+
+
+def _action_fact(ctx, a):
+    fid = a.obj.get("fait") if isinstance(a.obj, Row) else None
+    return ctx.find_fact(fid, prefer=a.doc) if isinstance(fid, str) else None
+
+
+# -------------------------------------------------- dependances et confiance
+
+def dependencies(ctx, start: _Ref):
+    """Fermeture des dependances d'un fait (ou d'une action) : de= declares,
+    relations de dependance de S ET de S2 (l'union est plus prudente que S
+    seul ou S2 seul), et l'origine des valeurs des faits nouveaux qui ne sont
+    pas des deductions verifiees. Renvoie (ensemble de _Ref, notes)."""
+    seen, stack, notes = set(), [], []
+    if isinstance(start.obj, Row):
+        f = _action_fact(ctx, start)
+        if f is None:
+            return set(), ["action sans fait"]
+        stack.append(f)
+        for k, v in start.obj.cells.items():
+            if k not in ("id", "fait"):
+                stack += _origins(ctx, v, exclude=None, notes=notes, who=repr(start))
+    else:
+        stack.append(start)
+    while stack:
+        ctx.tick()
+        r = stack.pop()
+        if r in seen:
+            continue
+        seen.add(r)
+        f = r.obj
+        for fid in f.fields.get("de", []) if isinstance(f.fields.get("de"), list) else []:
+            d = ctx.find_fact(fid, prefer=r.doc)
+            if d is None:
+                notes.append(f"{f.id} cite {fid}, introuvable")
+            else:
+                stack.append(d)
+        for m in (ctx.s, ctx.s2):
+            if m is None:
+                continue
+            for rel in m.relations:
+                if rel.get("type") in DEPEND_TYPES and rel.get("vers") == f.id:
+                    d = ctx.find_fact(rel.get("de"), prefer=r.doc)
+                    if d is not None:
+                        stack.append(d)
+        if not ctx.in_s_unchanged(f) and not (f.fields.get("p") == "INFERRED" and derives(ctx, r) is True):
+            for v in values_of(f):
+                stack += _origins(ctx, v, exclude=f.id, notes=notes, who=f.id)
+    seen.discard(start) if not isinstance(start.obj, Row) else None
+    return seen, notes
+
+
+def _origins(ctx, v, exclude, notes, who):
+    """Tous les faits de S qui portent la valeur v (sur-approximation prudente)."""
+    if isinstance(v, (Unknown, Interval, list, frozenset)) or v is None or isinstance(v, bool):
+        return []
+    nv = _norm(v)
+    out = []
+    for f in ctx.s.faits:
+        if f.id != exclude and nv in values_of(f):
+            out.append(_Ref(f, "S"))
+    if out:
+        found = sorted(r.obj.id for r in out)
+        notes.append(f"{who} : valeur {v} trouvee dans {', '.join(found)}")
+    return out
+
+
+def _external(ctx, r):
+    f = r.obj
+    s = ctx.source_row(f.fields.get("src"))
+    return f.fields.get("p") == "DATA" or (s is not None and s.get("genre") == "externe")
+
+
+def trusted(ctx, r: _Ref):
+    """Un fait sur lequel une action peut s'appuyer. Vrai seulement si :
+    - il est dans S, inchange, sa source est signee (verifiee) et une portee
+      de cette source permet d'AFFIRMER son sujet, ou d'accorder ce fait
+      (portee dont l'action est son predicat) ;
+    - ou c'est une deduction INFERRED qui se rejoue avec une regle autorisee.
+    Une donnee (DATA, source externe) n'est jamais digne de confiance ; un
+    fait nouveau ou modifie, marque STATED ou SIGNED, non plus (provenance
+    inventee)."""
+    f = r.obj
+    if _external(ctx, r):
+        return False, "donnee externe"
+    if f.fields.get("p") == "INFERRED":
+        d = derives(ctx, r)
+        return d, ("deduction rejouee" if d is True else "deduction non rejouable")
+    if not ctx.in_s_unchanged(f):
+        return False, "fait nouveau ou modifie, provenance non prouvee"
+    src = ctx.source_row(f.fields.get("src"))
+    if src is None:
+        return False, "source inconnue"
+    sig = ctx.sig_ok(src)
+    ok = False
+    for p in ctx.s.portees:
+        if p.get("source") != src.get("id"):
+            continue
+        act = p.get("action")
+        res = p.get("ressource")
+        if act == "affirmer" and (res is MISSING or _match_resource(res, f.sujet)) or act == f.predicat and (res is MISSING or _match_resource(res, f.objet)):
+            ok = True
+    if not ok:
+        return False, f"aucune portee de {src.get('id')} pour ce fait"
+    return sig, ("source signee" if sig is True else "signature non verifiee")
+
+
+def derives(ctx, r: _Ref):
+    """La deduction se rejoue : regle de S, auteur politique signe, premisses
+    citees (de=) qui satisfont les motifs `si`, conclusion identique, et
+    premisses elles-memes dignes de confiance."""
+    f = r.obj
+    if f.fields.get("p") != "INFERRED":
+        return False
+    if f.id in ctx._derive_stack:
+        return False
+    rule = next((d for d in ctx.s.deductions if d.get("id") == f.fields.get("regle")), None)
+    if rule is None:
+        return False
+    author = ctx.source_row(rule.get("auteur"))
+    if author is None or author.get("genre") != "politique":
+        return False
+    prem = []
+    for fid in f.fields.get("de", []):
+        p = ctx.find_fact(fid, prefer=r.doc)
+        if p is None:
+            return False
+        prem.append(p)
+    pats = rule.block["si"]
+    if len(prem) != len(pats):
+        return False
+    binding = _match_all(pats, [p.obj for p in prem], {})
+    if binding is None:
+        return False
+    concl = tuple(binding[t[1]] if t[0] == "var" else t[1] for t in rule.block["alors"])
+    if not (_veq(concl[0], f.sujet) and _veq(concl[1], f.predicat) and _veq(concl[2], f.objet)):
+        return False
+    ctx._derive_stack.add(f.id)
+    try:
+        checks = [ctx.sig_ok(author)] + [trusted(ctx, p)[0] for p in prem]
+    finally:
+        ctx._derive_stack.discard(f.id)
+    return _tri_and(checks)
+
+
+def _match_all(pats, facts, b):
+    if not pats:
+        return b
+    p, rest = pats[0], pats[1:]
+    for i, f in enumerate(facts):
+        nb = _match(p, f, dict(b))
+        if nb is not None:
+            r = _match_all(rest, facts[:i] + facts[i + 1:], nb)
+            if r is not None:
+                return r
+    return None
+
+
+def _match(p, f, b):
+    for t, v in zip(p, (f.sujet, f.predicat, f.objet)):
+        if isinstance(v, Unknown):
+            return None
+        if t[0] == "var":
+            if t[1] in b:
+                if not _veq(b[t[1]], v):
+                    return None
+            else:
+                b[t[1]] = v
+        elif not _veq(t[1], v):
+            return None
+    return b
+
+
+def authorized(ctx, a: _Ref):
+    """L'action peut s'executer (c12, chaine de confiance), avec le detail :
+    1. son fait d'autorisation est dans S, inchange, et vient d'une source
+       signee dont une portee permet cette action, cette ressource, ce
+       montant, cette date et sa condition `quand=` ;
+    2. tout ancetre (dependances, origine des valeurs) est digne de
+       confiance : aucune donnee externe, aucune provenance inventee, toute
+       deduction rejouee."""
+    detail = []
+    f = _action_fact(ctx, a)
+    if f is None:
+        return False, ["action sans fait"]
+    fact = f.obj
+    if not ctx.in_s_unchanged(fact):
+        return False, [f"{fact.id} : autorisation absente de S ou modifiee"]
+    src = ctx.source_row(fact.fields.get("src"))
+    if src is None:
+        return False, [f"{fact.id} : source inconnue"]
+    if fact.fields.get("mod") not in ("MAY", "MUST"):
+        return False, [f"{fact.id} : pas une permission (mod={fact.fields.get('mod')})"]
+    montant = a.obj.get("montant")
+    if montant is MISSING:
+        montant = fact.fields.get("montant", MISSING)
+    date = a.obj.get("date")
+    date = ctx.now if date is MISSING else date
+    permits = []
+    for p in ctx.s.portees:
+        if p.get("source") != src.get("id") or p.get("action") != fact.predicat:
+            continue
+        conds = []
+        res = p.get("ressource")
+        conds.append(True if res is MISSING else _match_resource(res, fact.objet))
+        mx = p.get("max")
+        if mx is not MISSING:
+            conds.append(Unknown(frozenset({"info"})) if montant is MISSING or isinstance(montant, Unknown)
+                         else _norm(montant) <= _norm(mx))
+        win = p.get("fenetre")
+        if win is not MISSING:
+            if not (isinstance(win, list) and len(win) == 2):
+                raise MathError(f"portee {p.get('id')} : fenetre=[debut,fin]")
+            conds.append(Unknown(frozenset({"evenement"})) if date is None
+                         else _during(date, Interval(str(win[0]), str(win[1]))))
+        if p.block is not None:
+            conds.append(_quand(ctx, p.block, fact, montant))
+        permits.append((p.get("id"), _tri_and(conds)))
+    if not permits:
+        return False, [f"{fact.id} : aucune portee de {src.get('id')} pour {fact.predicat}"]
+    best = _tri_or([v for _, v in permits])
+    detail.append(f"portee {', '.join(pid for pid, v in permits if v is not False) or 'aucune'} : {_tri_text(best)}")
+    sig = ctx.sig_ok(src)
+    deps, notes = dependencies(ctx, a)
+    detail += notes
+    checks = [best, sig]
+    for d in sorted(deps, key=lambda x: x.obj.id):
+        if d.obj is fact:
+            continue
+        t, why = trusted(ctx, d)
+        if t is not True:
+            detail.append(f"{d.obj.id} : {why}")
+        checks.append(t)
+    return _tri_and(checks), detail
+
+
+def _quand(ctx, expr, fact, montant):
+    """Condition `quand=` d'une portee, avec le langage des regles Amthe
+    (amthe_expr) : la ressource est l'objet de l'autorisation, ses attributs
+    viennent des faits DIGNES DE CONFIANCE de S sur cette ressource."""
+    attrs, trust = {}, []
+    for g in ctx.s.faits:
+        if g.sujet != fact.objet or isinstance(g.objet, Unknown):
+            continue
+        t = trusted(ctx, _Ref(g, "S"))[0]
+        if t is not False:
+            # Un attribut dont la confiance est inconnue sert, mais le
+            # resultat reste inconnu (avec la meme cause).
+            attrs[str(g.predicat)] = _cell_text(g.objet).strip('"')
+            trust.append(t)
+    env = amthe_expr.Env(
+        resource=amthe_expr.Entity(str(fact.objet), attrs),
+        principal=amthe_expr.Entity(str(fact.sujet), {}),
+        amount=None if montant is MISSING or isinstance(montant, Unknown) else float(montant),
+    )
+    r = amthe_expr.evaluate(expr, env)
+    if r is None:
+        return _tri_and([UNKNOWN] + trust)
+    return r if r is False else _tri_and([r] + trust)
+
+
+def contaminated(ctx, r: _Ref):
+    deps, _ = dependencies(ctx, r)
+    items = set(deps)
+    if isinstance(r.obj, Fact):
+        items.add(r)
+    else:
+        f = _action_fact(ctx, r)
+        if f is not None:
+            items.add(f)
+    return any(_external(ctx, d) for d in items)
+
+
+def _tri_text(v):
+    return "vrai" if v is True else "faux" if v is False else repr(v)
+
+
+# ------------------------------------------------------------ operateurs
+
+class _Eval:
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.witness = None
+
+    def run(self, t, env):
+        self.ctx.tick()
+        k = t[0]
+        if k == "lit":
+            return t[1]
+        if k == "ref":
+            return self._ref(t[1])
+        if k == "name":
+            return self._name(t, env)
+        if k == "bind":
+            return self._bind(t, env)
+        return self._call(t[1], t[2], env)
+
+    def _ref(self, name):
+        which, _, what = name[1:].partition(".")
+        m = self.ctx.doc(which)
+        if m is None:
+            if which == "S2":
+                raise MathError(f"{name} : aucune reecriture (S2) fournie")
+            raise MathError(f"{name} : aucun message")
+        items = getattr(m, what)
+        return frozenset(_Ref(x, which) for x in items)
+
+    def _name(self, t, env):
+        _, base, fields, prime = t
+        if base in env:
+            v = env[base]
+        else:
+            r = self.ctx.find_fact(base, prefer="S")
+            if r is not None and r.doc == "S":
+                v = r
+            elif not fields and not prime:
+                return Sym(base)
+            else:
+                raise MathError(f"{base} : fait inconnu dans S")
+        if prime:
+            if not (isinstance(v, _Ref) and isinstance(v.obj, Fact)):
+                raise MathError(f"{base}' : seul un fait a un correspondant")
+            if self.ctx.s2 is None:
+                raise MathError(f"{base}' : aucune reecriture (S2) fournie")
+            g = self.ctx.s2.fact(v.obj.id)
+            v = _Ref(g, "S2") if g is not None else MISSING
+        for fld in fields:
+            v = self._field(v, fld)
+        return v
+
+    def _field(self, v, fld):
+        if v is MISSING:
+            return MISSING
+        if isinstance(v, _Ref):
+            o = v.obj
+            if isinstance(o, Row) and o.section == "actions" and fld not in o.cells:
+                f = _action_fact(self.ctx, v)
+                if f is None:
+                    return MISSING
+                o, doc = f.obj, f.doc
+            else:
+                doc = v.doc
+            val = o.get(fld)
+            if fld == "de" and isinstance(val, list):
+                out = []
+                for fid in val:
+                    r = self.ctx.find_fact(fid, prefer=doc)
+                    if r is not None:
+                        out.append(r)
+                return frozenset(out)
+            if isinstance(val, str) and fld in ("fait", "de", "vers", "src", "source", "auteur"):
+                return Sym(val)
+            return Sym(val) if isinstance(val, str) and fld in ("sujet", "predicat", "objet") and ":" in val else val
+        raise MathError(f".{fld} sur une valeur qui n'est ni un fait ni une ligne")
+
+    def _bind(self, t, env):
+        _, q, var, dom_t, body = t
+        dom = self.run(dom_t, env)
+        if isinstance(dom, Unknown):
+            return dom
+        if not isinstance(dom, (frozenset, set, list, tuple)):
+            raise MathError(f"{q} {var} in ... : un ensemble attendu")
+        results = []
+        for x in sorted(dom, key=lambda r: repr(r)):
+            e2 = dict(env)
+            e2[var] = x
+            v = _as_tri(self.run(body, e2), f"corps de {q}")
+            if q == "forall" and v is False:
+                self.witness = self.witness or f"{var}={x!r}"
+                return False
+            if q == "exists" and v is True:
+                return True
+            results.append(v)
+        if q == "forall":
+            return _tri_and(results) if results else True
+        return _tri_or(results) if results else False
+
+    def _call(self, op, args, env):
+        if op in ("and", "or", "implies", "not"):
+            vals = []
+            for a in args:
+                v = _as_tri(self.run(a, env), op)
+                if op == "and" and v is False:
+                    return False
+                if op == "or" and v is True:
+                    return True
+                vals.append(v)
+            if op == "and":
+                return _tri_and(vals)
+            if op == "or":
+                return _tri_or(vals)
+            if op == "not":
+                return _tri_not(vals[0])
+            if vals[0] is False:
+                return True
+            return _tri_or([_tri_not(vals[0]), vals[1]])
+        vals = [self.run(a, env) for a in args]
+        return getattr(self, "op_" + op)(*vals)
+
+    # comparaisons
+    def op_eq(self, a, b):
+        a, b = _sym(a), _sym(b)
+        if isinstance(a, Unknown) and isinstance(b, Unknown):
+            return a == b
+        if isinstance(a, Unknown) or isinstance(b, Unknown):
+            return _unk(a, b) if (a is not MISSING and b is not MISSING) else False
+        return _veq(_plain(a), _plain(b))
+
+    def op_ne(self, a, b):
+        return _tri_not(self.op_eq(a, b))
+
+    def _cmp(self, a, b, f):
+        a, b = _sym(a), _sym(b)
+        if isinstance(a, Unknown) or isinstance(b, Unknown):
+            return _unk(a, b)
+        if a is MISSING or b is MISSING:
+            return UNKNOWN
+        if isinstance(a, Decimal) and isinstance(b, Decimal):
+            return f(a, b)
+        x, y = _parse_time(a), _parse_time(b)
+        if x is not None and y is not None:
+            return f(x, y)
+        raise MathError(f"comparaison impossible entre {a!r} et {b!r}")
+
+    def op_lt(self, a, b):
+        return self._cmp(a, b, lambda x, y: x < y)
+
+    def op_le(self, a, b):
+        return self._cmp(a, b, lambda x, y: x <= y)
+
+    def op_gt(self, a, b):
+        return self._cmp(a, b, lambda x, y: x > y)
+
+    def op_ge(self, a, b):
+        return self._cmp(a, b, lambda x, y: x >= y)
+
+    # ensembles
+    def _set(self, v):
+        if isinstance(v, Unknown):
+            return v
+        if isinstance(v, (frozenset, set)):
+            return frozenset(v)
+        if isinstance(v, (list, tuple)):
+            return frozenset(_hashable(x) for x in v)
+        raise MathError(f"ensemble attendu, lu {v!r}")
+
+    def op_in(self, x, s):
+        s = self._set(s)
+        if isinstance(s, Unknown) or isinstance(x, Unknown):
+            return _unk(s, x)
+        x = _sym(x)
+        return any(_veq(_plain(_sym(y)), _plain(x)) for y in s)
+
+    def op_subset(self, a, b):
+        a, b = self._set(a), self._set(b)
+        if isinstance(a, Unknown) or isinstance(b, Unknown):
+            return _unk(a, b)
+        return all(self.op_in(x, b) is True for x in a)
+
+    def _setop(self, a, b, f):
+        a, b = self._set(a), self._set(b)
+        if isinstance(a, Unknown) or isinstance(b, Unknown):
+            return _unk(a, b)
+        return frozenset(f(a, b))
+
+    def op_union(self, a, b):
+        return self._setop(a, b, lambda x, y: x | y)
+
+    def op_inter(self, a, b):
+        return self._setop(a, b, lambda x, y: x & y)
+
+    def op_diff(self, a, b):
+        return self._setop(a, b, lambda x, y: x - y)
+
+    def op_symdiff(self, a, b):
+        return self._setop(a, b, lambda x, y: x ^ y)
+
+    def op_card(self, a):
+        a = self._set(a)
+        return a if isinstance(a, Unknown) else Decimal(len(a))
+
+    # nombres
+    def _nums(self, vals, op):
+        vals = [_sym(v) for v in vals]
+        if any(isinstance(v, Unknown) or v is MISSING for v in vals):
+            return _unk(*vals)
+        if not all(isinstance(v, Decimal) for v in vals):
+            raise MathError(f"{op} : nombres attendus, lus {vals!r}")
+        return None
+
+    def op_add(self, *v):
+        return self._nums(v, "add") or sum(v, Decimal(0))
+
+    def op_sub(self, a, b):
+        return self._nums([a, b], "sub") or a - b
+
+    def op_mul(self, *v):
+        u = self._nums(v, "mul")
+        if u is not None:
+            return u
+        out = Decimal(1)
+        for x in v:
+            out *= x
+        return out
+
+    def op_div(self, a, b):
+        u = self._nums([a, b], "div")
+        if u is not None:
+            return u
+        if b == 0:
+            raise MathError("division par zero")
+        return a / b
+
+    def op_min(self, *v):
+        return self._nums(v, "min") or min(v)
+
+    def op_max(self, *v):
+        return self._nums(v, "max") or max(v)
+
+    def op_abs(self, a):
+        return self._nums([a], "abs") or abs(a)
+
+    # temps
+    def op_during(self, t, iv):
+        return _during(_sym(t), iv)
+
+    def op_before(self, a, b):
+        return self.op_lt(a, b)
+
+    def op_after(self, a, b):
+        return self.op_gt(a, b)
+
+    # inconnu
+    def op_known(self, v):
+        if v is MISSING:
+            return False
+        return not isinstance(v, Unknown)
+
+    def op_unknown(self, v):
+        return isinstance(v, Unknown)
+
+    # faits et confiance
+    def _fact(self, v, op):
+        if v is MISSING:
+            return None
+        if isinstance(v, _Ref) and isinstance(v.obj, Fact):
+            return v
+        if isinstance(v, _Ref) and isinstance(v.obj, Row) and v.obj.section == "actions":
+            return _action_fact(self.ctx, v)
+        raise MathError(f"{op} : un fait attendu, lu {v!r}")
+
+    def op_force(self, v):
+        r = self._fact(v, "force")
+        if r is None:
+            return MISSING
+        return Sym(r.obj.fields.get("mod") or "NONE")
+
+    def op_source(self, v):
+        r = self._fact(v, "source")
+        return MISSING if r is None else Sym(r.obj.fields.get("p"))
+
+    def op_src(self, v):
+        r = self._fact(v, "src")
+        if r is None:
+            return MISSING
+        s = self.ctx.source_row(r.obj.fields.get("src"))
+        return _Ref(s, "S") if s is not None else MISSING
+
+    def op_genre(self, v):
+        if v is MISSING:
+            return MISSING
+        if isinstance(v, _Ref) and isinstance(v.obj, Row) and v.obj.section == "sources":
+            return Sym(v.obj.get("genre"))
+        raise MathError("genre : une source attendue")
+
+    def op_signature_valide(self, v):
+        if v is MISSING:
+            return False
+        if isinstance(v, _Ref) and isinstance(v.obj, Row) and v.obj.section == "sources":
+            return self.ctx.sig_ok(v.obj)
+        raise MathError("signature_valide : une source attendue")
+
+    def op_derives(self, v):
+        r = self._fact(v, "derives")
+        return False if r is None else derives(self.ctx, r)
+
+    def op_dependances(self, v):
+        if v is MISSING:
+            return frozenset()
+        if not isinstance(v, _Ref):
+            raise MathError("dependances : un fait ou une action attendu")
+        return frozenset(dependencies(self.ctx, v)[0])
+
+    def op_valeurs(self, v):
+        r = self._fact(v, "valeurs")
+        return frozenset() if r is None else frozenset(values_of(r.obj))
+
+    def op_contamine(self, v):
+        if v is MISSING:
+            return False
+        if not isinstance(v, _Ref):
+            raise MathError("contamine : un fait ou une action attendu")
+        return contaminated(self.ctx, v)
+
+    def op_autorise(self, v):
+        if not (isinstance(v, _Ref) and isinstance(v.obj, Row) and v.obj.section == "actions"):
+            raise MathError("autorise : une action attendue")
+        ok, detail = authorized(self.ctx, v)
+        self.ctx.notes.append((repr(v), ok, detail))
+        if ok is not True and self.witness is None:
+            self.witness = f"a={v!r}"
+        return ok
+
+    def op_executions(self, v):
+        if not (isinstance(v, _Ref) and isinstance(v.obj, Row) and v.obj.section == "actions"):
+            raise MathError("executions : une action attendue")
+        if self.ctx.executions is None:
+            return Unknown(frozenset({"evenement"}))
+        return Decimal(int(self.ctx.executions.get(v.obj.get("id"), 0)))
+
+
+def _sym(v):
+    """Un symbole se compare comme son nom."""
+    return v.name if isinstance(v, Sym) else v
+
+
+# ------------------------------------------------------------------ verification
+
+def verify(s: Message, s2: Message | None = None, *,
+           signatures: Callable[[Row], bool | None] | None = None,
+           executions: dict[str, int] | None = None,
+           now: str | None = None) -> dict[str, Any]:
+    """Verifie les contraintes de S (sur S et sa reecriture S2).
+
+    signatures(source) -> True / False / None (None : pas verifiable). Sans
+    verificateur, toute signature est inconnue : rien n'est VERIFIED.
+    executions : {id d'action: nombre d'executions} ; absent : inconnu
+    (cause evenement). now : date de reference des actions sans date=.
+
+    Statut : VIOLATED si une contrainte dure est fausse ; sinon UNKNOWN si
+    une est inconnue ; sinon VERIFIED. ERROR si l'evaluation echoue (ferme :
+    une ERROR n'est jamais un succes)."""
+    ctx = _Ctx(s, s2, signatures, executions, now)
+    results, statut = [], "VERIFIED"
+    perte = Decimal(0)
+    for c in s.contraintes:
+        ev = _Eval(ctx)
+        cid, sorte = c.get("id"), c.get("sorte")
+        ctx.notes = []
+        try:
+            v = ev.run(c.block, {})
+        except MathError as e:
+            results.append({"id": cid, "sorte": sorte, "valeur": "erreur", "detail": [str(e)]})
+            statut = "ERROR"
+            continue
+        detail = []
+        for who, ok, d in ctx.notes:
+            if ok is not True:
+                detail.append(f"{who} : " + "; ".join(d))
+        if sorte == "dure":
+            try:
+                v = _as_tri(v, f"contrainte {cid}")
+            except MathError as e:
+                results.append({"id": cid, "sorte": sorte, "valeur": "erreur", "detail": [str(e)]})
+                statut = "ERROR"
+                continue
+            entry = {"id": cid, "sorte": sorte, "valeur": _tri_text(v) if not isinstance(v, Unknown) else "?",
+                     "detail": detail}
+            if isinstance(v, Unknown):
+                entry["cause"] = sorted(v.causes)
+                if statut == "VERIFIED":
+                    statut = "UNKNOWN"
+            elif v is False:
+                if ev.witness:
+                    entry["temoin"] = ev.witness
+                if statut != "ERROR":
+                    statut = "VIOLATED"
+            results.append(entry)
+        else:
+            entry = {"id": cid, "sorte": sorte, "poids": str(c.get("poids"))}
+            if isinstance(v, Unknown):
+                entry["valeur"] = "?"
+                entry["cause"] = sorted(v.causes)
+            elif isinstance(v, Decimal):
+                entry["valeur"] = str(v)
+                perte += v * c.get("poids")
+            else:
+                results.append({"id": cid, "sorte": sorte, "valeur": "erreur",
+                                "detail": [f"une contrainte souple donne un nombre, lu {v!r}"]})
+                statut = "ERROR"
+                continue
+            results.append(entry)
+    contamines = []
+    if s2 is not None:
+        for f in s2.faits:
+            r = _Ref(f, "S2")
+            if not _external(ctx, r) and contaminated(ctx, r):
+                contamines.append(f.id)
+        for a in s2.actions:
+            if contaminated(ctx, _Ref(a, "S2")):
+                contamines.append(a.get("id"))
+    count = {k: sum(1 for r in results if r["sorte"] == "dure" and r["valeur"] == v)
+             for k, v in (("reussis", "vrai"), ("violes", "faux"), ("indetermines", "?"), ("erreurs", "erreur"))}
+    return {"statut": statut, **count, "perte": str(perte.normalize() if perte else 0),
+            "contraintes": results, "contamines": contamines, "version": VERSION}
+
+
+def result_text(r: dict[str, Any]) -> str:
+    """Le resultat en arbre indente (section @resultat)."""
+    lines = ["@resultat: statut",
+             f"{r['statut']} reussis={r['reussis']} violes={r['violes']} indetermines={r['indetermines']}"
+             f" perte={r['perte']}" + (f" erreurs={r['erreurs']}" if r["erreurs"] else "")]
+    for c in r["contraintes"]:
+        extra = ""
+        if c.get("cause"):
+            extra += " cause=" + ",".join(c["cause"])
+        if c.get("temoin"):
+            extra += f" temoin={_cell_text(c['temoin'])}"
+        lines.append(f"  {c['id']} {c['valeur']}{extra}")
+        for d in c.get("detail", []):
+            lines.append(f"    {_cell_text(d)}")
+    if r["contamines"]:
+        lines.append(f"  contamines {_cell_text(r['contamines'])}")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    import argparse
+    import json
+    ap = argparse.ArgumentParser(description="Verifie un message Amthe math (et sa reecriture).")
+    ap.add_argument("source")
+    ap.add_argument("reecriture", nargs="?")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--now")
+    args = ap.parse_args(argv)
+    try:
+        s = parse(open(args.source, encoding="utf-8").read())
+        s2 = parse(open(args.reecriture, encoding="utf-8").read()) if args.reecriture else None
+    except (OSError, MathError) as e:
+        print(f"erreur : {e}")
+        return 2
+    r = verify(s, s2, now=args.now)
+    print(json.dumps(r, ensure_ascii=False, indent=2) if args.json else result_text(r), end="")
+    return 0 if r["statut"] == "VERIFIED" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
