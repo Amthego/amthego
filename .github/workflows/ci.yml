@@ -180,7 +180,7 @@ jobs:
       # SDK Go et Java (2026-12-05) : vecteurs de conformite, puis tests en
       # direct contre le serveur compile plus haut, TLS compris.
       - name: Installe Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: "1.24"
       - name: SDK Go (go test)
@@ -202,7 +202,7 @@ jobs:
       # Projets separes : le SDK publie ne depend d'aucun cadre.
       # LangChainGo 0.1.18 demande Go 1.26 ; le SDK reste teste en 1.24 plus haut.
       - name: Installe Go 1.26 (LangChainGo)
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: "1.26"
       - name: Cadres Go (LangChainGo)
