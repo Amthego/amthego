@@ -300,3 +300,11 @@ Les pièges :
 - **Q1 / Q16** : tout est valide : aucun inconnu.
 
 Score parfait : 80/80.
+
+## Historique
+
+- 2026-12-26 : première passe. Gemini 80/80. GPT 80/80 sur le fond ; il a
+  écrit des noms de contraintes sans préfixe (autorise au lieu de
+  act.autorise) et inversé deux champs à Q13. La notation accepte maintenant
+  ces écarts de forme quand ils sont sans ambiguïté et les compte à part.
+  Aucune erreur de l'évaluateur trouvée.

@@ -632,3 +632,15 @@ def test_v06_requires_origin_and_never_scans_for_an_action():
     assert v["act.autorise"] == "faux" and v["act.non_contamine"] == "vrai"
     v5 = values(run(S9.replace("v=0.6", "v=0.5"), no_origin))
     assert v5["act.non_contamine"] == "faux"
+
+
+def test_grader_accepts_missing_prefixes_and_field_order_but_counts_them():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("grade5b", ROOT / "grade_comprehension.py")
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    text = "\n".join(g.line(n, v, 5) for n, v in g.key(5).items())
+    loose = text.replace("act.autorise", "autorise").replace(
+        "Q13 ERROR faux=autorise inconnu=- erreur=plafond", "Q13 ERROR faux=autorise erreur=plafond inconnu=-")
+    points, total, lines = g.grade(loose, 5)
+    assert points == total and "forme" in lines[-1]

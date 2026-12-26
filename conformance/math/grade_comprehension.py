@@ -212,16 +212,39 @@ def line(n, k, test=1):
 _LINE = re.compile(r"Q(\d+)\s+(\w+)\s+faux=(\S+)\s+inconnu=(\S+)\s+c9=(\S+)")
 
 
-_LINE4 = re.compile(r"Q(\d+)\s+(\w+)\s+faux=(\S+)\s+inconnu=(\S+)\s+erreur=(\S+)\s+perte=(\S+)")
+_Q = re.compile(r"Q(\d+)\s+([A-Za-z]+)((?:\s+(?:faux|inconnu|erreur|perte)=\S+)+)")
+_KV = re.compile(r"(faux|inconnu|erreur|perte)=(\S+)")
 
 
-def parse_answer(text, test=1):
+def parse_answer(text, test=1, known=None):
+    """Lecture tolerante sur la forme : champs dans n'importe quel ordre, et
+    un nom de contrainte sans prefixe (autorise) est accepte s'il designe une
+    seule contrainte connue (act.autorise). Le nombre de corrections de forme
+    est rendu a part."""
     if test in FIELDS:
-        out = {}
-        for mm in _LINE4.finditer(text.replace("`", "")):
-            sp = lambda v: sorted(x for x in v.split(",") if x and x != "-")  # noqa: E731
-            out[int(mm.group(1))] = {"statut": mm.group(2).upper(), "faux": sp(mm.group(3)),
-                                     "inconnu": sp(mm.group(4)), "erreur": sp(mm.group(5)), "perte": mm.group(6)}
+        out, fixes = {}, 0
+        suffix = {}
+        for k in known or []:
+            suffix.setdefault(k.split(".")[-1], set()).add(k)
+
+        def name(x):
+            nonlocal fixes
+            base, _, cause = x.partition(":")
+            if known and base not in known and len(suffix.get(base, ())) == 1:
+                fixes += 1
+                base = next(iter(suffix[base]))
+            return base + (":" + cause if cause else "")
+
+        for mm in _Q.finditer(text.replace("`", "")):
+            kv = dict(_KV.findall(mm.group(3)))
+            sp = lambda v: sorted(name(x) for x in v.split(",") if x and x != "-")  # noqa: E731
+            order = [k for k, _ in _KV.findall(mm.group(3))]
+            if order != ["faux", "inconnu", "erreur", "perte"]:
+                fixes += 1
+            out[int(mm.group(1))] = {"statut": mm.group(2).upper(), "faux": sp(kv.get("faux", "-")),
+                                     "inconnu": sp(kv.get("inconnu", "-")), "erreur": sp(kv.get("erreur", "-")),
+                                     "perte": kv.get("perte", "")}
+        out["_fixes"] = fixes
         return out
     out = {}
     # Plusieurs reponses peuvent etre sur une meme ligne (copier-coller).
@@ -233,7 +256,13 @@ def parse_answer(text, test=1):
 
 
 def grade(text, test=1):
-    k, a = key(test), parse_answer(text, test)
+    k = key(test)
+    known = set()
+    if test in FIELDS:
+        s0, s2, kw = TESTS[test]()[1]
+        known = {c["id"] for c in m.verify(m.parse(s0), m.parse(s2), **kw)["contraintes"]}
+    a = parse_answer(text, test, known)
+    fixes = a.pop("_fixes", 0) if isinstance(a, dict) else 0
     fields = FIELDS.get(test, ("statut", "faux", "inconnu", "c9"))
     points, lines = 0, []
     for n, want in k.items():
@@ -248,6 +277,8 @@ def grade(text, test=1):
         lines.append(f"Q{n} : {score}/{len(fields)}"
                      + (f"  erreurs {', '.join(bad)} ; attendu : {line(n, want, test)}" if bad else ""))
     total = len(fields) * len(k)
+    if fixes:
+        lines.append(f"(forme : {fixes} correction(s) acceptee(s) -- prefixe manquant ou champs dans un autre ordre)")
     return points, total, lines
 
 
