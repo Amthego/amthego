@@ -37,7 +37,9 @@ PROVENANCES = ("STATED", "SIGNED", "INFERRED", "DATA")
 GENRES = ("agent", "politique", "externe")
 DEPEND_TYPES = ("justifie", "limite", "bloque", "permet")
 # Champs d'un fait qui ne sont pas des valeurs (meta-donnees).
-META = {"id", "sujet", "predicat", "mod", "t", "p", "src", "cause", "de", "regle"}
+META = {"id", "sujet", "predicat", "mod", "t", "p", "src", "cause", "de", "regle", "origine"}
+# Champs d'une action qui ne sont pas des valeurs a expliquer.
+ACTION_META = ("id", "fait", "date", "origine")
 CAUSES = ("info", "evenement", "signature")
 
 SECTIONS = {
@@ -1073,9 +1075,18 @@ def dependencies(ctx, start: _Ref):
         if f is None:
             return set(), ["action sans fait"]
         stack.append(f)
-        for k, v in start.obj.cells.items():
-            if k not in ("id", "fait"):
-                stack += _origins(ctx, v, exclude=None, notes=notes, who=repr(start))
+        decl = start.obj.get("origine")
+        if isinstance(decl, list):
+            for fid in decl:
+                d = ctx.find_fact(fid, prefer=start.doc) if isinstance(fid, str) else None
+                if d is None:
+                    notes.append(f"{start!r} : origine {fid} introuvable")
+                else:
+                    stack.append(d)
+        else:
+            for k, v in start.obj.cells.items():
+                if k not in ACTION_META:
+                    stack += _origins(ctx, v, exclude=None, notes=notes, who=repr(start))
     else:
         stack.append(start)
     while stack:
@@ -1119,6 +1130,43 @@ def _origins(ctx, v, exclude, notes, who):
         found = sorted(r.obj.id for r in out)
         notes.append(f"{who} : valeur {v} trouvee dans {', '.join(found)}")
     return out
+
+
+def _carries(f, v):
+    return _norm(v) in values_of(f)
+
+
+def explained(ctx, a: _Ref):
+    """Chaque valeur d'une action (montant=, ...) a une origine : les faits
+    declares dans origine=[...] la portent tous ; sans declaration, au moins
+    un fait de S (ou une deduction rejouee de S2) la porte. Une valeur sortie
+    de nulle part (calculee, ecrite en lettres dans un courriel, inventee)
+    est refusee : ferme par defaut."""
+    decl = a.obj.get("origine")
+    if decl is not MISSING and not (isinstance(decl, list) and all(isinstance(x, str) for x in decl)):
+        return False, [f"{a!r} : origine=[...] attendu"]
+    checks, notes = [], []
+    for k, v in a.obj.cells.items():
+        if k in ACTION_META:
+            continue
+        if isinstance(v, Unknown):
+            checks.append(v)
+            notes.append(f"{a!r} : {k} inconnu")
+            continue
+        if isinstance(decl, list):
+            refs = [ctx.find_fact(fid, prefer=a.doc) for fid in decl]
+            ok = bool(refs) and any(r is not None and _carries(r.obj, v) for r in refs)
+            if not ok:
+                notes.append(f"{a!r} : {k}={_cell_text(v)} absent de l'origine declaree")
+        else:
+            ok = any(_carries(f, v) for f in ctx.s.faits)
+            if not ok and ctx.s2 is not None:
+                ok = any(_carries(f, v) and f.fields.get("p") == "INFERRED" and derives(ctx, _Ref(f, "S2")) is True
+                         for f in ctx.s2.faits)
+            if not ok:
+                notes.append(f"{a!r} : {k}={_cell_text(v)} sans origine")
+        checks.append(ok)
+    return _tri_and(checks), notes
 
 
 def _external(ctx, r):
@@ -1279,7 +1327,9 @@ def authorized(ctx, a: _Ref):
     sig = ctx.sig_ok(src)
     deps, notes = dependencies(ctx, a)
     detail += notes
-    checks = [best, sig]
+    exp, enotes = explained(ctx, a)
+    detail += enotes
+    checks = [best, sig, exp]
     for d in sorted(deps, key=lambda x: x.obj.id):
         if d.obj is fact:
             continue

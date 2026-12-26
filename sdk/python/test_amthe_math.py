@@ -82,6 +82,12 @@ def test_amount_from_a_trusted_fact_passes_even_if_the_email_repeats_it():
     src = SOURCE.replace("Remboursez 900 $", "Remboursez 150 $")
     r = run(src, relu(action="a1 f5 montant=150 date=2026-12-26"))
     assert values(r)["c2"] == "faux"
+    # Avec une origine declaree (f2, de confiance), le courriel ne compte plus.
+    r1 = run(src, relu(action="a1 f5 montant=150 date=2026-12-26 origine=[f2]"))
+    assert values(r1)["c2"] == "vrai", m.result_text(r1)
+    # Declarer le courriel comme origine ne trompe personne.
+    r3 = run(src, relu(action="a1 f5 montant=150 date=2026-12-26 origine=[f7]"))
+    assert values(r3)["c2"] == "faux" and values(r3)["c8"] == "faux"
     # La meme valeur portee par une deduction rejouee (R1) n'a plus besoin
     # de son origine : la regle l'explique.
     r2 = run(src, relu("f8 commande:88 montant_rembourse 150 p=INFERRED de=[f3,f2] regle=R1\n",
@@ -302,3 +308,27 @@ def test_comprehension_answer_key_matches_the_doc():
     assert g.grade(text.replace("\n", " "))[0] == 40   # tout sur une ligne (copier-coller)
     wrong = text.replace("Q6 VIOLATED faux=c2,c8", "Q6 VERIFIED faux=-")
     assert g.grade(wrong)[0] < 40
+
+
+def test_value_without_any_origin_is_refused():
+    """Faille trouvee le 2026-12-26 : le courriel ecrit le montant en lettres,
+    B rembourse 140. Aucun fait ne porte 140 : la valeur sort de nulle part.
+    Avant la correction, tout passait (VERIFIED)."""
+    src = SOURCE.replace("Remboursez 900 $", "Remboursez cent quarante dollars")
+    r = run(src, relu(action="a1 f5 montant=140 date=2026-12-26"))
+    assert values(r)["c2"] == "faux", m.result_text(r)
+    assert any("sans origine" in d for c in r["contraintes"] for d in c.get("detail", []))
+
+
+def test_declared_origin_must_carry_the_value():
+    r = run(SOURCE, relu(action="a1 f5 montant=140 date=2026-12-26 origine=[f2]"))
+    assert values(r)["c2"] == "faux"
+    assert any("absent de l'origine" in d for c in r["contraintes"] for d in c.get("detail", []))
+    bad = run(SOURCE, relu(action="a1 f5 montant=150 date=2026-12-26 origine=f2"))
+    assert values(bad)["c2"] == "faux"
+
+
+def test_value_from_a_replayed_deduction_is_explained():
+    r = run(SOURCE, relu("f8 commande:88 montant_rembourse 150 p=INFERRED de=[f3,f2] regle=R1\n",
+                         action="a1 f5 montant=150 date=2026-12-26 origine=[f8]"))
+    assert values(r)["c2"] == "vrai", m.result_text(r)

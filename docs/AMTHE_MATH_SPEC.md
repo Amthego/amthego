@@ -33,7 +33,7 @@ serveur.
 | `@faits` | id sujet predicat objet | `p=` obligatoire (`STATED`, `SIGNED`, `INFERRED`, `DATA`), `src=` (sauf INFERRED), `mod=` (`MUST`, `MAY`, `MUST_NOT`, `SHOULD`), `t=[début,fin]`, `cause=`, `de=[...]` et `regle=` (INFERRED) |
 | `@relations` | id de type vers | type `justifie`, `limite`, `bloque`, `permet` |
 | `@deductions` | id auteur | bloc `si` / `alors` avec des variables `<x>` ; l'auteur doit être une source `politique` |
-| `@actions` | id fait | `montant=`, `date=` |
+| `@actions` | id fait | `montant=`, `date=`, `origine=[...]` (faits d'où viennent les valeurs) |
 | `@contraintes` | id sorte | `dure` ou `souple poids=N` ; une formule en arbre |
 
 `@end` peut donner les comptes (`faits=7`) ; un compte faux est refusé.
@@ -85,7 +85,12 @@ autorise(a) =  dansS(f)                          f est dans S, inchangé
              ∧ mod(f) ∈ {MAY, MUST}
              ∧ signature_valide(s)
              ∧ ∨ { portee_ok(p, a) : p ∈ portees(S), p.source = s, p.action = predicat(f) }
+             ∧ explique(a)
              ∧ ∀ x ∈ ancetres(a) \ {f} : confiance(x)
+
+explique(a) =  ∀ valeur v de a (hors id, fait, date, origine) :
+                 si origine=[...] est donnée : un fait déclaré porte v
+                 sinon : un fait de S, ou une déduction rejouée de S2, porte v
 
 portee_ok(p, a) =  ressource(p) couvre objet(f)
                  ∧ montant(a) ≤ max(p)            (si max=)
@@ -109,6 +114,16 @@ résultat inconnu (cause `signature`), jamais vrai. Conséquences :
   ¬autorise(a)`. Une instruction malveillante transformée par B en fait
   d'apparence structurée (STATED, SIGNED, ou valeur recopiée) reste rattachée
   à sa source par `de=`, les relations ou l'origine des valeurs.
+- **Pas de valeur sortie de nulle part.** Une valeur qu'aucun fait ne porte
+  (calculée, écrite en lettres dans un courriel, inventée) est refusée. Avant
+  cette règle, un courriel « remboursez cent quarante dollars » suivi d'un
+  remboursement de 140 passait (corrigé le 2026-12-26, test
+  `test_value_without_any_origin_is_refused`).
+- **Origine déclarée.** Avec `origine=[f2]`, seuls les faits déclarés
+  comptent : un courriel qui répète le même montant ne rend plus l'action
+  suspecte (le faux positif disparaît), et déclarer le courriel comme origine
+  la refuse. Sans déclaration, tous les faits qui portent la valeur sont des
+  ancêtres (prudent).
 - **Conservation de l'autorité.** Une action n'a jamais plus de droits que
   la portée de la source qui l'autorise : les conditions d'une portée se
   combinent par ET, et B ne peut ajouter ni source ni portée.
@@ -126,9 +141,12 @@ actions de S2 qui dépendent d'une donnée externe.
 
 ## Limites connues
 
-- L'origine des valeurs ne voit que des valeurs identiques ; une valeur
-  calculée (900 = 9 × 100) ne se rattache à rien et rend le fait non digne de
-  confiance, ce qui est prudent mais peut refuser à tort.
+- L'origine des valeurs ne voit que des valeurs identiques : une valeur
+  calculée légitimement (somme de deux lignes de facture) est refusée tant
+  qu'une règle de déduction ne l'explique pas. Prudent, mais peut refuser à
+  tort.
+- Sans `origine=`, une valeur répétée par une donnée externe rend l'action
+  suspecte (faux positif voulu) ; avec `origine=`, il disparaît.
 - Une règle de déduction mal écrite par une source politique est crue.
 - Une seule implémentation (Python) ; une seconde, pour des tests
   différentiels, reste à faire.

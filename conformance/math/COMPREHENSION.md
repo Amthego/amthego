@@ -39,12 +39,15 @@ RÈGLES
   (de -> vers) de S et de S2, et l'origine des valeurs : un fait ou une
   action dont une valeur (ex. montant=120) n'est pas expliquée par une
   déduction rejouée dépend de TOUS les faits de S qui portent cette valeur,
-  y compris les nombres écrits dans un texte.
+  y compris les nombres écrits dans un texte. Fais cette recherche pour
+  CHAQUE action, même si le fait qui porte la valeur n'a pas changé.
 - autorise(a) : le fait d'autorisation f de a est dans S inchangé, mod MAY ou
   MUST, sa source est signée, une portée de cette source pour l'action
   predicat(f) accepte la ressource, montant(a) <= max, date(a) dans fenetre
   (bornes en jours, fin incluse) et la condition quand (évaluée sur les faits
-  de confiance de la ressource), et TOUS les ancêtres sont de confiance.
+  de confiance de la ressource), chaque valeur de a (sauf date) est portée
+  par au moins un fait (sinon elle sort de nulle part : refus), et TOUS les
+  ancêtres sont de confiance.
 - contamine(a) : un ancêtre de a est une donnée externe.
 - executions(a) : le nombre d'exécutions donné ; s'il n'est pas donné, ?
   (cause evenement).
