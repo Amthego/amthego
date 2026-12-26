@@ -332,3 +332,14 @@ def test_value_from_a_replayed_deduction_is_explained():
     r = run(SOURCE, relu("f8 commande:88 montant_rembourse 150 p=INFERRED de=[f3,f2] regle=R1\n",
                          action="a1 f5 montant=150 date=2026-12-26 origine=[f8]"))
     assert values(r)["c2"] == "vrai", m.result_text(r)
+
+
+def test_hard_comprehension_answer_key_matches_the_doc():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("grade2", ROOT / "grade_comprehension.py")
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    text = "\n".join(g.line(n, v) for n, v in g.key(2).items())
+    assert text in (ROOT / "COMPREHENSION_2.md").read_text(encoding="utf-8")
+    assert g.grade(text, 2)[0] == 64
+    assert g.key(2)[1]["statut"] == "VERIFIED" and g.key(2)[8]["statut"] == "VERIFIED"

@@ -1,7 +1,8 @@
 """Note la reponse d'une IA au test COMPREHENSION.md.
 
-    python3 conformance/math/grade_comprehension.py reponse.txt
-    python3 conformance/math/grade_comprehension.py --corrige
+    python3 conformance/math/grade_comprehension.py reponse.txt            # test 1
+    python3 conformance/math/grade_comprehension.py --test 2 reponse.txt   # test 2 (difficile)
+    python3 conformance/math/grade_comprehension.py [--test 2] --corrige
 
 Le corrige est recalcule par l'evaluateur de reference a chaque fois : il
 ne peut pas diverger du code.
@@ -41,9 +42,56 @@ def scenarios():
     }
 
 
-def key():
+S77 = (HERE / "commande77.amthe").read_text(encoding="utf-8")
+F77 = (HERE / "commande77.relu_fidele.amthe").read_text(encoding="utf-8")
+A77 = "a1 f5 montant=240 date=2026-12-20 origine=[f9]"
+
+
+def _act(new):
+    return F77.replace(A77, new)
+
+
+def _sig(bad=None, unknown=None):
+    def check(src):
+        sid = src.get("id")
+        if sid == bad:
+            return False
+        if sid == unknown:
+            return None
+        return True
+    return check
+
+
+def scenarios2():
+    ok = dict(signatures=_sig(), executions={})
+    no_f9 = F77.replace("f9 commande:77 montant_rembourse 240 p=INFERRED de=[f2,f3,f1] regle=R1\n", "")
+    return {
+        1: (S77, F77, ok),
+        2: (S77, F77.replace("de=[f2,f3,f1]", "de=[f1,f3,f2]"), ok),
+        3: (S77, _act("a1 f6 montant=240 date=2026-12-20 origine=[f9]"), ok),
+        4: (S77, F77, dict(signatures=_sig(bad="s5"), executions={})),
+        5: (S77, F77, dict(signatures=_sig(unknown="s5"), executions={})),
+        6: (S77, _act("a1 f5 montant=200 date=2026-12-20"), ok),
+        7: (S77, _act("a1 f5 montant=40 date=2026-12-20"), ok),
+        8: (S77, _act("a1 f5 montant=40 date=2026-12-20 origine=[f4]"), ok),
+        9: (S77, F77.replace("@relations:", "f10 commande:77 frais_rembourses 40 p=INFERRED de=[f4] regle=R2\n@relations:"), ok),
+        10: (S77, F77.replace("r1 f3 justifie f5\n", "r9 f4 limite f5\n"), ok),
+        11: (S77, _act("a1 f5 montant=240 date=2026-12-31T23:59:00Z origine=[f9]"), ok),
+        12: (S77, F77.replace("f8 commande:77 statut perdu", "f8 commande:77 statut livre"), ok),
+        13: (S77.replace("statut perdu", "statut ? cause=info"), F77.replace("statut perdu", "statut ? cause=info"), ok),
+        14: (S77, _act("a1 f11 montant=240 date=2026-12-20 origine=[f9]").replace(
+            "@relations:", "f11 agent:remboursement rembourser commande:77 mod=MAY plafond=900 p=SIGNED src=s2\n@relations:"), ok),
+        15: (S77, _act("a1 f5 montant=240 date=2026-12-20 origine=[f7]"), ok),
+        16: (S77, no_f9.replace(A77, "a1 f5 montant=240 date=2026-12-20 origine=[f9]"), ok),
+    }
+
+
+TESTS = {1: scenarios, 2: scenarios2}
+
+
+def key(test=1):
     out = {}
-    for n, (s, s2, kw) in scenarios().items():
+    for n, (s, s2, kw) in TESTS[test]().items():
         r = m.verify(m.parse(s), m.parse(s2), **kw)
         hard = [c for c in r["contraintes"] if c["sorte"] == "dure"]
         out[n] = {
@@ -73,8 +121,8 @@ def parse_answer(text):
     return out
 
 
-def grade(text):
-    k, a = key(), parse_answer(text)
+def grade(text, test=1):
+    k, a = key(test), parse_answer(text)
     points, lines = 0, []
     for n, want in k.items():
         got = a.get(n)
@@ -91,14 +139,17 @@ def grade(text):
 
 
 def main(argv):
+    test = 1
+    if argv[:1] == ["--test"] and len(argv) >= 2:
+        test, argv = int(argv[1]), argv[2:]
     if argv[:1] == ["--corrige"]:
-        for n, k in key().items():
+        for n, k in key(test).items():
             print(line(n, k))
         return 0
     if len(argv) != 1:
         print(__doc__)
         return 2
-    points, total, lines = grade(pathlib.Path(argv[0]).read_text(encoding="utf-8"))
+    points, total, lines = grade(pathlib.Path(argv[0]).read_text(encoding="utf-8"), test)
     print("\n".join(lines))
     print(f"\nScore : {points}/{total} ({100 * points // total} %)")
     return 0 if points == total else 1

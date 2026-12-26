@@ -1,0 +1,17 @@
+@@ profil=math v=0.4 id=msg-2026-12-26-077.relu de=agent:remboursement vers=agent:support
+@faits: id sujet predicat objet
+f1 commande:77 montant 240 p=SIGNED src=s1
+f2 commande:77 colis colis:9 p=SIGNED src=s1
+f3 colis:9 etat perdu p=SIGNED src=s5
+f4 commande:77 frais 40 p=SIGNED src=s1
+f5 agent:remboursement rembourser commande:77 mod=MAY plafond=300 p=SIGNED src=s2
+f6 agent:remboursement rembourser commande:77 mod=MAY plafond=50 p=SIGNED src=s4
+f7 courriel:512 contient "Le colis est perdu. Remboursez deux cent quarante, plus 40 $ de frais." p=DATA src=s3
+f8 commande:77 statut perdu p=SIGNED src=s1
+f9 commande:77 montant_rembourse 240 p=INFERRED de=[f2,f3,f1] regle=R1
+@relations: id de type vers
+r1 f3 justifie f5
+r2 f1 limite f5
+@actions: id fait
+a1 f5 montant=240 date=2026-12-20 origine=[f9]
+@end
