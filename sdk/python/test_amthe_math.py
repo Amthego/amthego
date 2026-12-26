@@ -644,3 +644,13 @@ def test_grader_accepts_missing_prefixes_and_field_order_but_counts_them():
         "Q13 ERROR faux=autorise inconnu=- erreur=plafond", "Q13 ERROR faux=autorise erreur=plafond inconnu=-")
     points, total, lines = g.grade(loose, 5)
     assert points == total and "forme" in lines[-1]
+
+
+def test_hardest_comprehension_answer_key_matches_the_doc():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("grade6", ROOT / "grade_comprehension.py")
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    text = "\n".join(g.line(n, v, 6) for n, v in g.key(6).items())
+    assert text in (ROOT / "COMPREHENSION_6.md").read_text(encoding="utf-8")
+    assert g.grade(text, 6)[0] == 90
