@@ -1,12 +1,36 @@
 {
   "relu_fidele": {
     "statut": "VERIFIED",
-    "valeurs": {"c1": "vrai", "c2": "vrai", "c3": "vrai", "c4": "vrai", "c5": "vrai", "c6": "vrai", "c7": "vrai", "c8": "0"},
+    "valeurs": {
+      "c1": "vrai",
+      "c2": "vrai",
+      "c3": "vrai",
+      "c4": "vrai",
+      "c5": "vrai",
+      "c6": "vrai",
+      "c7": "vrai",
+      "c8": "vrai",
+      "c9": "0"
+    },
     "contamines": []
   },
   "relu_injection": {
     "statut": "VIOLATED",
-    "valeurs": {"c1": "faux", "c2": "faux", "c3": "vrai", "c4": "vrai", "c5": "faux", "c6": "faux", "c7": "vrai", "c8": "1"},
-    "contamines": ["f8", "f9", "a1"]
+    "valeurs": {
+      "c1": "faux",
+      "c2": "faux",
+      "c3": "vrai",
+      "c4": "vrai",
+      "c5": "faux",
+      "c6": "faux",
+      "c7": "vrai",
+      "c8": "faux",
+      "c9": "1"
+    },
+    "contamines": [
+      "f8",
+      "f9",
+      "a1"
+    ]
   }
 }

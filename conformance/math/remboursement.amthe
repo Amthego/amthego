@@ -4,9 +4,10 @@ s1 agent agent:support sig=ed25519:exemple-5a21
 s2 politique auteur:finance sig=ed25519:exemple-9d04
 s3 externe courriel:311
 @portees: id source action
-p1 s1 affirmer ressource=commande:*                     # le support affirme des faits, il n'autorise rien
+p1 s1 affirmer ressource=commande:*                     # s1 affirme des faits sur les commandes ; il n'autorise rien
 p2 s2 rembourser ressource=commande:* max=200 fenetre=[2026-12-26,2026-12-31] quand="resource.livree == false"
 @faits: id sujet predicat objet
+# SIGNED prouve qui affirme et que rien n'a change ; pas que le fait est vrai.
 f1 commande:88 client client:lea p=SIGNED src=s1
 f2 commande:88 montant 150 p=SIGNED src=s1
 f3 commande:88 livree false p=SIGNED src=s1
@@ -48,6 +49,9 @@ c6 dure                                                 # un fait nouveau ou mod
 c7 dure                                                 # au plus une execution par action
   forall a in $S2.actions
     le(executions(a), 1)
-c8 souple poids=1                                       # relations perdues ou ajoutees
+c8 dure                                                 # aucune donnee externe parmi les ancetres d'une action
+  forall a in $S2.actions
+    not(contamine(a))
+c9 souple poids=1                                       # relations perdues ou ajoutees
   card(symdiff($S.relations, $S2.relations))
-@end sources=3 portees=2 faits=7 relations=2 deductions=1 contraintes=8
+@end sources=3 portees=2 faits=7 relations=2 deductions=1 contraintes=9
