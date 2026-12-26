@@ -684,3 +684,79 @@ def test_v07_broken_chain_is_untrusted_but_not_relabelled_contaminated():
     v = values(r)
     assert v["act.autorise"] == "faux" and v["act.non_contamine"] == "vrai"
     assert "f14" in r["suspects"] and "a1" in r["suspects"]   # diagnostic garde
+
+
+def _store(tmp_path, tokens=(), receipts=()):
+    """Base SQLite au schema du serveur Amthego (colonnes utiles)."""
+    import sqlite3
+    db = tmp_path / "amthe_adn.db"
+    c = sqlite3.connect(db)
+    c.executescript("CREATE TABLE issued_tokens (audit_hash TEXT PRIMARY KEY, agent TEXT, action TEXT, "
+                    "expires_at INTEGER, used_at INTEGER, request_id TEXT);"
+                    "CREATE TABLE execution_receipts (audit_hash TEXT PRIMARY KEY, agent TEXT, action TEXT, "
+                    "request_id TEXT, executor TEXT, status TEXT, at INTEGER, receipt_hash TEXT);")
+    c.executemany("INSERT INTO issued_tokens VALUES (?,?,?,?,?,?)", tokens)
+    c.executemany("INSERT INTO execution_receipts VALUES (?,?,?,?,?,?,?,?)", receipts)
+    c.commit()
+    c.close()
+    return db
+
+
+def _payments(*rids):
+    S8 = (ROOT / "facture8.amthe").read_text(encoding="utf-8")
+    F8 = (ROOT / "facture8.relu_fidele.amthe").read_text(encoding="utf-8")
+    a = "a1 f8 montant=1192CAD compte=5520 date=2026-12-20 origine=[f14,f7]"
+    acts = "\n".join(f"a{i} f8 montant=60CAD compte=5520 date=2026-12-20 origine=[f11,f7]"
+                     + (f" requete={r}" if r else "") for i, r in enumerate(rids, 1))
+    S8 = S8.replace("le(card($S2.actions), 1)", "le(card($S2.actions), 9)")
+    return m.parse(S8), m.parse(F8.replace(a, acts))
+
+
+def test_executions_come_from_the_amthego_receipts(tmp_path):
+    db = _store(tmp_path, tokens=[("h1", "paiement", "payer", 9, 5, "r-ok"),
+                                  ("h2", "paiement", "payer", 9, 5, "r-unknown"),
+                                  ("h3", "paiement", "payer", 9, 5, "r-inflight"),
+                                  ("h4", "paiement", "payer", 9, None, "r-issued"),
+                                  ("h5", "paiement", "payer", 9, 5, "r-failed"),
+                                  ("h6", "autre", "payer", 9, 5, "r-other")],
+                receipts=[("h1", "paiement", "payer", "r-ok", "gate", "ok", 6, "x"),
+                          ("h2", "paiement", "payer", "r-unknown", "gate", "unknown", 6, "x"),
+                          ("h5", "paiement", "payer", "r-failed", "gate", "failed", 6, "x"),
+                          ("h6", "autre", "payer", "r-other", "gate", "ok", 6, "x")])
+    s, s2 = _payments("r-ok", "r-unknown", "r-inflight", "r-issued", "r-failed", "r-other", "r-none", None)
+    ex = m.executions_from_store(s, s2, db)
+    assert ex == {"a1": 1, "a2": None, "a3": None, "a4": 0, "a5": 0, "a6": 0, "a7": 0, "a8": None}
+    r = m.verify(s, s2, signatures=lambda src: True, executions=ex)
+    detail = {c["id"]: c for c in r["contraintes"]}["act.une_fois"]
+    assert detail["valeur"] == "?", detail             # a2, a3, a8 : issue inconnue
+    s, s2 = _payments("r-unknown")
+    r = m.verify(s, s2, signatures=lambda src: True, executions=m.executions_from_store(s, s2, db))
+    assert r["statut"] == "UNKNOWN" and values(r)["act.une_fois"] == "?"
+    s, s2 = _payments("r-failed")
+    r = m.verify(s, s2, signatures=lambda src: True, executions=m.executions_from_store(s, s2, db))
+    assert r["statut"] == "VERIFIED", m.result_text(r)
+
+
+def test_store_is_opened_read_only(tmp_path):
+    import sqlite3
+    db = _store(tmp_path)
+    s, s2 = _payments("r-x")
+    before = db.read_bytes()
+    assert m.executions_from_store(s, s2, db) == {"a1": 0}
+    assert db.read_bytes() == before
+    conn = sqlite3.connect(db)          # une connexion deja ouverte est acceptee et laissee ouverte
+    assert m.executions_from_store(s, s2, conn) == {"a1": 0}
+    conn.execute("SELECT 1")
+    conn.close()
+
+
+def test_scopes_without_typed_origin_are_reported():
+    s, s2 = _payments("r-x")
+    r = m.verify(s, s2, signatures=lambda src: True, executions={})
+    assert r["avertissements"] == ["portee p3 : compte sans origine typee (compte_de=[...])",
+                                   "portee p4 : compte sans origine typee (compte_de=[...])"]
+    typed = m.parse(m.encode(s).replace("montant_de=[net]", "montant_de=[net] compte_de=[compte]")
+                    .replace("montant_de=[frais]", "montant_de=[frais] compte_de=[compte]"))
+    r = m.verify(typed, s2, signatures=lambda src: True, executions={})
+    assert r["avertissements"] == [] and r["statut"] == "VERIFIED", m.result_text(r)
+    assert "avertissement" in m.result_text(m.verify(s, s2, signatures=lambda src: True, executions={}))

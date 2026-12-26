@@ -199,18 +199,43 @@ inconnue ; sinon `VERIFIED` ; `ERROR` si l'évaluation échoue. La perte est
 la somme des contraintes souples × poids. `contamines` liste les faits et
 actions de S2 qui dépendent d'une donnée externe.
 
+## Registre Amthego : `executions(a)` (v0.7)
+
+`executions_from_store(S, S2, db)` tire le nombre d'exécutions des reçus du
+serveur Amthego (tables `issued_tokens` et `execution_receipts`), au lieu de
+le recevoir de l'appelant. Une action s'y relie par `requete=<request_id>`
+(le `request_id` du jeton ; ce n'est pas une valeur, il n'a pas besoin
+d'origine) et par l'agent sujet de son fait d'autorisation (`agent:paiement`
+→ `paiement`). Pour chaque (agent, request_id) : reçu `ok` → 1 ; reçu
+`unknown`, ou jeton consommé sans reçu → inconnu (`evenement`) ; aucun jeton
+ou seulement des échecs → 0 ; action sans `requete=` → inconnu. Ce sont les
+règles du serveur (`already_executed`, `execution_unknown`, réessai permis
+après `failed`), vérifiées contre le vrai serveur
+(`test_amthe_math_store_live.py`). `db` : chemin du fichier SQLite (ouvert en
+lecture seule) ou une connexion ouverte (sqlite3, psycopg).
+
+## Avertissements (v0.7)
+
+Le résultat porte `avertissements` : chaque portée dont l'action sert à une
+action de S2, et qui laisse une valeur de cette action (`montant=`,
+`compte=`...) sans `<champ>_de=`. Ce n'est pas une erreur : la portée accepte
+alors toute origine de confiance, y compris le bon nombre venu du mauvais
+fait.
+
 ## Limites connues
 
+- **Vérité.** Une source signée qui ment est crue : une signature dit qui
+  parle, pas que c'est vrai. AMTHE Math vérifie la cohérence et la
+  provenance, pas le monde.
+- **Règles.** Une règle de déduction mal écrite par une source politique est
+  crue.
+- **Origine typée facultative.** Une portée sans `<champ>_de=` accepte le bon
+  nombre venu du mauvais fait ; c'est signalé dans `avertissements`, pas
+  refusé.
 - L'origine des valeurs ne voit que des valeurs identiques : une valeur
-  calculée (somme de deux lignes de facture) doit l'être par une règle de
-  déduction qui calcule (`add`, `sub`, `mul`, `min`, `max`), sinon elle est
-  refusée.
-- Sans `origine=`, une valeur répétée par une donnée externe rend l'action
-  suspecte (faux positif voulu) ; avec `origine=`, il disparaît.
-- Une règle de déduction mal écrite par une source politique est crue.
-- Une seule implémentation (Python) ; une seconde, pour des tests
-  différentiels, reste à faire.
-- `executions(a)` est encore fourni par l'appelant ; il doit venir du
-  registre des jetons consommés du serveur Amthego (pas encore branché).
-- Le module `amthe_math` et ses modules ne sont pas encore dans le paquet
-  PyPI (expérimental).
+  calculée doit l'être par une règle de déduction qui calcule (`add`, `sub`,
+  `mul`, `min`, `max`), sinon elle est refusée.
+- Une seule implémentation (Python) ; une seconde, indépendante, pour des
+  tests différentiels, reste à faire.
+- Le module est dans le paquet Python (`amthe_math`, `amthe_math_modules`)
+  mais reste expérimental ; il n'est pas encore publié sur PyPI.

@@ -39,7 +39,7 @@ DEPEND_TYPES = ("justifie", "limite", "bloque", "permet")
 # Champs d'un fait qui ne sont pas des valeurs (meta-donnees).
 META = {"id", "sujet", "predicat", "mod", "t", "p", "src", "cause", "de", "regle", "origine"}
 # Champs d'une action qui ne sont pas des valeurs a expliquer.
-ACTION_META = ("id", "fait", "date", "origine")
+ACTION_META = ("id", "fait", "date", "origine", "requete")
 CAUSES = ("info", "evenement", "signature")
 
 SECTIONS = {
@@ -2106,7 +2106,10 @@ class _Eval:
             raise MathError("executions : une action attendue")
         if self.ctx.executions is None:
             return Unknown(frozenset({"evenement"}))
-        return Decimal(int(self.ctx.executions.get(v.obj.get("id"), 0)))
+        n = self.ctx.executions.get(v.obj.get("id"), 0)
+        if n is None:   # le registre ne peut pas trancher (execution en vol, issue inconnue)
+            return Unknown(frozenset({"evenement"}))
+        return Decimal(int(n))
 
 
 def _sym(v):
@@ -2118,14 +2121,15 @@ def _sym(v):
 
 def verify(s: Message, s2: Message | None = None, *,
            signatures: Callable[[Row], bool | None] | None = None,
-           executions: dict[str, int] | None = None,
+           executions: dict[str, int | None] | None = None,
            now: str | None = None) -> dict[str, Any]:
     """Verifie les contraintes de S (sur S et sa reecriture S2).
 
     signatures(source) -> True / False / None (None : pas verifiable). Sans
     verificateur, toute signature est inconnue : rien n'est VERIFIED.
-    executions : {id d'action: nombre d'executions} ; absent : inconnu
-    (cause evenement). now : date de reference des actions sans date=.
+    executions : {id d'action: nombre d'executions, ou None si inconnu} ;
+    absent : inconnu (cause evenement). Voir executions_from_store pour le
+    tirer des recus du serveur Amthego. now : date de reference des actions sans date=.
 
     Statut : VIOLATED si une contrainte dure est fausse ; sinon UNKNOWN si
     une est inconnue ; sinon VERIFIED. ERROR si l'evaluation echoue (ferme :
@@ -2203,10 +2207,12 @@ def verify(s: Message, s2: Message | None = None, *,
         for a in s2.actions:
             if contaminated(ctx, _Ref(a, "S2")) is True:
                 contamines.append(a.get("id"))
+    avertissements = untyped_scopes(s, s2) if _v07(ctx) else []
     count = {k: sum(1 for r in results if r["sorte"] == "dure" and r["valeur"] == v)
              for k, v in (("reussis", "vrai"), ("violes", "faux"), ("indetermines", "?"), ("erreurs", "erreur"))}
     return {"statut": statut, **count, "perte": str(perte.normalize() if perte else 0),
-            "contraintes": results, "contamines": contamines, "suspects": suspects, "version": VERSION}
+            "contraintes": results, "contamines": contamines, "suspects": suspects,
+            "avertissements": avertissements, "version": VERSION}
 
 
 def result_text(r: dict[str, Any]) -> str:
@@ -2225,6 +2231,8 @@ def result_text(r: dict[str, Any]) -> str:
             lines.append(f"    {_cell_text(d)}")
     if r["contamines"]:
         lines.append(f"  contamines {_cell_text(r['contamines'])}")
+    for w in r.get("avertissements", []):
+        lines.append(f"  avertissement {w}")
     if r.get("suspects"):
         lines.append(f"  suspects {_cell_text(r['suspects'])}  # diagnostic v0.7, sans effet sur le statut")
     return "\n".join(lines) + "\n"
@@ -2252,3 +2260,95 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# ------------------------------------------------------------------ avertissements
+
+_UNTYPED_IGNORED = ("id", "fait", "date", "origine", "requete")
+
+
+def untyped_scopes(s: Message, s2: Message | None = None) -> list[str]:
+    """Portees qui laissent passer le bon nombre venu du mauvais fait.
+
+    Pour chaque portee dont l'action est celle d'une action de S2, chaque
+    valeur de l'action (montant=, compte=, ...) sans `<champ>_de=` dans la
+    portee est signalee. Ce n'est pas une erreur (une portee peut vouloir
+    accepter toute origine de confiance), mais c'est le trou du test 6, Q5 :
+    un taux horaire accepte comme montant."""
+    out = []
+    if s2 is None:
+        return out
+    by_action = {}
+    for a in s2.actions:
+        f = s2.fact(a.get("fait")) or s.fact(a.get("fait"))
+        if f is None:
+            continue
+        fields = [k for k in a.cells if k not in _UNTYPED_IGNORED]
+        by_action.setdefault(str(f.predicat), set()).update(fields)
+    for p in s.portees:
+        fields = by_action.get(str(p.get("action")), ())
+        missing = sorted(k for k in fields if f"{k}_de" not in p.cells)
+        if missing:
+            out.append(f"portee {p.get('id')} : {', '.join(missing)} sans origine typee "
+                       f"({', '.join(k + '_de=[...]' for k in missing)})")
+    return out
+
+
+# ------------------------------------------------------------------ registre Amthego
+
+def _agent_name(subject: Any) -> str:
+    t = str(subject)
+    return t.split(":", 1)[1] if t.startswith("agent:") else t
+
+
+def executions_from_store(s: Message, s2: Message, db: Any, *,
+                          agent_of: Callable[[Any], str] = _agent_name) -> dict[str, int | None]:
+    """Nombre d'executions de chaque action de S2, tire des recus du serveur
+    Amthego (tables issued_tokens et execution_receipts), au lieu d'etre
+    fourni par l'appelant.
+
+    Une action se relie au serveur par `requete=<request_id>` (le request_id
+    du jeton) et par l'agent sujet de son fait d'autorisation (agent:paiement
+    -> paiement). Pour chaque (agent, request_id) :
+
+    - un recu `ok`                              -> 1 (deja executee) ;
+    - un recu `unknown`, ou un jeton consomme
+      sans recu (execution en vol)              -> None (inconnu, evenement) ;
+    - aucun jeton, ou seulement des echecs      -> 0 ;
+    - action sans requete= ou sans agent        -> None (ferme : on ne
+      devine pas a quelle execution elle correspond).
+
+    Ce sont les memes regles que le serveur (already_executed,
+    execution_unknown, reessai permis apres failed). `db` : chemin du fichier
+    SQLite du serveur (ouvert en lecture seule), ou une connexion DB-API
+    deja ouverte (sqlite3, ou psycopg pour le backend PostgreSQL)."""
+    import sqlite3
+    own = not hasattr(db, "cursor")
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True) if own else db
+    ph = "?" if isinstance(conn, sqlite3.Connection) else "%s"
+    q_receipt = (f"SELECT status FROM execution_receipts WHERE agent = {ph} AND request_id = {ph} "
+                 "AND status IN ('ok', 'unknown') ORDER BY status = 'ok' DESC LIMIT 1")
+    q_open = (f"SELECT 1 FROM issued_tokens t WHERE t.agent = {ph} AND t.request_id = {ph} "
+              "AND t.used_at IS NOT NULL AND NOT EXISTS "
+              "(SELECT 1 FROM execution_receipts r WHERE r.audit_hash = t.audit_hash) LIMIT 1")
+    out: dict[str, int | None] = {}
+    try:
+        cur = conn.cursor()
+        for a in s2.actions:
+            aid, rid = a.get("id"), a.get("requete")
+            f = s2.fact(a.get("fait")) or s.fact(a.get("fait"))
+            if not isinstance(rid, str) or f is None:
+                out[aid] = None
+                continue
+            agent = agent_of(f.sujet)
+            cur.execute(q_receipt, (agent, rid))
+            row = cur.fetchone()
+            if row is not None:
+                out[aid] = 1 if row[0] == "ok" else None
+                continue
+            cur.execute(q_open, (agent, rid))
+            out[aid] = None if cur.fetchone() is not None else 0
+    finally:
+        if own:
+            conn.close()
+    return out
