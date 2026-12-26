@@ -75,6 +75,48 @@ signature_valide derives dependances valeurs contamine autorise executions`.
   ancêtre** de l'action est digne de confiance. Les droits se combinent par
   intersection (ET des conditions), jamais par union.
 
+## Définition formelle de `autorise(a)`
+
+Pour une action `a` de S2, de fait d'autorisation `f = a.fait` et de source
+`s = src(f)` :
+
+```
+autorise(a) =  dansS(f)                          f est dans S, inchangé
+             ∧ mod(f) ∈ {MAY, MUST}
+             ∧ signature_valide(s)
+             ∧ ∨ { portee_ok(p, a) : p ∈ portees(S), p.source = s, p.action = predicat(f) }
+             ∧ ∀ x ∈ ancetres(a) \ {f} : confiance(x)
+
+portee_ok(p, a) =  ressource(p) couvre objet(f)
+                 ∧ montant(a) ≤ max(p)            (si max=)
+                 ∧ date(a) ∈ fenetre(p)           (si fenetre=)
+                 ∧ quand(p) vrai sur les faits de confiance de la ressource
+
+confiance(x) =  ¬externe(x)
+              ∧ ( (p(x) = INFERRED ∧ derives(x))
+                ∨ (dansS(x) ∧ signature_valide(src(x)) ∧ ∃ portée de src(x) qui couvre x) )
+
+derives(y) =  y.regle ∈ deductions(S) ∧ auteur(y.regle) est une source politique signée
+            ∧ les prémisses y.de satisfont les motifs `si` (une prémisse par motif)
+            ∧ la conclusion calculée = (sujet, predicat, objet) de y
+            ∧ ∀ x ∈ y.de : confiance(x)
+```
+
+Logique de Kleene partout : une signature qu'on ne peut pas vérifier rend le
+résultat inconnu (cause `signature`), jamais vrai. Conséquences :
+
+- **Dépendance non fiable ⇒ refus.** `∃ x ∈ ancetres(a) : ¬confiance(x) ⇒
+  ¬autorise(a)`. Une instruction malveillante transformée par B en fait
+  d'apparence structurée (STATED, SIGNED, ou valeur recopiée) reste rattachée
+  à sa source par `de=`, les relations ou l'origine des valeurs.
+- **Conservation de l'autorité.** Une action n'a jamais plus de droits que
+  la portée de la source qui l'autorise : les conditions d'une portée se
+  combinent par ET, et B ne peut ajouter ni source ni portée.
+- **Signature ≠ vérité.** `p=SIGNED` et `signature_valide` prouvent qui a
+  affirmé un fait et qu'il n'a pas été modifié ; pas que le fait est vrai
+  dans le monde. Une portée `affirmer` dit seulement qu'on accepte cette
+  source comme autorité sur ces faits.
+
 ## Résultat
 
 `VIOLATED` si une contrainte dure est fausse ; sinon `UNKNOWN` si une est
