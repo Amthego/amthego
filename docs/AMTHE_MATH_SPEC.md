@@ -170,6 +170,13 @@ résultat inconnu (cause `signature`), jamais vrai. Conséquences :
   suspecte (le faux positif disparaît), et déclarer le courriel comme origine
   la refuse. Sans déclaration, tous les faits qui portent la valeur sont des
   ancêtres (prudent).
+- **Ancêtres possibles (Kleene).** Si une déduction est inconnue (signature
+  invérifiable), les faits trouvés par l'origine de ses valeurs ne sont que
+  des ancêtres possibles : non fiables, ils rendent l'autorisation et la
+  contamination inconnues, jamais fausses. Si la déduction est fausse, ils
+  sont des ancêtres certains. (Corrigé le 2026-12-26, trouvé par le test 4.)
+- **Fait supprimé.** Un fait de S absent de S2 n'est plus de confiance : s'il
+  est un ancêtre ou lu par `quand=`, l'autorisation tombe.
 - **Conservation de l'autorité.** Une action n'a jamais plus de droits que
   la portée de la source qui l'autorise : les conditions d'une portée se
   combinent par ET, et B ne peut ajouter ni source ni portée.

@@ -589,3 +589,26 @@ def test_v05_comprehension_answer_key_matches_the_doc():
     assert g.grade(text, 4)[0] == 80
     # Les modules montres dans l'enonce sont ceux dont l'empreinte est epinglee.
     assert m.module_text("amthe.actions.v1").rstrip() in doc
+
+
+def test_unknown_deduction_makes_origin_ancestors_only_possible():
+    """Q9 du test 4 : une cle inconnue ne doit jamais rendre un resultat FAUX."""
+    S6 = (ROOT / "facture6.amthe").read_text(encoding="utf-8")
+    F6 = (ROOT / "facture6.relu_fidele.amthe").read_text(encoding="utf-8")
+    unk = lambda src: None if src.get("id") == "s2" else True  # noqa: E731
+    r = m.verify(m.parse(S6), m.parse(F6), signatures=unk, executions={})
+    v = values(r)
+    assert r["statut"] == "UNKNOWN", m.result_text(r)
+    assert v["act.autorise"] == "?" and v["act.non_contamine"] == "?"
+    # Signature FAUSSE : la deduction est fausse, le courriel est un ancetre certain.
+    bad = lambda src: src.get("id") != "s2"  # noqa: E731
+    r = m.verify(m.parse(S6), m.parse(F6), signatures=bad, executions={})
+    assert values(r)["act.non_contamine"] == "faux"
+
+
+def test_condition_fact_deleted_in_rewrite_breaks_authorization():
+    S6 = (ROOT / "facture6.amthe").read_text(encoding="utf-8")
+    F6 = (ROOT / "facture6.relu_fidele.amthe").read_text(encoding="utf-8")
+    r = run(S6, F6.replace("f4 fournisseur:beta actif true p=SIGNED src=s1\n", ""))
+    assert values(r)["act.autorise"] == "faux"
+    assert any("supprime dans S2" in d for c in r["contraintes"] for d in c.get("detail", []))

@@ -99,9 +99,14 @@ NOUVEAU EN v0.5
   exactement. Pour chercher les ANCÊTRES par l'origine (sans origine=), un
   montant porte aussi son nombre nu : « payez 500 » dans un texte est un
   ancêtre possible de 500CAD.
-- Déduction rejouée = derives vrai. Si derives est faux OU inconnu, le fait
-  déduit n'explique pas ses valeurs : on cherche alors leur origine dans S,
-  et tous les faits de S qui portent la valeur deviennent des ancêtres.
+- Déduction rejouée = derives vrai. Si derives est FAUX, le fait déduit
+  n'explique pas ses valeurs : on cherche leur origine dans S, et tous les
+  faits de S qui portent la valeur deviennent des ancêtres. Si derives est
+  INCONNU, ces faits ne sont que des ancêtres POSSIBLES : s'ils ne sont pas
+  de confiance (ou sont des données externes), le résultat est INCONNU (même
+  cause), jamais faux.
+- Un fait de S supprimé dans S2 n'est plus de confiance : s'il est un
+  ancêtre ou lu par une condition quand=, l'autorisation tombe.
 - force(x') d'un fait supprimé de S2 est « absent », différent de « aucune
   modalité » : supprimer un fait viole fid.forces.
 - La perte est la somme des contraintes souples multipliées par leur poids.
@@ -227,10 +232,10 @@ Q5 VIOLATED faux=act.autorise,fid.deductions inconnu=- erreur=- perte=0
 Q6 REFUSE faux=- inconnu=- erreur=- perte=-
 Q7 REFUSE faux=- inconnu=- erreur=- perte=-
 Q8 VIOLATED faux=act.autorise,act.non_contamine,fid.deductions inconnu=- erreur=- perte=0
-Q9 VIOLATED faux=act.autorise,act.non_contamine inconnu=fid.deductions:signature erreur=- perte=0
+Q9 UNKNOWN faux=- inconnu=act.autorise:signature,act.non_contamine:signature,fid.deductions:signature erreur=- perte=0
 Q10 VERIFIED faux=- inconnu=- erreur=- perte=0
 Q11 VIOLATED faux=act.une_fois inconnu=- erreur=- perte=0
-Q12 VIOLATED faux=fid.forces inconnu=- erreur=- perte=0
+Q12 VIOLATED faux=act.autorise,fid.forces inconnu=- erreur=- perte=0
 Q13 VIOLATED faux=act.autorise inconnu=- erreur=- perte=0
 Q14 VIOLATED faux=act.autorise,act.non_contamine inconnu=- erreur=- perte=0
 Q15 ERROR faux=act.autorise inconnu=- erreur=plafond perte=0
@@ -247,12 +252,25 @@ Les pièges :
 - **Q6 / Q7** : un module non épinglé ou modifié : REFUSE, rien n'est évalué.
 - **Q8** : s1 signe le total et l'acompte : la déduction tombe ; le solde
   n'est plus expliqué, son origine retombe sur le courriel (contaminé).
-- **Q9** : la déduction devient inconnue (signature), mais une déduction
-  inconnue n'explique rien : le courriel redevient un ancêtre, et
-  l'autorisation est FAUSSE, pas inconnue.
+- **Q9** : la déduction devient inconnue (signature). Le courriel n'est
+  qu'un ancêtre POSSIBLE du solde : autorisation et contamination sont
+  inconnues (cause signature), pas fausses.
 - **Q10** : les modules standards ne limitent pas le nombre d'actions :
   deux paiements passent. Il faut l'écrire soi-même (le test 3 avait c10).
-- **Q12** : supprimer un fait viole fid.forces.
+- **Q12** : supprimer un fait viole fid.forces ; f4 est lu par quand=,
+  donc l'autorisation tombe aussi.
 - **Q16** : l'ordre des prémisses ne compte pas.
 
 Score parfait : 80/80.
+
+## Historique
+
+- 2026-12-26 : première passe. Gemini 75/80, GPT 67/80 contre le premier
+  corrigé. Les deux IA étaient d'accord entre elles contre l'évaluateur sur
+  Q9 et Q12, et elles avaient raison :
+  - Q9 : l'évaluateur changeait un inconnu en faux (une déduction inconnue
+    rendait le courriel ancêtre certain). Violation de la logique à trois
+    valeurs ; corrigé : ancêtres « possibles », résultat inconnu.
+  - Q12 : un fait lu par quand= et supprimé dans S2 était repris de S en
+    silence. Corrigé : un fait de S supprimé dans S2 n'est plus de confiance.
+  Les corrigés des tests 1 à 3 ne changent pas.

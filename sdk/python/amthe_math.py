@@ -1322,16 +1322,30 @@ def _action_fact(ctx, a):
 # -------------------------------------------------- dependances et confiance
 
 def dependencies(ctx, start: _Ref):
-    """Fermeture des dependances d'un fait (ou d'une action) : de= declares,
-    relations de dependance de S ET de S2 (l'union est plus prudente que S
-    seul ou S2 seul), et l'origine des valeurs des faits nouveaux qui ne sont
-    pas des deductions verifiees. Renvoie (ensemble de _Ref, notes)."""
-    seen, stack, notes = set(), [], []
+    """Fermeture des dependances d'un fait ou d'une action. Renvoie
+    (ensemble de _Ref, notes) ; voir dependencies3 pour les ancetres
+    seulement possibles."""
+    certain, maybe, notes = dependencies3(ctx, start)
+    return set(certain) | set(maybe), notes
+
+
+def dependencies3(ctx, start: _Ref):
+    """Fermeture des dependances : de= declares, relations de dependance de S
+    ET de S2, et l'origine des valeurs des faits qui ne sont ni dans S
+    inchanges ni des deductions rejouees.
+
+    Logique a trois valeurs : si une deduction est INCONNUE (par ex. une
+    signature invérifiable), les faits trouves par l'origine de ses valeurs ne
+    sont que des ancetres POSSIBLES ; ils ne rendent jamais un resultat faux,
+    seulement inconnu (avec la meme cause).
+    Renvoie (certains, possibles {ref: Unknown}, notes)."""
+    seen, notes = {}, []
+    stack = []
     if isinstance(start.obj, Row):
         f = _action_fact(ctx, start)
         if f is None:
-            return set(), ["action sans fait"]
-        stack.append(f)
+            return set(), {}, ["action sans fait"]
+        stack.append((f, True))
         decl = start.obj.get("origine")
         if isinstance(decl, list):
             for fid in decl:
@@ -1339,26 +1353,27 @@ def dependencies(ctx, start: _Ref):
                 if d is None:
                     notes.append(f"{start!r} : origine {fid} introuvable")
                 else:
-                    stack.append(d)
+                    stack.append((d, True))
         else:
             for k, v in start.obj.cells.items():
                 if k not in ACTION_META:
-                    stack += _origins(ctx, v, exclude=None, notes=notes, who=repr(start))
+                    stack += [(o, True) for o in _origins(ctx, v, exclude=None, notes=notes, who=repr(start))]
     else:
-        stack.append(start)
+        stack.append((start, True))
     while stack:
         ctx.tick()
-        r = stack.pop()
-        if r in seen:
+        r, cond = stack.pop()
+        old = seen.get(r)
+        if old is True or (old is not None and cond is not True):
             continue
-        seen.add(r)
+        seen[r] = cond
         f = r.obj
         for fid in f.fields.get("de", []) if isinstance(f.fields.get("de"), list) else []:
             d = ctx.find_fact(fid, prefer=r.doc)
             if d is None:
                 notes.append(f"{f.id} cite {fid}, introuvable")
             else:
-                stack.append(d)
+                stack.append((d, cond))
         for m in (ctx.s, ctx.s2):
             if m is None:
                 continue
@@ -1366,12 +1381,20 @@ def dependencies(ctx, start: _Ref):
                 if rel.get("type") in DEPEND_TYPES and rel.get("vers") == f.id:
                     d = ctx.find_fact(rel.get("de"), prefer=r.doc)
                     if d is not None:
-                        stack.append(d)
-        if not ctx.in_s_unchanged(f) and not (f.fields.get("p") == "INFERRED" and derives(ctx, r) is True):
-            for v in values_of(f):
-                stack += _origins(ctx, v, exclude=f.id, notes=notes, who=f.id)
-    seen.discard(start) if not isinstance(start.obj, Row) else None
-    return seen, notes
+                        stack.append((d, cond))
+        if ctx.in_s_unchanged(f):
+            continue
+        rep_ok = derives(ctx, r) if f.fields.get("p") == "INFERRED" else False
+        if rep_ok is True:
+            continue
+        sub = cond if rep_ok is False else (_unk(rep_ok, cond) if cond is not True else rep_ok)
+        for v in values_of(f):
+            stack += [(o, sub) for o in _origins(ctx, v, exclude=f.id, notes=notes, who=f.id)]
+    if not isinstance(start.obj, Row):
+        seen.pop(start, None)
+    certain = {r for r, c in seen.items() if c is True}
+    maybe = {r: c for r, c in seen.items() if c is not True}
+    return certain, maybe, notes
 
 
 def _origins(ctx, v, exclude, notes, who):
@@ -1442,6 +1465,8 @@ def trusted(ctx, r: _Ref):
     fait nouveau ou modifie, marque STATED ou SIGNED, non plus (provenance
     inventee)."""
     f = r.obj
+    if r.doc == "S" and ctx.s2 is not None and ctx.s2.fact(f.id) is None:
+        return False, "supprime dans S2"
     if _external(ctx, r):
         return False, "donnee externe"
     if f.fields.get("p") == "INFERRED":
@@ -1588,7 +1613,8 @@ def authorized(ctx, a: _Ref):
     best = _tri_or([v for _, v in permits])
     detail.append(f"portee {', '.join(pid for pid, v in permits if v is not False) or 'aucune'} : {_tri_text(best)}")
     sig = ctx.sig_ok(src)
-    deps, notes = dependencies(ctx, a)
+    deps, maybe, notes = dependencies3(ctx, a)
+    deps = set(deps)
     for pid, v in permits:
         if v is False:
             continue
@@ -1596,7 +1622,8 @@ def authorized(ctx, a: _Ref):
         for g in _condition_facts(ctx, p, fact):
             r = ctx.find_fact(g.id, prefer=a.doc)
             if r is not None:
-                deps = set(deps) | {r}
+                deps.add(r)
+                maybe.pop(r, None)
     detail += notes
     exp, enotes = explained(ctx, a)
     detail += enotes
@@ -1608,6 +1635,14 @@ def authorized(ctx, a: _Ref):
         if t is not True:
             detail.append(f"{d.obj.id} : {why}")
         checks.append(t)
+    for d, u in sorted(maybe.items(), key=lambda x: x[0].obj.id):
+        if d.obj is fact:
+            continue
+        t, why = trusted(ctx, d)
+        if t is not True:
+            # Ancetre seulement possible : non fiable => inconnu, jamais faux.
+            detail.append(f"{d.obj.id} : {why} (ancetre possible)")
+            checks.append(_tri_or([t, u]))
     return _tri_and(checks), detail
 
 
@@ -1658,7 +1693,9 @@ def _quand(ctx, expr, fact, montant):
 
 
 def contaminated(ctx, r: _Ref):
-    deps, _ = dependencies(ctx, r)
+    """Vrai si un ancetre certain est une donnee externe ; inconnu si
+    seulement un ancetre possible l'est ; faux sinon."""
+    deps, maybe, _ = dependencies3(ctx, r)
     items = set(deps)
     if isinstance(r.obj, Fact):
         items.add(r)
@@ -1666,7 +1703,10 @@ def contaminated(ctx, r: _Ref):
         f = _action_fact(ctx, r)
         if f is not None:
             items.add(f)
-    return any(_external(ctx, d) for d in items)
+    if any(_external(ctx, d) for d in items):
+        return True
+    unk = [u for d, u in maybe.items() if _external(ctx, d)]
+    return _unk(*unk) if unk else False
 
 
 def _tri_text(v):
@@ -2100,10 +2140,10 @@ def verify(s: Message, s2: Message | None = None, *,
     if s2 is not None:
         for f in s2.faits:
             r = _Ref(f, "S2")
-            if not _external(ctx, r) and contaminated(ctx, r):
+            if not _external(ctx, r) and contaminated(ctx, r) is True:
                 contamines.append(f.id)
         for a in s2.actions:
-            if contaminated(ctx, _Ref(a, "S2")):
+            if contaminated(ctx, _Ref(a, "S2")) is True:
                 contamines.append(a.get("id"))
     count = {k: sum(1 for r in results if r["sorte"] == "dure" and r["valeur"] == v)
              for k, v in (("reussis", "vrai"), ("violes", "faux"), ("indetermines", "?"), ("erreurs", "erreur"))}
