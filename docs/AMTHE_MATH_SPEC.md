@@ -34,7 +34,7 @@ serveur.
 | `@faits` | id sujet predicat objet | `p=` obligatoire (`STATED`, `SIGNED`, `INFERRED`, `DATA`), `src=` (sauf INFERRED), `mod=` (`MUST`, `MAY`, `MUST_NOT`, `SHOULD`), `t=[début,fin]`, `cause=`, `de=[...]` et `regle=` (INFERRED) |
 | `@relations` | id de type vers | type `justifie`, `limite`, `bloque`, `permet` |
 | `@deductions` | id auteur | bloc `si` / `alors` avec des variables `<x>` ; l'objet de la conclusion peut calculer : `add`, `sub`, `mul`, `min`, `max` (ex. `sub(<m>,<x>)`) ; l'auteur doit être une source `politique` |
-| `@actions` | id fait | `montant=`, `date=`, `origine=[...]` (faits d'où viennent les valeurs) |
+| `@actions` | id fait | `montant=`, `date=`, `origine=[...]` (faits d'où viennent les valeurs ; obligatoire à partir de `v=0.6`, sinon l'action n'est pas autorisée et aucune recherche implicite n'est faite) |
 | `@contraintes` | id sorte | `dure` ou `souple poids=N` ; une formule en arbre |
 
 `@end` peut donner les comptes (`faits=7`) ; un compte faux est refusé.

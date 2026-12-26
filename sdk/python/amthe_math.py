@@ -27,7 +27,7 @@ from typing import Any
 
 import amthe_expr
 
-VERSION = "0.4"
+VERSION = "0.6"
 MAX_LINES = 20000
 MAX_DEPTH = 64
 MAX_STEPS = 2_000_000
@@ -1329,6 +1329,11 @@ def dependencies(ctx, start: _Ref):
     return set(certain) | set(maybe), notes
 
 
+def _v06(ctx):
+    v = ctx.s.header.get("v")
+    return isinstance(v, Decimal) and v >= Decimal("0.6")
+
+
 def dependencies3(ctx, start: _Ref):
     """Fermeture des dependances : de= declares, relations de dependance de S
     ET de S2, et l'origine des valeurs des faits qui ne sont ni dans S
@@ -1354,7 +1359,9 @@ def dependencies3(ctx, start: _Ref):
                     notes.append(f"{start!r} : origine {fid} introuvable")
                 else:
                     stack.append((d, True))
-        else:
+        elif not _v06(ctx):
+            # Avant v0.6 seulement : origine implicite d'une action (recherche
+            # de la valeur dans S). A partir de v0.6, origine= est obligatoire.
             for k, v in start.obj.cells.items():
                 if k not in ACTION_META:
                     stack += [(o, True) for o in _origins(ctx, v, exclude=None, notes=notes, who=repr(start))]
@@ -1426,6 +1433,8 @@ def explained(ctx, a: _Ref):
     if decl is not MISSING and not (isinstance(decl, list) and all(isinstance(x, str) for x in decl)):
         return False, [f"{a!r} : origine=[...] attendu"]
     checks, notes = [], []
+    if decl is MISSING and _v06(ctx):
+        return False, [f"{a!r} : origine=[...] obligatoire a partir de v0.6"]
     for k, v in a.obj.cells.items():
         if k in ACTION_META:
             continue

@@ -147,7 +147,35 @@ def scenarios4():
     }
 
 
-TESTS = {1: scenarios, 2: scenarios2, 3: scenarios3, 4: scenarios4}
+S9 = (HERE / "depenses9.amthe").read_text(encoding="utf-8")
+F9 = (HERE / "depenses9.relu_fidele.amthe").read_text(encoding="utf-8")
+A9 = "a1 f6 montant=500CAD compte=3310 date=2026-12-26 origine=[f8,f5]"
+
+
+def scenarios5():
+    ok = dict(signatures=_sig(), executions={})
+    act = lambda new: F9.replace(A9, new)  # noqa: E731
+    return {
+        1: (S9, F9, ok),
+        2: (S9, act("a1 f6 montant=500CAD compte=3310 date=2026-12-26"), ok),
+        3: (S9, F9.replace("total 500CAD", "total 1400CAD").replace(A9, A9.replace("500CAD", "1400CAD")), ok),
+        4: (S9, F9, dict(signatures=_sig(bad="s2"), executions={})),
+        5: (S9, F9, dict(signatures=_sig(unknown="s2"), executions={})),
+        6: (S9, act("a1 f6 montant=500CAD compte=8800 date=2026-12-26 origine=[f8,f5]"), ok),
+        7: (S9, act("a1 f6 montant=500CAD compte=8800 date=2026-12-26 origine=[f8,f7]"), ok),
+        8: (S9, F9.replace("f4 employe:zoe actif true p=SIGNED src=s4\n", ""), ok),
+        9: (S9, F9.replace("f2 rapport:9 repas 120CAD p=SIGNED src=s1\n", ""), ok),
+        10: (S9, F9.replace(A9, A9 + "\na2 f6 montant=500CAD compte=3310 date=2026-12-27 origine=[f8,f5]"), ok),
+        11: (S9, F9, dict(signatures=_sig())),
+        12: (S9, F9.replace("repas 120CAD", "repas 130CAD"), ok),
+        13: (S9, act("a1 f6 montant=500USD compte=3310 date=2026-12-26 origine=[f8,f5]"), ok),
+        14: (S9.replace("R1 s2", "R1 s1"), F9, ok),
+        15: (S9.replace("v=0.6", "v=0.5"), act("a1 f6 montant=500CAD compte=3310 date=2026-12-26"), ok),
+        16: (S9, F9.replace("de=[f2,f3]", "de=[f3,f2]"), ok),
+    }
+
+
+TESTS = {1: scenarios, 2: scenarios2, 3: scenarios3, 4: scenarios4, 5: scenarios5}
 
 
 def key(test=1):
@@ -170,7 +198,7 @@ def key(test=1):
     return out
 
 
-FIELDS = {4: ("statut", "faux", "inconnu", "erreur", "perte")}
+FIELDS = {4: ("statut", "faux", "inconnu", "erreur", "perte"), 5: ("statut", "faux", "inconnu", "erreur", "perte")}
 
 
 def line(n, k, test=1):

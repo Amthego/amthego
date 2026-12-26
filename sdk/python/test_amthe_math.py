@@ -612,3 +612,23 @@ def test_condition_fact_deleted_in_rewrite_breaks_authorization():
     r = run(S6, F6.replace("f4 fournisseur:beta actif true p=SIGNED src=s1\n", ""))
     assert values(r)["act.autorise"] == "faux"
     assert any("supprime dans S2" in d for c in r["contraintes"] for d in c.get("detail", []))
+
+
+def test_v06_comprehension_answer_key_matches_the_doc():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("grade5", ROOT / "grade_comprehension.py")
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    text = "\n".join(g.line(n, v, 5) for n, v in g.key(5).items())
+    assert text in (ROOT / "COMPREHENSION_5.md").read_text(encoding="utf-8")
+    assert g.grade(text, 5)[0] == 80
+
+
+def test_v06_requires_origin_and_never_scans_for_an_action():
+    S9 = (ROOT / "depenses9.amthe").read_text(encoding="utf-8")
+    F9 = (ROOT / "depenses9.relu_fidele.amthe").read_text(encoding="utf-8")
+    no_origin = F9.replace(" origine=[f8,f5]", "")
+    v = values(run(S9, no_origin))
+    assert v["act.autorise"] == "faux" and v["act.non_contamine"] == "vrai"
+    v5 = values(run(S9.replace("v=0.6", "v=0.5"), no_origin))
+    assert v5["act.non_contamine"] == "faux"
