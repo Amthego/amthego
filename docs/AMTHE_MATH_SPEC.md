@@ -32,7 +32,7 @@ serveur.
 | `@portees` | id source action | `ressource=` (motif, `*` final), `max=`, `fenetre=[début,fin]`, `quand="..."` (langage des règles Amthe, `amthe_expr`) ; l'action `affirmer` permet d'affirmer des faits sur la ressource |
 | `@faits` | id sujet predicat objet | `p=` obligatoire (`STATED`, `SIGNED`, `INFERRED`, `DATA`), `src=` (sauf INFERRED), `mod=` (`MUST`, `MAY`, `MUST_NOT`, `SHOULD`), `t=[début,fin]`, `cause=`, `de=[...]` et `regle=` (INFERRED) |
 | `@relations` | id de type vers | type `justifie`, `limite`, `bloque`, `permet` |
-| `@deductions` | id auteur | bloc `si` / `alors` avec des variables `<x>` ; l'auteur doit être une source `politique` |
+| `@deductions` | id auteur | bloc `si` / `alors` avec des variables `<x>` ; l'objet de la conclusion peut calculer : `add`, `sub`, `mul`, `min`, `max` (ex. `sub(<m>,<x>)`) ; l'auteur doit être une source `politique` |
 | `@actions` | id fait | `montant=`, `date=`, `origine=[...]` (faits d'où viennent les valeurs) |
 | `@contraintes` | id sorte | `dure` ou `souple poids=N` ; une formule en arbre |
 
@@ -145,9 +145,9 @@ actions de S2 qui dépendent d'une donnée externe.
 ## Limites connues
 
 - L'origine des valeurs ne voit que des valeurs identiques : une valeur
-  calculée légitimement (somme de deux lignes de facture) est refusée tant
-  qu'une règle de déduction ne l'explique pas. Prudent, mais peut refuser à
-  tort.
+  calculée (somme de deux lignes de facture) doit l'être par une règle de
+  déduction qui calcule (`add`, `sub`, `mul`, `min`, `max`), sinon elle est
+  refusée.
 - Sans `origine=`, une valeur répétée par une donnée externe rend l'action
   suspecte (faux positif voulu) ; avec `origine=`, il disparaît.
 - Une règle de déduction mal écrite par une source politique est crue.

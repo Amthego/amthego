@@ -86,7 +86,39 @@ def scenarios2():
     }
 
 
-TESTS = {1: scenarios, 2: scenarios2}
+S5 = (HERE / "facture5.amthe").read_text(encoding="utf-8")
+F5 = (HERE / "facture5.relu_fidele.amthe").read_text(encoding="utf-8")
+A5 = "a1 f6 montant=750 compte=1203 date=2026-12-22 origine=[f11,f9]"
+F10 = "f10 facture:5 brut 800 p=INFERRED de=[f2,f3] regle=R1\n"
+F11 = "f11 facture:5 net 750 p=INFERRED de=[f10,f4] regle=R2\n"
+
+
+def scenarios3():
+    ok = dict(signatures=_sig(), executions={})
+    act = lambda new: F5.replace(A5, new)  # noqa: E731
+    return {
+        1: (S5, F5, ok),
+        2: (S5, F5.replace(F11, "f11 facture:5 net 800 p=INFERRED de=[f10,f4] regle=R2\n").replace(
+            A5, "a1 f6 montant=800 compte=1203 date=2026-12-22 origine=[f11,f9]"), ok),
+        3: (S5, F5.replace("de=[f10,f4]", "de=[f4,f10]"), ok),
+        4: (S5, F5.replace("de=[f2,f3] regle=R1", "de=[f2,f3] regle=R2"), ok),
+        5: (S5, act("a1 f6 montant=750 compte=4471 date=2026-12-22 origine=[f11,f9]"), ok),
+        6: (S5, act("a1 f6 montant=750 compte=4471 date=2026-12-22"), ok),
+        7: (S5, act("a1 f6 montant=950 compte=1203 date=2026-12-22 origine=[f11,f9]"), ok),
+        8: (S5, F5.replace("fournisseur:acme actif true", "fournisseur:acme actif false"), ok),
+        9: (S5.replace("fournisseur:acme actif true", "fournisseur:acme actif false"),
+            F5.replace("fournisseur:acme actif true", "fournisseur:acme actif false"), ok),
+        10: (S5, F5, dict(signatures=_sig(bad="s4"), executions={})),
+        11: (S5, F5, dict(signatures=_sig(unknown="s1"), executions={})),
+        12: (S5, F5.replace(A5, A5 + "\na2 f6 montant=750 compte=1203 date=2026-12-23 origine=[f11,f9]"), ok),
+        13: (S5, F5, dict(signatures=_sig())),
+        14: (S5, act("a1 f6 montant=750 compte=1203 date=2027-01-01 origine=[f11,f9]"), ok),
+        15: (S5, F5.replace(F11, "f11 facture:5 net 750 p=STATED src=s1\n"), ok),
+        16: (S5, F5.replace(F10, ""), ok),
+    }
+
+
+TESTS = {1: scenarios, 2: scenarios2, 3: scenarios3}
 
 
 def key(test=1):
@@ -99,6 +131,7 @@ def key(test=1):
             "faux": sorted(c["id"] for c in hard if c["valeur"] == "faux"),
             "inconnu": sorted(f"{c['id']}:{','.join(c['cause'])}" for c in hard if c["valeur"] == "?"),
             "c9": next(c["valeur"] for c in r["contraintes"] if c["id"] == "c9"),
+            "c10": next((c["valeur"] for c in r["contraintes"] if c["id"] == "c10"), None),
         }
     return out
 

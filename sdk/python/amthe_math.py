@@ -566,15 +566,63 @@ def _check(msg):
 _VAR = re.compile(r"<([a-z][a-z0-9_]*)>")
 
 
-def _pattern(line, n):
+# Calcul dans une conclusion : add(<a>,<b>) sub(<a>,<b>) mul(<a>,2) min(...) max(...)
+CALC_OPS = ("add", "sub", "mul", "min", "max")
+_CALC = re.compile(r"(add|sub|mul|min|max)\((.*)\)")
+
+
+def _calc_arg(w, n):
+    m = _VAR.fullmatch(w)
+    if m:
+        return ("var", m.group(1))
+    v = _num(w)
+    if v is None:
+        raise MathError(f"ligne {n} : argument de calcul : <variable> ou nombre, lu {w}")
+    return ("val", v)
+
+
+def _pattern(line, n, calc=False):
     words = _split_cells(line)
     if len(words) != 3:
         raise MathError(f"ligne {n} : motif sujet predicat objet attendu")
     out = []
-    for w in words:
+    for i, w in enumerate(words):
         m = _VAR.fullmatch(w)
-        out.append(("var", m.group(1)) if m else ("val", parse_cell(w)))
+        c = _CALC.fullmatch(w)
+        if m:
+            out.append(("var", m.group(1)))
+        elif c:
+            if not calc or i != 2:
+                raise MathError(f"ligne {n} : un calcul n'est permis que dans l'objet de la conclusion")
+            args = [_calc_arg(a, n) for a in _split_commas(c.group(2))]
+            if len(args) < 2 or (c.group(1) == "sub" and len(args) != 2):
+                raise MathError(f"ligne {n} : {c.group(1)} prend {'2' if c.group(1) == 'sub' else 'au moins 2'} arguments")
+            out.append(("calc", c.group(1), tuple(args)))
+        else:
+            out.append(("val", parse_cell(w)))
     return tuple(out)
+
+
+def _calc_value(t, binding):
+    """Valeur d'un element de conclusion ; None si un argument n'est pas un nombre."""
+    if t[0] == "var":
+        return binding[t[1]]
+    if t[0] == "val":
+        return t[1]
+    vals = [binding[a[1]] if a[0] == "var" else a[1] for a in t[2]]
+    if not all(isinstance(v, Decimal) for v in vals):
+        return None
+    op = t[1]
+    if op == "add":
+        return sum(vals, Decimal(0))
+    if op == "sub":
+        return vals[0] - vals[1]
+    if op == "mul":
+        out = Decimal(1)
+        for v in vals:
+            out *= v
+        return out
+    return min(vals) if op == "min" else max(vals)
 
 
 def _parse_rule(block, n):
@@ -592,7 +640,7 @@ def _parse_rule(block, n):
             else:
                 raise MathError(f"ligne {ln} : si ou alors attendu")
         elif depth == 2 and cur is not None:
-            p = _pattern(line, ln)
+            p = _pattern(line, ln, calc=(cur == "alors"))
             if cur == "alors":
                 alors.append(p)
             else:
@@ -602,7 +650,9 @@ def _parse_rule(block, n):
     if not si or not alors or len(alors) != 1:
         raise MathError(f"ligne {n} : une deduction a des premisses (si) et une conclusion (alors)")
     bound = {t[1] for p in si for t in p if t[0] == "var"}
-    if any(t[0] == "var" and t[1] not in bound for t in alors[0]):
+    used = [t[1] for t in alors[0] if t[0] == "var"]
+    used += [a[1] for t in alors[0] if t[0] == "calc" for a in t[2] if a[0] == "var"]
+    if any(v not in bound for v in used):
         raise MathError(f"ligne {n} : variable de conclusion absente des premisses")
     return {"si": si, "alors": alors[0]}
 
@@ -881,7 +931,13 @@ def encode(msg: Message) -> str:
 
 
 def _pattern_text(p):
-    return " ".join(f"<{t[1]}>" if t[0] == "var" else _cell_text(t[1]) for t in p)
+    def one(t):
+        if t[0] == "var":
+            return f"<{t[1]}>"
+        if t[0] == "calc":
+            return f"{t[1]}(" + ",".join(f"<{a[1]}>" if a[0] == "var" else str(a[1]) for a in t[2]) + ")"
+        return _cell_text(t[1])
+    return " ".join(one(t) for t in p)
 
 
 # ---------------------------------------------------------------- evaluation
@@ -1236,8 +1292,8 @@ def derives(ctx, r: _Ref):
     binding = _match_all(pats, [p.obj for p in prem], {})
     if binding is None:
         return False
-    concl = tuple(binding[t[1]] if t[0] == "var" else t[1] for t in rule.block["alors"])
-    if not (_veq(concl[0], f.sujet) and _veq(concl[1], f.predicat) and _veq(concl[2], f.objet)):
+    concl = tuple(_calc_value(t, binding) for t in rule.block["alors"])
+    if any(c is None for c in concl) or not (_veq(concl[0], f.sujet) and _veq(concl[1], f.predicat) and _veq(concl[2], f.objet)):
         return False
     ctx._derive_stack.add(f.id)
     try:

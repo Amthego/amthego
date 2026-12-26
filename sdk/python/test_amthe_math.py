@@ -354,3 +354,52 @@ def test_facts_read_by_the_scope_condition_are_ancestors():
     s2 = s2.replace("r1 f3 justifie f5\n", "")
     r = run(nocount(src), s2)
     assert values(r)["c2"] == "faux", m.result_text(r)
+
+
+# ---------------------------------------------------- calcul dans les regles
+
+S77 = (ROOT / "commande77.amthe").read_text(encoding="utf-8")
+F77 = (ROOT / "commande77.relu_fidele.amthe").read_text(encoding="utf-8")
+R3 = "R3 s2\n  si\n    <c> montant <m>\n    <c> frais <x>\n  alors\n    <c> montant_net sub(<m>,<x>)\n@contraintes:"
+S77C = nocount(S77.replace("@contraintes:", R3, 1))
+
+
+def with77(extra, action):
+    return nocount(F77).replace("@relations:", extra + "@relations:").replace(
+        "a1 f5 montant=240 date=2026-12-20 origine=[f9]", action)
+
+
+def test_a_rule_can_compute_a_value_and_explain_it():
+    """200 = 240 - 40 : refuse sans regle (valeur sans origine), accepte
+    quand une regle de la finance le calcule et que la deduction se rejoue."""
+    r = run(S77C, with77("f12 commande:77 montant_net 200 p=INFERRED de=[f1,f4] regle=R3\n",
+                         "a1 f5 montant=200 date=2026-12-20 origine=[f12]"))
+    assert r["statut"] == "VERIFIED", m.result_text(r)
+    wrong = run(S77C, with77("f12 commande:77 montant_net 210 p=INFERRED de=[f1,f4] regle=R3\n",
+                             "a1 f5 montant=210 date=2026-12-20 origine=[f12]"))
+    assert values(wrong)["c5"] == "faux" and values(wrong)["c2"] == "faux"
+
+
+def test_calc_only_in_the_conclusion_object():
+    for bad in ("R3 s2\n  si\n    <c> montant sub(<m>,1)\n  alors\n    <c> x <m>\n",
+                "R3 s2\n  si\n    <c> montant <m>\n  alors\n    <c> sub(<m>,1) <m>\n",
+                "R3 s2\n  si\n    <c> montant <m>\n  alors\n    <c> x sub(<m>,<z>)\n",
+                "R3 s2\n  si\n    <c> montant <m>\n  alors\n    <c> x div(<m>,2)\n"):
+        with pytest.raises(m.MathError):
+            m.parse("@@ profil=math\n@deductions: id auteur\n" + bad + "@end\n")
+
+
+def test_calc_round_trip():
+    a = m.parse(S77C)
+    assert m.encode(m.parse(m.encode(a))) == m.encode(a)
+    assert "sub(<m>,<x>)" in m.encode(a)
+
+
+def test_final_comprehension_answer_key_matches_the_doc():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("grade3", ROOT / "grade_comprehension.py")
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    text = "\n".join(g.line(n, v) for n, v in g.key(3).items())
+    assert text in (ROOT / "COMPREHENSION_3.md").read_text(encoding="utf-8")
+    assert g.grade(text, 3)[0] == 64
