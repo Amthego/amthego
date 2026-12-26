@@ -3702,6 +3702,31 @@ impl AdnStore {
         rows.collect()
     }
 
+    /// `record_issued_token`, l'empreinte de la signature et les arguments
+    /// d'une seule ecriture (2026-12-25 : trois allers et retours avant).
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_issued_token_signed(
+        &self,
+        audit_hash: &str,
+        agent: &str,
+        action: &str,
+        agent_key: Option<&str>,
+        expires_at: i64,
+        policy_hash: Option<&str>,
+        amount: Option<&str>,
+        mandate: Option<&str>,
+        request_id: Option<&str>,
+        sig_sha256: &str,
+        args_b64: Option<&str>,
+    ) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO issued_tokens (audit_hash, agent, action, agent_key, expires_at, policy_hash, amount, mandate, request_id, sig_sha256, args_b64) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![audit_hash, agent, action, agent_key, expires_at, policy_hash, amount, mandate, request_id, sig_sha256, args_b64],
+        )?;
+        Ok(())
+    }
+
     /// Jeton delivre (2026-11-25), pour que le systeme qui execute puisse
     /// demander s'il vaut encore (cle revoquee, arret d'urgence).
     #[allow(clippy::too_many_arguments)]
@@ -3796,10 +3821,9 @@ impl AdnStore {
     ) -> Result<Option<ReceiptRow>, rusqlite::Error> {
         self.conn
             .query_row(
-                "SELECT audit_hash, agent, action, request_id, executor, status, result_sha256, detail, at, receipt_hash \
-                 FROM execution_receipts WHERE agent = ?1 AND request_id = ?2 AND status IN ('ok', 'unknown') \
-                 ORDER BY status = 'ok' DESC, at DESC LIMIT 1",
-                params![agent, request_id], ReceiptRow::from_row,
+                SQL_RECEIPT_FOR_REQUEST,
+                params![agent, request_id],
+                ReceiptRow::from_row,
             )
             .optional()
     }
@@ -3814,14 +3838,9 @@ impl AdnStore {
         request_id: &str,
     ) -> Result<Option<(String, i64, Option<i64>)>, rusqlite::Error> {
         self.conn
-            .query_row(
-                "SELECT t.audit_hash, t.expires_at, t.used_at FROM issued_tokens t \
-                 WHERE t.agent = ?1 AND t.request_id = ?2 \
-                 AND NOT EXISTS (SELECT 1 FROM execution_receipts r WHERE r.audit_hash = t.audit_hash) \
-                 ORDER BY t.used_at IS NOT NULL DESC, t.expires_at DESC LIMIT 1",
-                params![agent, request_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
+            .query_row(SQL_OPEN_STEP, params![agent, request_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
             .optional()
     }
 
@@ -4256,11 +4275,7 @@ impl AdnStore {
     /// Expiration de l'attestation d'un agent federe, ou None (agent local).
     pub fn federated_expiry(&self, name: &str) -> Result<Option<i64>, rusqlite::Error> {
         self.conn
-            .query_row(
-                "SELECT expires_at FROM federated_agents WHERE name = ?1",
-                [name],
-                |r| r.get(0),
-            )
+            .query_row(SQL_FEDERATED_EXPIRY, [name], |r| r.get(0))
             .optional()
     }
 
@@ -4867,6 +4882,39 @@ impl AdnStore {
 
     /// Ajoute a `chain` les maillons de la base posterieurs a sa tete, en
     /// verifiant chaque lien. Un maillon qui ne suit pas est une erreur.
+    /// Les lectures du debut d'un message, d'un seul envoi vers PostgreSQL
+    /// (2026-12-25, latence ; rien en SQLite) : la suite de la chaine
+    /// d'audit, les versions, et pour `sender` l'attestation federee, puis,
+    /// avec `request_id`, le recu et l'etape ouverte. Chaque methode les
+    /// reprend ensuite telles quelles (`Conn::prefetch` : meme requete, memes
+    /// valeurs, 100 ms, rien ecrit entre-temps), sinon les relit.
+    pub fn prefetch_for_message(
+        &self,
+        chain: &HashChain,
+        sender: Option<&str>,
+        request_id: Option<&str>,
+    ) {
+        use rusqlite::types::Value;
+        if !self.conn.is_postgres() {
+            return;
+        }
+        let from: i64 = chain.entries.last().map(|e| e.seq as i64).unwrap_or(-1);
+        let mut q: Vec<(&'static str, Vec<Value>)> = vec![
+            (SQL_CATCH_UP, vec![Value::Integer(from)]),
+            (SQL_VERSIONS, Vec::new()),
+        ];
+        if let Some(sender) = sender.filter(|s| !s.is_empty()) {
+            let who = Value::Text(sender.to_string());
+            q.push((SQL_FEDERATED_EXPIRY, vec![who.clone()]));
+            if let Some(rid) = request_id {
+                let rid = Value::Text(rid.to_string());
+                q.push((SQL_RECEIPT_FOR_REQUEST, vec![who.clone(), rid.clone()]));
+                q.push((SQL_OPEN_STEP, vec![who, rid]));
+            }
+        }
+        self.conn.prefetch(q);
+    }
+
     pub fn catch_up_chain(&self, chain: &mut HashChain) -> Result<usize, rusqlite::Error> {
         // Une seule lecture dans le cas courant (2026-12-23, latence) : la tete
         // connue et ce qui la suit. La tete doit y etre, avec son empreinte.
@@ -4877,10 +4925,7 @@ impl AdnStore {
         // sinon le maillon suivant pointerait vers un maillon inexistant.
         let rows = loop {
             let from: i64 = chain.entries.last().map(|e| e.seq as i64).unwrap_or(-1);
-            let mut stmt = self.conn.prepare_cached(
-                "SELECT seq, hash, parent_hash, sender, receiver, purpose
-                 FROM audit_trail WHERE seq >= ?1 ORDER BY seq",
-            )?;
+            let mut stmt = self.conn.prepare_cached(SQL_CATCH_UP)?;
             let mut rows = stmt
                 .query_map([from], |row| {
                     Ok(AuditEntry {
@@ -5356,13 +5401,10 @@ impl AdnStore {
         // Toutes les versions d'une seule lecture (2026-12-25) : celle du
         // registre, et celles des lectures gardees (`ReadCache`).
         let touched = crate::db::touched();
-        let read = self
-            .conn
-            .prepare_cached("SELECT id, v FROM registry_version WHERE id <= 4")
-            .and_then(|mut st| {
-                st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?
-                    .collect::<Result<Vec<_>, _>>()
-            });
+        let read = self.conn.prepare_cached(SQL_VERSIONS).and_then(|mut st| {
+            st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?
+                .collect::<Result<Vec<_>, _>>()
+        });
         let mut versions = [-1i64; 4];
         let ok = match &read {
             Ok(rows) => {
@@ -6326,6 +6368,20 @@ impl AdnStore {
     }
 }
 
+// Lectures du debut d'un message, envoyees d'avance toutes ensemble
+// (`AdnStore::prefetch_for_message`, 2026-12-25) : le meme texte sert aux deux.
+const SQL_CATCH_UP: &str = "SELECT seq, hash, parent_hash, sender, receiver, purpose
+                 FROM audit_trail WHERE seq >= ?1 ORDER BY seq";
+const SQL_VERSIONS: &str = "SELECT id, v FROM registry_version WHERE id <= 4";
+const SQL_FEDERATED_EXPIRY: &str = "SELECT expires_at FROM federated_agents WHERE name = ?1";
+const SQL_RECEIPT_FOR_REQUEST: &str = "SELECT audit_hash, agent, action, request_id, executor, status, result_sha256, detail, at, receipt_hash \
+                 FROM execution_receipts WHERE agent = ?1 AND request_id = ?2 AND status IN ('ok', 'unknown') \
+                 ORDER BY status = 'ok' DESC, at DESC LIMIT 1";
+const SQL_OPEN_STEP: &str = "SELECT t.audit_hash, t.expires_at, t.used_at FROM issued_tokens t \
+                 WHERE t.agent = ?1 AND t.request_id = ?2 \
+                 AND NOT EXISTS (SELECT 1 FROM execution_receipts r WHERE r.audit_hash = t.audit_hash) \
+                 ORDER BY t.used_at IS NOT NULL DESC, t.expires_at DESC LIMIT 1";
+
 /// Une valeur connue : (plus grand montant approuve, moment du dernier jeton).
 pub type KnownValue = (Option<f64>, Option<i64>);
 
@@ -6962,6 +7018,48 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM t_def", [], |r| r.get(0))
             .unwrap();
         assert_eq!(n, 4);
+        drop(s);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    /// Lectures faites d'avance (2026-12-25) : servies telles quelles si rien
+    /// n'a ete ecrit, jamais apres une ecriture de ce processus.
+    #[test]
+    fn prefetched_reads_are_dropped_after_a_write() {
+        let tmp =
+            std::env::temp_dir().join(format!("amthe_test_prefetch_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let s = AdnStore::open(tmp.to_str().unwrap()).unwrap();
+        let chain = HashChain::new();
+        s.prefetch_for_message(&chain, Some("bot"), Some("r1"));
+        assert_eq!(s.federated_expiry("bot").unwrap(), None);
+        assert!(s.receipt_for_request("bot", "r1").unwrap().is_none());
+        assert!(s.open_step("bot", "r1").unwrap().is_none());
+        // Lu d'avance, puis ecrit : la lecture suivante voit l'ecriture.
+        s.prefetch_for_message(&chain, Some("bot"), Some("r1"));
+        s.set_federated("bot", "issuer", 4242).unwrap();
+        assert_eq!(s.federated_expiry("bot").unwrap(), Some(4242));
+        s.record_issued_token_signed(
+            "h1",
+            "bot",
+            "pay",
+            None,
+            99,
+            None,
+            None,
+            None,
+            Some("r1"),
+            &"ab".repeat(32),
+            None,
+        )
+        .unwrap();
+        s.prefetch_for_message(&chain, Some("bot"), Some("r1"));
+        let step = s.open_step("bot", "r1").unwrap();
+        assert_eq!(step.map(|t| t.0), Some("h1".to_string()));
+        assert!(
+            s.token_sig_matches("h1", &"ab".repeat(32)).unwrap(),
+            "empreinte ecrite avec le jeton"
+        );
         drop(s);
         let _ = std::fs::remove_file(&tmp);
     }
