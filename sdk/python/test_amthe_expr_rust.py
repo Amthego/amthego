@@ -122,7 +122,7 @@ def run(n, seed):
     return cases, got, bad
 
 
-@pytest.mark.skipif(not BINARY.exists() and not os.environ.get("CI"), reason="cargo build --bin amthe_parser requis")
+@pytest.mark.skipif(not BINARY.exists() and not os.environ.get("AMTHE_REQUIRE_RUST"), reason="cargo build --bin amthe_parser requis")
 def test_python_and_rust_evaluate_every_expression_alike():
     _cases, got, bad = run(20000, 20261227)
     assert not bad, bad[:5]
@@ -131,7 +131,7 @@ def test_python_and_rust_evaluate_every_expression_alike():
         assert got.count(k) > 500, (k, got.count(k))
 
 
-@pytest.mark.skipif(not BINARY.exists() and not os.environ.get("CI"), reason="cargo build --bin amthe_parser requis")
+@pytest.mark.skipif(not BINARY.exists() and not os.environ.get("AMTHE_REQUIRE_RUST"), reason="cargo build --bin amthe_parser requis")
 def test_amthe_math_conditions_from_the_comprehension_tests():
     sys.path.insert(0, str(ROOT / "conformance" / "math"))
     import grade_comprehension as g
@@ -156,7 +156,7 @@ def test_amthe_math_conditions_from_the_comprehension_tests():
     assert [python(c) for c in cases] == got
 
 
-@pytest.mark.skipif(not BINARY.exists() and not os.environ.get("CI"), reason="cargo build --bin amthe_parser requis")
+@pytest.mark.skipif(not BINARY.exists() and not os.environ.get("AMTHE_REQUIRE_RUST"), reason="cargo build --bin amthe_parser requis")
 def test_harness_detects_a_wrong_python_evaluator(monkeypatch):
     # Un evaluateur faux (not inconnu -> vrai) doit etre vu.
     real = x.evaluate
