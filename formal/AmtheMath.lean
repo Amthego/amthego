@@ -546,6 +546,253 @@ theorem authorized_fields_untainted (g : Graph) (sig : Nat → Tri) (fuel : Nat)
   rw [← hcy] at hyt
   exact no_external_ancestor g sig fld.level hL d fuel c j hr hyt n hn
 
+/-! ## Rejeu d'une deduction : l'ordre de `de=` ne compte pas
+
+`_replay` (amthe_math.py) apparie les premisses citees (`de=`) aux motifs
+`si` de la regle, chaque premisse a un seul motif, et garde la deduction si
+UN appariement redonne la conclusion. Jusqu'au 2026-12-27, seul le premier
+appariement trouve etait essaye, et l'ordre de `de=` changeait le resultat
+(trouve par le verificateur Datalog). Ici : l'ensemble des appariements ne
+depend pas de l'ordre des premisses, pour n'importe quelle fonction
+d'appariement `m` (variables, constantes, ce que l'on veut). -/
+
+/-- Toutes les facons de prendre un element : (element, reste). -/
+def pick {α : Type} : List α → List (α × List α)
+  | [] => []
+  | x :: xs => (x, xs) :: (pick xs).map (fun q => (q.1, x :: q.2))
+
+/-- `_match_all` : chaque motif a une premisse distincte, liaisons
+    coherentes ; la liste de toutes les liaisons obtenues. -/
+def matchAll {P F B : Type} (m : P → F → B → Option B) : List P → List F → B → List B
+  | [], _, b => [b]
+  | p :: ps, fs, b =>
+    (pick fs).flatMap (fun q =>
+      match m p q.1 b with
+      | some b1 => matchAll m ps q.2 b1
+      | none => [])
+
+/-- Ce qu'est un appariement, sans ordre : un motif prend une premisse
+    presente, qu'on retire. -/
+inductive Assign {P F B : Type} [DecidableEq F] (m : P → F → B → Option B) :
+    List P → List F → B → B → Prop
+  | nil (fs : List F) (b : B) : Assign m [] fs b b
+  | cons (p : P) (ps : List P) (fs : List F) (f : F) (b b1 b2 : B) :
+      f ∈ fs → m p f b = some b1 → Assign m ps (fs.erase f) b1 b2 → Assign m (p :: ps) fs b b2
+
+theorem Assign.perm {P F B : Type} [DecidableEq F] {m : P → F → B → Option B}
+    {ps : List P} {fs : List F} {b b' : B} (h : Assign m ps fs b b') :
+    ∀ fs', fs.Perm fs' → Assign m ps fs' b b' := by
+  induction h with
+  | nil fs b => intro fs' _; exact .nil fs' b
+  | cons p ps fs f b b1 b2 hf hm _ ih =>
+    intro fs' hp
+    exact .cons p ps fs' f b b1 b2 (hp.mem_iff.mp hf) hm (ih _ (hp.erase f))
+
+theorem pick_sound {α : Type} [DecidableEq α] :
+    ∀ (fs : List α) (f : α) (r : List α), (f, r) ∈ pick fs → f ∈ fs ∧ r.Perm (fs.erase f)
+  | [], f, r, h => by simp [pick] at h
+  | x :: xs, f, r, h => by
+    simp only [pick, List.mem_cons, List.mem_map] at h
+    rcases h with h | ⟨q, hq, he⟩
+    · simp only [Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      simp [List.erase_cons_head]
+    · obtain ⟨q1, q2⟩ := q
+      simp only [Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      obtain ⟨hm, hp⟩ := pick_sound xs q1 q2 hq
+      refine ⟨List.mem_cons_of_mem _ hm, ?_⟩
+      by_cases hx : x = q1
+      · subst hx
+        rw [List.erase_cons_head]
+        exact (hp.cons x).trans (List.perm_cons_erase hm).symm
+      · rw [List.erase_cons_tail (by simpa using hx)]
+        exact hp.cons x
+
+theorem pick_complete {α : Type} [DecidableEq α] :
+    ∀ (fs : List α) (f : α), f ∈ fs → ∃ r, (f, r) ∈ pick fs ∧ r.Perm (fs.erase f)
+  | [], f, h => by simp at h
+  | x :: xs, f, h => by
+    by_cases hx : x = f
+    · subst hx
+      exact ⟨xs, by simp [pick], by simp [List.erase_cons_head]⟩
+    · have hf : f ∈ xs := by
+        rcases List.mem_cons.mp h with h | h
+        · exact absurd h.symm hx
+        · exact h
+      obtain ⟨r, hr, hp⟩ := pick_complete xs f hf
+      refine ⟨x :: r, ?_, ?_⟩
+      · simp only [pick, List.mem_cons, List.mem_map]
+        exact Or.inr ⟨(f, r), hr, rfl⟩
+      · rw [List.erase_cons_tail (by simpa using hx)]
+        exact hp.cons x
+
+/-- L'executable (`matchAll`) et la definition (`Assign`) disent la meme chose. -/
+theorem matchAll_iff {P F B : Type} [DecidableEq F] (m : P → F → B → Option B) :
+    ∀ (ps : List P) (fs : List F) (b b' : B), b' ∈ matchAll m ps fs b ↔ Assign m ps fs b b'
+  | [], fs, b, b' => by
+    simp only [matchAll, List.mem_singleton]
+    constructor
+    · intro h; rw [h]; exact .nil fs b
+    · intro h; cases h; rfl
+  | p :: ps, fs, b, b' => by
+    simp only [matchAll, List.mem_flatMap]
+    constructor
+    · rintro ⟨⟨f, r⟩, hq, hb⟩
+      obtain ⟨hf, hp⟩ := pick_sound fs f r hq
+      cases hm : m p f b with
+      | none => simp [hm] at hb
+      | some b1 =>
+        simp only [hm] at hb
+        have ha := (matchAll_iff m ps r b1 b').mp hb
+        exact .cons p ps fs f b b1 b' hf hm (ha.perm _ hp)
+    · intro h
+      cases h with
+      | cons _ _ _ f _ b1 _ hf hm ha =>
+        obtain ⟨r, hr, hp⟩ := pick_complete fs f hf
+        refine ⟨(f, r), hr, ?_⟩
+        simp only [hm]
+        exact (matchAll_iff m ps r b1 b').mpr (ha.perm _ hp.symm)
+
+/-- **Ordre libre.** Permuter les premisses ne change pas l'ensemble des
+    liaisons trouvees. -/
+theorem matchAll_perm {P F B : Type} [DecidableEq F] (m : P → F → B → Option B)
+    (ps : List P) {fs fs' : List F} (hp : fs.Perm fs') (b b' : B) :
+    b' ∈ matchAll m ps fs b ↔ b' ∈ matchAll m ps fs' b := by
+  rw [matchAll_iff, matchAll_iff]
+  exact ⟨fun h => h.perm _ hp, fun h => h.perm _ hp.symm⟩
+
+/-- La deduction se rejoue : un appariement redonne la conclusion. -/
+def replays {P F B : Type} (m : P → F → B → Option B) (concl : B → Bool)
+    (ps : List P) (fs : List F) (b0 : B) : Bool :=
+  (matchAll m ps fs b0).any concl
+
+/-- **Theoreme du rejeu.** Le verdict ne depend pas de l'ordre de `de=`. -/
+theorem replay_order_free {P F B : Type} [DecidableEq F] (m : P → F → B → Option B)
+    (concl : B → Bool) (ps : List P) {fs fs' : List F} (hp : fs.Perm fs') (b0 : B) :
+    replays m concl ps fs b0 = replays m concl ps fs' b0 := by
+  unfold replays
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.any_eq_true]
+  constructor
+  · rintro ⟨b, hb, hc⟩; exact ⟨b, (matchAll_perm m ps hp b0 b).mp hb, hc⟩
+  · rintro ⟨b, hb, hc⟩; exact ⟨b, (matchAll_perm m ps hp b0 b).mpr hb, hc⟩
+
+/-- Un appariement donne a chaque motif une premisse citee. -/
+theorem Assign.each_pattern {P F B : Type} [DecidableEq F] {m : P → F → B → Option B}
+    {ps : List P} {fs : List F} {b b' : B} (h : Assign m ps fs b b') :
+    ∀ p, p ∈ ps → ∃ f, f ∈ fs ∧ ∃ c c', m p f c = some c' := by
+  induction h with
+  | nil => intro p hp; simp at hp
+  | cons p0 ps fs f b b1 b2 hf hm _ ih =>
+    intro p hp
+    rcases List.mem_cons.mp hp with rfl | hp
+    · exact ⟨f, hf, b, b1, hm⟩
+    · obtain ⟨g, hg, c, c', hc⟩ := ih p hp
+      exact ⟨g, List.mem_of_mem_erase hg, c, c', hc⟩
+
+/-- L'ancienne regle (seul le premier appariement) dependait de l'ordre :
+    deux premisses du meme predicat, la conclusion veut 7 puis 5. -/
+def replayFirst {P F B : Type} (m : P → F → B → Option B) (concl : B → Bool)
+    (ps : List P) (fs : List F) (b0 : B) : Bool :=
+  match (matchAll m ps fs b0).head? with
+  | some b => concl b
+  | none => false
+
+def demoMatch (p : Nat) (f : Nat × Nat) (b : List Nat) : Option (List Nat) :=
+  if f.1 = p then some (b ++ [f.2]) else none
+
+theorem old_replay_depended_on_order :
+    replayFirst demoMatch (· == [7, 5]) [1, 1] [(1, 5), (1, 7)] [] = false ∧
+    replayFirst demoMatch (· == [7, 5]) [1, 1] [(1, 7), (1, 5)] [] = true ∧
+    replays demoMatch (· == [7, 5]) [1, 1] [(1, 5), (1, 7)] [] = true := by
+  decide
+
+/-! ## `max=` d'une portee
+
+`max_condition` (amthe_math.py) et `max_cond` (amthe_math_datalog.py).
+Les nombres sont exacts (Decimal) ; ici des entiers, a la meme echelle :
+seul l'ordre compte. -/
+
+inductive Amt where
+  | num (v : Int)
+  | money (v : Int) (cur : Nat)
+  deriving DecidableEq, Repr
+
+/-- `compare_values(a, b) <= 0` ; `none` : erreur (devises differentes,
+    montant contre nombre nu). -/
+def leAmt : Amt → Amt → Option Bool
+  | .num a, .num c => some (decide (a ≤ c))
+  | .money a x, .money c y => if x = y then some (decide (a ≤ c)) else none
+  | _, _ => none
+
+/-- Condition `max=` : montant absent ou inconnu (`none`) -> inconnu ;
+    erreur -> faux. -/
+def maxCond (m : Option Amt) (cap : Amt) : Tri :=
+  match m with
+  | none => .u
+  | some a => if leAmt a cap = some true then .t else .f
+
+/-- Vrai seulement avec un montant connu, du meme genre et de la meme
+    devise que le plafond, et au plus le plafond. -/
+theorem maxCond_t (m : Option Amt) (cap : Amt) (h : maxCond m cap = .t) :
+    (∃ a c, m = some (.num a) ∧ cap = .num c ∧ a ≤ c) ∨
+    (∃ a c x, m = some (.money a x) ∧ cap = .money c x ∧ a ≤ c) := by
+  cases m with
+  | none => simp [maxCond] at h
+  | some a =>
+    simp only [maxCond] at h
+    split at h
+    · rename_i hle
+      cases a with
+      | num a =>
+        cases cap with
+        | num c => simp [leAmt] at hle; exact Or.inl ⟨a, c, rfl, rfl, hle⟩
+        | money c y => simp [leAmt] at hle
+      | money a x =>
+        cases cap with
+        | num c => simp [leAmt] at hle
+        | money c y =>
+          by_cases hxy : x = y
+          · subst hxy; simp [leAmt] at hle; exact Or.inr ⟨a, c, x, rfl, rfl, hle⟩
+          · simp [leAmt, hxy] at hle
+    · simp at h
+
+/-- Un montant inconnu n'est jamais vrai. -/
+theorem maxCond_unknown (cap : Amt) : maxCond none cap = .u := rfl
+
+/-- Une autre devise est toujours faux (jamais de conversion devinee). -/
+theorem maxCond_other_currency (a c : Int) (x y : Nat) (h : x ≠ y) :
+    maxCond (some (.money a x)) (.money c y) = .f := by
+  simp [maxCond, leAmt, h]
+
+/-- Un montant contre un nombre nu (ou l'inverse) est faux. -/
+theorem maxCond_mixed (a c : Int) (x : Nat) :
+    maxCond (some (.money a x)) (.num c) = .f ∧ maxCond (some (.num a)) (.money c x) = .f := by
+  simp [maxCond, leAmt]
+
+/-- Moins cher reste permis. -/
+theorem maxCond_mono (a b c : Int) (x : Nat) (hb : b ≤ a)
+    (h : maxCond (some (.money a x)) (.money c x) = .t) :
+    maxCond (some (.money b x)) (.money c x) = .t := by
+  have hac : a ≤ c := by
+    by_cases hn : a ≤ c
+    · exact hn
+    · simp [maxCond, leAmt, hn] at h
+  simp [maxCond, leAmt]
+  omega
+
+/-- Apprendre le montant precise l'inconnu sans jamais revenir en arriere. -/
+theorem maxCond_refines (a : Amt) (cap : Amt) :
+    Tri.refines (maxCond none cap) (maxCond (some a) cap) = true := by
+  simp [maxCond, Tri.refines]
+
+/-- Dans une portee, les conditions sont jointes (et) : une portee qui
+    accepte respecte son plafond. -/
+theorem permit_respects_max (m : Option Amt) (cap : Amt) (rest : List Tri)
+    (h : allT (maxCond m cap :: rest) = .t) : maxCond m cap = .t :=
+  (allT_eq_t _).mp h _ (List.mem_cons_self _ _)
+
 /-! ## Executable : niveaux d'un graphe lu sur l'entree standard
 
 Format (une ligne par element, entiers separes par des espaces) :
@@ -596,6 +843,77 @@ def readGraph (lines : List String) : Graph × List (Nat × Tri) :=
     | ["sig", s, v] => (g, (s.toNat!, parseTri v) :: sigs)
     | _ => (g, sigs)) ([], [])
 
+/-! ### Rejeu et `max=` (pour le test differentiel)
+
+    pat <t> <t> <t>         motif si (`v<k>` : variable k ; sinon constante)
+    fact <n> <n> <n>        premisse citee, dans l'ordre de de=
+    concl <t> <t> <t>       conclusion de la regle
+    target <n> <n> <n>      fait deduit a retrouver
+    max <K> <a> <c> <K> <a> <c>   montant puis plafond ; K = num, money ou none
+
+Sortie : `replay t|f` s'il y a des motifs, puis `max t|f|u` par ligne max. -/
+
+inductive Term where
+  | var (k : Nat)
+  | val (n : Nat)
+
+def parseTerm (w : String) : Term :=
+  if w.startsWith "v" then .var (w.drop 1).toNat! else .val w.toNat!
+
+abbrev Binding := List (Nat × Nat)
+
+def bindOne (b : Option Binding) (t : Term) (x : Nat) : Option Binding :=
+  match b with
+  | none => none
+  | some b =>
+    match t with
+    | .val n => if n = x then some b else none
+    | .var k =>
+      match b.lookup k with
+      | some v => if v = x then some b else none
+      | none => some ((k, x) :: b)
+
+def matchTriple (p : Term × Term × Term) (f : Nat × Nat × Nat) (b : Binding) : Option Binding :=
+  bindOne (bindOne (bindOne (some b) p.1 f.1) p.2.1 f.2.1) p.2.2 f.2.2
+
+def evalTerm (b : Binding) : Term → Option Nat
+  | .val n => some n
+  | .var k => b.lookup k
+
+def conclOk (c : Term × Term × Term) (t : Nat × Nat × Nat) (b : Binding) : Bool :=
+  evalTerm b c.1 == some t.1 && evalTerm b c.2.1 == some t.2.1 && evalTerm b c.2.2 == some t.2.2
+
+def parseAmt : List String → Option Amt
+  | ["num", a, _] => some (.num a.toInt!)
+  | ["money", a, c] => some (.money a.toInt! c.toNat!)
+  | _ => none
+
+def triple (ws : List String) (f : String → α) (d : α) : α × α × α :=
+  match ws with
+  | [a, b, c] => (f a, f b, f c)
+  | _ => (d, d, d)
+
+def reportRules (lines : List String) : IO Unit := do
+  let mut pats : List (Term × Term × Term) := []
+  let mut facts : List (Nat × Nat × Nat) := []
+  let mut concl : Term × Term × Term := (.val 0, .val 0, .val 0)
+  let mut target : Nat × Nat × Nat := (0, 0, 0)
+  let mut maxes : List String := []
+  for line in lines do
+    match (line.splitOn " ").filter (· ≠ "") with
+    | "pat" :: ws => pats := pats ++ [triple ws parseTerm (.val 0)]
+    | "fact" :: ws => facts := facts ++ [triple ws String.toNat! 0]
+    | "concl" :: ws => concl := triple ws parseTerm (.val 0)
+    | "target" :: ws => target := triple ws String.toNat! 0
+    | ["max", k1, a1, c1, k2, a2, c2] =>
+      let cap := (parseAmt [k2, a2, c2]).getD (.num 0)
+      maxes := maxes ++ [s!"max {showTri (maxCond (parseAmt [k1, a1, c1]) cap)}"]
+    | _ => pure ()
+  if !pats.isEmpty then
+    let ok := replays matchTriple (conclOk concl target) pats facts []
+    IO.println s!"replay {if ok then "t" else "f"}"
+  for l in maxes do IO.println l
+
 def report (lines : List String) : IO Unit := do
   let (g, sigs) := readGraph lines
   let sig : Nat → Tri := fun s => (sigs.find? (·.1 == s)).map (·.2) |>.getD .u
@@ -603,6 +921,7 @@ def report (lines : List String) : IO Unit := do
   for i in List.range g.length do
     IO.println s!"{i} agent {showTri (meets g sig fuel i .agent)}"
     IO.println s!"{i} politique {showTri (meets g sig fuel i .politique)}"
+  reportRules lines
 
 /-- Plusieurs graphes, separes par une ligne `fin` ; chaque reponse se
     termine par `fin`. -/

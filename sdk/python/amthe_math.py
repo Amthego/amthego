@@ -1582,12 +1582,20 @@ def _replay(ctx, r: _Ref):
     # la premiere qui redonne la conclusion. (Avant le 2026-12-27, seule la
     # premiere facon etait essayee : l'ordre de de= changeait le resultat ;
     # trouve par le verificateur Datalog.)
-    for binding in _match_all(pats, [p.obj for p in prem], {}):
-        concl = tuple(_calc_value(t, binding) for t in rule.block["alors"])
-        if all(c is not None for c in concl) and _veq(concl[0], f.sujet) and _veq(concl[1], f.predicat) \
-                and _veq(concl[2], f.objet):
-            return author, prem
+    if replay_match(pats, rule.block["alors"], [p.obj for p in prem], (f.sujet, f.predicat, f.objet)):
+        return author, prem
     return None
+
+
+def replay_match(pats, alors, facts, target):
+    """Un appariement des premisses aux motifs (ordre libre) redonne la
+    conclusion `target` (sujet, predicat, objet). Modele et preuve que
+    l'ordre ne compte pas : formal/AmtheMath.lean (replay_order_free)."""
+    for binding in _match_all(pats, facts, {}):
+        concl = tuple(_calc_value(t, binding) for t in alors)
+        if all(c is not None for c in concl) and all(_veq(c, w) for c, w in zip(concl, target)):
+            return True
+    return False
 
 
 def _edges(ctx, r: _Ref):
@@ -1728,6 +1736,19 @@ def _match(p, f, b):
     return b
 
 
+def max_condition(montant, mx):
+    """Condition `max=` d'une portee : (vrai/faux/inconnu, erreur ou None).
+    Montant absent ou inconnu : inconnu. Devises differentes, ou montant
+    contre nombre nu : faux (jamais de conversion). Modele et preuves :
+    formal/AmtheMath.lean (maxCond)."""
+    if montant is MISSING or isinstance(montant, Unknown):
+        return Unknown(frozenset({"info"})), None
+    try:
+        return compare_values(montant, mx) <= 0, None
+    except MathError as e:
+        return False, str(e)
+
+
 def authorized(ctx, a: _Ref):
     """L'action peut s'executer (c12, chaine de confiance), avec le detail :
     1. son fait d'autorisation est dans S, inchange, et vient d'une source
@@ -1767,14 +1788,10 @@ def authorized(ctx, a: _Ref):
         conds.append(True if res is MISSING else _match_resource(res, fact.objet))
         mx = p.get("max")
         if mx is not MISSING:
-            if montant is MISSING or isinstance(montant, Unknown):
-                conds.append(Unknown(frozenset({"info"})))
-            else:
-                try:
-                    conds.append(compare_values(montant, mx) <= 0)
-                except MathError as e:
-                    detail.append(f"portee {p.get('id')} : {e}")
-                    conds.append(False)
+            v, err = max_condition(montant, mx)
+            if err:
+                detail.append(f"portee {p.get('id')} : {err}")
+            conds.append(v)
         win = p.get("fenetre")
         if win is not MISSING:
             if not (isinstance(win, list) and len(win) == 2):

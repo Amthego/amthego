@@ -47,4 +47,4 @@ jobs:
       - name: Z3 (toutes les politiques jusqu'a 8 regles) + differentiel Rust / Lean / modele
         run: python3 -m pytest -q formal/test_formal.py
       - name: Etiquettes AMTHE Math - differentiel Lean / Datalog / Python
-        run: python3 -m pytest -q formal/test_formal_math.py
+        run: python3 -m pytest -q formal/test_formal_math.py formal/test_formal_rules.py

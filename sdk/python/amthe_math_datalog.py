@@ -403,6 +403,14 @@ def _le(a, b):
     return x[1] <= y[1]
 
 
+def max_cond(montant, mx):
+    """Condition max= : inconnu sans montant, sinon montant <= plafond ;
+    faux si les types ou devises different."""
+    if montant is MISSING or isinstance(montant, Unknown):
+        return unk({"info"})
+    return bool(_le(montant, mx))
+
+
 def _read_attrs(e, out):
     if isinstance(e, tuple):
         if len(e) == 3 and e[0] == "ref" and e[1] == "resource" and isinstance(e[2], str):
@@ -718,10 +726,7 @@ class Checker:
                 continue
             conds = [T if p.get("ressource") is MISSING else _res_match(p.get("ressource"), fact.objet)]
             if p.get("max") is not MISSING:
-                if montant is MISSING or isinstance(montant, Unknown):
-                    conds.append(unk({"info"}))
-                else:
-                    conds.append(bool(_le(montant, p.get("max"))))
+                conds.append(max_cond(montant, p.get("max")))
             win = p.get("fenetre")
             if win is not MISSING:
                 if not (isinstance(win, list) and len(win) == 2):

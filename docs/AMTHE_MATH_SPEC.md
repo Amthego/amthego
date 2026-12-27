@@ -256,17 +256,26 @@ vérificateur Datalog) et prouve, vérifié par le noyau de Lean 4 dans la CI :
 | `refines_mono`, `true_stays_true` | apprendre une signature inconnue ne contredit jamais un verdict : vrai reste vrai, faux reste faux |
 | `no_unknown_without_unknown_sig` | sans signature inconnue, le niveau n'est jamais inconnu |
 | `authorized_fields_untainted` | si `autorise` est vrai, une portée accepte et chaque champ qui exige `agent` ou `politique` a un fait d'origine sans aucune donnée externe parmi ses dépendances |
+| `matchAll_iff`, `matchAll_perm`, `replay_order_free` | le rejeu d'une déduction essaie tous les appariements prémisse → motif (chaque prémisse une fois) ; le verdict ne dépend pas de l'ordre de `de=`, pour toute fonction d'appariement |
+| `old_replay_depended_on_order` | l'ancienne règle (premier appariement seulement, avant le 2026-12-27) dépendait bien de l'ordre : contre-exemple vérifié |
+| `maxCond_t`, `maxCond_unknown`, `maxCond_other_currency`, `maxCond_mixed` | `max=` n'est vrai qu'avec un montant connu, de la même devise que le plafond (ou deux nombres nus), au plus le plafond ; inconnu sans montant ; autre devise ou mélange montant/nombre : faux |
+| `maxCond_mono`, `maxCond_refines`, `permit_respects_max` | moins cher reste permis ; apprendre le montant ne revient jamais en arrière ; une portée qui accepte respecte son plafond |
 
 Le même fichier est un exécutable. `formal/test_formal_math.py` lui envoie le
 graphe construit par le vérificateur Datalog pour chaque scénario des tests
 de compréhension et des messages mutés : le niveau de chaque fait doit être
 le même dans Lean, Datalog et Python.
 
-Ce qui n'est pas prouvé : la lecture du texte, le rejeu des règles (`replay`,
-recalcul de la conclusion), la couverture par les portées et les autres
-conditions d'une portée (`max=`, `quand=`, `<champ>_de=`). Le modèle les
-reçoit déjà évalués ; leur concordance est vérifiée par les tests
-différentiels, pas par une preuve.
+`formal/test_formal_rules.py` envoie aussi à l'exécutable des milliers de
+cas de rejeu et de `max=` tirés au hasard : Lean, `replay_match` /
+`max_condition` (amthe_math.py) et le Datalog doivent dire pareil.
+
+Ce qui n'est pas prouvé : la lecture du texte (contrôlée par un second
+lecteur, pas prouvée), les calculs dans une conclusion (`add`, `sub`, ...),
+les valeurs inconnues dans les prémisses, la couverture par les portées et
+les autres conditions d'une portée (`quand=`, `<champ>_de=`, `fenetre=`).
+Le modèle de `max=` compare des entiers à la même échelle (les montants
+réels sont des décimaux exacts ; seul l'ordre compte).
 
 ## Registre Amthego : `executions(a)` (v0.7)
 
