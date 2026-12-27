@@ -994,9 +994,11 @@ l'audit. Le moteur de l'entreprise décide la règle.
 
 | Variable | Valeur |
 |---|---|
-| `AMTHE_DECIDER` | `opa:<url>` (API Data d'OPA) ou `cedar:<politiques.cedar>[;<entités.json>]` |
+| `AMTHE_DECIDER` | `opa:<url>` (API Data d'OPA), `cedar:<politiques.cedar>[;<entités.json>]` ou `math[:<python>]` (AMTHE Math, voir docs/AMTHE_MATH_SPEC.md) |
 | `AMTHE_DECIDER_ACTIONS` | motifs des actions confiées au décideur (défaut : toutes) |
-| `AMTHE_DECIDER_TIMEOUT_MS` | délai d'OPA, 1 à 60 000 (défaut 2 000) |
+| `AMTHE_DECIDER_TIMEOUT_MS` | délai du décideur, 1 à 60 000 (défaut 2 000 ; 10 000 pour `math`) |
+| `AMTHE_MATH_KEYS` | `math` : fichier JSON des clés publiques ed25519 par émetteur (obligatoire) |
+| `AMTHE_MATH_SDK` | `math` : dossier de `amthe_math_decide.py` (défaut `/opt/amthe-sdk`, sinon `sdk/python`) |
 
 - **OPA.** `POST <url>` avec `{"input": {"agent", "action", "amount",
   "resource", "resource_type", "resource_id", "args", "request_id",

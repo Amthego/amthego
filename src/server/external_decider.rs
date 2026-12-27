@@ -17,6 +17,20 @@
 //!   `cedar-policy`), principal `Agent::"<agent>"`, action
 //!   `Action::"<action>"`, ressource `<type>::"<id>"` (ou `Resource::"none"`),
 //!   contexte `{amount: decimal, args: {...}, request_id}`.
+//! - `AMTHE_DECIDER=math` ou `math:<python>` (2026-12-27) : AMTHE Math. La
+//!   demande porte `math_b64` (base64url du JSON `{"s": ..., "s2": ...}`,
+//!   le message S et sa reecriture S2, 256 Kio au plus) dans son
+//!   INTENT_PAYLOAD signe. Le serveur lit dans ses propres tables le nombre
+//!   d'executions de chaque `requete=` de S2, puis lance
+//!   `<python> -I <AMTHE_MATH_SDK>/amthe_math_decide.py --keys <AMTHE_MATH_KEYS>`
+//!   (cles publiques connues, par emetteur ; jamais une cle lue dans le
+//!   message). Permis seulement si l'action de S2 liee par
+//!   `requete=<request_id>` nomme cet agent, cette action, cette ressource,
+//!   ce montant et exactement ces arguments, et si S est VERIFIED avec
+//!   `act.autorise` et `act.une_fois` vrais (sdk/python/amthe_math_decide.py).
+//!   `AMTHE_MATH_SDK` : defaut `/opt/amthe-sdk` (image Docker), sinon
+//!   `sdk/python`. Delai par defaut : 10 s. Au demarrage, un `--selftest`
+//!   doit reussir, sinon le serveur ne demarre pas.
 //! - `AMTHE_DECIDER_ACTIONS=refund_*,wire_*` : les actions confiees au
 //!   decideur (defaut : toutes).
 //!
@@ -49,6 +63,71 @@ pub enum Engine {
         policies: Box<cedar_policy::PolicySet>,
         entities: Box<cedar_policy::Entities>,
     },
+    /// AMTHE Math : le verificateur de reference (Python), lance par demande.
+    Math {
+        python: String,
+        script: std::path::PathBuf,
+        keys: std::path::PathBuf,
+        timeout: Duration,
+    },
+}
+
+/// Ce que AMTHE Math recoit en plus d'une demande : le message, ce que le
+/// serveur a lu dans ses tables, et sa date.
+pub struct MathInput {
+    pub s: String,
+    pub s2: String,
+    /// `{request_id: {agent: 1 | null}}` (voir `AdnStore::math_executions`).
+    pub executions: serde_json::Value,
+    /// Date du serveur, `AAAA-MM-JJ` (UTC).
+    pub now: String,
+}
+
+/// Taille maximale du message AMTHE Math decode (S et S2 ensemble).
+pub const MATH_MAX_BYTES: usize = 256 * 1024;
+
+/// `math_b64` -> (S, S2). `None` si absent, illisible ou trop grand.
+pub fn math_message(b64: Option<&str>) -> Option<(String, String)> {
+    use base64::Engine;
+    let b = b64?;
+    if b.len() > MATH_MAX_BYTES * 4 / 3 + 4 {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(b)
+        .ok()?;
+    if bytes.len() > MATH_MAX_BYTES {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    Some((
+        v.get("s")?.as_str()?.to_string(),
+        v.get("s2")?.as_str()?.to_string(),
+    ))
+}
+
+/// Les `requete=<id>` de S2 (identifiants valides seulement, sans doublon,
+/// 64 au plus). Le verificateur relit S2 lui-meme : une requete que ce
+/// balayage ne voit pas reste inconnue, donc refusee (ferme).
+pub fn requete_ids(s2: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (i, _) in s2.match_indices("requete=") {
+        let before = s2[..i].chars().next_back();
+        if before.is_some_and(|c| !c.is_whitespace()) {
+            continue;
+        }
+        let id: String = s2[i + 8..]
+            .chars()
+            .take_while(|c| !c.is_whitespace())
+            .collect();
+        if super::action_authorization::is_valid_action(&id) && !out.contains(&id) {
+            out.push(id);
+            if out.len() >= 64 {
+                break;
+            }
+        }
+    }
+    out
 }
 
 pub struct Decider {
@@ -70,6 +149,8 @@ pub struct Input<'a> {
     pub request_id: Option<&'a str>,
     /// Racine du mandat (humain), si la demande en porte un valide.
     pub on_behalf_of: Option<&'a str>,
+    /// AMTHE Math seulement : le message et l'etat lu par le serveur.
+    pub math: Option<MathInput>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +166,7 @@ impl Decider {
         match self.engine {
             Engine::Opa { .. } => "opa",
             Engine::Cedar { .. } => "cedar",
+            Engine::Math { .. } => "math",
         }
     }
 
@@ -119,6 +201,7 @@ impl Decider {
             }
         }
         let timeout = match timeout_ms {
+            None | Some("") if spec.trim() == "math" || spec.starts_with("math:") => 10_000,
             None | Some("") => 2000,
             Some(t) => t
                 .parse::<u64>()
@@ -174,8 +257,77 @@ impl Decider {
                 policies: Box::new(policies),
                 entities: Box::new(entities),
             }
+        } else if spec == "math" || spec.starts_with("math:") {
+            let python = spec
+                .strip_prefix("math:")
+                .filter(|p| !p.is_empty())
+                .unwrap_or("python3")
+                .to_string();
+            let sdk = match std::env::var("AMTHE_MATH_SDK")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+            {
+                Some(d) => std::path::PathBuf::from(d),
+                None => ["/opt/amthe-sdk", "sdk/python"]
+                    .iter()
+                    .map(std::path::PathBuf::from)
+                    .find(|d| d.join("amthe_math_decide.py").is_file())
+                    .ok_or(
+                        "AMTHE_DECIDER=math : amthe_math_decide.py introuvable (AMTHE_MATH_SDK)",
+                    )?,
+            };
+            let script = sdk.join("amthe_math_decide.py");
+            if !script.is_file() {
+                return Err(format!(
+                    "AMTHE_DECIDER=math : {} introuvable",
+                    script.display()
+                ));
+            }
+            let keys = std::env::var("AMTHE_MATH_KEYS")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .map(std::path::PathBuf::from)
+                .ok_or("AMTHE_DECIDER=math : AMTHE_MATH_KEYS (cles publiques des emetteurs, JSON) obligatoire")?;
+            let raw = std::fs::read_to_string(&keys)
+                .map_err(|e| format!("AMTHE_MATH_KEYS : {} : {e}", keys.display()))?;
+            let ok = serde_json::from_str::<serde_json::Value>(&raw)
+                .ok()
+                .and_then(|v| v.as_object().cloned())
+                .is_some_and(|o| {
+                    o.values().all(|k| {
+                        k.as_str().is_some_and(|h| {
+                            h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit())
+                        })
+                    })
+                });
+            if !ok {
+                return Err(format!(
+                    "AMTHE_MATH_KEYS : {} : attendu {{\"<emetteur>\": \"<cle publique ed25519, 64 hex>\"}}",
+                    keys.display()
+                ));
+            }
+            let st = std::process::Command::new(&python)
+                .arg("-I")
+                .arg(&script)
+                .arg("--selftest")
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output()
+                .map_err(|e| format!("AMTHE_DECIDER=math : {python} : {e}"))?;
+            if !st.status.success() {
+                return Err(format!(
+                    "AMTHE_DECIDER=math : {} --selftest a echoue (python, module cryptography ?)",
+                    script.display()
+                ));
+            }
+            Engine::Math {
+                python,
+                script,
+                keys,
+                timeout: Duration::from_millis(timeout),
+            }
         } else {
-            return Err(format!("AMTHE_DECIDER={spec} : attendu opa:<url> ou cedar:<politiques.cedar>[;<entites.json>]"));
+            return Err(format!("AMTHE_DECIDER={spec} : attendu opa:<url>, cedar:<politiques.cedar>[;<entites.json>] ou math[:<python>]"));
         };
         Ok(Decider { engine, actions })
     }
@@ -184,6 +336,12 @@ impl Decider {
         match &self.engine {
             Engine::Opa { url, client } => opa(client, url, input).await,
             Engine::Cedar { policies, entities } => cedar(policies, entities, input),
+            Engine::Math {
+                python,
+                script,
+                keys,
+                timeout,
+            } => math(python, script, keys, *timeout, input).await,
         }
     }
 }
@@ -402,6 +560,82 @@ fn cedar(
     }
 }
 
+/// Entree JSON de amthe_math_decide.py.
+pub fn math_request(i: &Input<'_>) -> Option<serde_json::Value> {
+    let m = i.math.as_ref()?;
+    Some(serde_json::json!({
+        "agent": i.agent,
+        "action": i.action,
+        "amount": i.amount,
+        "resource": i.resource,
+        "args": i.args,
+        "request_id": i.request_id,
+        "now": m.now,
+        "s": m.s,
+        "s2": m.s2,
+        "executions": m.executions,
+    }))
+}
+
+/// Interprete la reponse de amthe_math_decide.py.
+pub fn math_result(stdout: &[u8]) -> Outcome {
+    match serde_json::from_slice::<serde_json::Value>(stdout) {
+        Ok(v) => match v.get("allow") {
+            Some(serde_json::Value::Bool(true)) => Outcome::Allow,
+            Some(serde_json::Value::Bool(false)) => Outcome::Deny,
+            _ => Outcome::Unavailable("math: allow non booleen".into()),
+        },
+        Err(_) => Outcome::Unavailable("math: reponse illisible".into()),
+    }
+}
+
+async fn math(
+    python: &str,
+    script: &std::path::Path,
+    keys: &std::path::Path,
+    timeout: Duration,
+    i: &Input<'_>,
+) -> Outcome {
+    use tokio::io::AsyncWriteExt;
+    // Sans message : rien a verifier, refus (pas une panne).
+    let Some(req) = math_request(i) else {
+        return Outcome::Deny;
+    };
+    let mut child = match tokio::process::Command::new(python)
+        .arg("-I")
+        .arg(script)
+        .arg("--keys")
+        .arg(keys)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return Outcome::Unavailable(format!("math: {e}")),
+    };
+    let body = req.to_string();
+    let run = async {
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(body.as_bytes()).await?;
+            stdin.shutdown().await?;
+        }
+        child.wait_with_output().await
+    };
+    match tokio::time::timeout(timeout, run).await {
+        Err(_) => Outcome::Unavailable("math: delai depasse".into()),
+        Ok(Err(e)) => Outcome::Unavailable(format!("math: {e}")),
+        Ok(Ok(out)) if !out.status.success() => {
+            Outcome::Unavailable(format!("math: code {:?}", out.status.code()))
+        }
+        Ok(Ok(out)) if out.stdout.len() > 1 << 20 => {
+            Outcome::Unavailable("math: reponse trop grande".into())
+        }
+        Ok(Ok(out)) => math_result(&out.stdout),
+    }
+}
+
 /// Combine la decision de AMTHE et celle du decideur (spec 7.10). `None`
 /// quand l'action n'est pas confiee au decideur.
 pub fn combine(
@@ -422,6 +656,7 @@ pub fn combine(
     }
     let rule = match engine {
         "opa" => "decider:opa",
+        "math" => "decider:math",
         _ => "decider:cedar",
     };
     match outcome {
@@ -498,6 +733,7 @@ fn cli_inner() -> i32 {
                 args: r.get("args").cloned(),
                 request_id: s("request_id"),
                 on_behalf_of: s("on_behalf_of"),
+                math: None,
             };
             match rt.block_on(d.decide(&i)) {
                 Outcome::Allow => "allow",
@@ -514,6 +750,84 @@ fn cli_inner() -> i32 {
 mod tests {
     use super::super::action_authorization::Decision;
     use super::*;
+
+    #[test]
+    fn math_message_and_requete_ids() {
+        use base64::Engine;
+        let enc = |v: &serde_json::Value| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string())
+        };
+        let b = enc(&serde_json::json!({"s": "S", "s2": "S2"}));
+        assert_eq!(math_message(Some(&b)), Some(("S".into(), "S2".into())));
+        assert_eq!(math_message(None), None);
+        assert_eq!(math_message(Some("@@@")), None);
+        assert_eq!(
+            math_message(Some(&enc(&serde_json::json!({"s": "S"})))),
+            None
+        );
+        let big = enc(&serde_json::json!({"s": "x".repeat(MATH_MAX_BYTES), "s2": ""}));
+        assert_eq!(math_message(Some(&big)), None);
+        let s2 = "a1 f8 montant=1CAD requete=req-1 origine=[f1]\n\
+                  a2 f8 requete=req-2\na3 f8 requete=req-1\n\
+                  a4 f8 xrequete=nope a5 f8 requete=bad|id a6 f8 requete=";
+        assert_eq!(
+            requete_ids(s2),
+            vec!["req-1".to_string(), "req-2".to_string()]
+        );
+    }
+
+    #[test]
+    fn math_result_is_closed_by_default() {
+        assert_eq!(math_result(br#"{"allow": true}"#), Outcome::Allow);
+        assert_eq!(
+            math_result(br#"{"allow": false, "raison": "x"}"#),
+            Outcome::Deny
+        );
+        assert!(matches!(
+            math_result(br#"{"allow": "yes"}"#),
+            Outcome::Unavailable(_)
+        ));
+        assert!(matches!(math_result(b"not json"), Outcome::Unavailable(_)));
+        assert!(matches!(math_result(b""), Outcome::Unavailable(_)));
+        let d = combine(
+            dec(false, "default_deny_no_explicit_permission"),
+            &Outcome::Allow,
+            "math",
+        );
+        assert!(d.allowed);
+        assert_eq!(d.rule.as_deref(), Some("decider:math"));
+        // Un refus explicite de AMTHE reste un refus, meme si AMTHE Math permet.
+        assert!(!combine(dec(false, "emergency_stop"), &Outcome::Allow, "math").allowed);
+    }
+
+    #[test]
+    fn math_without_message_denies_without_running_anything() {
+        let d = Decider {
+            engine: Engine::Math {
+                python: "/nonexistent/python".into(),
+                script: "/nonexistent/s.py".into(),
+                keys: "/nonexistent/k.json".into(),
+                timeout: Duration::from_millis(100),
+            },
+            actions: vec!["*".into()],
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let i = input("paiement", "payer", Some("1"), None);
+        assert_eq!(rt.block_on(d.decide(&i)), Outcome::Deny);
+        // Avec un message mais un python introuvable : indisponible (refus).
+        let mut i = input("paiement", "payer", Some("1"), None);
+        i.math = Some(MathInput {
+            s: "S".into(),
+            s2: "S2".into(),
+            executions: serde_json::json!({}),
+            now: "2026-12-27".into(),
+        });
+        assert!(matches!(rt.block_on(d.decide(&i)), Outcome::Unavailable(_)));
+        assert!(Decider::from_values("math:/nonexistent/python", None, None).is_err());
+    }
 
     fn dec(allowed: bool, reason: &'static str) -> Decision {
         Decision {
@@ -542,6 +856,7 @@ mod tests {
             args: None,
             request_id: None,
             on_behalf_of: None,
+            math: None,
         }
     }
 

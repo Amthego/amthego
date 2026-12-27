@@ -1139,7 +1139,8 @@ class AmtheAgent:
                        bind_key: bool = False, args=NO_ARGS, mandate: Optional[str] = None,
                        bind_policy: bool = False, resource: Optional[str] = None,
                        request_id: Optional[str] = None, jwt: bool = False,
-                       audience: Optional[str] = None, reason: Optional[str] = None) -> Tuple[bool, AmtheResponse]:
+                       audience: Optional[str] = None, reason: Optional[str] = None,
+                       math: Optional[Tuple[str, str]] = None) -> Tuple[bool, AmtheResponse]:
         """Demande au serveur, AVANT d'agir, si `action` est autorisee pour cet
         agent d'apres l'historique des obligations / interdictions. `amount` :
         montant de l'action, pour les regles `amount_above`/`amount_at_most`
@@ -1188,6 +1189,12 @@ class AmtheAgent:
             intent["args_sha256"] = hashlib.sha256(raw).hexdigest()
             if len(raw) <= 16 * 1024:
                 intent["args_b64"] = base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+        if math is not None:
+            # AMTHE Math (2026-12-27) : le message S et sa reecriture S2, pour un
+            # serveur dont le decideur est AMTHE Math (AMTHE_DECIDER=math).
+            s_text, s2_text = math
+            raw = json.dumps({"s": s_text, "s2": s2_text}, ensure_ascii=False).encode("utf-8")
+            intent["math_b64"] = base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
         resp = self._send_signed("action_request", "server", [], intent)
         # Politique du vide (2026-12-03) : un « allowed » sans son jeton signe
         # (reponse tronquee, faux serveur) n'est pas une autorisation.

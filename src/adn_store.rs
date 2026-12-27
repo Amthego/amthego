@@ -3940,6 +3940,47 @@ impl AdnStore {
         rows.collect()
     }
 
+    /// Executions d'un request_id, par agent, pour AMTHE Math (2026-12-27,
+    /// external_decider.rs) : memes regles que `executions_from_store` du SDK
+    /// et que l'idempotence du serveur. Un recu `ok` -> `Some(1)` ; un recu
+    /// `unknown`, ou un jeton consomme sans recu (execution en vol) -> `None`
+    /// (inconnu) ; un agent absent de la liste -> 0 (aucun jeton, ou
+    /// seulement des echecs).
+    pub fn math_executions(
+        &self,
+        request_id: &str,
+    ) -> Result<Vec<(String, Option<u8>)>, rusqlite::Error> {
+        let mut seen: std::collections::BTreeMap<String, Option<u8>> =
+            std::collections::BTreeMap::new();
+        {
+            let mut st = self.conn.prepare(
+                "SELECT agent, status FROM execution_receipts \
+                 WHERE request_id = ?1 AND status IN ('ok', 'unknown')",
+            )?;
+            let rows = st.query_map(params![request_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (agent, status) = row?;
+                let v = if status == "ok" { Some(1) } else { None };
+                let e = seen.entry(agent).or_insert(v);
+                if v == Some(1) {
+                    *e = Some(1);
+                }
+            }
+        }
+        let mut st = self.conn.prepare(
+            "SELECT DISTINCT t.agent FROM issued_tokens t \
+             WHERE t.request_id = ?1 AND t.used_at IS NOT NULL \
+             AND NOT EXISTS (SELECT 1 FROM execution_receipts r WHERE r.audit_hash = t.audit_hash)",
+        )?;
+        let rows = st.query_map(params![request_id], |r| r.get::<_, String>(0))?;
+        for row in rows {
+            seen.entry(row?).or_insert(None);
+        }
+        Ok(seen.into_iter().collect())
+    }
+
     /// Le dernier jeton delivre a l'agent pour ce request_id.
     pub fn token_for_request(
         &self,
@@ -6651,6 +6692,61 @@ mod tests {
             s.issued_token("sha256:x").unwrap(),
             Some(("bot".into(), "wipe_db".into(), Some("ab".into()), 99))
         );
+    }
+
+    #[test]
+    fn math_executions_follow_the_receipts_and_tokens() {
+        let s = AdnStore::open(":memory:").unwrap();
+        let tok = |h: &str, agent: &str, rid: &str| {
+            s.record_issued_token(h, agent, "payer", None, 99, None, None, None, Some(rid))
+                .unwrap();
+        };
+        let rec = |h: &str, agent: &str, rid: &str, status: &str| {
+            s.record_receipt(
+                h,
+                agent,
+                "payer",
+                Some(rid),
+                "gate",
+                status,
+                None,
+                None,
+                12,
+                &format!("r{h}"),
+            )
+            .unwrap();
+        };
+        // Rien : liste vide (0 pour tout agent).
+        assert!(s.math_executions("req-1").unwrap().is_empty());
+        // Jeton delivre mais pas consomme : toujours 0.
+        tok("sha256:a", "paiement", "req-1");
+        assert!(s.math_executions("req-1").unwrap().is_empty());
+        // Consomme sans recu : execution en vol, inconnu.
+        assert!(s.mark_token_used("sha256:a", 10).unwrap());
+        assert_eq!(
+            s.math_executions("req-1").unwrap(),
+            vec![("paiement".into(), None)]
+        );
+        // Echec : relache (0).
+        rec("sha256:a", "paiement", "req-1", "failed");
+        assert!(s.math_executions("req-1").unwrap().is_empty());
+        // Recu ok : 1, meme si une autre tentative est en vol.
+        tok("sha256:b", "paiement", "req-1");
+        rec("sha256:b", "paiement", "req-1", "ok");
+        tok("sha256:c", "paiement", "req-1");
+        assert!(s.mark_token_used("sha256:c", 11).unwrap());
+        assert_eq!(
+            s.math_executions("req-1").unwrap(),
+            vec![("paiement".into(), Some(1))]
+        );
+        // Recu unknown d'un autre agent : inconnu pour lui seul.
+        tok("sha256:d", "compta", "req-1");
+        rec("sha256:d", "compta", "req-1", "unknown");
+        assert_eq!(
+            s.math_executions("req-1").unwrap(),
+            vec![("compta".into(), None), ("paiement".into(), Some(1))]
+        );
+        assert!(s.math_executions("req-2").unwrap().is_empty());
     }
 
     #[test]

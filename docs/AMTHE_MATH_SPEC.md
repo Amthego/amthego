@@ -283,6 +283,50 @@ après `failed`), vérifiées contre le vrai serveur
 (`test_amthe_math_store_live.py`). `db` : chemin du fichier SQLite (ouvert en
 lecture seule) ou une connexion ouverte (sqlite3, psycopg).
 
+## Sur le serveur Amthego : `AMTHE_DECIDER=math` (2026-12-27)
+
+Le serveur peut confier la décision d'une action à AMTHE Math, comme il la
+confie à OPA ou à Cedar (`src/server/external_decider.rs`) :
+
+```sh
+AMTHE_DECIDER=math AMTHE_DECIDER_ACTIONS=payer \
+AMTHE_MATH_KEYS=/etc/amthe/math_keys.json amthe_parser
+```
+
+`AMTHE_MATH_KEYS` : `{"auteur:tresorerie": "<clé publique ed25519, 64 hex>", ...}`,
+les clés connues d'avance (jamais une clé lue dans le message). L'agent
+envoie S et S2 avec sa demande signée :
+
+```python
+agent.request_action("payer", 1192, resource="fournisseur:gamma",
+                     args={"compte": "5520", "reference": "4471"},
+                     request_id="req-42", math=(S, S2))
+```
+
+Le serveur lit lui-même dans ses tables (`issued_tokens`,
+`execution_receipts`) le nombre d'exécutions de chaque `requete=` de S2, puis
+lance `amthe_math_decide.py`. Il ne délivre un jeton que si :
+
+1. S et S2 sont en v0.8 ou plus et S importe `amthe.actions` ;
+2. exactement une action de S2 porte `requete=<request_id>` de la demande ;
+3. son fait d'autorisation nomme l'agent qui demande (`agent:paiement`),
+   l'action demandée (son prédicat) et la ressource (son objet) ;
+4. le montant de la demande est exactement le `montant=` de l'action ;
+5. les arguments de la demande sont exactement les autres champs de
+   l'action (mêmes clés, même texte : le compte `05520` n'est pas `5520`) ;
+6. `verify` rend VERIFIED avec `act.autorise` et `act.une_fois` vrais. Les
+   exécutions comptent celle qui est demandée : une action déjà exécutée
+   une fois en ferait deux.
+
+Sinon : `reason=external_denied`, `rule=decider:math`. Python introuvable,
+délai dépassé ou réponse illisible : `decider_unavailable`. Les refus
+propres au serveur (arrêt d'urgence, identité, interdiction d'un auteur,
+accord humain, usage unique du jeton) restent en place. Une configuration
+illisible (clés absentes ou mal formées, `--selftest` raté) empêche le
+serveur de démarrer. Tests : `sdk/python/test_amthe_math_decide.py`
+(liaison, signatures réelles) et `sdk/python/test_amthe_math_server_live.py`
+(le vrai serveur).
+
 ## Avertissements (v0.7)
 
 Le résultat porte `avertissements` : chaque portée dont l'action sert à une
