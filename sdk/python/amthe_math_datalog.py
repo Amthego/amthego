@@ -41,6 +41,7 @@ from typing import Any
 import amthe_expr
 from amthe_math import (
     MISSING,
+    SENSITIVE,
     Fact,
     MathError,
     Message,
@@ -795,6 +796,8 @@ class Checker:
             level = "agent"
         if not isinstance(level, str) or level not in LEVELS:
             raise MathError(f"portee {p.get('id')} : {k}_min : niveau inconnu")
+        if level == "externe" and k in SENSITIVE:
+            raise MathError(f"portee {p.get('id')} : {k} : niveau externe interdit")
         if level == "externe":
             return T
         preds, x, decl = p.get(f"{k}_de"), val(v), a.get("origine")

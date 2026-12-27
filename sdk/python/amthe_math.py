@@ -43,6 +43,9 @@ ACTION_META = ("id", "fait", "date", "origine", "requete")
 CAUSES = ("info", "evenement", "signature")
 # Niveaux d'integrite (etiquettes de confiance, v0.8), du plus faible au plus fort.
 LEVELS = ("externe", "agent", "politique")
+# Champs qu'une donnee externe ne peut jamais fournir (v0.8, 2026-12-27) :
+# une portee qui les ouvre au niveau externe est une erreur, pas un avertissement.
+SENSITIVE = frozenset({"montant", "compte"})
 
 SECTIONS = {
     "imports": ("id", "module"),
@@ -1667,6 +1670,9 @@ def _field_label(ctx, a, k, v, p):
     level = "agent" if level is MISSING else level
     if not isinstance(level, str) or level not in LEVELS:
         raise MathError(f"portee {p.get('id')} : {k}_min={_cell_text(level)} : niveau {', '.join(LEVELS)} attendu")
+    if level == "externe" and k in SENSITIVE:
+        raise MathError(f"portee {p.get('id')} : {k} ne peut pas accepter une donnee externe "
+                        f"(niveau externe interdit pour {', '.join(sorted(SENSITIVE))})")
     if level == "externe":
         return True
     preds = p.get(f"{k}_de")
@@ -2449,7 +2455,7 @@ def untyped_scopes(s: Message, s2: Message | None = None) -> list[str]:
                        f"({', '.join(k + '_de=[...]' for k in missing)})")
         if open_:
             out.append(f"portee {p.get('id')} : {', '.join(open_)} accepte une donnee externe "
-                       f"(niveau externe) ; jamais pour un montant ni un compte")
+                       f"(niveau externe ; interdit pour un montant ou un compte : erreur)")
     return out
 
 

@@ -222,7 +222,10 @@ l'action : `<champ>_min=externe|agent|politique`, sinon `min=`, sinon
 `agent`. Le champ atteint ce niveau si un fait de `origine=` porte
 exactement sa valeur (et, avec `<champ>_de=[...]`, a l'un de ces prédicats)
 et atteint ce niveau. C'est une condition de la portée, comme `max=` ou
-`quand=` (plusieurs portées : il suffit qu'une accepte).
+`quand=` (plusieurs portées : il suffit qu'une accepte). Le niveau
+`externe` est **interdit** pour `montant` et `compte` : une portée qui le
+leur donne (par `montant_min=`, `compte_min=` ou `min=`) est une erreur
+(ERROR) dès que l'action porte ce champ, pas un simple avertissement.
 
 **Ce qui change en v0.8 dans `autorise`.** Les faits de `origine=` ne sont
 plus des ancêtres de l'autorisation : ils sont jugés par l'étiquette de

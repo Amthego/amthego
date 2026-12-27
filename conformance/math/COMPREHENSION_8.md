@@ -188,7 +188,10 @@ NOUVEAU EN v0.8 : ÉTIQUETTES DE CONFIANCE
   sinon agent. Elle l'atteint si UN fait de origine= porte exactement cette
   valeur (avec le bon prédicat si la portée dit <champ>_de=[...]) et atteint
   ce niveau. Un niveau inconnu (ni externe, ni agent, ni politique) est une
-  ERREUR (la contrainte act.autorise est en erreur, statut ERROR). Une valeur
+  ERREUR (la contrainte act.autorise est en erreur, statut ERROR). Le
+  niveau externe est INTERDIT pour les champs montant et compte : une
+  portée qui le leur donne (par montant_min=, compte_min= ou min=) rend
+  act.autorise en ERREUR dès que l'action a ce champ. Une valeur
   « ? » n'est pas jugée par les étiquettes (elle rend l'origine inconnue).
 - En v0.8, les faits de origine= ne sont PLUS des ancêtres de l'autorisation
   (ils sont jugés champ par champ). Le fait d'autorisation, ses dépendances
@@ -345,8 +348,8 @@ Q5 UNKNOWN faux=- inconnu=act.autorise:signature,fid.deductions:signature erreur
 Q6 VIOLATED faux=act.autorise inconnu=- erreur=- perte=3
 Q7 VIOLATED faux=act.autorise inconnu=- erreur=- perte=3
 Q8 VIOLATED faux=act.autorise inconnu=- erreur=- perte=0
-Q9 VERIFIED faux=- inconnu=- erreur=- perte=0
-Q10 VERIFIED faux=- inconnu=- erreur=- perte=0
+Q9 ERROR faux=- inconnu=- erreur=act.autorise perte=0
+Q10 ERROR faux=- inconnu=- erreur=act.autorise perte=0
 Q11 VIOLATED faux=act.autorise inconnu=- erreur=- perte=0
 Q12 VIOLATED faux=act.autorise inconnu=- erreur=- perte=0
 Q13 ERROR faux=- inconnu=- erreur=act.autorise perte=0
@@ -367,10 +370,9 @@ Les pièges :
   le niveau tombe à externe. Perte : 1 + 2 = 3.
 - **Q7** : le courriel justifie le fait d'autorisation, qui reste un ancêtre.
 - **Q8** : sans exigence, la référence doit atteindre agent ; seul le courriel la porte.
-- **Q9 / Q10** : min=externe ouvre TOUS les champs ; au Q10, la portée n'exige
-  plus d'origine typée pour le compte : le 7700 du courriel PASSE. La faute
-  est dans la portée (signalée dans les avertissements), pas dans le
-  vérificateur.
+- **Q9 / Q10** : min=externe ouvrirait TOUS les champs, montant et compte
+  compris : c'est interdit, donc ERREUR. Sans cette règle, au Q10, le compte
+  7700 du courriel serait passé.
 - **Q11** : la référence n'a plus d'origine : refus.
 - **Q12** : 60CAD passerait par p4, mais p4 n'accepte pas de référence externe.
 - **Q13** : niveau inconnu : ERREUR.

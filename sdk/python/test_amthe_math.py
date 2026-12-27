@@ -838,3 +838,20 @@ def test_v08_comprehension_answer_key_matches_the_doc():
     text = "\n".join(g.line(n, v, 8) for n, v in g.key(8).items())
     assert text in (ROOT / "COMPREHENSION_8.md").read_text(encoding="utf-8")
     assert g.grade(text, 8)[0] == 80
+
+
+def test_v08_amount_or_account_open_to_external_data_is_an_error():
+    S9, F9, a = _v08()
+    for change in ("reference_min=externe min=externe", "reference_min=externe compte_min=externe",
+                   "reference_min=externe montant_min=externe"):
+        r = run(S9.replace("reference_min=externe", change), F9)
+        assert r["statut"] == "ERROR", (change, m.result_text(r))
+    # Le cas dangereux du test 8 (Q10) : le compte 7700 du courriel.
+    r = run(S9.replace("compte_de=[compte] reference_min=externe", "reference_min=externe min=externe"),
+            F9.replace(a, a.replace("compte=5520", "compte=7700").replace("[f14,f7,f10]", "[f14,f10]")))
+    assert r["statut"] == "ERROR"
+    # Les deux verificateurs disent la meme chose.
+    import amthe_math_datalog as dl
+    s = m.parse(S9.replace("reference_min=externe", "reference_min=externe min=externe"))
+    ck = dl.check(s, m.parse(F9), signatures=lambda src: True, executions={})
+    assert ck.autorise("a1") == "erreur"
