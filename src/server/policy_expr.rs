@@ -583,6 +583,73 @@ pub fn eval(e: &Expr, env: &Env) -> Tri {
     }
 }
 
+/// `amthe_parser --expr-eval` (2026-12-27) : lit sur stdin une liste JSON
+/// `[{"expr": "...", "resource": {"id", "attrs" | null, "ancestors"} | null,
+/// "principal": ... | null, "amount": "80" | null}]` et ecrit pour chacune
+/// `"t"`, `"f"`, `"u"` (inconnu) ou `"err"` (expression illisible). Sert au
+/// test differentiel avec amthe_expr.py (sdk/python/test_amthe_expr_rust.py) :
+/// le verificateur AMTHE Math et son second verificateur partagent
+/// amthe_expr ; ce moteur-ci, ecrit a part, le controle.
+pub fn eval_cli() -> i32 {
+    let mut raw = String::new();
+    if std::io::Read::read_to_string(&mut std::io::stdin(), &mut raw).is_err() {
+        return 2;
+    }
+    let cases: Vec<serde_json::Value> = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("entree illisible : {e}");
+            return 2;
+        }
+    };
+    let entity = |v: &serde_json::Value| -> Option<Entity> {
+        let o = v.as_object()?;
+        Some(Entity {
+            id: o.get("id")?.as_str()?.to_string(),
+            attrs: o.get("attrs").and_then(|a| a.as_object()).map(|a| {
+                a.iter()
+                    .filter_map(|(k, x)| x.as_str().map(|x| (k.clone(), x.to_string())))
+                    .collect()
+            }),
+            ancestors: o
+                .get("ancestors")
+                .and_then(|a| a.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+    };
+    let out: Vec<&str> = cases
+        .iter()
+        .map(|c| {
+            let Some(text) = c.get("expr").and_then(|e| e.as_str()) else {
+                return "err";
+            };
+            let Ok(e) = parse(text) else { return "err" };
+            let r = c.get("resource").and_then(entity);
+            let p = c.get("principal").and_then(entity);
+            let env = Env {
+                resource: r.as_ref(),
+                principal: p.as_ref(),
+                amount: c
+                    .get("amount")
+                    .and_then(|a| a.as_str())
+                    .and_then(|a| a.parse::<f64>().ok()),
+            };
+            match eval(&e, &env) {
+                Tri::True => "t",
+                Tri::False => "f",
+                Tri::Unknown => "u",
+            }
+        })
+        .collect();
+    println!("{}", serde_json::to_string(&out).unwrap_or_default());
+    0
+}
+
 // ---------------------------------------------------------------- typage
 
 /// Schemas d'entites : type d'entite -> (attribut -> type du schema).

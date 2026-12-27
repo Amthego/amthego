@@ -27,6 +27,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|a| a == "--decide-bundle") {
         std::process::exit(amthe_parser::server::embedded::cli());
     }
+    if args.iter().any(|a| a == "--expr-eval") {
+        std::process::exit(amthe_parser::server::policy_expr::eval_cli());
+    }
     if args.iter().any(|a| a == "--decider-check") {
         std::process::exit(amthe_parser::server::external_decider::cli());
     }

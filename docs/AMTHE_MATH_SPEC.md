@@ -84,7 +84,7 @@ formée : faux. `sign_source(msg, sid, clé privée hex)` signe.
 ## Formules
 
 Une formule est un arbre : un opérateur par ligne et ses arguments indentés
-de deux espaces, ou en ligne (`le(a.montant, 200)`). Quantificateurs :
+de deux espaces, ou en ligne (`le(a.montant, 200)`, `le(a.montant, 2000CAD)`). Quantificateurs :
 `forall x in <ensemble>` et `exists x in <ensemble>`, suivis d'un corps
 indenté. Ensembles : `$S.faits`, `$S2.faits`, `$S.relations`,
 `$S2.relations`, `$S2.actions`, ... `x'` est le correspondant de `x` dans S2
@@ -348,6 +348,19 @@ fait.
   état d'une dépendance modifiée dans S2, et le même fait avait deux
   étiquettes.
 
+## Lecture stricte (2026-12-27, trouvée par le second lecteur)
+
+Chaque nom une seule fois dans l'en-tête et dans `@end` ; `@end` ne compte
+que des sections. Une ligne donne d'abord toutes ses colonnes, puis ses
+champs nommés, chacun une fois et jamais sous un nom de colonne. Un champ à
+valeurs fermées (`mod=`, `cause=`, `quand=`) ne vaut jamais `null` : absent,
+on ne l'écrit pas. `t=` prend deux textes. Pas d'élément vide dans une
+liste ni dans `?{...}`. L'indentation est faite d'espaces seulement. Une
+déduction a `si` une fois puis `alors` une fois ; une formule commence à un
+niveau (2 espaces) sous sa ligne. Le nombre d'arguments d'un opérateur est
+vérifié partout, en ligne compris. Une formule peut contenir un montant
+(`2000CAD`).
+
 ## Limites connues
 
 - **Vérité.** Une source signée qui ment est crue : une signature dit qui
@@ -364,8 +377,9 @@ fait.
 - Second vérificateur : `amthe_math_datalog.py` (Datalog) recalcule le cœur
   de décision et les contraintes des modules standard, et
   `conformance/math/differential.py` compare les deux (voir
-  `conformance/math/DIFFERENTIAL.md`). Il partage encore le lecteur de
-  messages et `amthe_expr` avec le premier, et ne couvre pas les formules
-  écrites à la main.
+  `conformance/math/DIFFERENTIAL.md`). Il ne couvre pas les formules écrites
+  à la main. Le lecteur de messages est contrôlé par un second lecteur écrit
+  à part (`amthe_math_reader2.py`), et `amthe_expr` (`quand=`) par le moteur
+  Rust du serveur ; ce sont des contrôles par différence, pas des preuves.
 - Le module est dans le paquet Python (`amthe_math`, `amthe_math_modules`)
   mais reste expérimental ; il n'est pas encore publié sur PyPI.

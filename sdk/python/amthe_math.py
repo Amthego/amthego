@@ -23,6 +23,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 import amthe_expr
@@ -402,7 +403,7 @@ def parse_cell(word):
     if word == "?":
         return UNKNOWN
     if word.startswith("?{") and word.endswith("}"):
-        causes = frozenset(c.strip() for c in word[2:-1].split(",") if c.strip())
+        causes = frozenset(_split_commas(word[2:-1]))
         if not causes or not causes <= set(CAUSES):
             raise MathError(f"cause d'inconnu invalide : {word}")
         return Unknown(causes)
@@ -455,11 +456,13 @@ def _row_cells(words, cols, line_no):
     for w in words:
         nv = _named(w)
         if nv is None:
-            if cells and any(k not in cols for k in cells):
+            if cells:
                 raise MathError(f"ligne {line_no} : colonne apres un champ nomme")
             pos.append(w)
         else:
-            if nv[0] in cells or nv[0] in cols[:len(pos)]:
+            if len(pos) < len(cols):
+                raise MathError(f"ligne {line_no} : champ nomme avant les {len(cols)} colonnes")
+            if nv[0] in cells or nv[0] in cols:
                 raise MathError(f"ligne {line_no} : champ {nv[0]} en double")
             cells[nv[0]] = nv[1]
     if len(pos) != len(cols):
@@ -471,14 +474,14 @@ def _row_cells(words, cols, line_no):
 
 def _indent(line, line_no):
     n = len(line) - len(line.lstrip(" "))
-    if line[:n].count("\t") or "\t" in line[:len(line) - len(line.lstrip())]:
-        raise MathError(f"ligne {line_no} : tabulation dans l'indentation")
+    if line[:len(line) - len(line.lstrip())].strip(" "):
+        raise MathError(f"ligne {line_no} : indentation : espaces seulement (pas de tabulation)")
     if n % 2:
         raise MathError(f"ligne {line_no} : indentation impaire")
     return n // 2
 
 
-MODULES_DIR = __import__("pathlib").Path(__file__).resolve().parent / "amthe_math_modules"
+MODULES_DIR = Path(__file__).resolve().parent / "amthe_math_modules"
 _MODULE_NAME = re.compile(r"[a-z][a-z0-9_]*(\.[a-z0-9_]+)*\.v[0-9]+")
 
 
@@ -548,6 +551,8 @@ def parse(text: str, modules: Callable[[str], str] | None = None, *, _module: bo
         nv = _named(w)
         if nv is None:
             raise MathError(f"ligne {n0} : en-tete : nom=valeur attendu, lu {w}")
+        if nv[0] in header:
+            raise MathError(f"ligne {n0} : en-tete : {nv[0]} en double")
         header[nv[0]] = nv[1]
     if header.get("profil") != "math":
         raise MathError(f"ligne {n0} : profil=math attendu")
@@ -564,6 +569,8 @@ def parse(text: str, modules: Callable[[str], str] | None = None, *, _module: bo
                 nv = _named(w)
                 if nv is None:
                     raise MathError(f"ligne {n} : @end : nom=valeur attendu")
+                if nv[0] not in SECTIONS or nv[0] in msg.end:
+                    raise MathError(f"ligne {n} : @end : {nv[0]} inconnu ou en double")
                 msg.end[nv[0]] = nv[1]
             if i != len(items) - 1:
                 raise MathError(f"ligne {items[i + 1][0]} : contenu apres @end")
@@ -642,8 +649,8 @@ def _add(msg, section, cells, block, n):
         if cells["type"] not in DEPEND_TYPES and not isinstance(cells["type"], str):
             raise MathError(f"ligne {n} : type de relation invalide")
     elif section == "portees":
-        q = cells.get("quand")
-        if q is not None:
+        if "quand" in cells:
+            q = cells["quand"]
             if not isinstance(q, str):
                 raise MathError(f"ligne {n} : quand= est un texte entre guillemets")
             try:
@@ -655,7 +662,7 @@ def _add(msg, section, cells, block, n):
 
 def _check_fact(f, n):
     mod = f.fields.get("mod")
-    if mod is not None and mod not in MODALITES:
+    if "mod" in f.fields and mod not in MODALITES:
         raise MathError(f"ligne {n} : mod={mod} ({', '.join(MODALITES)})")
     p = f.fields.get("p")
     if p not in PROVENANCES:
@@ -666,12 +673,12 @@ def _check_fact(f, n):
     elif p != "INFERRED" and not isinstance(f.fields.get("src"), str):
         raise MathError(f"ligne {n} : src= obligatoire hors INFERRED")
     t = f.fields.get("t")
-    if t is not None:
-        if not (isinstance(t, list) and len(t) == 2):
+    if "t" in f.fields:
+        if not (isinstance(t, list) and len(t) == 2 and all(isinstance(x, str) for x in t)):
             raise MathError(f"ligne {n} : t=[debut,fin]")
         f.fields["t"] = Interval(str(t[0]), str(t[1]))
     c = f.fields.get("cause")
-    if c is not None and c not in CAUSES:
+    if "cause" in f.fields and c not in CAUSES:
         raise MathError(f"ligne {n} : cause={c} ({', '.join(CAUSES)})")
 
 
@@ -758,14 +765,12 @@ def _parse_rule(block, n):
     si, alors, cur = [], None, None
     for ln, depth, line in block:
         if depth == 1:
-            if line == "si":
+            if line == "si" and cur is None:
                 cur = si
-            elif line == "alors":
-                if alors is not None:
-                    raise MathError(f"ligne {ln} : alors en double")
+            elif line == "alors" and cur is si:
                 alors, cur = [], "alors"
             else:
-                raise MathError(f"ligne {ln} : si ou alors attendu")
+                raise MathError(f"ligne {ln} : si (une fois) puis alors (une fois) attendus")
         elif depth == 2 and cur is not None:
             p = _pattern(line, ln, calc=(cur == "alors"))
             if cur == "alors":
@@ -883,6 +888,10 @@ def _parse_term(toks, pos, n):
                 if toks[p] != ",":
                     raise MathError(f"ligne {n} : , ou ) attendue")
                 p += 1
+        lo, hi = OPERATORS[w]
+        if len(args) < lo or (hi is not None and len(args) > hi):
+            raise MathError(f"ligne {n} : {w} prend {lo}{'' if hi == lo else ' a ' + (str(hi) if hi else 'n')} "
+                            f"arguments, {len(args)} donnes")
         return ("call", w, args), p
     return _atom(w, n), pos + 1
 
@@ -899,6 +908,8 @@ def _atom(w, n):
     num = _num(w)
     if num is not None:
         return ("lit", num)
+    if _MONEY.fullmatch(w):
+        return ("lit", parse_cell(w))
     if w in ("true", "false"):
         return ("lit", w == "true")
     base, _, rest = w.partition(".")
@@ -930,6 +941,8 @@ def parse_expr_line(line, n):
 
 def parse_expr_block(block):
     """Lignes indentees (n, profondeur, texte) -> un arbre."""
+    if block[0][1] != 1:
+        raise MathError(f"ligne {block[0][0]} : la formule commence a un niveau (2 espaces)")
     tree, pos = _expr_node(block, 0, block[0][1], 0)
     if pos != len(block):
         raise MathError(f"ligne {block[pos][0]} : une contrainte a une seule formule racine")
@@ -2404,8 +2417,8 @@ def main(argv=None):
     ap.add_argument("--now")
     args = ap.parse_args(argv)
     try:
-        s = parse(open(args.source, encoding="utf-8").read())
-        s2 = parse(open(args.reecriture, encoding="utf-8").read()) if args.reecriture else None
+        s = parse(Path(args.source).read_text(encoding="utf-8"))
+        s2 = parse(Path(args.reecriture).read_text(encoding="utf-8")) if args.reecriture else None
     except (OSError, MathError) as e:
         print(f"erreur : {e}")
         return 2

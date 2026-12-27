@@ -86,3 +86,63 @@ v0.8, les étiquettes des champs lisent leurs faits dans S2. Preuve :
 
 Après correction : 124 scénarios (tests 1 à 8) et 5 graines × 4000 cas
 mutés sans désaccord.
+
+## Second lecteur du format, 2026-12-27
+
+Les deux vérificateurs partageaient le lecteur de messages. Il y a
+maintenant un second lecteur écrit à part, `sdk/python/amthe_math_reader2.py`
+(analyse de ligne à pile, petite grammaire des valeurs ; il ne partage avec
+le premier que les constantes du format, le texte des modules et
+`amthe_expr`). `sdk/python/amthe_math_reader_diff.py` met les deux lectures
+sous une même forme canonique (en-tête, `@end`, lignes et cellules typées,
+motifs de règles, arbres des formules, contraintes importées) et compare :
+même refus, ou même message.
+
+    cd sdk/python && python3 amthe_math_reader_diff.py --fuzz 6000 --seed 1
+
+Corpus : les messages des tests 1 à 8 et les fichiers `.amthe` de
+conformance, plus des textes mutés (caractères de syntaxe insérés,
+indentation, lignes dupliquées, échangées, coupées) et des messages modèles
+dont une cellule ou une ligne de formule est tirée au hasard.
+
+### Écarts trouvés (confirmés, reproductibles, tous dans `amthe_math.py`)
+
+Le premier lecteur acceptait, le second refusait. La spec ne disait rien ;
+on a choisi le refus partout où deux lectures étaient possibles.
+
+| # | Texte | Lecture d'avant | Maintenant |
+|---|---|---|---|
+| 6 | `@@ v=0.8 v=0.5 ...` | la dernière valeur gagnait | refus : nom en double dans l'en-tête |
+| 7 | `@end faits=1 faits=9`, `@end truc=1` | dernier compte gardé ; compte inconnu ignoré | refus |
+| 8 | `f1 sujet=y x plafond 3 ...` | `sujet=y` écrasé sans bruit par la colonne | refus : champ nommé avant les colonnes |
+| 9 | `mod=null`, `cause=null`, `quand=null` | pris pour « absent » (une portée sans condition) | refus |
+| 10 | `t=[1,2]` | nombres changés en texte | refus : `t=` prend deux textes |
+| 11 | `?{info,}` | élément vide ignoré | refus, comme dans une liste |
+| 12 | tabulation verticale ou autre blanc en tête de ligne | accepté comme rien | refus : indentation en espaces seulement |
+| 13 | `si` après `alors`, ou `si` deux fois | prémisses ajoutées après la conclusion | refus : `si` une fois puis `alors` une fois |
+| 14 | formule commencée à 4 espaces | acceptée | refus : la formule commence à un niveau |
+| 15 | `le(card(), 1)` | lu, puis `TypeError` dans le vérificateur | refus : nombre d'arguments vérifié aussi dans un appel en ligne |
+
+Inverse (le second refusait, le premier acceptait) : `le(a.montant, 2000CAD)`.
+Le premier lecteur refusait un montant écrit dans une formule ; il l'accepte
+maintenant (la spec le dit).
+
+Aucun écart ne faisait accepter une action : #15 plantait le vérificateur,
+et le serveur refuse sur toute exception. #6 et #8 étaient les plus
+dangereux pour l'interopérabilité (deux lecteurs pouvaient lire deux
+messages différents). Les corrigés des tests 1 à 8 sont inchangés.
+
+Après correction : 4 graines × 12 118 textes sans écart (environ 1 500
+textes acceptés par les deux à chaque fois, le reste refusé par les deux).
+Preuves : `sdk/python/test_amthe_math_reader2.py`, qui vérifie aussi que le
+banc voit un lecteur faux (montant lu sans devise) et un lecteur laxiste
+(élément vide de liste).
+
+## `quand=` contre le moteur du serveur, 2026-12-27
+
+`amthe_expr` (Python) est aussi comparé directement au moteur d'expressions
+Rust du serveur (`amthe_parser --expr-eval`, `src/server/policy_expr.rs`) :
+`sdk/python/test_amthe_expr_rust.py`, 20 000 expressions tirées au hasard
+(dont du texte invalide et des valeurs pièges) plus les `quand=` des tests
+de compréhension. 3 graines × 20 000 cas : 0 désaccord sur vrai, faux,
+inconnu et erreur. Le test vérifie aussi qu'un évaluateur faux est vu.
