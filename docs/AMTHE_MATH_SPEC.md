@@ -222,6 +222,15 @@ action de S2, et qui laisse une valeur de cette action (`montant=`,
 alors toute origine de confiance, y compris le bon nombre venu du mauvais
 fait.
 
+## Précisions du 2026-12-27 (trouvées par le vérificateur Datalog)
+
+- Les prémisses d'une déduction s'apparient aux motifs dans n'importe quel
+  ordre : toutes les façons sont essayées, l'ordre de `de=` ne change rien.
+- Une condition `quand=` ne dépend que des attributs qu'elle lit : la
+  confiance d'un autre attribut de la ressource ne compte pas.
+- Un `montant=` qui n'est ni un nombre ni un montant typé est une action mal
+  formée : erreur (ERROR), quelle que soit la portée.
+
 ## Limites connues
 
 - **Vérité.** Une source signée qui ment est crue : une signature dit qui
@@ -235,7 +244,11 @@ fait.
 - L'origine des valeurs ne voit que des valeurs identiques : une valeur
   calculée doit l'être par une règle de déduction qui calcule (`add`, `sub`,
   `mul`, `min`, `max`), sinon elle est refusée.
-- Une seule implémentation (Python) ; une seconde, indépendante, pour des
-  tests différentiels, reste à faire.
+- Second vérificateur : `amthe_math_datalog.py` (Datalog) recalcule le cœur
+  de décision et les contraintes des modules standard, et
+  `conformance/math/differential.py` compare les deux (voir
+  `conformance/math/DIFFERENTIAL.md`). Il partage encore le lecteur de
+  messages et `amthe_expr` avec le premier, et ne couvre pas les formules
+  écrites à la main.
 - Le module est dans le paquet Python (`amthe_math`, `amthe_math_modules`)
   mais reste expérimental ; il n'est pas encore publié sur PyPI.

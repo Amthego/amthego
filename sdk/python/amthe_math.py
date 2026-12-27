@@ -1536,11 +1536,16 @@ def derives(ctx, r: _Ref):
     pats = rule.block["si"]
     if len(prem) != len(pats):
         return False
-    binding = _match_all(pats, [p.obj for p in prem], {})
-    if binding is None:
-        return False
-    concl = tuple(_calc_value(t, binding) for t in rule.block["alors"])
-    if any(c is None for c in concl) or not (_veq(concl[0], f.sujet) and _veq(concl[1], f.predicat) and _veq(concl[2], f.objet)):
+    # Toutes les facons d'apparier les premisses aux motifs (ordre libre) :
+    # la premiere qui redonne la conclusion. (Avant le 2026-12-27, seule la
+    # premiere facon etait essayee : l'ordre de de= changeait le resultat ;
+    # trouve par le verificateur Datalog.)
+    for binding in _match_all(pats, [p.obj for p in prem], {}):
+        concl = tuple(_calc_value(t, binding) for t in rule.block["alors"])
+        if all(c is not None for c in concl) and _veq(concl[0], f.sujet) and _veq(concl[1], f.predicat) \
+                and _veq(concl[2], f.objet):
+            break
+    else:
         return False
     ctx._derive_stack.add(f.id)
     try:
@@ -1551,16 +1556,15 @@ def derives(ctx, r: _Ref):
 
 
 def _match_all(pats, facts, b):
+    """Chaque appariement motif -> premisse distincte, variables coherentes."""
     if not pats:
-        return b
+        yield b
+        return
     p, rest = pats[0], pats[1:]
     for i, f in enumerate(facts):
         nb = _match(p, f, dict(b))
         if nb is not None:
-            r = _match_all(rest, facts[:i] + facts[i + 1:], nb)
-            if r is not None:
-                return r
-    return None
+            yield from _match_all(rest, facts[:i] + facts[i + 1:], nb)
 
 
 def _match(p, f, b):
@@ -1601,6 +1605,11 @@ def authorized(ctx, a: _Ref):
     montant = a.obj.get("montant")
     if montant is MISSING:
         montant = fact.fields.get("montant", MISSING)
+    if not (montant is MISSING or isinstance(montant, (Unknown, Decimal, Money))):
+        # Ni nombre ni montant (un texte) : action mal formee -> erreur, pour
+        # toutes les portees (avant le 2026-12-27 : plantage TypeError ou
+        # ValueError selon la portee ; trouve par le verificateur Datalog).
+        raise MathError(f"montant={_cell_text(montant)} : nombre ou montant attendu")
     date = a.obj.get("date")
     date = ctx.now if date is MISSING else date
     permits = []
@@ -1715,15 +1724,21 @@ def _quand(ctx, expr, fact, montant):
     (amthe_expr) : la ressource est l'objet de l'autorisation, ses attributs
     viennent des faits DIGNES DE CONFIANCE de S sur cette ressource."""
     attrs, trust = {}, []
+    read = _resource_attrs(expr)
     for g in ctx.s.faits:
         if g.sujet != fact.objet or isinstance(g.objet, Unknown):
             continue
         t = trusted(ctx, _Ref(g, "S"))[0]
         if t is not False:
             # Un attribut dont la confiance est inconnue sert, mais le
-            # resultat reste inconnu (avec la meme cause).
+            # resultat reste inconnu (avec la meme cause). Seuls les
+            # attributs LUS par la condition comptent (avant le 2026-12-27,
+            # tout attribut de la ressource comptait ; trouve par le
+            # verificateur Datalog).
             attrs[str(g.predicat)] = _cell_text(g.objet).strip('"')
-            trust.append(t)
+            if str(g.predicat) in read:
+                trust.append(t)
+
     env = amthe_expr.Env(
         resource=amthe_expr.Entity(str(fact.objet), attrs),
         principal=amthe_expr.Entity(str(fact.sujet), {}),
