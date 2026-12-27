@@ -69,7 +69,7 @@ def _vars(names):
     return [Var(n) for n in names.split()]
 
 
-A, C, N, P, S, X = _vars("A C N P S X")
+A, C, L, N, P, S, X = _vars("A C L N P S X")
 
 
 def pos(pred, *args):
@@ -178,6 +178,19 @@ def _trust_rules(sfx, sig):
     ]
 
 
+def _meets_rules(sfx, sig):
+    """Etiquettes (v0.8) : N atteint le niveau L. Une deduction n'atteint
+    jamais plus que ses premisses ; tout ce dont N depend doit atteindre L."""
+    own, m = "own_" + sfx, "meets_" + sfx
+    return [
+        ((own, (N, L)), [pos("lvl", L), pos("node", N), neg("deleted", N), neg("external", N), pos("inferred", N),
+                         pos("replay", N, A), pos(sig, A), forall(("prem", (N, P)), (m, (P, L)))]),
+        ((own, (N, L)), [pos("lvl", L), pos("node", N), neg("deleted", N), neg("external", N), neg("inferred", N),
+                         pos("insu", N), pos("src", N, S), pos("covered", N), pos("genre_ge", S, L), pos(sig, S)]),
+        ((m, (N, L)), [pos(own, N, L), forall(("ledge", (N, P)), (m, (P, L)))]),
+    ]
+
+
 def _reach_rules(sfx, grow):
     r = "reach_" + sfx
     return [
@@ -199,6 +212,13 @@ RULES = Program([
      (("derives_c", (N, C)), [pos("unk_derives", N), pos("prem", N, P), pos("unk_trusted", P), pos("trusted_c", P, C)]),
      (("trusted_c", (N, C)), [pos("unk_trusted", N), pos("inferred", N), pos("derives_c", N, C)]),
      (("trusted_c", (N, C)), [pos("unk_trusted", N), neg("inferred", N), pos("src", N, S), pos("sig_c", S, C)])],
+    # 4b. Etiquettes de confiance (v0.8), certainement, peut-etre, causes.
+    _meets_rules("t", "sig_t"),
+    _meets_rules("p", "sig_p"),
+    [(("unk_meets", (N, L)), [pos("meets_p", N, L), neg("meets_t", N, L)])],
+    [(("meets_c", (N, L, C)), [pos("unk_meets", N, L), pos("inferred", N), pos("replay", N, A), pos("sig_c", A, C)]),
+     (("meets_c", (N, L, C)), [pos("unk_meets", N, L), neg("inferred", N), pos("src", N, S), pos("sig_c", S, C)]),
+     (("meets_c", (N, L, C)), [pos("unk_meets", N, L), pos("ledge", N, P), pos("unk_meets", P, L), pos("meets_c", P, L, C)])],
     # 5. Un fait nouveau, avant v0.7, dont la deduction ne se rejoue pas :
     #    l'origine de ses valeurs est cherchee dans S. Deduction fausse :
     #    ancetres certains ; inconnue : seulement possibles.
@@ -248,6 +268,7 @@ RULES = Program([
 META = frozenset({"id", "sujet", "predicat", "mod", "t", "p", "src", "cause", "de", "regle", "origine"})
 ACTION_META = frozenset({"id", "fait", "date", "origine", "requete"})
 DEPEND = frozenset({"justifie", "limite", "bloque", "permet"})
+LEVELS = ("externe", "agent", "politique")
 _TOK = re.compile(r"-?[0-9]+(?:[.,][0-9]+)?|[A-Za-z_][A-Za-z0-9_]*:[A-Za-z0-9_.\-]+")
 _DEC = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 
@@ -428,11 +449,17 @@ class Checker:
         v = s.header.get("v")
         self.v06 = isinstance(v, Decimal) and v >= Decimal("0.6")
         self.v07 = isinstance(v, Decimal) and v >= Decimal("0.7")
+        self.v08 = isinstance(v, Decimal) and v >= Decimal("0.8")
         self.sources = {r.get("id"): r for r in s.sources}
         self.e: dict[str, set] = {}
         self.sig = {sid: self._sig(row, signatures) for sid, row in self.sources.items()}
         for sid, sv in self.sig.items():
             self._tri("sig", (sid,), sv)
+            g = self.sources[sid].get("genre")
+            for lv in LEVELS[1:]:
+                self.add("lvl", lv)
+                if g in LEVELS and LEVELS.index(g) >= LEVELS.index(lv):
+                    self.add("genre_ge", sid, lv)
         self.content = {}
         self._facts()
         self.action_val = {}
@@ -514,6 +541,17 @@ class Checker:
             if f.fields.get("p") == "INFERRED":
                 self.add("inferred", n)
                 self._replay(n, f)
+            # Etiquettes : un fait identique dans S et S2 se lit dans S2.
+            for fid in f.fields.get("de", []) if isinstance(f.fields.get("de"), list) else []:
+                p = self.find(fid, "S2" if n[0] == "U" else n[0])
+                if p is not None:
+                    self.add("ledge", n, p)
+            for m in (self.s, self.s2):
+                for r in (m.relations if m is not None else []):
+                    if r.get("type") in DEPEND and r.get("vers") == f.id:
+                        p = self.find(r.get("de"), "S2" if n[0] == "U" else n[0])
+                        if p is not None:
+                            self.add("ledge", n, p)
             for d in self.prefs(n):
                 for fid in f.fields.get("de", []) if isinstance(f.fields.get("de"), list) else []:
                     p = self.find(fid, d)
@@ -638,21 +676,28 @@ class Checker:
         nf = self.find(a.get("fait"), "S2")
         if nf is None:
             return                           # ni ancetre ni autorisation
+        cid = ("c", aid[1])                  # sujet de la contamination
         self.add("aut_fact", aid, nf)
         self.add("start", aid, nf)
+        self.add("start", cid, nf)
+        # v0.8 : les faits d'origine ne sont pas des ancetres de
+        # l'autorisation ; ils sont juges par l'etiquette de chaque champ.
+        subjects = (cid,) if self.v08 else (aid, cid)
         decl = a.get("origine")
         if isinstance(decl, list):
             for fid in decl:
                 n = self.find(fid, "S2")
                 if n is not None:
-                    self.add("start", aid, n)
+                    for x in subjects:
+                        self.add("start", x, n)
         elif not self.v06:
             for k, v in a.cells.items():
                 x = val(v) if k not in ACTION_META else None
                 if x is not None:
                     for n in self.nodes:
                         if n[0] in ("S", "U") and loose(x) in {loose(y) for y in carried(self.fact(n))}:
-                            self.add("start", aid, n)
+                            for sub in subjects:
+                                self.add("start", sub, n)
         fact = self.fact(nf)
         if nf[0] not in ("S", "U"):
             return
@@ -686,6 +731,10 @@ class Checker:
             for k, preds in p.cells.items():
                 if k.endswith("_de"):
                     conds.append(self._typed(a, k[:-3], preds, p))
+            if self.v08:
+                for k, v in a.cells.items():
+                    if k not in ACTION_META and not isinstance(v, Unknown):
+                        conds.append(self._label(a, k, v, p))
             permits.append((p, t_and(conds)))
         if not permits:
             return
@@ -725,6 +774,39 @@ class Checker:
         if r is None:
             return t_and([unk({"info"}), *trust])
         return F if r is False else t_and([T, *trust])
+
+    def meets(self, n, level, db=None):
+        if level == "externe":
+            return T
+        db = self.trust if db is None else db
+        if (n, level) in db.get("meets_t", ()):
+            return T
+        if (n, level) in db.get("meets_p", ()):
+            return unk({c for (m, lv, c) in db.get("meets_c", ()) if m == n and lv == level})
+        return F
+
+    def _label(self, a, k, v, p):
+        """Le champ k atteint le niveau exige : un fait d'origine qui porte
+        exactement v (du bon predicat si k_de=) atteint ce niveau."""
+        level = p.get(f"{k}_min")
+        if level is MISSING:
+            level = p.get("min")
+        if level is MISSING:
+            level = "agent"
+        if not isinstance(level, str) or level not in LEVELS:
+            raise MathError(f"portee {p.get('id')} : {k}_min : niveau inconnu")
+        if level == "externe":
+            return T
+        preds, x, decl = p.get(f"{k}_de"), val(v), a.get("origine")
+        found = []
+        for fid in decl if isinstance(decl, list) else []:
+            n = self.find(fid, "S2")
+            if n is None or x is None or x not in carried(self.fact(n)):
+                continue
+            if isinstance(preds, list) and str(self.fact(n).predicat) not in preds:
+                continue
+            found.append(self.meets(n, level))
+        return t_or(found) if found else F
 
     def _typed(self, a, name, preds, p):
         if not (isinstance(preds, list) and preds and all(isinstance(x, str) for x in preds)):
@@ -779,7 +861,7 @@ class Checker:
         return self._read("aut", aid)
 
     def contamine(self, aid):
-        return self._read("contam", ("a", aid))
+        return self._read("contam", ("c", aid))
 
     def contamine_fact(self, n):
         """Contamination d'un fait (ancetres a partir de lui)."""

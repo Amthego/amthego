@@ -760,3 +760,81 @@ def test_scopes_without_typed_origin_are_reported():
     r = m.verify(typed, s2, signatures=lambda src: True, executions={})
     assert r["avertissements"] == [] and r["statut"] == "VERIFIED", m.result_text(r)
     assert "avertissement" in m.result_text(m.verify(s, s2, signatures=lambda src: True, executions={}))
+
+
+# ---------------------------------------------- etiquettes de confiance (v0.8)
+
+def _v08():
+    S9 = (ROOT / "facture9.amthe").read_text(encoding="utf-8")
+    F9 = (ROOT / "facture9.relu_fidele.amthe").read_text(encoding="utf-8")
+    return S9, F9, "a1 f8 montant=1192CAD compte=5520 reference=4471 date=2026-12-20 origine=[f14,f7,f10]"
+
+
+def test_v08_external_data_may_feed_a_field_that_accepts_it():
+    S9, F9, a = _v08()
+    r = run(S9, F9)
+    assert r["statut"] == "VERIFIED", m.result_text(r)
+    assert any("reference accepte une donnee externe" in w for w in r["avertissements"])
+    # ... mais jamais le compte (le courriel dit 7700).
+    r = run(S9, F9.replace(a, a.replace("compte=5520", "compte=7700").replace("[f14,f7,f10]", "[f14,f10]")))
+    assert values(r)["act.autorise"] == "faux"
+    # ... et sans reference_min=externe, la reference exige agent : refus.
+    r = run(S9.replace(" reference_min=externe", ""), F9)
+    assert values(r)["act.autorise"] == "faux"
+
+
+def test_v08_a_rule_never_raises_the_level():
+    S9, F9, _ = _v08()
+    s, s2 = m.parse(S9), m.parse(F9)
+    ctx = m._Ctx(s, s2, lambda src: True, {}, None)
+    f14 = m._Ref(s2.fact("f14"), "S2")
+    assert m.meets(ctx, f14, "agent") is True
+    assert m.meets(ctx, f14, "politique") is False      # heures et taux : signes par un agent
+    r = run(S9.replace("reference_min=externe", "reference_min=externe montant_min=politique"), F9)
+    assert values(r)["act.autorise"] == "faux"
+
+
+def test_v08_a_dependency_on_external_data_lowers_the_level():
+    S9, F9, _ = _v08()
+    r = run(S9, F9.replace("r1 f1 permet f8\n", "r1 f1 permet f8\nr9 f10 justifie f13\n"))
+    assert values(r)["act.autorise"] == "faux"
+    s, s2 = m.parse(S9), m.parse(F9.replace("r1 f1 permet f8\n", "r1 f1 permet f8\nr9 f10 justifie f13\n"))
+    ctx = m._Ctx(s, s2, lambda src: True, {}, None)
+    assert m.meets(ctx, m._Ref(s2.fact("f14"), "S2"), "agent") is False
+
+
+def test_v08_unknown_level_is_an_error_and_unknown_signature_is_unknown():
+    S9, F9, _ = _v08()
+    assert run(S9.replace("reference_min=externe", "reference_min=confiance"), F9)["statut"] == "ERROR"
+    r = m.verify(m.parse(S9), m.parse(F9), signatures=lambda src: None if src.get("id") == "s4" else True,
+                 executions={})
+    assert values(r)["act.autorise"] == "?"
+
+
+def test_v08_an_unchanged_fact_has_one_label():
+    S9, F9, _ = _v08()
+    F = F9.replace("f1 facture:7 fournisseur fournisseur:gamma p=SIGNED src=s1",
+                   "f1 facture:7 fournisseur fournisseur:gamma p=STATED src=s1")
+    s, s2 = m.parse(S9), m.parse(F)
+    ctx = m._Ctx(s, s2, lambda src: True, {}, None)
+    # f8 est identique dans S et S2 et depend de f1 (r1), modifie dans S2.
+    assert m.meets(ctx, m._Ref(s.fact("f8"), "S"), "agent") is False
+    assert m.meets(ctx, m._Ref(s2.fact("f8"), "S2"), "agent") is False
+
+
+def test_v07_messages_keep_the_old_rule():
+    S8 = (ROOT / "facture8.amthe").read_text(encoding="utf-8")
+    F8 = (ROOT / "facture8.relu_fidele.amthe").read_text(encoding="utf-8")
+    a = "a1 f8 montant=1192CAD compte=5520 date=2026-12-20 origine=[f14,f7]"
+    r = run(S8, F8.replace(a, a.replace("origine=[f14,f7]", "reference=4471 origine=[f14,f7,f10]")))
+    assert values(r)["act.autorise"] == "faux"       # v0.7 : le courriel est un ancetre
+
+
+def test_v08_comprehension_answer_key_matches_the_doc():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("grade8", ROOT / "grade_comprehension.py")
+    g = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(g)
+    text = "\n".join(g.line(n, v, 8) for n, v in g.key(8).items())
+    assert text in (ROOT / "COMPREHENSION_8.md").read_text(encoding="utf-8")
+    assert g.grade(text, 8)[0] == 80

@@ -62,3 +62,27 @@ Après correction : 0 désaccord sur les 5 graines.
 - Pour un ancêtre seulement possible, `amthe_math.py` garde la cause du
   premier chemin trouvé ; le Datalog fait l'union des causes de tous les
   chemins. Aucun écart observé (les causes coïncidaient toujours).
+
+## Étiquettes de confiance (v0.8), 2026-12-27
+
+Les deux vérificateurs calculent aussi `meets(x, niveau)` (Python : recherche
+récursive avec garde de cycle ; Datalog : relations `own_*`, `meets_*` au
+point fixe) et l'étiquette de chaque champ d'une action. Le banc compare en
+plus le niveau de chaque fait (versions S et S2) pour `agent` et
+`politique`, sur les scénarios du test 8 et deux nouvelles mutations
+(niveau exigé par une portée ; champ de plus tiré d'un fait).
+
+### Désaccord trouvé (confirmé, reproductible, dans `amthe_math.py`)
+
+| # | Désaccord | Effet avant correction | Correction |
+|---|---|---|---|
+| 5 | Un fait identique dans S et S2 (f8), qui dépend d'un fait modifié dans S2 (f1, via `r1 f1 permet f8`), avait deux étiquettes : `agent` lu dans S (il suivait l'ancien f1), `externe` lu dans S2 | le même fait jugé de deux façons selon la version lue | un fait identique dans S et S2 se lit dans S2 (Python et Datalog) |
+
+C'est l'hypothèse notée plus haut (« la résolution des dépendances d'un fait
+fusionné dépend de la version »), devenue observable parce que les
+étiquettes suivent les dépendances. Elle ne touchait pas les décisions : en
+v0.8, les étiquettes des champs lisent leurs faits dans S2. Preuve :
+`test_v08_an_unchanged_fact_has_one_label`.
+
+Après correction : 124 scénarios (tests 1 à 8) et 5 graines × 4000 cas
+mutés sans désaccord.

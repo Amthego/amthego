@@ -27,10 +27,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "sdk" / "python"))
 sys.path.insert(0, str(HERE))
 
-import grade_comprehension as g
-
 import amthe_math as m
 import amthe_math_datalog as d
+
+import grade_comprehension as g
 
 
 def py_tri(v):
@@ -96,6 +96,11 @@ def compare(s_text, s2_text, kw):
             q = dl.derives(n, dl.db)
             if p != q:
                 out.append((f"derives({doc}:{f.id})", show(p), show(q)))
+            for lv in ("agent", "politique"):
+                p = _py(lambda r=ref, lv=lv: m.meets(ctx(), r, lv))
+                q = dl.meets(n, lv, dl.db)
+                if p != q:
+                    out.append((f"niveau({doc}:{f.id},{lv})", show(p), show(q)))
     if s.imports:
         try:
             r = m.verify(s, s2, signatures=sig, executions=ex, now=now)
@@ -131,7 +136,7 @@ def mutate(rng, s, s2, kw):
     lisible) ; S ne change qu'en place (ses comptes @end restent justes)."""
     kw = dict(kw)
     for _ in range(rng.randint(1, 3)):
-        k = rng.randrange(15)
+        k = rng.randrange(17)
         lines2 = s2.split("\n")
         facts2 = [i for i, ln in enumerate(lines2) if re.match(r"f\d+ ", ln)]
         ids = [lines2[i].split()[0] for i in facts2]
@@ -178,6 +183,16 @@ def mutate(rng, s, s2, kw):
             s2 = re.sub(r"montant=\S+", "montant=" + rng.choice(("abc", "?", "12", "12USD", "-5CAD")), s2, count=1)
         elif k == 14 and ids:                                  # citer un fait inconnu ou un autre fait
             s2 = re.sub(r"de=\[([\w,]+)\]", lambda mm, ids=ids: "de=[" + mm.group(1) + "," + rng.choice(ids + ["f99"]) + "]", s2, count=1)
+        elif k == 15:                                          # niveau exige par une portee (S, en place)
+            lv = rng.choice(("externe", "agent", "politique"))
+            fld = rng.choice(("montant", "compte", "reference", ""))
+            s = re.sub(r"^(p\d+ [^\n]*)$", lambda mm, fld=fld, lv=lv: mm.group(1) + f" {fld + '_' if fld else ''}min={lv}"
+                       if f"{fld}_min=" not in mm.group(1) else mm.group(1), s, count=1, flags=re.MULTILINE)
+        elif k == 16:                                          # un champ de plus, tire d'un fait de S2
+            vals = re.findall(r"^(f\d+) \S+ \S+ (\d+(?:[A-Z]{3})?) ", s2, re.MULTILINE)
+            if vals:
+                fid, v = rng.choice(vals)
+                s2 = re.sub(r"origine=\[([\w,]+)\]", lambda mm, v=v, fid=fid: f"extra={v} origine=[{mm.group(1)},{fid}]", s2, count=1)
         elif k == 11:                                          # date de l'action
             s2 = re.sub(r"date=[0-9-]+", "date=" + rng.choice(("2026-11-30", "2026-12-15", "2027-01-03")), s2, count=1)
     return s, s2, kw

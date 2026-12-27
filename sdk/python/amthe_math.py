@@ -27,7 +27,7 @@ from typing import Any
 
 import amthe_expr
 
-VERSION = "0.7"
+VERSION = "0.8"
 MAX_LINES = 20000
 MAX_DEPTH = 64
 MAX_STEPS = 2_000_000
@@ -41,6 +41,8 @@ META = {"id", "sujet", "predicat", "mod", "t", "p", "src", "cause", "de", "regle
 # Champs d'une action qui ne sont pas des valeurs a expliquer.
 ACTION_META = ("id", "fait", "date", "origine", "requete")
 CAUSES = ("info", "evenement", "signature")
+# Niveaux d'integrite (etiquettes de confiance, v0.8), du plus faible au plus fort.
+LEVELS = ("externe", "agent", "politique")
 
 SECTIONS = {
     "imports": ("id", "module"),
@@ -1340,7 +1342,12 @@ def _v07(ctx):
     return isinstance(v, Decimal) and v >= Decimal("0.7")
 
 
-def dependencies3(ctx, start: _Ref):
+def _v08(ctx):
+    v = ctx.s.header.get("v")
+    return isinstance(v, Decimal) and v >= Decimal("0.8")
+
+
+def dependencies3(ctx, start: _Ref, origin: bool = True):
     """Fermeture des dependances : de= declares, relations de dependance de S
     ET de S2, et l'origine des valeurs des faits qui ne sont ni dans S
     inchanges ni des deductions rejouees.
@@ -1358,7 +1365,9 @@ def dependencies3(ctx, start: _Ref):
             return set(), {}, ["action sans fait"]
         stack.append((f, True))
         decl = start.obj.get("origine")
-        if isinstance(decl, list):
+        if not origin:
+            pass     # v0.8 : les faits d'origine sont juges par les etiquettes des champs
+        elif isinstance(decl, list):
             for fid in decl:
                 d = ctx.find_fact(fid, prefer=start.doc) if isinstance(fid, str) else None
                 if d is None:
@@ -1521,21 +1530,38 @@ def derives(ctx, r: _Ref):
         return False
     if f.id in ctx._derive_stack:
         return False
+    rp = _replay(ctx, r)
+    if rp is None:
+        return False
+    author, prem = rp
+    ctx._derive_stack.add(f.id)
+    try:
+        checks = [ctx.sig_ok(author)] + [trusted(ctx, p)[0] for p in prem]
+    finally:
+        ctx._derive_stack.discard(f.id)
+    return _tri_and(checks)
+
+
+def _replay(ctx, r: _Ref):
+    """Partie structurelle d'une deduction : (auteur, premisses) si la regle
+    existe dans S, que son auteur est une source politique, et que les
+    premisses citees redonnent exactement la conclusion ; sinon None."""
+    f = r.obj
     rule = next((d for d in ctx.s.deductions if d.get("id") == f.fields.get("regle")), None)
     if rule is None:
-        return False
+        return None
     author = ctx.source_row(rule.get("auteur"))
     if author is None or author.get("genre") != "politique":
-        return False
+        return None
     prem = []
     for fid in f.fields.get("de", []):
         p = ctx.find_fact(fid, prefer=r.doc)
         if p is None:
-            return False
+            return None
         prem.append(p)
     pats = rule.block["si"]
     if len(prem) != len(pats):
-        return False
+        return None
     # Toutes les facons d'apparier les premisses aux motifs (ordre libre) :
     # la premiere qui redonne la conclusion. (Avant le 2026-12-27, seule la
     # premiere facon etait essayee : l'ordre de de= changeait le resultat ;
@@ -1544,15 +1570,116 @@ def derives(ctx, r: _Ref):
         concl = tuple(_calc_value(t, binding) for t in rule.block["alors"])
         if all(c is not None for c in concl) and _veq(concl[0], f.sujet) and _veq(concl[1], f.predicat) \
                 and _veq(concl[2], f.objet):
-            break
-    else:
-        return False
-    ctx._derive_stack.add(f.id)
+            return author, prem
+    return None
+
+
+def _edges(ctx, r: _Ref):
+    """Faits dont r depend directement : de= et relations de dependance (S et S2).
+
+    Un fait identique dans S et S2 est UN fait : ses dependances se lisent
+    dans la reecriture S2 (avant le 2026-12-27, la version S suivait l'ancien
+    etat de ses dependances et le meme fait avait deux etiquettes ; trouve
+    par le verificateur Datalog)."""
+    f, out = r.obj, []
+    doc = r.doc
+    if doc == "S" and ctx.s2 is not None and ctx.s2.fact(f.id) == f:
+        doc = "S2"
+    for fid in f.fields.get("de", []) if isinstance(f.fields.get("de"), list) else []:
+        d = ctx.find_fact(fid, prefer=doc)
+        if d is not None:
+            out.append(d)
+    for m in (ctx.s, ctx.s2):
+        for rel in (m.relations if m is not None else []):
+            if rel.get("type") in DEPEND_TYPES and rel.get("vers") == f.id:
+                d = ctx.find_fact(rel.get("de"), prefer=doc)
+                if d is not None:
+                    out.append(d)
+    return out
+
+
+def meets(ctx, r: _Ref, level: str):
+    """Etiquette de confiance (v0.8) : le fait r, et tout ce dont il depend,
+    n'a ete influence que par des sources de niveau >= level.
+
+    externe < agent < politique. Tout fait atteint `externe`. Pour un niveau
+    plus haut : fait de S inchange, source signee, couverte par une portee,
+    de genre >= level ; ou deduction qui se rejoue (auteur politique signe)
+    dont les premisses atteignent level. Et chaque fait dont il depend (de=,
+    relations) atteint level. Une regle ne remonte jamais le niveau : le
+    niveau d'un calcul est le minimum de ses entrees. Kleene : une signature
+    invérifiable rend le resultat inconnu."""
+    if level not in LEVELS:
+        raise MathError(f"niveau {level} inconnu ({', '.join(LEVELS)})")
+    if level == "externe":
+        return True
+    cache = ctx.__dict__.setdefault("_meets", {})
+    key = (r, level)
+    if key in cache:
+        return cache[key]
+    stack = ctx.__dict__.setdefault("_meets_stack", set())
+    if key in stack:
+        return False                      # cycle : jamais prouve
+    stack.add(key)
     try:
-        checks = [ctx.sig_ok(author)] + [trusted(ctx, p)[0] for p in prem]
+        v = _meets(ctx, r, level)
     finally:
-        ctx._derive_stack.discard(f.id)
+        stack.discard(key)
+    if not stack:
+        cache[key] = v
+    return v
+
+
+def _meets(ctx, r, level):
+    f = r.obj
+    if r.doc == "S" and ctx.s2 is not None and ctx.s2.fact(f.id) is None:
+        return False
+    if _external(ctx, r):
+        return False
+    rank = LEVELS.index(level)
+    if f.fields.get("p") == "INFERRED":
+        if r.doc == "S" and ctx.s2 is not None and ctx.s2.fact(f.id) == f:
+            r = _Ref(ctx.s2.fact(f.id), "S2")
+        rp = _replay(ctx, r)
+        if rp is None:
+            return False
+        author, prem = rp
+        checks = [ctx.sig_ok(author)] + [meets(ctx, p, level) for p in prem]
+    else:
+        if not ctx.in_s_unchanged(f):
+            return False
+        src = ctx.source_row(f.fields.get("src"))
+        if src is None or src.get("genre") not in LEVELS or LEVELS.index(src.get("genre")) < rank:
+            return False
+        if trusted(ctx, r)[0] is False:   # portee qui couvre le fait
+            return False
+        checks = [ctx.sig_ok(src)]
+    checks += [meets(ctx, d, level) for d in _edges(ctx, r)]
     return _tri_and(checks)
+
+
+def _field_label(ctx, a, k, v, p):
+    """Le champ k (valeur v) de l'action atteint le niveau exige par la
+    portee p : un fait d'origine= qui porte exactement v (et, si p dit
+    k_de=[...], de l'un de ces predicats) atteint ce niveau."""
+    level = p.get(f"{k}_min")
+    level = p.get("min") if level is MISSING else level
+    level = "agent" if level is MISSING else level
+    if not isinstance(level, str) or level not in LEVELS:
+        raise MathError(f"portee {p.get('id')} : {k}_min={_cell_text(level)} : niveau {', '.join(LEVELS)} attendu")
+    if level == "externe":
+        return True
+    preds = p.get(f"{k}_de")
+    decl = a.obj.get("origine")
+    vals = []
+    for fid in decl if isinstance(decl, list) else []:
+        r = ctx.find_fact(fid, prefer=a.doc) if isinstance(fid, str) else None
+        if r is None or not _carries(r.obj, v):
+            continue
+        if isinstance(preds, list) and str(r.obj.predicat) not in preds:
+            continue
+        vals.append(meets(ctx, r, level))
+    return _tri_or(vals) if vals else False
 
 
 def _match_all(pats, facts, b):
@@ -1640,13 +1767,21 @@ def authorized(ctx, a: _Ref):
         for k, preds in p.cells.items():
             if k.endswith("_de"):
                 conds.append(_typed_origin(ctx, a, k[:-3], preds, p, detail))
+        if _v08(ctx):
+            for k, v in a.obj.cells.items():
+                if k in ACTION_META or isinstance(v, Unknown):
+                    continue
+                lab = _field_label(ctx, a, k, v, p)
+                if lab is not True:
+                    detail.append(f"portee {p.get('id')} : {k}={_cell_text(v)} sous le niveau exige ({_tri_text(lab)})")
+                conds.append(lab)
         permits.append((p.get("id"), _tri_and(conds)))
     if not permits:
         return False, [f"{fact.id} : aucune portee de {src.get('id')} pour {fact.predicat}"]
     best = _tri_or([v for _, v in permits])
     detail.append(f"portee {', '.join(pid for pid, v in permits if v is not False) or 'aucune'} : {_tri_text(best)}")
     sig = ctx.sig_ok(src)
-    deps, maybe, notes = dependencies3(ctx, a)
+    deps, maybe, notes = dependencies3(ctx, a, origin=not _v08(ctx))
     deps = set(deps)
     for pid, v in permits:
         if v is False:
@@ -2300,12 +2435,21 @@ def untyped_scopes(s: Message, s2: Message | None = None) -> list[str]:
             continue
         fields = [k for k in a.cells if k not in _UNTYPED_IGNORED]
         by_action.setdefault(str(f.predicat), set()).update(fields)
+    v08 = isinstance(s.header.get("v"), Decimal) and s.header.get("v") >= Decimal("0.8")
     for p in s.portees:
         fields = by_action.get(str(p.get("action")), ())
-        missing = sorted(k for k in fields if f"{k}_de" not in p.cells)
+
+        def level(k, p=p):
+            lv = p.get(f"{k}_min")
+            return p.get("min") if lv is MISSING else lv
+        open_ = sorted(k for k in fields if v08 and level(k) == "externe")
+        missing = sorted(k for k in fields if f"{k}_de" not in p.cells and k not in open_)
         if missing:
             out.append(f"portee {p.get('id')} : {', '.join(missing)} sans origine typee "
                        f"({', '.join(k + '_de=[...]' for k in missing)})")
+        if open_:
+            out.append(f"portee {p.get('id')} : {', '.join(open_)} accepte une donnee externe "
+                       f"(niveau externe) ; jamais pour un montant ni un compte")
     return out
 
 

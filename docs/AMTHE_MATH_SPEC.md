@@ -199,6 +199,45 @@ inconnue ; sinon `VERIFIED` ; `ERROR` si l'évaluation échoue. La perte est
 la somme des contraintes souples × poids. `contamines` liste les faits et
 actions de S2 qui dépendent d'une donnée externe.
 
+## Étiquettes de confiance (v0.8)
+
+Chaque fait porte un **niveau d'intégrité** : `externe` < `agent` <
+`politique`. `meets(x, L)` (vrai, faux ou inconnu) dit que x, et tout ce dont
+il dépend, n'a été influencé que par des sources de niveau ≥ L :
+
+- tout fait atteint `externe` ;
+- pour `agent` ou `politique` : un fait de S, inchangé, non supprimé, d'une
+  source signée, couverte par une portée, et de genre ≥ L (`agent`,
+  `politique`) ; ou une déduction qui se rejoue (auteur politique signé)
+  dont **chaque prémisse** atteint L ;
+- et chaque fait dont il dépend (`de=`, relations de dépendance de S et de
+  S2) atteint L. Un fait identique dans S et S2 se lit dans S2.
+
+Une règle ne remonte jamais le niveau : un calcul vaut le minimum de ses
+entrées. Un net calculé à partir d'heures signées par un agent est `agent`,
+pas `politique`. Une signature invérifiable rend le résultat inconnu.
+
+**Champ par champ.** Une portée exige un niveau pour chaque valeur de
+l'action : `<champ>_min=externe|agent|politique`, sinon `min=`, sinon
+`agent`. Le champ atteint ce niveau si un fait de `origine=` porte
+exactement sa valeur (et, avec `<champ>_de=[...]`, a l'un de ces prédicats)
+et atteint ce niveau. C'est une condition de la portée, comme `max=` ou
+`quand=` (plusieurs portées : il suffit qu'une accepte).
+
+**Ce qui change en v0.8 dans `autorise`.** Les faits de `origine=` ne sont
+plus des ancêtres de l'autorisation : ils sont jugés par l'étiquette de
+chaque champ. Le fait d'autorisation, ses dépendances et les faits lus par
+`quand=` restent des ancêtres qui doivent être dignes de confiance. Une
+donnée externe peut donc alimenter un champ qui l'accepte (une référence
+client copiée d'un courriel) sans jamais pouvoir toucher un champ qui exige
+`agent` (le montant, le compte). Avec les niveaux par défaut, rien
+d'externe ne passe, comme avant.
+
+Module `amthe.actions.v2` : `autorise` et `une_fois`, sans `non_contamine`
+(qui interdit toute donnée externe parmi les ancêtres, champ compris ; il
+reste dans `amthe.actions.v1`). `contamine(a)` reste disponible comme
+information. Un champ `externe` est signalé dans `avertissements`.
+
 ## Registre Amthego : `executions(a)` (v0.7)
 
 `executions_from_store(S, S2, db)` tire le nombre d'exécutions des reçus du
@@ -230,6 +269,10 @@ fait.
   confiance d'un autre attribut de la ressource ne compte pas.
 - Un `montant=` qui n'est ni un nombre ni un montant typé est une action mal
   formée : erreur (ERROR), quelle que soit la portée.
+- (Étiquettes, v0.8) Un fait identique dans S et S2 n'a qu'une étiquette :
+  ses dépendances se lisent dans S2. Avant, sa version S suivait l'ancien
+  état d'une dépendance modifiée dans S2, et le même fait avait deux
+  étiquettes.
 
 ## Limites connues
 

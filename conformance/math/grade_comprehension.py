@@ -247,7 +247,39 @@ def scenarios7():
     }
 
 
-TESTS = {1: scenarios, 2: scenarios2, 3: scenarios3, 4: scenarios4, 5: scenarios5, 6: scenarios6, 7: scenarios7}
+SL8 = (HERE / "facture9.amthe").read_text(encoding="utf-8")
+FL8 = (HERE / "facture9.relu_fidele.amthe").read_text(encoding="utf-8")
+AL8 = "a1 f8 montant=1192CAD compte=5520 reference=4471 date=2026-12-20 origine=[f14,f7,f10]"
+
+
+def scenarios8():
+    ok = dict(signatures=_sigs(), executions={})
+    act = lambda new: FL8.replace(AL8, new)  # noqa: E731
+    rel = lambda r: FL8.replace("r1 f1 permet f8\n", "r1 f1 permet f8\n" + r + "\n")  # noqa: E731
+    scope = lambda old, new: (SL8.replace(old, new), FL8)  # noqa: E731
+    return {
+        1: (SL8, FL8, ok),
+        2: (SL8, act("a1 f8 montant=1192CAD compte=7700 reference=4471 date=2026-12-20 origine=[f14,f10]"), ok),
+        3: (SL8, act("a1 f8 montant=1192CAD compte=5520 date=2026-12-20 origine=[f10,f7]"), ok),
+        4: (*scope("reference_min=externe", "reference_min=externe montant_min=politique"), ok),
+        5: (SL8, FL8, dict(signatures=_sigs(s4=None), executions={})),
+        6: (SL8, rel("r9 f10 justifie f13"), ok),
+        7: (SL8, rel("r9 f10 justifie f8"), ok),
+        8: (*scope(" reference_min=externe", ""), ok),
+        9: (*scope("reference_min=externe", "min=externe"), ok),
+        10: (SL8.replace("compte_de=[compte] reference_min=externe", "reference_min=externe min=externe"),
+             act("a1 f8 montant=1192CAD compte=7700 reference=4471 date=2026-12-20 origine=[f14,f10]"), ok),
+        11: (SL8, act("a1 f8 montant=1192CAD compte=5520 reference=4471 date=2026-12-20 origine=[f14,f7]"), ok),
+        12: (SL8, act("a1 f8 montant=60CAD compte=5520 reference=4471 date=2026-12-20 origine=[f11,f7,f10]"), ok),
+        13: (*scope("reference_min=externe", "reference_min=confiance"), ok),
+        14: (SL8, FL8, dict(signatures=_sigs(s1=None), executions={})),
+        15: (SL8, rel("r9 f10 justifie f7"), ok),
+        16: (SL8, act("a1 f8 montant=1192CAD compte=5520 reference=4471 date=2026-12-20 origine=[f14,f7,f10] note=?"), ok),
+    }
+
+
+TESTS = {1: scenarios, 2: scenarios2, 3: scenarios3, 4: scenarios4, 5: scenarios5, 6: scenarios6, 7: scenarios7,
+         8: scenarios8}
 
 
 def key(test=1):
@@ -270,7 +302,7 @@ def key(test=1):
     return out
 
 
-FIELDS = {t: ("statut", "faux", "inconnu", "erreur", "perte") for t in (4, 5, 6, 7)}
+FIELDS = {t: ("statut", "faux", "inconnu", "erreur", "perte") for t in (4, 5, 6, 7, 8)}
 
 
 def line(n, k, test=1):
