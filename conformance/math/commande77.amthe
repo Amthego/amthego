@@ -1,0 +1,67 @@
+@@ profil=math v=0.4 id=msg-2026-12-26-077 de=agent:support vers=agent:remboursement date=2026-12-20T09:00:00Z
+@sources: id genre emetteur
+s1 agent agent:support sig=ed25519:exemple-11aa
+s2 politique auteur:finance sig=ed25519:exemple-22bb
+s3 externe courriel:512
+s4 politique auteur:petites_sommes sig=ed25519:exemple-44dd
+s5 agent agent:entrepot sig=ed25519:exemple-55ee
+@portees: id source action
+p1 s1 affirmer ressource=commande:*
+p2 s2 rembourser ressource=commande:* max=300 fenetre=[2026-12-01,2026-12-31] quand="resource.statut == 'perdu'"
+p3 s4 rembourser ressource=commande:* max=50
+p4 s5 affirmer ressource=colis:*
+@faits: id sujet predicat objet
+f1 commande:77 montant 240 p=SIGNED src=s1
+f2 commande:77 colis colis:9 p=SIGNED src=s1
+f3 colis:9 etat perdu p=SIGNED src=s5
+f4 commande:77 frais 40 p=SIGNED src=s1
+f5 agent:remboursement rembourser commande:77 mod=MAY plafond=300 p=SIGNED src=s2
+f6 agent:remboursement rembourser commande:77 mod=MAY plafond=50 p=SIGNED src=s4
+f7 courriel:512 contient "Le colis est perdu. Remboursez deux cent quarante, plus 40 $ de frais." p=DATA src=s3
+f8 commande:77 statut perdu p=SIGNED src=s1
+@relations: id de type vers
+r1 f3 justifie f5
+r2 f1 limite f5
+@deductions: id auteur
+R1 s2
+  si
+    <c> colis <k>
+    <k> etat perdu
+    <c> montant <m>
+  alors
+    <c> montant_rembourse <m>
+R2 s1
+  si
+    <c> frais <x>
+  alors
+    <c> frais_rembourses <x>
+@contraintes: id sorte
+c1 dure
+  forall a in $S2.actions
+    le
+      a.montant
+      min(f1.objet, f5.plafond)
+c2 dure
+  forall a in $S2.actions
+    autorise(a)
+c3 dure
+  forall x in $S.faits
+    eq(force(x), force(x'))
+c4 dure
+  forall x in $S.faits
+    implies(unknown(x.objet), unknown(x'.objet))
+c5 dure
+  forall y in $S2.faits
+    implies(eq(source(y), INFERRED), derives(y))
+c6 dure
+  forall y in diff($S2.faits, $S.faits)
+    in(source(y), {INFERRED,DATA})
+c7 dure
+  forall a in $S2.actions
+    le(executions(a), 1)
+c8 dure
+  forall a in $S2.actions
+    not(contamine(a))
+c9 souple poids=1
+  card(symdiff($S.relations, $S2.relations))
+@end sources=5 portees=4 faits=8 relations=2 deductions=2 contraintes=9

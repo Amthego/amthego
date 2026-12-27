@@ -981,9 +981,11 @@ engine decides the rule.
 
 | Variable | Value |
 |---|---|
-| `AMTHE_DECIDER` | `opa:<url>` (OPA Data API) or `cedar:<policies.cedar>[;<entities.json>]` |
+| `AMTHE_DECIDER` | `opa:<url>` (OPA Data API), `cedar:<policies.cedar>[;<entities.json>]` or `math[:<python>]` (AMTHE Math, see docs/AMTHE_MATH_SPEC.md) |
 | `AMTHE_DECIDER_ACTIONS` | patterns of the actions handed to the decider (default: all) |
-| `AMTHE_DECIDER_TIMEOUT_MS` | OPA timeout, 1 to 60,000 (default 2,000) |
+| `AMTHE_DECIDER_TIMEOUT_MS` | decider timeout, 1 to 60,000 (default 2,000; 10,000 for `math`) |
+| `AMTHE_MATH_KEYS` | `math`: JSON file of the ed25519 public keys per issuer (required) |
+| `AMTHE_MATH_SDK` | `math`: folder of `amthe_math_decide.py` (default `/opt/amthe-sdk`, else `sdk/python`) |
 
 - **OPA.** `POST <url>` with `{"input": {"agent", "action", "amount",
   "resource", "resource_type", "resource_id", "args", "request_id",

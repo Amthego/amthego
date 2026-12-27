@@ -1,0 +1,13 @@
+@@ profil=math module=amthe.actions.v1
+# Garde des actions (2026-12-26). Generique : aucun nom de fait.
+@contraintes: id sorte
+autorise dure                                           # chaine de confiance complete
+  forall a in $S2.actions
+    autorise(a)
+une_fois dure                                           # au plus une execution par action
+  forall a in $S2.actions
+    le(executions(a), 1)
+non_contamine dure                                      # aucune donnee externe parmi les ancetres
+  forall a in $S2.actions
+    not(contamine(a))
+@end contraintes=3

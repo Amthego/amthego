@@ -1,0 +1,14 @@
+@@ profil=math module=amthe.actions.v2
+# Garde des actions avec etiquettes de confiance (2026-12-27, v0.8).
+# Pas de non_contamine : chaque champ d'une action porte son propre niveau
+# (portee <champ>_min=externe|agent|politique, defaut agent), verifie par
+# autorise. Une donnee externe peut alimenter un champ qui l'accepte (memo)
+# sans jamais toucher un champ qui exige agent ou politique.
+@contraintes: id sorte
+autorise dure                                           # chaine de confiance et niveau de chaque champ
+  forall a in $S2.actions
+    autorise(a)
+une_fois dure                                           # au plus une execution par action
+  forall a in $S2.actions
+    le(executions(a), 1)
+@end contraintes=2

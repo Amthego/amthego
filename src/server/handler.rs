@@ -5222,7 +5222,53 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                         .as_ref()
                                         .and_then(|m| m.as_ref().ok())
                                         .map(|g| g.root.as_str()),
+                                    math: None,
                                 };
+                                // AMTHE Math (2026-12-27) : le message vient de la
+                                // demande signee (`math_b64`) ; le nombre
+                                // d'executions de chaque `requete=` de S2 vient
+                                // des tables du serveur, jamais de l'agent.
+                                let mut input = input;
+                                if dec.name() == "math" {
+                                    if let Some((s, s2)) = super::external_decider::math_message(
+                                        payload.intent.get("math_b64").map(String::as_str),
+                                    ) {
+                                        let mut table = serde_json::Map::new();
+                                        let store = ctx.adn_store.lock().await;
+                                        for rid in super::external_decider::requete_ids(&s2) {
+                                            match store.math_executions(&rid) {
+                                                Ok(rows) => {
+                                                    let o: serde_json::Map<_, _> = rows
+                                                        .into_iter()
+                                                        .map(|(a, v)| {
+                                                            (
+                                                                a,
+                                                                v.map_or(
+                                                                    serde_json::Value::Null,
+                                                                    serde_json::Value::from,
+                                                                ),
+                                                            )
+                                                        })
+                                                        .collect();
+                                                    table.insert(rid, serde_json::Value::Object(o));
+                                                }
+                                                // Base illisible : ce request_id reste
+                                                // inconnu, donc refuse (ferme).
+                                                Err(e) => warn!(
+                                                    "[Handler] math_executions({}): {}",
+                                                    rid, e
+                                                ),
+                                            }
+                                        }
+                                        drop(store);
+                                        input.math = Some(super::external_decider::MathInput {
+                                            s,
+                                            s2,
+                                            executions: serde_json::Value::Object(table),
+                                            now: chrono::Utc::now().format("%Y-%m-%d").to_string(),
+                                        });
+                                    }
+                                }
                                 let out = dec.decide(&input).await;
                                 if let super::external_decider::Outcome::Unavailable(why) = &out {
                                     warn!("[Handler] decider {} unavailable: {}", dec.name(), why);
