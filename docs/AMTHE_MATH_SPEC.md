@@ -238,6 +238,33 @@ Module `amthe.actions.v2` : `autorise` et `une_fois`, sans `non_contamine`
 reste dans `amthe.actions.v1`). `contamine(a)` reste disponible comme
 information. Un champ `externe` est signalé dans `avertissements`.
 
+### Preuves (Lean 4)
+
+`formal/AmtheMath.lean` modélise `meets` règle par règle (celles du
+vérificateur Datalog) et prouve, vérifié par le noyau de Lean 4 dans la CI :
+
+| Théorème | Ce qu'il garantit |
+|---|---|
+| `external_never_trusted` | une donnée externe (DATA ou source externe) n'atteint jamais `agent` ni `politique` |
+| `no_external_ancestor` | si un fait atteint `agent` ou `politique`, aucun fait dont il dépend, à quelque distance que ce soit (de=, relations, prémisses), n'est externe |
+| `rule_never_raises_level` | chaque prémisse d'une déduction qui atteint L atteint L : un calcul ne remonte pas le niveau |
+| `true_needs_signatures` | vrai exige la signature de la source (ou de l'auteur de la règle) |
+| `level_mono`, `politique_implies_agent` | atteindre un niveau, c'est atteindre tout niveau plus bas |
+| `refines_mono`, `true_stays_true` | apprendre une signature inconnue ne contredit jamais un verdict : vrai reste vrai, faux reste faux |
+| `no_unknown_without_unknown_sig` | sans signature inconnue, le niveau n'est jamais inconnu |
+| `authorized_fields_untainted` | si `autorise` est vrai, une portée accepte et chaque champ qui exige `agent` ou `politique` a un fait d'origine sans aucune donnée externe parmi ses dépendances |
+
+Le même fichier est un exécutable. `formal/test_formal_math.py` lui envoie le
+graphe construit par le vérificateur Datalog pour chaque scénario des tests
+de compréhension et des messages mutés : le niveau de chaque fait doit être
+le même dans Lean, Datalog et Python.
+
+Ce qui n'est pas prouvé : la lecture du texte, le rejeu des règles (`replay`,
+recalcul de la conclusion), la couverture par les portées et les autres
+conditions d'une portée (`max=`, `quand=`, `<champ>_de=`). Le modèle les
+reçoit déjà évalués ; leur concordance est vérifiée par les tests
+différentiels, pas par une preuve.
+
 ## Registre Amthego : `executions(a)` (v0.7)
 
 `executions_from_store(S, S2, db)` tire le nombre d'exécutions des reçus du
