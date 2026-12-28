@@ -1,0 +1,42 @@
+F                                                                        [100%]
+=================================== FAILURES ===================================
+______________ test_concurrent_retries_of_one_step_get_one_token _______________
+
+env = (<module 'amthe_llm_agent' from '/home/user/amthego/sdk/python/amthe_llm_agent.py'>, '9d76301d2d6fa74dd2a5e8755cfb67c8...2cb885b', <function env.<locals>.make at 0x7f0e754fec00>, <function env.<locals>.bot_allowed at 0x7f0e754ff2e0>, 60147)
+
+    def test_concurrent_retries_of_one_step_get_one_token(env):
+        """Red team 2026-12-28 : douze demandes SIMULTANEES du meme request_id.
+        Les controles d'idempotence se faisaient hors de la transaction
+        d'ecriture et le jeton etait inscrit apres : jusqu'a 5 jetons pour la
+        meme etape, donc 5 paiements avec des gardes distincts. Maintenant
+        l'etape est prise sous le verrou d'ecriture : un seul jeton."""
+        import threading
+        m, key, make, bot_allowed, port = env
+        bot = bot_allowed("pay_invoice")
+        for trial in range(4):
+            rid = f"RACE-{trial}"
+            n = 12
+            barrier, ok, denied = threading.Barrier(n), [], []
+    
+            def go():
+                barrier.wait()
+                try:
+                    with redirect_stdout(io.StringIO()):
+                        ok.append(bot.authorize("pay_invoice", amount=499, request_id=rid))
+                except m.ActionDenied as e:
+                    denied.append(e.reason)
+    
+            threads = [threading.Thread(target=go) for _ in range(n)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+>           assert len(ok) == 1, (rid, len(ok))
+E           AssertionError: ('RACE-0', 7)
+E           assert 7 == 1
+E            +  where 7 = len([AuthorizationToken(agent='bot_164dcc73', action='pay_invoice', request_id='RACE-0', issued_at=1798446213, expires_at=...47699568770a', amount='499', agent_key=None, args_sha256=None, policy_hash=None, mandate=None, on_behalf_of=None), ...])
+
+sdk/python/test_retry_idempotency_live.py:218: AssertionError
+=========================== short test summary info ============================
+FAILED sdk/python/test_retry_idempotency_live.py::test_concurrent_retries_of_one_step_get_one_token
+1 failed, 7 deselected in 0.47s

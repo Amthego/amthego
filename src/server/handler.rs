@@ -6262,6 +6262,36 @@ pub async fn handle_connection_as<S: AsyncRead + AsyncWrite + Unpin>(
                                 }
                                 _ => d,
                             };
+                            // Etape prise sous le verrou d'ecriture (red team 2026-12-28) :
+                            // les controles d'idempotence ci-dessus sont faits hors de
+                            // cette transaction ; sans ceci, des demandes simultanees du
+                            // meme request_id recevaient chacune un jeton.
+                            let d = match payload
+                                .intent
+                                .get("request_id")
+                                .filter(|r| super::action_authorization::is_valid_action(r))
+                            {
+                                Some(rid) if d.allowed && identity_proven => {
+                                    let ttl = super::server_key::ttl_from_env() as i64;
+                                    match store.claim_step(
+                                        &sender,
+                                        rid,
+                                        now_secs,
+                                        now_secs
+                                            .saturating_add(ttl)
+                                            .saturating_add(step_grace_secs),
+                                        step_grace_secs,
+                                    ) {
+                                        Ok(None) => d,
+                                        Ok(Some(why)) => refuse(why, "idempotency", d),
+                                        Err(e) => {
+                                            error!("[Handler] claim_step failed: {}", e);
+                                            refuse("store_error", "idempotency", d)
+                                        }
+                                    }
+                                }
+                                _ => d,
+                            };
                             // Refroidissement : la valeur vient de recevoir un jeton.
                             if d.allowed {
                                 for (_, key) in new_values.iter().flat_map(|nv| nv.keys.iter()) {

@@ -1,0 +1,84 @@
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+____ test_one_request_id_sent_to_two_servers_at_once_gets_one_token[sqlite] ____
+
+cl = <test_shared_database_live.Cluster object at 0x7f1b6a509550>
+
+    def test_one_request_id_sent_to_two_servers_at_once_gets_one_token(cl):
+        """Red team 4 (2026-12-28) : le meme request_id envoye en meme temps a A
+        et a B par douze processus. L'etape est prise sous le verrou d'ecriture
+        de la base (`claim_step`) : un seul jeton, les autres `token_outstanding`."""
+        a, pa, up_a = cl.start("a")
+        b, pb, up_b = cl.start("b")
+        try:
+            assert up_a and up_b
+            name = f"bot_{uuid.uuid4().hex[:6]}"
+            owner = agent(cl, "owner_r", pa)
+            assert owner.register() and agent(cl, name, pa).register()
+            owner.send_relations("server", [{"type": "PERFORM", "subject": name, "object": "pay_invoice", "modality": "MAY"}])
+            code = (
+                "import sys; sys.path.insert(0, sys.argv[1])\n"
+                "from amthe_llm_agent import AmtheAgent, ActionDenied\n"
+                "a = AmtheAgent(sys.argv[2], port=int(sys.argv[3]), keyfile=sys.argv[4])\n"
+                "try:\n"
+                "    a.authorize('pay_invoice', amount=499, request_id='INV-RACE', bind_key=False); print('allowed')\n"
+                "except ActionDenied as e:\n"
+                "    print('denied', e.reason)\n"
+            )
+            procs = [subprocess.Popen([sys.executable, "-c", code, str(SDK), name, str((pa, pb)[i % 2]),
+                                       str(cl.root / "keys" / f"{name}.key")], stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, text=True) for i in range(12)]
+            outs = [p.communicate(timeout=120)[0].strip() for p in procs]
+>           assert outs.count("allowed") == 1, outs
+E           AssertionError: ['denied token_outstanding', 'allowed', 'denied token_outstanding', 'denied token_outstanding', 'denied token_outstanding', 'denied token_outstanding', ...]
+E           assert 2 == 1
+E            +  where 2 = <built-in method count of list object at 0x7f1b6a168cc0>('allowed')
+E            +    where <built-in method count of list object at 0x7f1b6a168cc0> = ['denied token_outstanding', 'allowed', 'denied token_outstanding', 'denied token_outstanding', 'denied token_outstanding', 'denied token_outstanding', ...].count
+
+sdk/python/test_shared_database_live.py:350: AssertionError
+----------------------------- Captured stdout call -----------------------------
+[owner_r] ✅ Registered with signature validation
+[bot_8792bc] ✅ Registered with signature validation
+___ test_one_request_id_sent_to_two_servers_at_once_gets_one_token[postgres] ___
+
+cl = <test_shared_database_live.Cluster object at 0x7f1b6a34ee90>
+
+    def test_one_request_id_sent_to_two_servers_at_once_gets_one_token(cl):
+        """Red team 4 (2026-12-28) : le meme request_id envoye en meme temps a A
+        et a B par douze processus. L'etape est prise sous le verrou d'ecriture
+        de la base (`claim_step`) : un seul jeton, les autres `token_outstanding`."""
+        a, pa, up_a = cl.start("a")
+        b, pb, up_b = cl.start("b")
+        try:
+            assert up_a and up_b
+            name = f"bot_{uuid.uuid4().hex[:6]}"
+            owner = agent(cl, "owner_r", pa)
+            assert owner.register() and agent(cl, name, pa).register()
+            owner.send_relations("server", [{"type": "PERFORM", "subject": name, "object": "pay_invoice", "modality": "MAY"}])
+            code = (
+                "import sys; sys.path.insert(0, sys.argv[1])\n"
+                "from amthe_llm_agent import AmtheAgent, ActionDenied\n"
+                "a = AmtheAgent(sys.argv[2], port=int(sys.argv[3]), keyfile=sys.argv[4])\n"
+                "try:\n"
+                "    a.authorize('pay_invoice', amount=499, request_id='INV-RACE', bind_key=False); print('allowed')\n"
+                "except ActionDenied as e:\n"
+                "    print('denied', e.reason)\n"
+            )
+            procs = [subprocess.Popen([sys.executable, "-c", code, str(SDK), name, str((pa, pb)[i % 2]),
+                                       str(cl.root / "keys" / f"{name}.key")], stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, text=True) for i in range(12)]
+            outs = [p.communicate(timeout=120)[0].strip() for p in procs]
+>           assert outs.count("allowed") == 1, outs
+E           AssertionError: ['denied token_outstanding', 'allowed', 'denied token_outstanding', 'denied token_outstanding', 'denied token_outstanding', 'denied token_outstanding', ...]
+E           assert 2 == 1
+E            +  where 2 = <built-in method count of list object at 0x7f1b695cd980>('allowed')
+E            +    where <built-in method count of list object at 0x7f1b695cd980> = ['denied token_outstanding', 'allowed', 'denied token_outstanding', 'denied token_outstanding', 'denied token_outstanding', 'denied token_outstanding', ...].count
+
+sdk/python/test_shared_database_live.py:350: AssertionError
+----------------------------- Captured stdout call -----------------------------
+[owner_r] ✅ Registered with signature validation
+[bot_cd6b84] ✅ Registered with signature validation
+=========================== short test summary info ============================
+FAILED sdk/python/test_shared_database_live.py::test_one_request_id_sent_to_two_servers_at_once_gets_one_token[sqlite]
+FAILED sdk/python/test_shared_database_live.py::test_one_request_id_sent_to_two_servers_at_once_gets_one_token[postgres]
+2 failed, 26 deselected in 2.41s

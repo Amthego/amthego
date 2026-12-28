@@ -1,0 +1,10 @@
+   paiements executes pour RACE-0: 2
+essai 0: jetons=2 distincts=2 refus=['token_outstanding'] erreurs=[]
+   paiements executes pour RACE-1: 2
+essai 1: jetons=2 distincts=2 refus=['token_outstanding'] erreurs=[]
+   paiements executes pour RACE-2: 1
+essai 2: jetons=1 distincts=1 refus=['token_outstanding'] erreurs=[]
+   paiements executes pour RACE-3: 3
+essai 3: jetons=3 distincts=3 refus=['token_outstanding'] erreurs=[]
+   paiements executes pour RACE-4: 5
+essai 4: jetons=5 distincts=5 refus=['token_outstanding'] erreurs=[]

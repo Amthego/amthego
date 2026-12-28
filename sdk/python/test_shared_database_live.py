@@ -282,6 +282,61 @@ def test_a_rule_written_on_one_server_is_enforced_at_once_on_the_other(cl):
         stop(a, b)
 
 
+def test_writes_on_one_server_beat_a_hot_cache_on_the_other(cl):
+    """Red team 4 (2026-12-28) : B sert ses demandes sans arret (cache des
+    regles, cles et arrets toujours chaud, `ReadCache` 250 ms, lectures
+    pre-chargees 100 ms) pendant qu'on ecrit sur A. Chaque interdiction, arret
+    d'urgence ou revocation ecrit sur A vaut a la demande SUIVANTE sur B,
+    vingt fois de suite."""
+    import threading
+    from amthe_llm_agent import ActionDenied
+    fast = {"AMTHE_RATE_LIMIT_PER_IP_PER_MIN": "100000"}
+    a, pa, up_a = cl.start("a", **fast)
+    b, pb, up_b = cl.start("b", **fast)
+    stop_flag = threading.Event()
+    try:
+        assert up_a and up_b
+        owner = agent(cl, "owner_h", pa)
+        assert owner.register()
+        warm = f"bot_{uuid.uuid4().hex[:6]}"
+        assert agent(cl, warm, pa).register()
+        owner.send_relations("server", [{"type": "PERFORM", "subject": warm, "object": "read", "modality": "MAY"}])
+
+        def hammer():
+            w = agent(cl, warm, pb)
+            while not stop_flag.is_set():
+                try:
+                    w.authorize("read", bind_key=False)
+                except Exception:
+                    pass
+        threads = [threading.Thread(target=hammer, daemon=True) for _ in range(3)]
+        for t in threads:
+            t.start()
+        late = []
+        for i in range(20):
+            name = f"bot_{uuid.uuid4().hex[:6]}"
+            assert agent(cl, name, pa).register()
+            owner.send_relations("server", [{"type": "PERFORM", "subject": name, "object": "read", "modality": "MAY"}])
+            on_b = agent(cl, name, pb)
+            assert on_b.authorize("read", bind_key=False)
+            kind = ("rule", "stop", "revoke")[i % 3]
+            if kind == "rule":
+                owner.send_relations("server", [{"type": "PERFORM", "subject": name, "object": "read", "modality": "MUST_NOT"}])
+            elif kind == "stop":
+                owner.emergency_stop(f"agent:{name}", reason="rt4")
+            else:
+                owner.revoke_key(agent=name, reason="rt4")
+            try:
+                agent(cl, name, pb).authorize("read", bind_key=False)
+                late.append((i, kind))
+            except ActionDenied:
+                pass
+        assert late == [], late
+    finally:
+        stop_flag.set()
+        stop(a, b)
+
+
 def test_stop_and_single_use_mandate_hold_across_servers(cl):
     """Red team (2026-12-22) : un arret d'urgence pose sur A vaut sur B tout de
     suite ; un mandat a usage unique, presente a A et B en meme temps par
@@ -318,6 +373,37 @@ def test_stop_and_single_use_mandate_hold_across_servers(cl):
         with pytest.raises(ActionDenied) as e:
             agent(cl, name, pb).authorize("read", bind_key=False)
         assert "stop" in e.value.reason, e.value.reason
+    finally:
+        stop(a, b)
+
+
+def test_one_request_id_sent_to_two_servers_at_once_gets_one_token(cl):
+    """Red team 4 (2026-12-28) : le meme request_id envoye en meme temps a A
+    et a B par douze processus. L'etape est prise sous le verrou d'ecriture
+    de la base (`claim_step`) : un seul jeton, les autres `token_outstanding`."""
+    a, pa, up_a = cl.start("a")
+    b, pb, up_b = cl.start("b")
+    try:
+        assert up_a and up_b
+        name = f"bot_{uuid.uuid4().hex[:6]}"
+        owner = agent(cl, "owner_r", pa)
+        assert owner.register() and agent(cl, name, pa).register()
+        owner.send_relations("server", [{"type": "PERFORM", "subject": name, "object": "pay_invoice", "modality": "MAY"}])
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1])\n"
+            "from amthe_llm_agent import AmtheAgent, ActionDenied\n"
+            "a = AmtheAgent(sys.argv[2], port=int(sys.argv[3]), keyfile=sys.argv[4])\n"
+            "try:\n"
+            "    a.authorize('pay_invoice', amount=499, request_id='INV-RACE', bind_key=False); print('allowed')\n"
+            "except ActionDenied as e:\n"
+            "    print('denied', e.reason)\n"
+        )
+        procs = [subprocess.Popen([sys.executable, "-c", code, str(SDK), name, str((pa, pb)[i % 2]),
+                                   str(cl.root / "keys" / f"{name}.key")], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, text=True) for i in range(12)]
+        outs = [p.communicate(timeout=120)[0].strip() for p in procs]
+        assert outs.count("allowed") == 1, outs
+        assert set(outs) - {"allowed"} == {"denied token_outstanding"}, outs
     finally:
         stop(a, b)
 
