@@ -425,6 +425,13 @@ def test_marks_stay_private():
     assert MISS not in (None, "-") and "amthe_tree2" in sys.modules
 
 
+def test_the_published_measures_are_the_raw_results():
+    """docs/BENCHMARK_ARBRE_V2.md est exactement ce que report.py ecrit depuis les resultats bruts."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "tree_v2_bench"))
+    import report
+    assert report.PAGE.read_text(encoding="utf-8") == report.page()
+
+
 def test_a_header_value_is_true_for_every_row():
     """Mesure sur quatre petits modeles (2027-01-02), 144 questions : une valeur commune est mieux lue devant les colonnes
     (100 justes) que derriere (89), et moins bien que sur chaque ligne (120). Avec des exceptions sur les lignes, ils repondent

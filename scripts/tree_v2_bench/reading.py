@@ -9,7 +9,8 @@ ligne ») : W, douze colonnes simples ; G, des objets imbriques ; D, des valeurs
 adresses faites d'autres champs. Une reponse est juste si elle est exactement la valeur (casse et guillemets a part).
 Deux niveaux qui ecrivent le meme texte ne sont demandes qu'une fois : l'identifiant les nomme tous (« T|users|names,columns »).
 Chaque texte est precede de sa consigne reelle : rien pour le JSON, une phrase pour TOON, `tree_guide()` pour la v1,
-`tree_v2_guide(texte)` pour la v2. Reponse gloutonne (temperature 0)."""
+`tree_v2_guide(texte)` pour la v2. « sans » : le texte du niveau `columns`, sans aucune consigne. Reponse gloutonne
+(temperature 0)."""
 import collections
 import json
 import os
@@ -141,7 +142,7 @@ def templates(r):
 
 
 FAMILIES = {"W": wide, "G": grouped, "D": constants, "T": templates}
-FORMATS = ("json", "toon", "v1", *amthe_tree2.LEVELS)
+FORMATS = ("json", "toon", "v1", *amthe_tree2.LEVELS, "sans")
 
 
 def flat(o):
@@ -192,6 +193,7 @@ def documents():
         for level in amthe_tree2.LEVELS:
             t = amthe_tree2.encode_tree_v2(x, level)
             out[k][level] = amthe_tree2.tree_v2_guide(t) + "\n\n" + t
+        out[k]["sans"] = "Data:\n\n" + amthe_tree2.encode_tree_v2(x)
     return out
 
 
@@ -220,12 +222,18 @@ def right(answer, want, field=""):
 
 
 def score():
-    """{(famille, format, modele): [justes, posees, autre colonne, autre ligne]}"""
+    """{(famille, format, modele): [justes, posees, autre colonne, autre ligne]}. Une table ne compte pour un modele que s'il
+    a repondu dans tous les formats : chaque format est juge sur les memes questions."""
     asked, out = {k: questions(next(iter(x.values()))) for k, x in data().items()}, {}
     for path in sorted(HERE.glob("reading_*.jsonl")):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            r = json.loads(line)
+        lines, seen = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()], collections.Counter()
+        for r in lines:
             key, formats = r["id"].rsplit("|", 1)
+            seen[key] += len(formats.split(","))
+        for r in lines:
+            key, formats = r["id"].rsplit("|", 1)
+            if seen[key] < len(FORMATS):
+                continue
             got = [0, 0, 0, 0]
             for a, (q, want, row, col) in zip(r["a"], asked[key], strict=True):
                 ok = right(a, want, q.split(" of ")[0].split("the ")[-1])

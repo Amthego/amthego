@@ -1146,15 +1146,15 @@ the reason and the rule.
   as-is. `structuredContent` is not touched. Measured by
   `scripts/tool_result_compaction.py`, in characters:
 
-  | Tool result | Before | After |
-  |---|---|---|
-  | Real API responses, indented JSON | 50,716 | 28,231 (−44 %) |
-  | Real API responses, compact JSON | 31,652 | 28,910 (−9 %; 3 of 12 converted) |
-  | Nested data, indented JSON | 114,266 | 25,829 (−77 %) |
-  | Nested data, compact JSON | 50,262 | 25,829 (−49 %) |
+  | Tool result | Before | After | After, `--compact-level columns` |
+  |---|---|---|---|
+  | Real API responses, indented JSON | 50,716 | 28,242 (−44 %) | 21,696 (−57 %) |
+  | Real API responses, compact JSON | 31,652 | 28,913 (−9 %; 3 of 12 converted) | 21,601 (−32 %; 7 of 12) |
+  | Nested data, indented JSON | 114,266 | 25,841 (−77 %) | 23,200 (−80 %) |
+  | Nested data, compact JSON | 50,262 | 25,841 (−49 %) | 23,200 (−54 %) |
 
-  `--compact-level names|columns|max` (2027-01-02) does the same with
-  version 2 of the tree; the legend gives only the rules the text uses.
+  `--compact-level names|columns|max` (2027-01-02) writes version 2 of the
+  tree; the legend, counted here, gives only the rules the text uses.
 
 Live test: `sdk/python/test_mcp_proxy_live.py`. A test MCP server records
 every tool it actually runs, so the test proves that a forbidden tool is

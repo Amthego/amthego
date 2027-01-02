@@ -1,4 +1,4 @@
-"""Ecrit docs/BENCHMARK_ARBRE_V2.md depuis sizes_design.json, sizes_held_out.json et reading.json. Aucun chiffre a la main.
+"""Ecrit docs/BENCHMARK_ARBRE_V2.md depuis les fichiers JSON de ce dossier. Aucun chiffre a la main.
 
     python3 scripts/tree_v2_bench/report.py          # --check : la page est-elle a jour ?"""
 import json
@@ -7,8 +7,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE.parents[1] / "docs" / "BENCHMARK_ARBRE_V2.md"
-NAMES = {"json": "JSON compact", "toon": "TOON", "tron": "TRON", "zon": "ZON", "gcf": "GCF", "tauq": "Tauq", "pakt": "PAKT",
-         "ploon": "PLOON", "yaml": "YAML", "v1": "Amthe v1", "names": "v2 `names`", "columns": "v2 `columns`", "max": "v2 `max`"}
+NAMES = {"json": "JSON compact", "json_indent": "JSON indenté", "toon": "TOON", "tron": "TRON", "zon": "ZON", "gcf": "GCF",
+         "tauq": "Tauq", "pakt": "PAKT", "ploon": "PLOON", "yaml": "YAML", "xml": "XML", "csv": "CSV", "v1": "Amthe v1",
+         "names": "**v2 `names`**", "columns": "**v2 `columns`**", "max": "**v2 `max`**", "sans": "v2 `columns`, sans consigne"}
 TOKENIZERS = {"o200k": "OpenAI o200k", "claude_old": "Claude (ancien, public)", "gemini": "Gemini", "llama3": "Llama 3",
               "qwen3": "Qwen 3", "deepseek_v3": "DeepSeek V3", "mistral_nemo": "Mistral Nemo"}
 MODELS = {"gemma4-e2b": "Gemma 4 E2B", "granite4-3b": "Granite 4 3B", "ministral3-3b": "Ministral 3 3B", "qwen3.5-4b": "Qwen 3.5 4B",
@@ -41,17 +42,25 @@ def total(sizes, f, guided=False):
     return 100 * sum(s[f][0] + (s[f + " consigne"][0] if guided else 0) for s in sizes.values() if f in s) / sum(s["json"][0] for s in sizes.values() if f in s)
 
 
+def exact(d, f):
+    """Documents relus a l'identique. Le lecteur de GCF et celui de Tauq rendent d'autres types, que la comparaison refuse."""
+    return "non vérifié" if f in ("gcf", "tauq") else f"{d['exact'][f]}/{sum(f in s for s in d['sizes'].values())}"
+
+
 def tokens_table(d, formats):
-    rows = [[TOKENIZERS[t], *(fr(part(d["sizes"], f, k)) for f in formats)] for k, t in enumerate(d["tokenizers"])]
-    n = len(d["sizes"])
-    return table(["Tokenizer", *(NAMES[f] for f in formats)], rows + [["Relus à l'identique", *(f"{d['exact'][f]}/{n}" for f in formats)]])
+    """Un format par ligne, du plus court au plus long."""
+    formats = sorted(formats, key=lambda f: part(d["sizes"], f))
+    return table(["Format", *(TOKENIZERS[t] for t in d["tokenizers"]), "Relus à l'identique"],
+                 [[NAMES[f], *(fr(part(d["sizes"], f, k)) for k in range(len(d["tokenizers"]))), exact(d, f)] for f in formats])
 
 
 def page():
     held, design, read = load("sizes_held_out"), load("sizes_design"), load("reading")
     hs, ds, n, m = held["sizes"], design["sizes"], len(held["sizes"]), len(design["sizes"])
-    formats = [f for f in held["exact"] if f != "json"]
+    formats = [f for f in held["exact"] if f not in ("json", "csv")]
     safe = [f for f in formats if f not in OURS and held["exact"][f] == n and design["exact"][f] == m]
+    flat = {k: x for k, x in {**ds, **hs}.items() if "csv" in x}
+    place = load("common_value")
     best = min(safe, key=lambda f: part(hs, f))
     score = {}
     for family, f, model, right, asked, col, row in read["scores"]:
@@ -70,6 +79,7 @@ def page():
     def cost(f, family=None):
         x = [v for k, by in read["tokens"].items() if family in (None, k) for v in by[f]]
         return round(sum(x) / len(x))
+    first = sum(s["columns"][0] <= min(s[f][0] for f in ("json", "v1", *safe)) for s in hs.values())
     small = [k for k, s in hs.items() if s["columns"][0] + s["columns consigne"][0] >= s["json"][0]]
     win = sorted(hs, key=lambda k: hs[k]["columns"][0] / hs[k]["json"][0])
     asked = score["", "json", ""][1]
@@ -80,24 +90,28 @@ tapé à la main. Le format : [AMTHE_ARBRE_V2_SPEC.md](AMTHE_ARBRE_V2_SPEC.md).
 
 ## En bref
 
-Sur {n} documents réels jamais regardés pendant la conception, en tokens OpenAI (o200k), moyenne par document :
+{n} vrais documents gardés de côté, mesurés une seule fois, avec la version finale. Moyenne par document, en tokens OpenAI
+(o200k) ; plus petit = mieux.
 
 {table(["Format", "% du JSON compact", "Consigne comprise", "Relus à l'identique"],
        [[NAMES[f], fr(part(hs, f)), fr(part(hs, f, guided=True)) if f + " consigne" in next(iter(hs.values())) else "—",
-         f"{held['exact'][f]}/{n}"] for f in sorted(formats, key=lambda f: part(hs, f))])}
+         exact(held, f)] for f in sorted(["json", *formats], key=lambda f: part(hs, f))])}
 
-- **L'arbre v2 prend {fr(100 - part(hs, 'columns'), 0)} % de tokens de moins que le JSON compact**, et {fr(100 - part(hs, 'max'), 0)} % au
-  niveau `max`. La v1 : {fr(100 - part(hs, 'v1'), 0)} %. Le meilleur autre format relu sans perte partout, {NAMES[best]} : {fr(100 - part(hs, best), 0)} %.
-- **Le modèle doit aussi lire la consigne**, {min(s['columns consigne'][0] for s in hs.values())} à {max(s['columns consigne'][0] for s in hs.values())} tokens selon les règles employées. Avec elle, le gain
-  moyen est de {fr(100 - part(hs, 'columns', guided=True), 0)} %. Sur un petit document elle peut manger tout le gain : c'est le cas de {len(small)} documents
-  sur {n}{' (' + ', '.join(f'`{k}`' for k in small) + ')' if small else ''}. Donnée une seule fois pour plusieurs documents, elle ne compte plus.
-- **Lecture par {len(models)} petits modèles locaux** ({asked} questions par format) : JSON {rate(('', 'json', ''), True)} de bonnes réponses, v2
-  `names` {rate(('', 'names', ''), True)}, `columns` {rate(('', 'columns', ''), True)}, `max` {rate(('', 'max', ''), True)}, TOON {rate(('', 'toon', ''), True)}, v1 {rate(('', 'v1', ''), True)}.
-- **Aucun grand modèle n'a été testé** : ce banc dit ce que de petits modèles savent lire, pas ce que les grands en feraient.
+- **Tokens : c'est le plus court des formats sans perte mesurés ici.** `columns` prend {fr(100 - part(hs, 'columns'), 0)} % de tokens de moins que le JSON
+  compact, `max` {fr(100 - part(hs, 'max'), 0)} %, la v1 {fr(100 - part(hs, 'v1'), 0)} %. Le meilleur autre format relu à l'identique partout, {NAMES[best]} : {fr(100 - part(hs, best), 0)} %.
+  PLOON est plus court, mais il perd des champs.
+- **Lecture : le JSON reste mieux lu par de petits modèles.** {asked} questions par format à {len(models)} modèles locaux de 2 à 4 milliards
+  de paramètres : JSON {rate(('', 'json', ''), True)} de bonnes réponses, `names` {rate(('', 'names', ''), True)}, TOON {rate(('', 'toon', ''), True)}, v1 {rate(('', 'v1', ''), True)}, `columns` {rate(('', 'columns', ''), True)},
+  `max` {rate(('', 'max', ''), True)}.
+- **Aucun grand modèle n'a été testé.** Ce banc compare des façons d'écrire ; il ne dit pas ce qu'un grand modèle en lit.
+- **Consigne** : de {min(s['columns consigne'][0] for s in hs.values())} à {max(s['columns consigne'][0] for s in hs.values())} tokens, selon les règles employées. Avec elle, le gain moyen de `columns` tombe à {fr(100 - part(hs, 'columns', guided=True), 0)} %,
+  et {len(small)} documents sur {n}{' (' + ', '.join(f'`{k}`' for k in small) + ')' if small else ''} deviennent plus longs que le JSON. Donnée une
+  fois pour plusieurs documents, elle ne compte plus. Ces petits modèles lisent d'ailleurs presque aussi bien sans elle :
+  {rate(('', 'sans', ''), True)}.
 
 ## Tokens
 
-Moyenne par document, en % des tokens du JSON compact du même document (plus petit = mieux).
+Moyenne par document, en % des tokens du JSON compact du même document.
 
 ### {n} documents gardés de côté
 
@@ -107,27 +121,37 @@ Moyenne par document, en % des tokens du JSON compact du même document (plus pe
 
 {tokens_table(design, formats)}
 
+Le gain est plus grand ici : le format a été réglé sur ces documents. Le chiffre à retenir est celui des documents gardés
+de côté. Huit d'entre eux (`crates_*`, `npm_axios`, `npm_express`, `npm_lodash`, `pypi_django`, `pypi_requests`,
+`wd_adams`) servent aussi au banc du proxy MCP, dont le total en caractères a été vu pendant la conception.
+
+### Ce que perdent les autres formats
+
 Chaque format est écrit puis relu par sa propre bibliothèque (versions dans `package.json`). « Relus à l'identique »
-compte les documents qui reviennent exactement pareils ; un format qui perd des données peut être plus court pour cette
+compte les documents qui reviennent exactement pareils. Un format qui perd des données peut être plus court pour cette
 seule raison.
+
 - **PLOON** perd des champs : `{{"t":"hello","n":3,"l":[1,2]}}` devient `[l#2]();1:1|1;1:2|2`, sans `t` ni `n`.
-- **GCF et Tauq** : leurs lecteurs rendent des objets d'un autre type (`Map`, `BigInt`) que notre comparaison, stricte,
-  refuse. Leur aller-retour est donc **non vérifié ici**, ni confirmé ni infirmé.
+- **XML** ne garde pas les types : un nombre ou un texte, une liste d'un seul élément ou un objet.
+- **GCF et Tauq** : leurs lecteurs rendent des objets d'un autre type (`Map`, `BigInt`), que notre comparaison, stricte,
+  refuse. Leur aller-retour n'est donc ni confirmé ni infirmé ici.
 - **TONL** n'est pas mesuré : son paquet ne se charge pas tel quel.
+- **CSV** n'écrit qu'un tableau simple, soit {len(flat)} documents sur {n + m}. Sur ceux-là : CSV {fr(part(flat, 'csv'))} % du JSON compact, `columns`
+  {fr(part(flat, 'columns'))} %, `max` {fr(part(flat, 'max'))} %, TOON {fr(part(flat, 'toon'))} %. CSV perd le nom qui entoure le tableau et confond un texte vide et une valeur absente.
 
 ### Document par document (tokens o200k, documents gardés de côté)
 
-{table(["Document", "JSON compact", "TOON", NAMES[best], "v1", *(NAMES[f] for f in V2), "consigne `columns`"],
-       [[f"`{k}`", *(s[f][0] if f in s else "—" for f in ("json", "toon", best, "v1", *V2)), s["columns consigne"][0]] for k, s in hs.items()])}
+{table(["Document", "JSON compact", "TOON", NAMES[best], "CSV", "v1", *(NAMES[f] for f in V2), "consigne `columns`"],
+       [[f"`{k}`", *(s[f][0] if f in s else "—" for f in ("json", "toon", best, "csv", "v1", *V2)), s["columns consigne"][0]] for k, s in hs.items()])}
 
-Les plus gros gains du niveau `columns` : {", ".join(f"`{k}` ({fr(100 * hs[k]['columns'][0] / hs[k]['json'][0] - 100, 0)} %)" for k in win[:4])} ; les plus petits :
-{", ".join(f"`{k}` ({fr(100 * hs[k]['columns'][0] / hs[k]['json'][0] - 100, 0)} %)" for k in win[:-4:-1])}. Tous documents ensemble, `columns` fait
-{fr(total(hs, 'columns'))} % des tokens du JSON compact ({fr(total(hs, 'columns', True))} % avec une consigne par document), et `max`
-{fr(total(hs, 'max'))} % ({fr(total(hs, 'max', True))} %).
+`columns` est le plus court des formats relus à l'identique partout sur {first} documents sur {n} ; CSV fait mieux que lui sur
+{sum(s['csv'][0] < s['columns'][0] for s in flat.values())} des {len(flat)} tableaux simples des deux jeux. Les plus gros gains de `columns` : {", ".join(f"`{k}` ({fr(100 * hs[k]['columns'][0] / hs[k]['json'][0] - 100, 0)} %)" for k in win[:4])}. Les plus petits :
+{", ".join(f"`{k}` ({fr(100 * hs[k]['columns'][0] / hs[k]['json'][0] - 100, 0)} %)" for k in win[:-5:-1])} : du texte libre et des listes de nombres, où
+il n'y a presque rien à mettre en commun.
 
 ## Lecture
 
-{len(models)} petits modèles locaux, sans hasard (température 0), douze tables de données fictives, douze questions par table : dix
+{len(models)} petits modèles locaux, sans hasard (température 0), des tables de données fictives, douze questions par table : dix
 « quelle est la valeur de ce champ », deux « quelle ligne a cette valeur ». Mêmes données et mêmes questions pour chaque
 format, précédées de la consigne réelle du format. Une réponse est juste si elle est exactement la valeur.
 
@@ -146,6 +170,17 @@ Parmi les erreurs, la réponse était la valeur d'une autre colonne de la ligne,
 {table(["Format", "Erreurs", "autre colonne", "autre ligne"],
        [[NAMES[f], s[1] - s[0], s[2], s[3]] for f in read_formats for s in [score["", f, ""]]])}
 
+### Où écrire une valeur que toutes les lignes ont ?
+
+Le même champ demandé pour chacune des douze lignes de trois tables (`common_value.py`) :
+
+{table(["Le champ", *(MODELS[x] for x in models), "Tous"],
+       [[v, *(f"{by[x][0]}/{by[x][1]}" if x in by else "—" for x in models), f"{sum(a for a, _ in by.values())}/{sum(b for _, b in by.values())}"]
+        for v, by in place.items()])}
+
+D'où trois choix du format : une valeur commune est **devant** les colonnes ; elle est vraie pour **toutes** les lignes ; et
+le niveau `names`, fait pour ces petits modèles, n'en écrit pas du tout.
+
 ## Ce que ces mesures ne disent pas
 
 - Aucun grand modèle (GPT, Claude, Gemini) n'a été interrogé.
@@ -153,6 +188,8 @@ Parmi les erreurs, la réponse était la valeur d'une autre colonne de la ligne,
 - Les questions de lecture sont simples : pas de calcul, pas de synthèse, des tables de 8 à 12 lignes.
 - Le format est fait pour des données **écrites par un programme et lues par un modèle**. Faire écrire la v2 à un modèle
   n'a pas été mesuré : pour ça, voir la v1 et Amthe strict ([BENCHMARK_AMTHE.md](BENCHMARK_AMTHE.md)).
+- D'autres formats existent. Ceux-ci sont ceux qui avaient, le jour de la mesure, un paquet npm qui écrit et relit du JSON
+  quelconque, et les formats courants (CSV, XML, YAML).
 
 ## Refaire ces mesures
 
@@ -162,11 +199,12 @@ python3 scripts/tree_v2_bench/sizes.py design
 python3 scripts/tree_v2_bench/sizes.py held_out
 python3 scripts/tree_v2_bench/reading.py make      # puis ask.mjs, un modèle à la fois
 python3 scripts/tree_v2_bench/reading.py score
+python3 scripts/tree_v2_bench/common_value.py make # pareil, puis : common_value.py score
 python3 scripts/tree_v2_bench/report.py
 ```
 
 Les sources publiques et leurs empreintes sont dans `corpus.py`, les réponses brutes des modèles dans
-`reading_<modèle>.jsonl`."""]
+`reading_<modèle>.jsonl` et `common_value_<modèle>.jsonl`."""]
     return "\n".join(out) + "\n"
 
 

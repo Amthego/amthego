@@ -1,0 +1,9 @@
+{"id": "invoices|commune, derrière les colonnes", "a": ["Canada", "USD", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada"], "ms": 11794}
+{"id": "invoices|commune, devant les colonnes", "a": ["Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada"], "ms": 11806}
+{"id": "invoices|commune, sur chaque ligne", "a": ["Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada"], "ms": 11598}
+{"id": "logs|commune, derrière les colonnes", "a": ["ca-east", "ca-east", "ca-east", "ca-east", "production", "ca-east", "ca-east", "ca-east", "production", "ca-east", "staging", "false"], "ms": 13177}
+{"id": "logs|commune, devant les colonnes", "a": ["ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "staging", "ca-east"], "ms": 13514}
+{"id": "logs|commune, sur chaque ligne", "a": ["ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east"], "ms": 13634}
+{"id": "lots|commune, derrière les colonnes", "a": ["Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "", "Gaspe"], "ms": 64348}
+{"id": "lots|commune, devant les colonnes", "a": ["Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "", "Gaspe"], "ms": 65117}
+{"id": "lots|commune, sur chaque ligne", "a": ["Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "", "Gaspe"], "ms": 66925}

@@ -1,0 +1,9 @@
+{"id": "invoices|commune, derrière les colonnes", "a": ["Canada", "USD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD"], "ms": 3656}
+{"id": "invoices|commune, devant les colonnes", "a": ["Canada", "USD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD"], "ms": 3341}
+{"id": "invoices|commune, sur chaque ligne", "a": ["Canada", "Canada", "Canada", "CAD", "Canada", "Canada", "CAD", "Canada", "Canada", "CAD", "Canada", "Canada"], "ms": 3373}
+{"id": "logs|commune, derrière les colonnes", "a": ["ca-east", "false", "staging", "production", "staging", "true", "false", "false", "f80b946", "true", "staging", "ef86dcf"], "ms": 4107}
+{"id": "logs|commune, devant les colonnes", "a": ["ca-east", "ca-east", "staging", "ca-east", "ca-east", "ca-east", "ca-east", "production", "f80b946", "true", "staging", "ef86dcf"], "ms": 4891}
+{"id": "logs|commune, sur chaque ligne", "a": ["ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east"], "ms": 5105}
+{"id": "lots|commune, derrière les colonnes", "a": ["kg", "kg", "kg", "kg A", "kg", "kg A", "kg A", "kg A", "kg A", "kg A", "", "kg B"], "ms": 3674}
+{"id": "lots|commune, devant les colonnes", "a": ["Pelletier", "kg", "lb", "kg", "kg", "kg", "kg A", "kg A", "kg A", "kg A", "", "kg"], "ms": 3735}
+{"id": "lots|commune, sur chaque ligne", "a": ["Pelletier", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "", "kg B Gaspe"], "ms": 5452}

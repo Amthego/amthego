@@ -261,7 +261,7 @@ déclaré, règle impossible.
 | largeur d'indentation | acceptée si elle est cohérente |
 
 **Ce que la lecture stricte ne voit pas**, comme un JSON : un caractère changé à l'intérieur d'une valeur. Et un
-texte coupé au milieu de sa toute dernière case reste lisible. Mesuré sur 125 624 textes abîmés au hasard : 98 % des
+texte coupé au milieu de sa toute dernière case reste lisible. Mesuré sur 143 384 textes abîmés au hasard : 97 % des
 coupures, 97 % des lignes perdues, 100 % des lignes doublées et 99,9 % des indentations fausses sont refusées, mais
 seulement la moitié des caractères changés. Si le texte traverse un endroit peu sûr, signez-le.
 
