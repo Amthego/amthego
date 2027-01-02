@@ -72,7 +72,8 @@ def texts(docs):
         rivals = json.loads(dst.read_text(encoding="utf-8"))
     out, exact = {}, {}
     for name, x in docs.items():
-        t = out[name] = {"json": json.dumps(x, ensure_ascii=False, separators=(",", ":"))}
+        t = out[name] = {"json": json.dumps(x, ensure_ascii=False, separators=(",", ":")),
+                         "json_indent": json.dumps(x, ensure_ascii=False, indent=2)}
         t |= {f: r["t"] for f, r in rivals[name].items() if r["t"] is not None}
         t["v1"] = amthe_compact.encode_tree_indented(x)
         assert strict(amthe_compact.decode_tree_indented(t["v1"])) == strict(x), name
@@ -107,10 +108,10 @@ def main():
         f'{{"tokenizers": {json.dumps(TOKENIZERS)},\n "exact": {json.dumps(exact)},\n "sizes": {{\n{rows}}}}}\n', encoding="utf-8")
     formats = list(exact)
     print(f"{part} : {len(docs)} documents, moyenne par document en % du JSON compact")
-    print(" " * 13, *(f"{f:>9}" for f in formats))
+    print(" " * 13, *(f"{f:>11}" for f in formats))
     for k, name in enumerate(TOKENIZERS):
-        print(f"{name:13}", *(f"{average(sizes, f, k):9.1f}" for f in formats))
-    print(f"{'relus':13}", *(f"{exact[f]:>6}/{len(docs)}" for f in formats))
+        print(f"{name:13}", *(f"{average(sizes, f, k):11.1f}" for f in formats))
+    print(f"{'relus':13}", *(f"{exact[f]:>8}/{sum(f in s for s in sizes.values())}" for f in formats))
     print("avec consigne (o200k) :", *(f"{f} {average(sizes, f, 0, True):.1f} %," for f in formats if f + " consigne" in next(iter(sizes.values()))))
 
 

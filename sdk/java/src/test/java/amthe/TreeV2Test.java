@@ -100,7 +100,7 @@ class TreeV2Test {
         for (int i = 1; i < 5; i++) b.append(i > 1 ? "," : "").append("{\"id\":\"o#\",\"url\":\"https://x.io/o#\",\"country\":\"CA\"}".replace("#", "" + i));
         Object data = Tree.parseJson(b + "]}");
         String text = Auto.encodeAuto(data, null, List.of("arbre2"));
-        assertTrue(text.startsWith("#amthe arbre2\n@orders[4] id url=https://x.io/{id} country=CA\no1\n"), text);
+        assertTrue(text.startsWith("#amthe arbre2\n@orders[4] url=https://x.io/{id} country=CA id\no1\n"), text);
         assertEquals(same(data), same(Auto.decodeAuto(text)));
         assertFalse(Auto.candidates(data, null).containsKey("arbre2"), "offered without being asked for");
     }

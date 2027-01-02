@@ -61,7 +61,7 @@ test("un texte v1 n'est jamais pris pour un texte v2", () => {
 test("la forme arbre2 de encodeAuto, seulement sur demande", () => {
   const d: Json = { orders: [1, 2, 3, 4].map((i) => ({ id: `o${i}`, url: `https://x.io/o${i}`, country: "CA" })) };
   const text = encodeAuto(d, "lire", ["arbre2"]);
-  assert.ok(text.startsWith("#amthe arbre2\n@orders[4] id url=https://x.io/{id} country=CA\no1\n"), text);
+  assert.ok(text.startsWith("#amthe arbre2\n@orders[4] url=https://x.io/{id} country=CA id\no1\n"), text);
   assert.deepEqual(decodeAuto(text), d);
   assert.ok(!("arbre2" in candidates(d)) && !(FORMS_DOCUMENT as readonly string[]).includes("arbre2"));
 });

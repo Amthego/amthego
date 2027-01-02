@@ -350,22 +350,22 @@ def _exceptions(c, want):
             + sum(named + 1 for i in want if i not in c.vals))
 
 
-def _choose(c, level):
-    """Ecriture la moins chere d'un champ, sans modele : nomme sur chaque ligne ; une fois dans l'en-tete, si toutes les
-    lignes ont la meme valeur (avec des exceptions, un petit modele repond l'exception pour toutes) ; en colonne
-    (level > 0) ; en colonne sans son debut ni sa fin communs (level > 1)."""
+def _choose(c, kinds):
+    """Ecriture la moins chere d'un champ, sans modele. kinds : 0, nomme sur chaque ligne ; 1, ou une colonne ; 2, ou une
+    fois dans l'en-tete, si toutes les lignes ont la meme valeur (avec des exceptions, un petit modele repond l'exception
+    pour toutes) ; 3, ou une colonne sans son debut ni sa fin communs."""
     name, total = _name(c.path[-1]), sum(cost(" " + x) for x in c.cells.values())
     c.mode, c.rule, c.price = "opt", None, cost(" " + name + "=") * len(c.cells) + total
     gaps = len(c.alive) - len(c.cells)
-    if level > 0 and cost(" " + name) + total + gaps <= c.price:
+    if kinds > 0 and cost(" " + name) + total + gaps <= c.price:
         c.mode, c.price = "pos", cost(" " + name) + total + gaps
     v = c.vals[next(iter(c.cells))] if c.cells else {}
-    if len(c.cells) == len(c.alive) > 1 and v != {} and all(_same(v, x) for x in c.vals.values()):
+    if kinds > 1 and len(c.cells) == len(c.alive) > 1 and v != {} and all(_same(v, x) for x in c.vals.values()):
         text = _rule(_esc(v)) if isinstance(v, str) else _inline(v)
         p = cost(" " + _path(c.path) + "=" + text)
         if p <= c.price:
             c.mode, c.price, c.rule, c.want = "def", p, text, dict.fromkeys(c.alive, v)
-    if level > 1 and len(c.cells) > 2 and 2 * len(c.cells) > len(c.alive) and all(isinstance(v, str) for v in c.vals.values()):
+    if kinds > 2 and len(c.cells) > 2 and 2 * len(c.cells) > len(c.alive) and all(isinstance(v, str) for v in c.vals.values()):
         pre, post = _affix(list(c.vals.values()))
         core = {i: v[len(pre):len(v) - len(post)] for i, v in c.vals.items()}
         if all(core.values()):
@@ -455,7 +455,7 @@ def _columns(t, tabs, own, level):
     flat = []
     t.cols = _fields(dict(enumerate(t.rows)), (), tabs, flat)
     for c in flat:
-        _choose(c, level)
+        _choose(c, level and level + 1)
     some = flat if level else [c for c in flat if len(c.path) == 1]     # « names » : rien dans les objets
     own[t.path] = _own_refs(t, some)
     if len(t.rows) > 1:
@@ -492,7 +492,7 @@ def _columns(t, tabs, own, level):
                     for k in c.kids.values():
                         k.mode = "in"
                     _leaf(c, tabs)
-                    _choose(c, min(level, 1))
+                    _choose(c, 2 if level else 0)
         return [c for c in cols.values() if c.mode != "opt"]
 
     t.solid = settle(t.cols)
@@ -501,7 +501,7 @@ def _columns(t, tabs, own, level):
 
 # --- encodeur --------------------------------------------------------------
 def _head(cols):
-    """Colonnes, puis regles, d'un en-tete."""
+    """Colonnes et regles d'un en-tete."""
     names, rules = [], []
     for c in cols:
         if c.kids is not None:
@@ -550,7 +550,8 @@ def _section(root, value, kind, level, lines):
         size = {"list": f"[{len(t.rows)}]", "map": f"{{{t.count}}}", "lists": f"{{{t.count}}}[{len(t.rows)}]"}[t.kind]
         up = "^" + ",".join("." if q is None else _path(q.path) or "@" for q in t.parents) if t.parents != [None] else ""
         names, rules = _head(t.solid)
-        lines.append(" ".join(["@" + _path(t.path) + size + up] + ([] if t.kind == "list" else ["key"]) + names + rules))
+        names = names if t.kind == "list" else ["key"] + names
+        lines.append(" ".join(["@" + _path(t.path) + size + up] + rules + names))   # mieux lu que les regles a la fin
     for depth, t, i, up in order:
         words = ([] if t.kind == "list" else [_word(t.keys[i])]) + _row(t.cols, t.solid, t.rows[i], i)
         tag = _path(t.path) + "> " if up is not None and len(up.kids) > 1 else ""

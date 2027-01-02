@@ -822,7 +822,7 @@ Same data, fewer tokens, for what **a program writes and a model reads**:
 
 ```
 @ service=billing
-@orders[4] id client currency=CAD url=https://x.io/o/{id}
+@orders[4] currency=CAD url=https://x.io/o/{id} id client
 @lines[4]^orders item qty
 o1 client_3 note=fragile
  gpu_rack 2
@@ -834,17 +834,19 @@ o4 client_2
  lic 4
 ```
 
-- A value most rows share, or a field made of other fields, is written once
-  in the header (`currency=CAD`, `url=https://x.io/o/{id}`); a row that
-  differs says so (`currency=USD` at its end). An object becomes columns
-  (`ship{city zip}`, and `{Laval H7A}` on the rows).
+- A value all the rows share, or a field made of other fields, is written
+  once, in front of the columns (`currency=CAD`,
+  `url=https://x.io/o/{id}`). An object becomes columns (`ship{city zip}`,
+  and `{Laval H7A}` on the rows). Any other field is `name=value` at the
+  end of its row (`note=fragile`).
 - `amthe_tree2.encode_tree_v2(data, level="columns")`,
   `decode_tree_v2(text)`, `tree_v2_guide(text)` (only the rules that text
   uses: put it before the data). Command line: `amthe tree encode --v2
   [--level names|columns|max]`, `amthe tree guide --v2 --sample out.amthe`.
-- Levels: `names` keeps at most three unnamed cells per row (small models
-  lose count in wide tables); `columns` is the default; `max` also factors
-  common beginnings and ends (`date=2026-11-{}`), the fewest tokens.
+- Levels: `names` keeps at most three unnamed cells per row and no shared
+  value in the header (small models read both badly); `columns` is the
+  default; `max` also factors common beginnings and ends
+  (`date=2026-11-{}`), the fewest tokens.
 - Same text in Python, TypeScript, Go and Java. `decode_tree_indented` and
   `amthe tree decode` recognize both versions. Readers up to 0.2.19 refuse
   a version 2 text, so `encode_auto` writes it only on request

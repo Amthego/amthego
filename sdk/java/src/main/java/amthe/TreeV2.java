@@ -526,25 +526,25 @@ public final class TreeV2 {
     }
 
     /**
-     * The cheapest writing of a field, templates aside: named on every row; once in the header, if all
-     * the rows have the same value; a column (level > 0); a column without its common beginning and
-     * end (level > 1).
+     * The cheapest writing of a field, templates aside. kinds: 0, named on every row; 1, or a column;
+     * 2, or once in the header, if all the rows have the same value; 3, or a column without its common
+     * beginning and end.
      */
-    private static void choose(Col c, int level) {
+    private static void choose(Col c, int kinds) {
         int total = 0, cells = c.cells.size(), rows = c.alive.size();
         for (String x : c.cells.values()) total += cost(" " + x);
         c.use(Mode.OPT, cost(" " + c.name + "=") * cells + total, null, Map.of());
         int column = cost(" " + c.name) + rows - cells;
-        if (level > 0 && column + total <= c.price) c.use(Mode.POS, column + total, null, Map.of());
+        if (kinds > 0 && column + total <= c.price) c.use(Mode.POS, column + total, null, Map.of());
         Object v = cells > 0 ? c.vals.get(c.cells.keySet().iterator().next()) : Map.of();
-        if (rows > 1 && cells == rows && !(v instanceof Map<?, ?> m && m.isEmpty()) && c.vals.values().stream().allMatch(x -> same(v, x))) {
+        if (kinds > 1 && rows > 1 && cells == rows && !(v instanceof Map<?, ?> m && m.isEmpty()) && c.vals.values().stream().allMatch(x -> same(v, x))) {
             String text = v instanceof String s ? ruleText(escape(s)) : inline(v);
             Map<Integer, Object> want = new LinkedHashMap<>();
             for (int i : c.alive.keySet()) want.put(i, v);
             int p = cost(" " + c.id + "=" + text);
             if (p <= c.price) c.use(Mode.DEF, p, text, want);
         }
-        if (level < 2 || cells < 3 || 2L * cells <= rows) return;
+        if (kinds < 3 || cells < 3 || 2L * cells <= rows) return;
         List<String> texts = new ArrayList<>();
         for (Object x : c.vals.values()) {
             if (!(x instanceof String s)) return;
@@ -734,7 +734,7 @@ public final class TreeV2 {
         Map<Integer, Map<String, Object>> rows = new LinkedHashMap<>();
         for (int i = 0; i < t.rows.size(); i++) rows.put(i, t.rows.get(i));
         t.cols = fields(rows, List.of(), tables, flat);
-        for (Col c : flat) choose(c, level);
+        for (Col c : flat) choose(c, level > 0 ? level + 1 : 0);
         List<Col> some = level > 0 ? flat : flat.stream().filter(c -> c.path.size() == 1).toList(); // "names": nothing inside the objects
         t.refs = ownRefs(t, some);
         if (rows.size() > 1) {
@@ -780,7 +780,7 @@ public final class TreeV2 {
                 if (c.solid.isEmpty()) { // no field in a column: object written inline
                     for (Col k : c.kids.values()) k.mode = Mode.IN;
                     leaf(c, tables);
-                    choose(c, Math.min(level, 1));
+                    choose(c, level > 0 ? 2 : 0);
                 } else {
                     c.mode = c.solid.stream().anyMatch(Col::cell) ? Mode.POS : Mode.DEF;
                 }
@@ -792,7 +792,7 @@ public final class TreeV2 {
 
     // --- writer ----------------------------------------------------------------
 
-    /** The columns, then the rules, of a header. */
+    /** The columns and the rules of a header. */
     private static void headOf(List<Col> cols, List<String> names, List<String> rules) {
         for (Col c : cols) {
             if (c.kids != null) {
@@ -847,11 +847,11 @@ public final class TreeV2 {
                 for (Table p : t.parents) ups.add(p == null ? "." : p.path.isEmpty() ? "@" : path(p.path));
                 head.append('^').append(String.join(",", ups));
             }
-            List<String> names = new ArrayList<>(List.of(head.toString())), rules = new ArrayList<>();
+            List<String> names = new ArrayList<>(), words = new ArrayList<>(List.of(head.toString()));
             if (!t.kind.equals("list")) names.add("key");
-            headOf(t.solid, names, rules);
-            names.addAll(rules);
-            lines.add(String.join(" ", names));
+            headOf(t.solid, names, words);
+            words.addAll(names); // the rules first: read better than last
+            lines.add(String.join(" ", words));
         }
         for (Placed p : s.order) {
             List<String> words = new ArrayList<>();

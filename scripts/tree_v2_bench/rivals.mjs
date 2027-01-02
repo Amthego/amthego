@@ -10,6 +10,15 @@ import tauq from "tauq";
 import * as ploon from "ploon";
 import * as pakt from "@sriinnu/pakt";
 import yaml from "yaml";
+import Papa from "papaparse";
+import { XMLBuilder, XMLParser } from "fast-xml-parser";
+
+/** Ce que CSV sait ecrire : un seul tableau d'objets simples. Le nom qui l'entoure, s'il y en a un, est perdu. */
+function flat(d) {
+  const t = Array.isArray(d) ? d : Object.keys(d).length === 1 ? Object.values(d)[0] : null;
+  const simple = (o) => o && typeof o === "object" && !Array.isArray(o) && Object.values(o).every((v) => v === null || typeof v !== "object");
+  return Array.isArray(t) && t.length && t.every(simple) ? t : null;
+}
 
 const FORMATS = {
   toon: [(d) => toon.encode(d), (s) => toon.decode(s)],
@@ -21,6 +30,9 @@ const FORMATS = {
     (s) => JSON.parse(pakt.decompress(s, "json").text)],
   ploon: [(d) => ploon.minify(ploon.stringify(d)), (s) => ploon.parse(s)],
   yaml: [(d) => yaml.stringify(d, { lineWidth: 0 }), (s) => yaml.parse(s)],
+  xml: [(d) => new XMLBuilder().build({ data: Array.isArray(d) ? { item: d } : d }), (s) => new XMLParser().parse(s).data],
+  csv: [(d) => flat(d) && Papa.unparse(flat(d), { newline: "\n", columns: [...new Set(flat(d).flatMap(Object.keys))] }),
+    (s) => Papa.parse(s, { header: true, dynamicTyping: true }).data],
 };
 const out = {};
 for (const [name, d] of Object.entries(JSON.parse(fs.readFileSync(process.argv[2], "utf8")))) {

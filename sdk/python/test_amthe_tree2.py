@@ -33,7 +33,7 @@ def same(a, b):
 def test_the_documented_example():
     assert encode_tree_v2(ORDERS, "columns") == """\
 @ statut=actif
-@commandes[5] id client total livraison{ville code} devise url=https://x.io/c/{id}
+@commandes[5] url=https://x.io/c/{id} id client total livraison{ville code} devise
 c1 "Anne Roy" 12.5 {Laval H7A} CAD
 c2 Cote 8 {Levis G6V} USD
 c3 Morin 4 - CAD
@@ -166,7 +166,7 @@ def test_the_mcp_proxy_writes_it_with_only_the_rules_it_uses():
     texts = [json.dumps(data), json.dumps([1]), "plain text", json.dumps({"$unknown": 1})]
     out, saved = compact_result({"content": [{"type": "text", "text": x} for x in texts]}, level="columns")
     legend, tree = out["content"][0]["text"].split("\n", 1)
-    assert same(decode_tree_v2(tree), data) and tree.startswith("@orders[12] id n url=https://x.io/orders/{id}\n")
+    assert same(decode_tree_v2(tree), data) and tree.startswith("@orders[12] url=https://x.io/orders/{id} id n\n")
     assert legend == "[" + " ".join(x for k, x in t2._GUIDE if k in ("", "table", "common", "model")) + "]"
     assert saved == len(texts[0]) - len(legend) - 1 - len(tree) and [x["text"] for x in out["content"][1:]] == texts[1:]
 
@@ -175,7 +175,7 @@ def test_a_shared_end_may_be_a_unit_but_never_a_piece_of_a_word():
     rows = [{"w": f"{n}px", "t": f"2026-11-{n}T00:00:00Z", "ref": f"Q{n}", "odd": f"{n}\u0131", "mix": u} for n, u in
             ((12, "7cm"), (15, "9cm"), (17, "xcm"), (28, "cm"))]
     text = encode_tree_v2(rows, "max")
-    assert text.split("\n")[:2] == ["@[4] w t ref odd mix w={}px t=2026-11-{}T00:00:00Z", "12 12 Q12 12\u0131 7cm"]
+    assert text.split("\n")[:2] == ["@[4] w={}px t=2026-11-{}T00:00:00Z w t ref odd mix", "12 12 Q12 12\u0131 7cm"]
     assert decode_tree_v2(text) == rows
 
 
@@ -426,15 +426,18 @@ def test_marks_stay_private():
 
 
 def test_a_header_value_is_true_for_every_row():
-    """Mesure sur de petits modeles (2027-01-02) : une valeur commune avec des exceptions sur les lignes est mal lue (ils
-    repondent l'exception) ; sans exception, aussi bien qu'une case. L'encodeur n'en ecrit donc plus ; le lecteur les lit."""
+    """Mesure sur quatre petits modeles (2027-01-02), 144 questions : une valeur commune est mieux lue devant les colonnes
+    (100 justes) que derriere (89), et moins bien que sur chaque ligne (120). Avec des exceptions sur les lignes, ils repondent
+    l'exception. Donc : devant, sans exception, et pas du tout au niveau « names ». Le lecteur accepte tout le reste."""
     rows = [{"id": i, "pays": "Canada", "etat": "paye"} for i in range(20)]
-    for level in LEVELS:
-        assert encode_tree_v2(rows, level).startswith("@[20] id pays=Canada etat=paye\n0\n")
+    assert encode_tree_v2(rows, "names").startswith("@[20] id pays etat\n0 Canada paye\n")
+    for level in LEVELS[1:]:
+        assert encode_tree_v2(rows, level).startswith("@[20] pays=Canada etat=paye id\n0\n")
     rows[3]["etat"] = "retard"
-    for level in LEVELS:
-        assert encode_tree_v2(rows, level).startswith("@[20] id etat pays=Canada\n0 paye\n")
+    for level in LEVELS[1:]:
+        assert encode_tree_v2(rows, level).startswith("@[20] pays=Canada id etat\n0 paye\n")
     del rows[5]["pays"]
     assert encode_tree_v2(rows).startswith("@[20] id pays etat\n0 Canada paye\n")
-    assert decode_tree_v2("@[3] id etat=paye\n0\n1 etat=retard\n2 etat=-") == [
-        {"id": 0, "etat": "paye"}, {"id": 1, "etat": "retard"}, {"id": 2}]
+    for head in ("@[3] id n etat=paye", "@[3] etat=paye id n", "@[3] id etat=paye n"):
+        assert decode_tree_v2(head + "\n0 7\n1 8 etat=retard\n2 9 etat=-") == [
+            {"id": 0, "n": 7, "etat": "paye"}, {"id": 1, "n": 8, "etat": "retard"}, {"id": 2, "n": 9}]

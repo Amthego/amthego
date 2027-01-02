@@ -337,9 +337,9 @@ function exceptions(c: Col, want: Map<number, Json>): number {
   return n;
 }
 
-/** Ecriture la moins chere d'un champ, sans modele : nomme sur chaque ligne ; une fois dans l'en-tete, si toutes les lignes ont
- *  la meme valeur ; en colonne (level > 0) ; en colonne sans son debut ni sa fin communs (level > 1). */
-function choose(c: Col, level: number): void {
+/** Ecriture la moins chere d'un champ, sans modele. kinds : 0, nomme sur chaque ligne ; 1, ou une colonne ; 2, ou une fois dans
+ *  l'en-tete, si toutes les lignes ont la meme valeur ; 3, ou une colonne sans son debut ni sa fin communs. */
+function choose(c: Col, kinds: number): void {
   let total = 0;
   for (const x of c.cells.values()) total += cost(" " + x);
   c.mode = "opt";
@@ -347,13 +347,13 @@ function choose(c: Col, level: number): void {
   c.price = cost(" " + c.name + "=") * c.cells.size + total;
   const gaps = c.alive.size - c.cells.size;
   const column = cost(" " + c.name) + gaps;
-  if (level > 0 && column + total <= c.price) {
+  if (kinds > 0 && column + total <= c.price) {
     c.mode = "pos";
     c.price = column + total;
   }
   const texts = [...c.vals.values()];
   const v = texts[0] as Json;
-  if (!gaps && c.alive.size > 1 && !(isObj(v) && !Object.keys(v).length) && texts.every((x) => same(v, x))) {
+  if (kinds > 1 && !gaps && c.alive.size > 1 && !(isObj(v) && !Object.keys(v).length) && texts.every((x) => same(v, x))) {
     const text = typeof v === "string" ? ruleOf(esc(v)) : inline(v);
     const p = cost(" " + pathOf(c.path) + "=" + text);
     if (p <= c.price) {
@@ -363,7 +363,7 @@ function choose(c: Col, level: number): void {
       c.want = new Map([...c.alive.keys()].map((i) => [i, v]));
     }
   }
-  if (level > 1 && c.cells.size > 2 && 2 * c.cells.size > c.alive.size && texts.every((x) => typeof x === "string")) {
+  if (kinds > 2 && c.cells.size > 2 && 2 * c.cells.size > c.alive.size && texts.every((x) => typeof x === "string")) {
     const [pre, post] = affix(texts as string[]);
     const cells = new Map<number, string>();
     let p = column;
@@ -504,7 +504,7 @@ function template(c: Col, refs: readonly Ref[]): Model | null {
 function columns(t: Table, tabs: Tables, level: number): void {
   const flat: Col[] = [];
   t.cols = fields(new Map(t.rows.entries()), [], tabs, flat);
-  for (const c of flat) choose(c, level);
+  for (const c of flat) choose(c, level && level + 1);
   const some = level ? flat : flat.filter((c) => c.path.length === 1); // « names » : rien dans les objets
   t.refs = ownRefs(t, some);
   if (t.rows.length > 1) {
@@ -544,7 +544,7 @@ function columns(t: Table, tabs: Tables, level: number): void {
       } else { // aucun champ en colonne : objet en ligne
         for (const k of kids) k.mode = "in";
         leaf(c, tabs);
-        choose(c, Math.min(level, 1));
+        choose(c, level ? 2 : 0);
       }
     }
     return [...cols.values()].filter((c) => c.mode !== "opt");
@@ -605,7 +605,7 @@ function section(root: string[], value: Json, kind: Kind, level: number, lines: 
     const names = t.kind === "list" ? [] : ["key"];
     const rules: string[] = [];
     headOf(t.solid, names, rules);
-    lines.push(["@" + pathOf(t.path) + size + up, ...names, ...rules].join(" "));
+    lines.push(["@" + pathOf(t.path) + size + up, ...rules, ...names].join(" ")); // mieux lu que les regles a la fin
   }
   for (const [depth, t, i, up] of order) {
     const words = [...(t.kind === "list" ? [] : [wordOf(t.keys[i]!)]), ...rowOf(t.cols, t.solid, t.rows[i], i)];

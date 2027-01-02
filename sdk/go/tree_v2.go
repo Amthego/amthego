@@ -674,19 +674,19 @@ func (c *v2Col) use(mode string, price int, rule *string, want v2ByRow[any]) {
 	c.mode, c.price, c.rule, c.want = mode, price, rule, want
 }
 
-// v2Choose takes the cheapest writing of a field, templates aside: named on every row; once in the header, if all the rows
-// have the same value; a column (level > 0); a column without its common beginning and end (level > 1).
-func v2Choose(c *v2Col, level int) {
+// v2Choose takes the cheapest writing of a field, templates aside. kinds: 0, named on every row; 1, or a column; 2, or once
+// in the header, if all the rows have the same value; 3, or a column without its common beginning and end.
+func v2Choose(c *v2Col, kinds int) {
 	total, cells, rows := 0, len(c.cells.rows), len(c.alive.rows)
 	for _, x := range c.cells.at {
 		total += v2Cost(" " + x)
 	}
 	c.use("opt", v2Cost(" "+c.name+"=")*cells+total, nil, v2ByRow[any]{})
 	column := v2Cost(" "+c.name) + rows - cells
-	if level > 0 && column+total <= c.price {
+	if kinds > 0 && column+total <= c.price {
 		c.use("pos", column+total, nil, v2ByRow[any]{})
 	}
-	if v2Shared(c) {
+	if kinds > 1 && v2Shared(c) {
 		v := c.vals.at[c.cells.rows[0]]
 		var text string
 		if s, ok := v.(string); ok {
@@ -702,7 +702,7 @@ func v2Choose(c *v2Col, level int) {
 			c.use("def", p, &text, want)
 		}
 	}
-	if level < 2 || cells < 3 || 2*cells <= rows {
+	if kinds < 3 || cells < 3 || 2*cells <= rows {
 		return
 	}
 	texts := make([]string, 0, cells)
@@ -958,8 +958,12 @@ func v2Columns(t *v2Table, tabs *v2Tables, level int) {
 		rows.set(i, o)
 	}
 	t.cols = v2Fields(rows, nil, tabs, &flat)
+	kinds := 0
+	if level > 0 {
+		kinds = level + 1
+	}
 	for _, c := range flat {
-		v2Choose(c, level)
+		v2Choose(c, kinds)
 	}
 	some := flat
 	if level == 0 { // "names": nothing inside the objects
@@ -1036,7 +1040,7 @@ func v2Columns(t *v2Table, tabs *v2Tables, level int) {
 						k.mode = "in"
 					}
 					v2Leaf(c, tabs)
-					v2Choose(c, min(level, 1))
+					v2Choose(c, 2*min(level, 1))
 				}
 			}
 			if c.mode != "opt" {
@@ -1057,7 +1061,7 @@ func v2Columns(t *v2Table, tabs *v2Tables, level int) {
 
 // --- writer ----------------------------------------------------------------
 
-// v2HeadOf gives the columns, then the rules, of a header.
+// v2HeadOf gives the columns and the rules of a header.
 func v2HeadOf(cols []*v2Col, names, rules *[]string) {
 	for _, c := range cols {
 		if c.kids != nil {
@@ -1149,12 +1153,12 @@ func v2Section(root []string, value any, kind string, level int, lines *[]string
 			}
 			head += "^" + strings.Join(ups, ",")
 		}
-		names, rules := []string{head}, []string{}
+		var names, rules []string
 		if t.kind != "list" {
 			names = append(names, "key")
 		}
 		v2HeadOf(t.solid, &names, &rules)
-		*lines = append(*lines, strings.Join(append(names, rules...), " "))
+		*lines = append(*lines, strings.Join(append(append([]string{head}, rules...), names...), " ")) // read better than rules last
 	}
 	for _, p := range order {
 		var words []string

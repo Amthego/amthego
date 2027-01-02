@@ -340,12 +340,12 @@ With `counts="line"`, each element ends its line with `/N`, its number of
 children, so a model's counting mistake names the faulty line.
 
 **4b. The indented tree, version 2** (2027-01-02): the same data in fewer
-tokens, for what a program writes and a model reads. A common value or a
-field made of other fields is written once in the header (a row that
-differs says so, `currency=USD` at its end), and an object becomes columns. [Specification](AMTHE_ARBRE_V2_SPEC.md),
+tokens, for what a program writes and a model reads. A value all the rows
+share, or a field made of other fields, is written once in front of the
+columns, and an object becomes columns. [Specification](AMTHE_ARBRE_V2_SPEC.md),
 [measures](BENCHMARK_ARBRE_V2.md).
 ```
-@orders[4] id client ship{city zip} currency=CAD url=https://x.io/o/{id}
+@orders[4] currency=CAD url=https://x.io/o/{id} id client ship{city zip}
 o1 "Anne Roy" {Laval H7A}
 o2 Cote {Levis G6V}
 o3 Morin -

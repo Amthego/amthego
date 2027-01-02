@@ -15,7 +15,7 @@ l'[arbre v1](AMTHE_ARBRE_INDENTE_SPEC.md) : ils ont été mesurés pour ça, pas
 
 ```amthe2
 @ statut=ouvert
-@commandes[4] id client total envoi{ville code} devise=CAD url=https://x.io/c/{id}
+@commandes[4] devise=CAD url=https://x.io/c/{id} id client total envoi{ville code}
 @lignes[3]^commandes article qte
 c1 "Anne Roy" 12.5 {Laval H7A}
  clavier 2
@@ -38,9 +38,9 @@ c4 Gagnon 31 {Gaspe G4X} note="livrer avant 17 h"
    "url": "https://x.io/c/c4", "note": "livrer avant 17 h"}]}
 ```
 
-Une seule idée : **un en-tête a la même forme que ses lignes**. D'abord les cases, dans l'ordre ; ensuite des
-`nom=valeur`. Dans l'en-tête, une colonne nomme la case de chaque ligne, et un `nom=valeur` vaut pour toutes les
-lignes, sauf celles qui disent autre chose.
+Une seule idée : **ce qui est pareil pour toutes les lignes est écrit une fois, devant**. Dans l'en-tête, un
+`nom=valeur` vaut pour toutes les lignes ; un nom seul est une colonne, et chaque ligne donne ses cases dans cet
+ordre. À la fin d'une ligne, un `nom=valeur` ne vaut que pour elle.
 
 ## 2. Grammaire
 
@@ -48,7 +48,7 @@ lignes, sauf celles qui disent autre chose.
 document = "@= " valeur | [ racine NL ] { section } ;
 racine   = "@" " " nom "=" valeur { " " nom "=" valeur } ;
 section  = en_tete NL { en_tete NL } { ligne NL } ;            (* la table, ses listes filles, puis les lignes *)
-en_tete  = "@" [ chemin ] taille [ "^" parent { "," parent } ] { " " colonne } { " " regle } ;
+en_tete  = "@" [ chemin ] taille [ "^" parent { "," parent } ] { " " regle } { " " colonne } ;
 taille   = "[" [ N ] "]" | "{" [ K ] "}" | "{" [ K ] "}" "[" [ N ] "]" ;
 parent   = chemin | "@" | "." ;                                (* "@" : la liste racine ; "." : la racine *)
 colonne  = nom [ "{" colonne { " " colonne } "}" ] ;
@@ -69,7 +69,7 @@ nom      = nom_nu | chaine_json ;
 - `nombre` : exactement un nombre JSON. `1`, `1.0` et `true` sont trois valeurs différentes ; `0.0` et `-0.0` aussi
   (sauf en JavaScript, qui n'écrit jamais le signe de zéro).
 - `N` et `K` : au plus 15 chiffres, facultatifs (`[]`, `{}`), vérifiés s'ils sont là. Le crochet, lui, est obligatoire.
-- Le rédacteur met les colonnes avant les règles ; le lecteur accepte les deux mêlées.
+- Le rédacteur met les règles devant les colonnes ; le lecteur les accepte dans n'importe quel ordre.
 - Le lecteur accepte aussi les valeurs en ligne de la v1 : `[a,b]`, `{nom:valeur}`.
 
 ## 3. Textes et guillemets
@@ -208,7 +208,7 @@ p4 ?{sigma=0.3}
 
 ## 6. Règles d'un en-tête
 
-`chemin=texte` à la fin d'un en-tête donne un champ à toutes les lignes. Trois sortes :
+`chemin=texte` dans un en-tête donne un champ à toutes les lignes. Trois sortes :
 
 | Règle | Sens |
 |---|---|
@@ -218,7 +218,7 @@ p4 ?{sigma=0.3}
 
 ```amthe2
 @depots[2] nom
-@fichiers[3]^depots chemin jour lien=https://x.io/{^nom}/{chemin} jour=2026-11-{}T00:00:00Z
+@fichiers[3]^depots lien=https://x.io/{^nom}/{chemin} jour=2026-11-{}T00:00:00Z chemin jour
 amthego
  a.py 03
  b.py 08
@@ -279,21 +279,20 @@ du chemin pour chaque règle examinée, et la taille de la valeur pour chaque r�
 
 ## 9. Ce que le rédacteur choisit
 
-Le lecteur lit tout, sans réglage. Le rédacteur a trois niveaux. À chacun, l'en-tête porte les valeurs communes et les
-modèles `{id}`.
+Le lecteur lit tout, sans réglage. Le rédacteur a trois niveaux, tous avec les modèles `{id}` dans l'en-tête.
 
 | Niveau | Ce qu'il écrit | Pour |
 |---|---|---|
-| `names` | au plus trois cases par ligne (la clé compte), puis chaque champ nommé | les petits modèles : ils perdent le compte des colonnes dans une table large |
-| `columns` (défaut) | toutes les colonnes utiles | les autres modèles |
+| `names` | au plus trois cases par ligne (la clé compte), puis chaque champ nommé ; aucune valeur commune dans l'en-tête | les petits modèles : ils perdent le compte des colonnes dans une table large |
+| `columns` (défaut) | toutes les colonnes utiles ; les valeurs communes dans l'en-tête | les autres modèles |
 | `max` | plus les parties `{}` | le moins de tokens ; un petit modèle répond parfois le morceau au lieu du texte entier |
 
 Pour chaque champ, le rédacteur compare le coût de chaque écriture (`nom=` sur chaque ligne, colonne, valeur
 commune, modèle, partie) avec une estimation de tokens indépendante du modèle visé, et garde la moins chère.
-- **Une valeur commune est vraie pour toutes les lignes.** Le format permet des exceptions (`devise=USD` sur une
-  ligne), mais le rédacteur n'en écrit pas : mesuré sur de petits modèles, ils répondent alors l'exception pour les
-  autres lignes (14 bonnes réponses sur 28, contre 26 avec une colonne). Sans exception, l'en-tête se lit aussi bien
-  qu'une colonne (18 sur 24 contre 16).
+- **Une valeur commune est devant les colonnes, et vraie pour toutes les lignes.** Mesuré sur quatre petits modèles,
+  144 questions : 100 bonnes réponses quand elle est devant, 89 derrière, 120 si chaque ligne la répète. Le format
+  permet des exceptions (`devise=USD` sur une ligne), mais le rédacteur n'en écrit pas : ces modèles répondent alors
+  l'exception pour les autres lignes (14 bonnes réponses sur 28, contre 26 avec une colonne).
 - Un modèle `{id}` doit être vrai sur au moins trois lignes sur quatre ; les autres portent leur valeur.
 - Un objet devient des colonnes s'il est là sur au moins la moitié des lignes, avec presque toujours les mêmes champs.
 - Un début ou une fin commune n'est jamais coupé dans un mot ; une unité collée à un nombre (`12px`, `00Z`) est un

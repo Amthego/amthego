@@ -129,7 +129,7 @@ func TestTreeV2IsTheFormArbre2(t *testing.T) {
 	data, _ := ParseJSON([]byte(`{"orders":[{"id":"o1","url":"https://x.io/o1","country":"CA"},{"id":"o2","url":"https://x.io/o2","country":"CA"},` +
 		`{"id":"o3","url":"https://x.io/o3","country":"CA"},{"id":"o4","url":"https://x.io/o4","country":"CA"}]}`))
 	text, err := EncodeAuto(data, "", []string{"arbre2"})
-	if err != nil || !strings.HasPrefix(text, "#amthe arbre2\n@orders[4] id url=https://x.io/{id} country=CA\no1\n") {
+	if err != nil || !strings.HasPrefix(text, "#amthe arbre2\n@orders[4] url=https://x.io/{id} country=CA id\no1\n") {
 		t.Fatal(err, text)
 	}
 	if back, err := DecodeAuto(text, DecodeOptions{}); err != nil || sortedJSON(back) != sortedJSON(data) {
