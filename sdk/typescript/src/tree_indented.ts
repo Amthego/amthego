@@ -10,6 +10,7 @@
 //   JavaScript (ces cles d'abord) ; les valeurs relues sont les memes.
 import type { Json } from "./tree.js";
 import { put, own } from "./own.js";
+import { decodeTreeV2, isTreeV2 } from "./tree_v2.js";
 
 export class TreeIndentedError extends Error {}
 
@@ -439,6 +440,7 @@ export function decodeTreeIndented(text: string, opts: DecodeOptions = {}): Json
   const lenient = !!opts.lenient;
   const warnings = opts.warnings;
   if (opts.headers && opts.headers.length) text = withExpectedHeaders(text, opts.headers, warnings);
+  else if (isTreeV2(text)) return decodeTreeV2(text, { lenient, warnings });
   const heads = new Map<string, { n: number | null; cols: string[] }>();
   const kidsByList = new Map<string, string[]>();
   const rootKeys: string[] = [];

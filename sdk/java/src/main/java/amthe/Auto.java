@@ -722,6 +722,7 @@ public final class Auto {
         ENCODE.put("arbre_ids", guarded(Auto::encodeTree));
         ENCODE.put("objets", Auto::encodeObjects);
         ENCODE.put("strict", Auto::encodeStrict);
+        ENCODE.put("arbre2", guarded(d -> TreeV2.encode(d))); // only if forms asks for it: a reader up to 0.2.19 does not know it
         ENCODE.putAll(Formes.ENCODERS);
         Function<String, Object> relsBack = t -> new ArrayList<Object>(Compact.decode(t));
         DECODE.put("complet", t -> decodeFull(t));
@@ -734,6 +735,7 @@ public final class Auto {
         DECODE.put("objets", Auto::decodeObjects);
         DECODE.put("strict", Auto::decodeStrict);
         DECODE.put("objets_json", Auto::decodeStrict);
+        DECODE.put("arbre2", guarded(t -> TreeIndented.decode(t)));
         DECODE.putAll(Formes.DECODERS);
     }
 
@@ -881,7 +883,7 @@ public final class Auto {
         if (!DECODE.containsKey(form)) throw err("unknown AMTHE form: " + js(form));
         final String b = body;
         try {
-            if (form.equals("arbre") || form.equals("arbre_n")) return guarded((String t) -> TreeIndented.decode(t, lenient, warnings, null)).apply(b);
+            if (form.equals("arbre") || form.equals("arbre_n") || form.equals("arbre2")) return guarded((String t) -> TreeIndented.decode(t, lenient, warnings, null)).apply(b);
             return DECODE.get(form).apply(b);
         } catch (StackOverflowError e) {
             throw err("document trop profond");

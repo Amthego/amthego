@@ -337,6 +337,10 @@ Since 2026-11-29, TypeScript also has the indented tree:
 - the same text and the same values as Python on 25 documents
   (`test/tree_indented_vectors.json`).
 
+Since 2027-01-02 the four SDKs have version 2 of the indented tree
+(`encodeTreeV2`, `decodeTreeV2`, `treeV2Guide` in TypeScript; see
+"Nested data" below).
+
 Since 2026-12-21, TypeScript also has the document forms of
 `amthe_formes`: `encodeSerie`/`decodeSerie`, `encodeGraphe`,
 `encodeConversation`, `encodeAppels`, `encodeMatrice`, `encodeMixte`,
@@ -812,6 +816,48 @@ amthe tree guide --sample sample.json    # the format and a demo, for a model's 
 - `validate` names each invalid field (`/orders/0/lines/0/qty`). It needs
   the `jsonschema` package.
 
+**Version 2 of the tree** (2027-01-02, spec:
+`docs/AMTHE_ARBRE_V2_SPEC.md`, measures: `docs/BENCHMARK_ARBRE_V2.md`).
+Same data, fewer tokens, for what **a program writes and a model reads**:
+
+```
+@ service=billing
+@orders[4] currency=CAD url=https://x.io/o/{id} id client
+@lines[4]^orders item qty
+o1 client_3 note=fragile
+ gpu_rack 2
+ lic 1
+o2 client_1
+ router 3
+o3 client_7
+o4 client_2
+ lic 4
+```
+
+- A value all the rows share, or a field made of other fields, is written
+  once, in front of the columns (`currency=CAD`,
+  `url=https://x.io/o/{id}`). An object becomes columns (`ship{city zip}`,
+  and `{Laval H7A}` on the rows). Any other field is `name=value` at the
+  end of its row (`note=fragile`).
+- `amthe_tree2.encode_tree_v2(data, level="columns")`,
+  `decode_tree_v2(text)`, `tree_v2_guide(text)` (one sentence, and
+  only the rules that cannot be guessed: put it before the data). Command line: `amthe tree encode --v2
+  [--level names|columns|max]`, `amthe tree guide --v2 --sample out.amthe`.
+- Levels: `names` keeps at most three unnamed cells per row and no shared
+  value in the header (small models read both badly); `columns` is the
+  default; `max` also factors common beginnings and ends
+  (`date=2026-11-{}`), the fewest tokens.
+- Measured on 25 real documents kept aside: 28 % fewer tokens than compact
+  JSON (31 % at `max`; version 1: 15 %), before the guide, which costs 9 to
+  99 tokens. Right answers of four small local models: JSON 95 %,
+  `names` 91 %, `columns` 85 %, TOON 85 %, `max` 56 %. No large model was tested.
+- Same text in Python, TypeScript, Go and Java. `decode_tree_indented` and
+  `amthe tree decode` recognize both versions. Readers up to 0.2.19 refuse
+  a version 2 text, so `encode_auto` writes it only on request
+  (`forms=["arbre2"]`).
+- To have a model **write**, keep version 1, strict or JSON: version 2 was
+  not measured for that.
+
 `text, headers = amthe_compact.tree_instructions(sample, [example])` writes
 the prompt (headers to copy, complete examples) and returns the headers for
 the decoder. When a model writes a tree you asked for, pass the headers you
@@ -1104,12 +1150,15 @@ the reason and the rule.
   as-is. `structuredContent` is not touched. Measured by
   `scripts/tool_result_compaction.py`, in characters:
 
-  | Tool result | Before | After |
-  |---|---|---|
-  | Real API responses, indented JSON | 50,716 | 28,231 (−44 %) |
-  | Real API responses, compact JSON | 31,652 | 28,910 (−9 %; 3 of 12 converted) |
-  | Nested data, indented JSON | 114,266 | 25,829 (−77 %) |
-  | Nested data, compact JSON | 50,262 | 25,829 (−49 %) |
+  | Tool result | Before | After | After, `--compact-level columns` |
+  |---|---|---|---|
+  | Real API responses, indented JSON | 50,716 | 28,242 (−44 %) | 21,696 (−57 %) |
+  | Real API responses, compact JSON | 31,652 | 28,913 (−9 %; 3 of 12 converted) | 21,601 (−32 %; 7 of 12) |
+  | Nested data, indented JSON | 114,266 | 25,841 (−77 %) | 23,200 (−80 %) |
+  | Nested data, compact JSON | 50,262 | 25,841 (−49 %) | 23,200 (−54 %) |
+
+  `--compact-level names|columns|max` (2027-01-02) writes version 2 of the
+  tree; the legend, counted here, gives only the rules the text uses.
 
 Live test: `sdk/python/test_mcp_proxy_live.py`. A test MCP server records
 every tool it actually runs, so the test proves that a forbidden tool is

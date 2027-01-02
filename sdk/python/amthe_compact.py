@@ -1547,9 +1547,16 @@ def decode_tree_indented(text, lenient=False, warnings=None, headers=None):
     dans scripts/writing_budget_benchmark.py). Le programme qui recoit la
     reponse connait deja ces en-tetes, puisqu'il les a demandes : un en-tete
     absent est ajoute (avec un avertissement), un en-tete present n'est
-    jamais remplace. Rien n'est devine."""
+    jamais remplace. Rien n'est devine.
+
+    Un arbre v2 (`amthe_tree2.encode_tree_v2`, 2027-01-02) est reconnu a sa
+    premiere ligne et lu de la meme facon."""
     if headers:
         text = _with_expected_headers(text, headers, warnings)
+    elif "arbre2" in _DECODERS:
+        import amthe_tree2
+        if amthe_tree2.is_tree_v2(text):
+            return amthe_tree2.decode_tree_v2(text, lenient=lenient, warnings=warnings)
     heads, kids_of, root_keys, root = {}, {}, [], {}
     stack = []          # [profondeur, objet, nom de sa liste, enfants annonces (/N), enfants vus]
     seen, as_list, value = {}, False, None
@@ -1928,7 +1935,7 @@ def decode_auto(text, lenient=False, warnings=None):
         raise CompactError("unknown AMTHE form: '#amthe <form>' is missing")
     if form not in _DECODERS:
         raise CompactError(f"unknown AMTHE form: {form!r}")
-    if form in ("arbre", "arbre_n"):
+    if form in ("arbre", "arbre_n", "arbre2"):
         return decode_tree_indented(body, lenient=lenient, warnings=warnings)
     return _DECODERS[form](body)
 
@@ -2255,9 +2262,11 @@ def data_kind(data):  # noqa: F811 -- etend la version de base
     return _data_kind_base(data)
 
 
-# Enregistrement des formes specialisees : fait par amthe_formes lui-meme (a la
-# fin de son chargement), quel que soit le module importe en premier.
+# Enregistrement des formes specialisees et de l'arbre v2 : fait par leurs
+# modules eux-memes (a la fin de leur chargement), quel que soit le module
+# importe en premier.
 try:
     import amthe_formes  # noqa: E402,F401
+    import amthe_tree2  # noqa: E402,F401
 except ImportError:      # amthe_compact seul (ex. fichier tout-en-un) : formes de base uniquement
     pass

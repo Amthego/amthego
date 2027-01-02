@@ -1,0 +1,26 @@
+{
+  "name": "amthe-tree-v2-bench",
+  "private": true,
+  "description": "Tokenizers and rival formats measured by scripts/tree_v2_bench (not part of the SDK)",
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/tokenizer": "0.0.4",
+    "@blackwell-systems/gcf": "2.6.1",
+    "@lenml/tokenizer-deepseek_v3": "3.7.2",
+    "@lenml/tokenizer-gemini": "3.7.2",
+    "@lenml/tokenizer-mistral_nemo": "3.7.2",
+    "@lenml/tokenizer-qwen3": "3.7.2",
+    "@lenml/tokenizers": "3.7.2",
+    "@sriinnu/pakt": "0.13.1",
+    "@toon-format/toon": "4.4.0",
+    "@tron-format/tron": "0.1.3",
+    "fast-xml-parser": "5.12.2",
+    "gpt-tokenizer": "4.1.2",
+    "llama3-tokenizer-js": "1.2.0",
+    "papaparse": "5.7.2",
+    "ploon": "1.0.7",
+    "tauq": "0.2.0",
+    "yaml": "2.9.1",
+    "zon-format": "1.3.1"
+  }
+}

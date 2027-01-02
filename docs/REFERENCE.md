@@ -267,7 +267,7 @@ deterministic Rust code.
 | **Bypass check** | `amthe doctor`, run as the agent: can it reach the database, the API secret, the server's private key, a policy author's key or the upstream agent without going through the gate? Each path found is reported with its fix; exit code 2 on a critical one. |
 | **Connector for claude.ai** | `amthe mcp-remote`: the same MCP tools over HTTPS (Streamable HTTP), for claude.ai custom connectors (web and mobile), with a secret token in the URL, or as an OAuth 2.1 resource server; paying customers get their own key and agents. Step by step: [`docs/CLAUDE_AI.md`](CLAUDE_AI.md). |
 | **Secrets masked in tool results** | `amthe mcp-proxy --redact-secrets`: API keys, GitHub, Slack, Stripe, AWS and Google tokens, JWTs, private keys and `password=`-style values are replaced by `[SECRET MASQUE:<type>]` before the model sees them. |
-| **Fewer tokens for tool results** | `amthe mcp-proxy --compact-results`: JSON tool results reach the model as the Amthe indented tree, lossless, only when shorter. −44 % characters on real API responses returned as indented JSON, −77 % on nested data (`scripts/tool_result_compaction.py`). |
+| **Fewer tokens for tool results** | `amthe mcp-proxy --compact-results`: JSON tool results reach the model as the Amthe indented tree, lossless, only when shorter. −44 % characters on real API responses returned as indented JSON, −77 % on nested data; with `--compact-level columns` (version 2 of the tree), −57 % and −80 % (`scripts/tool_result_compaction.py`). |
 | **Built-in connector** | For your own MCP server or A2A agent (`amthe_connect`): `@guarded("refund_order", amount_arg="amount")` on an MCP tool, or `A2AGuard(app, name="billing")` around an ASGI A2A app. Same checks as the proxies, in the same process, closed by default. |
 
 ### Deliberation (v6, draft)
@@ -339,6 +339,19 @@ o2 client_1
 With `counts="line"`, each element ends its line with `/N`, its number of
 children, so a model's counting mistake names the faulty line.
 
+**4b. The indented tree, version 2** (2027-01-02): the same data in fewer
+tokens, for what a program writes and a model reads. A value all the rows
+share, or a field made of other fields, is written once in front of the
+columns, and an object becomes columns. [Specification](AMTHE_ARBRE_V2_SPEC.md),
+[measures](BENCHMARK_ARBRE_V2.md).
+```
+@orders[4] currency=CAD url=https://x.io/o/{id} id client ship{city zip}
+o1 "Anne Roy" {Laval H7A}
+o2 Cote {Levis G6V}
+o3 Morin -
+o4 Gagnon {Gaspe G4X}
+```
+
 **5. Strict**: indented keys, with every value written as JSON. This is the
 form to ask a model to **write** on irregular data.
 
@@ -351,6 +364,7 @@ applicable).
 | Form | Data | Tokens vs JSON compact | Model accuracy |
 |---|---|---|---|
 | Indented tree | Nested tabular data (orders → lines → options) | **−39 %** (10,792 against 17,577) | Reading 36/36, against 35/36 for JSON (Gemma 4 31B) |
+| Indented tree, version 2 | 25 real documents kept aside | **−28 %**, −31 % at level `max` (version 1: −15 %; TRON: −17 %; TOON: −5 %) | Four small local models: 85 % right answers, as TOON (85 %); level `names` 91 %, JSON 95 %. [Measures](BENCHMARK_ARBRE_V2.md) |
 | Indented tree with `/N` counts | Same | −35 % | Writing 12/12 identical, in strict mode |
 | Indented tree | Real API responses (PyPI, npm, crates.io, Wikidata), 6 tokenizers | −39 to −49 % on tabular parts, −8 to −13 % on object-rich data | Reading on par with JSON |
 | Compact Amthe in lines | Effective policies | **−62 %** (782 against 2,039) | Reading: Opus 36/36 |
@@ -453,7 +467,8 @@ right only if every line is exact.
 - **Usable outside Python** (2026-11-29). The TypeScript SDK now encodes
   and decodes the indented tree exactly like Python; Go and Java too since
   2026-12-21. Any other language can
-  use the `amthe tree encode | decode | validate | guide` command, and
+  use the `amthe tree encode | decode | validate | guide` command
+  (`--v2` for version 2), and
   `validate` checks a tree against an existing JSON Schema.
 - **So, across two models:**
   - writing in Amthe wins when the output budget is tight;
@@ -615,7 +630,7 @@ since.
 | Secrets masked in tool results | yes (`--redact-secrets`) | not stated | yes | not stated | no | — |
 | Argument constraints | yes: paths under a root (symlinks resolved), URL host lists, safe shell arguments, numeric bounds, nested lists and objects | not stated | yes: paths, URLs, shell | capability gating | yes, in Rego | — |
 | Prompt-injection detection, taint tracking | yes: patterns, optional model judge, taint by source or by detection, enforced by the server (`tainted.<action>`) | threat detection | taint escalation | **yes**, 7 layers | no | — |
-| Fewer tokens for the model | yes, lossless (`--compact-results`) | no | no | no | no | **yes**, 30–60 % |
+| Fewer tokens for the model | yes, lossless (`--compact-results`, `--compact-level`) | no | no | no | no | **yes**, 30–60 % |
 | Published specification | yes, with a black-box conformance test | no | no | no | yes (Rego) | yes (format) |
 
 **Where Amthe stands:**

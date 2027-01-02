@@ -5,6 +5,7 @@ export { AmtheAgent, ActionDenied, shownRule, ApprovalRequired, PolicyNotConfirm
 export { treeToRelations, relationsToTree, treeHash, TreeError, WIRE_CHUNK, type Json, type Relation } from "./tree.js";
 export { encode, encodeSymbols, decode, decodeReport, policyToCompact, policyToSymbols, checkValue, CompactError, MODALITIES, type Rel, type PolicyView } from "./compact.js";
 export { encodeTreeIndented, decodeTreeIndented, treeHeaders, unknown, isUnknown, UNKNOWN, TreeIndentedError, type Counts, type DecodeOptions } from "./tree_indented.js";
+export { encodeTreeV2, decodeTreeV2, isTreeV2, treeV2Guide, TREE_V2_LEVELS, type TreeV2Level, type TreeV2Options } from "./tree_v2.js";
 export { LocalPolicy, BundleError, BUNDLE_VERSION, parseTime, parseAmount, type LocalDecision, type Bundle } from "./local.js";
 export { parse as parseWhen, evaluate as evaluateWhen, isEntityId, ExprError, type Entity, type Env, type Expr } from "./expr.js";
 export { start, limits, Gate, RulesChanged, BinaryError, serverBinary, downloadServer, findLocal, platformTag, SERVER_VERSION, relations as rulesToRelations, splitRisks, refusalMessage, type StartOptions, type LimitsOptions, type GuardOpts } from "./quick.js";

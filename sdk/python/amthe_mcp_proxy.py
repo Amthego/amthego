@@ -508,14 +508,27 @@ LEGEND = ("[AMTHE arbre indente, sans perte : « @liste[N]^parent: colonnes » d
           "element ; enfants indentes sous leur parent ; champ=valeur si present]\n")
 
 
-def compact_result(result, min_gain=0.10):
+def compact_text(data, level=None):
+    """Arbre AMTHE d'un document JSON, avec sa legende sur la premiere ligne ; None si la relecture ne redonne pas
+    exactement le meme JSON. level : arbre v2 a ce niveau, et la legende ne dit que les regles du texte (2027-01-02)."""
+    if level:
+        import amthe_tree2
+        tree = amthe_tree2.encode_tree_v2(data, level)
+        back, legend = amthe_tree2.decode_tree_v2(tree), "[" + amthe_tree2.tree_v2_guide(tree).replace("\n", " ") + "]\n"
+    else:
+        import amthe_compact
+        tree, legend = amthe_compact.encode_tree_indented(data), LEGEND
+        back = amthe_compact.decode_tree_indented(tree)
+    return legend + tree if json.dumps(back, sort_keys=True) == json.dumps(data, sort_keys=True) else None
+
+
+def compact_result(result, min_gain=0.10, level=None):
     """`--compact-results` (2026-11-27) : dans le resultat d'un outil, chaque
     texte qui est un document JSON (objet ou liste) devient un arbre indente
     AMTHE -- SEULEMENT si la relecture redonne exactement le meme JSON et si le
     texte (legende comprise) est au moins `min_gain` plus court. Sinon le
     texte reste tel quel. Renvoie (resultat, caracteres economises).
     `structuredContent`, s'il existe, n'est pas touche."""
-    import amthe_compact
     content = result.get("content") if isinstance(result, dict) else None
     if not isinstance(content, list):
         return result, 0
@@ -524,16 +537,12 @@ def compact_result(result, min_gain=0.10):
         text = item.get("text") if isinstance(item, dict) and item.get("type") == "text" else None
         if isinstance(text, str) and text.lstrip()[:1] in ("{", "["):
             try:
-                data = json.loads(text)
-                tree = amthe_compact.encode_tree_indented(data) if isinstance(data, (dict, list)) else None
-                same = tree is not None and amthe_compact.decode_tree_indented(tree) == data
+                candidate = compact_text(json.loads(text), level)
             except Exception:  # noqa: BLE001 -- pas convertible : on laisse le texte
-                same = False
-            if same:
-                candidate = LEGEND + tree
-                if len(candidate) <= len(text) * (1 - min_gain):
-                    saved += len(text) - len(candidate)
-                    item = {**item, "text": candidate}
+                candidate = None
+            if candidate and len(candidate) <= len(text) * (1 - min_gain):
+                saved += len(text) - len(candidate)
+                item = {**item, "text": candidate}
         out.append(item)
     return {**result, "content": out}, saved
 
@@ -586,6 +595,9 @@ def main(argv=None):
                          "(le texte part chez ce fournisseur)")
     ap.add_argument("--compact-results", action="store_true",
                     help="resultats d'outils en JSON -> arbre indente AMTHE, sans perte, si plus court")
+    ap.add_argument("--compact-level", choices=("names", "columns", "max"), default=None,
+                    help="comme --compact-results, en arbre v2 a ce niveau : columns (usuel), names (petit modele), "
+                         "max (le moins de tokens)")
     ap.add_argument("--trusted", action="append", default=[],
                     help="fichier de confiance pour $provenance (demande de l'humain, annuaire...), repetable ; "
                          "aussi AMTHE_TRUSTED_FILES (separes par " + os.pathsep + ")")
@@ -630,7 +642,8 @@ def main(argv=None):
     watch_keys = ("$untrusted", "$taint", "$flow", "$trusted")
     watch_taint = bool(schema) and any(isinstance(v, dict) and any(k in v for k in watch_keys)
                                        for v in schema.values())
-    rewrite = args.compact_results or args.redact_secrets or args.injection != "off" or watch_taint
+    compact = args.compact_results or args.compact_level
+    rewrite = compact or args.redact_secrets or args.injection != "off" or watch_taint
 
     def compact_line(line):
         try:
@@ -670,8 +683,8 @@ def main(argv=None):
             if tool_flag(schema, tool, "$trusted") and not injected:
                 sources.learn(m["result"] if not args.redact_secrets else result,
                               ttl=trusted_ttl(tool_flag(schema, tool, "$trusted")))
-            if args.compact_results:
-                result, saved = compact_result(result)
+            if compact:
+                result, saved = compact_result(result, level=args.compact_level)
                 changed = changed or bool(saved)
             msgs[i] = {**m, "result": result}
         if not changed:
