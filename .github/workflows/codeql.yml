@@ -38,7 +38,7 @@ jobs:
           - { language: actions, build-mode: none }
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         if: matrix.language == 'go'
         with:
           go-version: stable
