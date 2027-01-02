@@ -308,7 +308,11 @@ function cellsOf(c: Col): Map<number, string> {
 
 const inWord = (ch: string): boolean => ch > "\x7f" || /[A-Za-z0-9]/.test(ch);
 
-/** Debut et fin communs a tous les textes, jamais coupes dans un mot. */
+/** Les j derniers caracteres sont-ils partout une unite collee a un nombre, comme 12px ou 00Z ? */
+const unit = (vs: readonly string[], j: number): boolean =>
+  /[A-Za-z]/.test(vs[0][vs[0].length - j]) && vs.every((v) => v.length > j && /[0-9]/.test(v[v.length - j - 1]));
+
+/** Debut et fin communs a tous les textes, jamais coupes dans un mot (12px : deux mots). */
 function affix(vs: readonly string[]): [string, string] {
   const first = vs[0];
   const short = vs.reduce((n, v) => Math.min(n, v.length), Infinity);
@@ -317,7 +321,7 @@ function affix(vs: readonly string[]): [string, string] {
   while (i && inWord(first[i - 1])) i -= 1;
   let j = 0;
   while (i + j < short && vs.every((v) => v[v.length - 1 - j] === first[first.length - 1 - j])) j += 1;
-  while (j && inWord(first[first.length - j])) j -= 1;
+  while (j && inWord(first[first.length - j]) && !unit(vs, j)) j -= 1;
   return [first.slice(0, i), first.slice(first.length - j)];
 }
 

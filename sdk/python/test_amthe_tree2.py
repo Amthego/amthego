@@ -100,7 +100,8 @@ class Gen:
                 ref, pre, post = r.choice(keys), r.choice(["", "http://x/", "F-", "{", "a b "]), r.choice(["", "/", "}", " z"])
                 make[k] = lambda o, ref=ref, pre=pre, post=post: pre + str(o.get(ref, "?")) + post
             elif m < .45:
-                make[k] = lambda o, pre=r.choice(["2026-11-", "x/", "{", ""]): pre + str(r.randint(0, 99))
+                make[k] = lambda o, pre=r.choice(["2026-11-", "x/", "{", ""]), post=r.choice(["", "", "px", "0Z", " kg", "é"]): (
+                    pre + str(r.randint(0, 99)) + post)
             elif m < .6:
                 make[k] = lambda o: r.choice([self.word(), r.randint(0, 50)])
             elif m < .75 and isinstance(base[k], dict):
@@ -145,6 +146,14 @@ def test_keys_and_cited_fields_in_odd_places():
     for data in (odd, rows, nested, *numbers):
         for level in LEVELS:
             assert same(decode_tree_v2(encode_tree_v2(data, level)), data)
+
+
+def test_a_shared_end_may_be_a_unit_but_never_a_piece_of_a_word():
+    rows = [{"w": f"{n}px", "t": f"2026-11-{n}T00:00:00Z", "ref": f"Q{n}", "odd": f"{n}\u0131", "mix": u} for n, u in
+            ((12, "7cm"), (15, "9cm"), (17, "xcm"), (28, "cm"))]
+    text = encode_tree_v2(rows, "max")
+    assert text.split("\n")[:2] == ["@[4] w t ref odd mix w={}px t=2026-11-{}T00:00:00Z", "12 12 Q12 12\u0131 7cm"]
+    assert decode_tree_v2(text) == rows
 
 
 def test_the_two_versions_are_never_confused(monkeypatch):

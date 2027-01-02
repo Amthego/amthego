@@ -485,7 +485,13 @@ public final class TreeV2 {
         return c > 0x7f || alpha(c) || digit(c);
     }
 
-    /** The beginning and the end all the texts share, never cut inside a word. */
+    /** Are the last j characters a unit next to a number in every text, as in 12px or 00Z? */
+    private static boolean unit(List<String> vs, int j) {
+        String first = vs.get(0);
+        return alpha(first.charAt(first.length() - j)) && vs.stream().allMatch(v -> v.length() > j && digit(v.charAt(v.length() - j - 1)));
+    }
+
+    /** The beginning and the end all the texts share, never cut inside a word (12px: two words). */
     private static String[] affix(List<String> vs) {
         String first = vs.get(0);
         int len = first.length(), i = len, j = len;
@@ -500,7 +506,7 @@ public final class TreeV2 {
             while (k < j && i + k < v.length() && v.charAt(v.length() - 1 - k) == first.charAt(len - 1 - k)) k++;
             j = k;
         }
-        while (j > 0 && inWord(first.charAt(len - j))) j--;
+        while (j > 0 && inWord(first.charAt(len - j)) && !unit(vs, j)) j--;
         return new String[] {first.substring(0, i), first.substring(len - j)};
     }
 

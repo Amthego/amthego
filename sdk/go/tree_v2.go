@@ -602,7 +602,7 @@ func v2SetCells(c *v2Col) {
 
 func v2InWord(c byte) bool { return c > 0x7f || v2Alpha(c) || v2Digit(c) }
 
-// v2Affix gives the beginning and the end all the texts share, never cut inside a word.
+// v2Affix gives the beginning and the end all the texts share, never cut inside a word (12px: two words).
 func v2Affix(vs []string) (string, string) {
 	first, short := vs[0], len(vs[0])
 	for _, v := range vs {
@@ -626,7 +626,8 @@ func v2Affix(vs []string) (string, string) {
 	for i+j < short && all(func(v string) bool { return v[len(v)-1-j] == first[len(first)-1-j] }) {
 		j++
 	}
-	for j > 0 && v2InWord(first[len(first)-j]) {
+	unit := func(v string) bool { return len(v) > j && v2Digit(v[len(v)-j-1]) }
+	for j > 0 && v2InWord(first[len(first)-j]) && !(v2Alpha(first[len(first)-j]) && all(unit)) {
 		j--
 	}
 	return first[:i], first[len(first)-j:]

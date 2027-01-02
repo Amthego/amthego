@@ -313,7 +313,7 @@ def _leaf(c, tabs):
 
 
 def _affix(vs):
-    """Debut et fin communs a tous les textes, jamais coupes dans un mot."""
+    """Debut et fin communs a tous les textes, jamais coupes dans un mot (12px : deux mots)."""
     lo, hi, short = min(vs), max(vs), min(map(len, vs))
     i = 0
     while i < short and lo[i] == hi[i]:
@@ -323,13 +323,19 @@ def _affix(vs):
     j = 0
     while i + j < short and len({v[len(v) - 1 - j] for v in vs}) == 1:
         j += 1
-    while j and _in_word(lo[len(lo) - j]):
+    while j and _in_word(lo[len(lo) - j]) and not _unit(vs, j):
         j -= 1
     return lo[:i], lo[len(lo) - j:]
 
 
 def _in_word(ch):
     return ch > "\x7f" or ch.isalnum()
+
+
+def _unit(vs, j):
+    """Les j derniers caracteres sont-ils partout une unite collee a un nombre, comme 12px ou 00Z ?"""
+    ch = vs[0][len(vs[0]) - j]
+    return ch.isascii() and ch.isalpha() and all(len(v) > j and "0" <= v[len(v) - j - 1] <= "9" for v in vs)
 
 
 def _holds(n, c):
