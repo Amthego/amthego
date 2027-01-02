@@ -25,8 +25,8 @@ ORDERS = {"statut": "actif", "commandes": [
 
 
 def same(a, b):
-    """Egalite JSON stricte : 1, 1.0 et true different."""
-    return t2._same(a, b)
+    """Egalite JSON stricte, sans rien emprunter a l'encodeur : 1, 1.0 et true different, 0.0 et -0.0 aussi."""
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
 def test_the_documented_example():
@@ -141,7 +141,8 @@ def test_keys_and_cited_fields_in_odd_places():
             if i % 2 == 0 else {"o": {"near": i}} for i in range(16)]
     nested = [{"id": i, "o": {"ref": "r%d" % i} if i % 3 else {}, "l": [{"u": "http://x/r%d/%d" % (i, j)} for j in range(3)]}
               for i in range(9)]
-    for data in (odd, rows, nested):
+    numbers = [[{"a": x} for x in (y, y, y, z, y)] for y in (1, 0.0, 1e5) for z in (1.0, -0.0, 100000, True, 10 ** 30)]
+    for data in (odd, rows, nested, *numbers):
         for level in LEVELS:
             assert same(decode_tree_v2(encode_tree_v2(data, level)), data)
 
@@ -289,6 +290,7 @@ REFUSED = [
     ("@a[1] id b=1 c={b}/{id}\n1", "given by another rule"),
     ("@a[1] id c={id}/ d={c}/\n1", "given by another rule"),
     ("@a[1] id b=1\n@c[1]^a u={^b}/{^id}\n1\n .", "given by another rule"),
+    ("@= -" + "9" * 4301, "number too large"),
     ("@= " + "[" * 101 + "]" * 101, "nested deeper than 100"),
     ("@[] " + "a{" * 200, "nested deeper than 100"),
     ("@[] " + ".".join("a" * 300) + "=1", "nested deeper than 100"),
@@ -345,7 +347,7 @@ def test_only_json_is_written():
     deep = 1
     for _ in range(101):
         deep = [deep]
-    for bad in (float("nan"), float("inf"), {"a": float("-inf")}, {1: 2}, {"a": {1, 2}}, [object()], deep):
+    for bad in (float("nan"), float("inf"), {"a": float("-inf")}, {1: 2}, {"a": {1, 2}}, [object()], deep, -10 ** 4300):
         with pytest.raises(CompactError):
             encode_tree_v2(bad)
     with pytest.raises(CompactError, match="unknown level"):

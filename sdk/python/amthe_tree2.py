@@ -19,6 +19,7 @@ LEVELS = ("names", "columns", "templates", "max")
 MAX_EXPANDED = 50_000_000     # caracteres que les regles d'un texte peuvent produire (contre les textes pieges)
 MAX_REFS = 8                  # renvois dans un modele
 MAX_DEPTH = 100               # niveaux d'imbrication
+MAX_DIGITS = 4300             # chiffres d'un entier (limite de Python)
 
 
 class _Mark:
@@ -132,6 +133,9 @@ def _key_value(k):
 
 
 # --- forme des donnees -----------------------------------------------------
+_TOO_LONG = 10 ** MAX_DIGITS
+
+
 def _check(v, depth=1):
     """Refuse ce qui n'est pas du JSON, ou qui est trop imbrique."""
     if isinstance(v, (dict, list, tuple)):
@@ -145,6 +149,8 @@ def _check(v, depth=1):
         for x in v:
             if not isinstance(x, str):
                 _check(x, depth + 1)
+    elif isinstance(v, int) and abs(v) >= _TOO_LONG:
+        raise CompactError(f"value JSON cannot represent: an integer of more than {MAX_DIGITS} digits")
     elif not (v is None or isinstance(v, (str, int)) or isinstance(v, float) and v - v == 0):
         raise CompactError(f"value JSON cannot represent: {v!r}")
 
@@ -183,7 +189,7 @@ def _kind(v):
 
 
 def _same(a, b):
-    """Egalite JSON : 1, 1.0 et true sont trois valeurs differentes."""
+    """Egalite JSON : 1, 1.0 et true sont trois valeurs differentes, 0.0 et -0.0 aussi."""
     if a is b:
         return True
     if isinstance(a, (list, tuple)):
@@ -192,7 +198,7 @@ def _same(a, b):
         return False
     if isinstance(a, dict):
         return len(a) == len(b) and all(k in b and _same(x, b[k]) for k, x in a.items())
-    return a == b
+    return a == b and (a != 0 or str(a) == str(b))
 
 
 # --- tables ----------------------------------------------------------------
@@ -630,12 +636,11 @@ def _atom(w):
         return w == "true"
     if not _NUM.fullmatch(w):
         return w
-    try:
+    digits = w.lstrip("-")
+    if len(digits) <= MAX_DIGITS or not digits.isdigit():
         v = json.loads(w)
         if v - v == 0:
             return v
-    except ValueError:
-        pass
     raise CompactError(f"number too large: {w[:60]}")
 
 

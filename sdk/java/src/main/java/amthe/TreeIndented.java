@@ -538,11 +538,13 @@ public final class TreeIndented {
      * An indented Amthe tree back to a JSON document, without ever guessing. lenient accepts, for a
      * text a model wrote, a wrong [N], missing last columns and another indentation; warnings
      * receives what was tolerated (may be null); headers are the expected headers (a missing one is
-     * added, with a warning; one present is never replaced; may be null).
+     * added, with a warning; one present is never replaced; may be null). A tree of version 2
+     * ({@link TreeV2}) is recognized by its first line and read too.
      */
     @SuppressWarnings("unchecked")
     public static Object decode(String text, boolean lenient, List<String> warnings, List<String> headers) {
         if (headers != null && !headers.isEmpty()) text = withExpectedHeaders(text, headers, warnings);
+        else if (TreeV2.isTreeV2(text)) return TreeV2.decode(text, lenient, warnings);
         Map<String, Head> heads = new LinkedHashMap<>();
         Map<String, List<String>> kidsByList = new HashMap<>();
         List<String> rootKeys = new ArrayList<>();

@@ -1161,6 +1161,10 @@ var autoEncoders = map[string]func(any) (string, error){
 	"arbre_ids": EncodeTree,
 	"objets":    EncodeObjects,
 	"strict":    EncodeStrict,
+	"arbre2": func(d any) (string, error) { // only if forms asks for it: a reader up to 0.2.19 does not know it
+		s, err := EncodeTreeV2(d, "")
+		return s, fWrap(err)
+	},
 }
 
 var autoDecoders = map[string]func(string) (any, error){
@@ -1174,6 +1178,7 @@ var autoDecoders = map[string]func(string) (any, error){
 	"objets":      DecodeObjects,
 	"strict":      DecodeStrict,
 	"objets_json": DecodeStrict,
+	"arbre2":      decodeIndented,
 }
 
 func init() {
@@ -1404,7 +1409,7 @@ func DecodeAuto(text string, opts DecodeOptions) (any, error) {
 	if !ok {
 		return nil, fErr("unknown AMTHE form: " + pyString(form))
 	}
-	if form == "arbre" || form == "arbre_n" {
+	if form == "arbre" || form == "arbre_n" || form == "arbre2" {
 		return safely(func() (any, error) {
 			v, err := DecodeTreeIndented(body, opts)
 			return v, fWrap(err)

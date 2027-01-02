@@ -710,7 +710,8 @@ type entry struct {
 }
 
 // DecodeTreeIndented reads an indented Amthe tree back into a JSON document,
-// without ever guessing: anything unreadable is a *TreeIndentedError.
+// without ever guessing: anything unreadable is a *TreeIndentedError. A tree of
+// version 2 (EncodeTreeV2) is recognized by its first line and read too.
 func DecodeTreeIndented(text string, opts DecodeOptions) (any, error) {
 	lenient := opts.Lenient
 	warn := func(msg string) {
@@ -724,6 +725,8 @@ func DecodeTreeIndented(text string, opts DecodeOptions) (any, error) {
 			return nil, err
 		}
 		text = t
+	} else if IsTreeV2(text) {
+		return DecodeTreeV2(text, TreeV2Options{Lenient: lenient, Warnings: opts.Warnings})
 	}
 	heads := map[string]*headInfo{}
 	var headOrder []string
