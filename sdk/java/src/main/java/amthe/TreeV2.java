@@ -23,10 +23,10 @@ public final class TreeV2 {
     private TreeV2() {}
 
     /**
-     * The levels of {@link #encode(Object, String)}: every field named on its line (names); columns
-     * and common values (columns); fields made of other fields too, url=https://x.io/{id}
-     * (templates, the default); common beginnings and ends too, date=2026-01-{}T00:00:00Z (max, the
-     * fewest tokens).
+     * The levels of {@link #encode(Object, String)}: three cells at most, then every field named on
+     * its line (names, for small models); columns and common values (columns); fields made of other
+     * fields too, url=https://x.io/{id} (templates, the default); common beginnings and ends too,
+     * date=2026-01-{}T00:00:00Z (max, the fewest tokens).
      */
     public static final List<String> LEVELS = List.of("names", "columns", "templates", "max");
 
@@ -34,6 +34,7 @@ public final class TreeV2 {
     private static final int MAX_REFS = 8; // references in a template
     private static final int MAX_DEPTH = 100; // levels of nesting
     private static final int MAX_DIGITS = 4300; // digits of an integer (the limit of Python)
+    private static final int FEW = 3; // cells of a line at the level "names"
 
     private static final Object MISS = new Object(); // missing field
     private static final Object KID = new Object(); // value written on the lines below
@@ -736,7 +737,13 @@ public final class TreeV2 {
         Map<Integer, Map<String, Object>> rows = new LinkedHashMap<>();
         for (int i = 0; i < t.rows.size(); i++) rows.put(i, t.rows.get(i));
         t.cols = fields(rows, List.of(), tables, flat);
-        for (Col c : flat) choose(c, level);
+        int few = t.kind.equals("list") ? 0 : 1; // "names": three cells at most (the key is one), of simple fields
+        for (Col c : flat) {
+            boolean simple = level == 0 && few < FEW && c.path.size() == 1
+                    && c.vals.values().stream().allMatch(v -> v == null || v instanceof String || v instanceof Number || v instanceof Boolean);
+            choose(c, simple ? 1 : level);
+            if (c.mode == Mode.POS) few++;
+        }
         if (level > 1) t.refs = ownRefs(t, flat);
         if (level > 1 && rows.size() > 1) {
             List<Ref> refs = refs(t);

@@ -11,7 +11,7 @@ import {
 } from "../src/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const file = process.env.AMTHE_TREE_V2_VECTORS ?? join(here, "..", "..", "test", "tree_v2_vectors.json");
+const file = process.env.AMTHE_TREE_V2_VECTORS || join(here, "..", "..", "test", "tree_v2_vectors.json");
 const vectors = JSON.parse(readFileSync(file, "utf8")) as {
   encode: ({ data: Json } & Record<TreeV2Level, string>)[];
   decode: { text: string; data?: Json; lenient?: Json; warnings?: number }[];

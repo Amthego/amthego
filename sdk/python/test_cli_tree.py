@@ -72,4 +72,4 @@ def test_the_v2_tree_goes_both_ways(tmp_path, capsys):
     code, out, _ = run(capsys, "tree", "guide", "--v2", "--sample", str(tmp_path / "t.amthe"))
     assert code == 0 and "`{id}`" in out and "parent" not in out
     code, out, _ = run(capsys, "tree", "encode", "--v2", "--level", "names", str(tmp_path / "d.json"))
-    assert code == 0 and "id=o0 url=https://x.io/o0" in out
+    assert code == 0 and out.startswith("@orders[4] id url country=CA\no0 https://x.io/o0\n")

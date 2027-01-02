@@ -20,6 +20,7 @@ MAX_EXPANDED = 50_000_000     # caracteres que les regles d'un texte peuvent pro
 MAX_REFS = 8                  # renvois dans un modele
 MAX_DEPTH = 100               # niveaux d'imbrication
 MAX_DIGITS = 4300             # chiffres d'un entier (limite de Python)
+FEW = 3                       # cases d'une ligne au niveau « names »
 
 
 class _Mark:
@@ -458,8 +459,11 @@ def _columns(t, tabs, own, level):
     """Colonnes d'une table, et l'ecriture la moins chere de chacune."""
     flat = []
     t.cols = _fields(dict(enumerate(t.rows)), (), tabs, flat)
+    few = 0 if t.kind == "list" else 1                 # « names » : trois cases au plus (cle comprise), de champs simples
     for c in flat:
-        _choose(c, level)
+        plain = level == 0 and few < FEW and len(c.path) == 1 and all(_plain(v) or isinstance(v, str) for v in c.vals.values())
+        _choose(c, 1 if plain else level)
+        few += c.mode == "pos"
     own[t.path] = _own_refs(t, flat) if level > 1 else []
     if level > 1 and len(t.rows) > 1:
         refs = _refs(t, own)
@@ -575,7 +579,7 @@ def encode_tree_v2(data, level="templates"):
     """Document JSON -> arbre v2. `decode_tree_v2` redonne exactement `data` (l'ordre des champs d'un objet n'est pas
     garanti, comme en JSON).
 
-    level="names"     : chaque champ est nomme sur sa ligne (pour les tres petits modeles) ;
+    level="names"     : trois cases au plus, puis chaque champ nomme sur sa ligne (pour les petits modeles) ;
     level="columns"   : colonnes nommees une fois, et valeurs communes dans l'en-tete ;
     level="templates" : plus les champs faits d'autres champs, url=https://x.io/{id} ;
     level="max"       : plus les debuts et fins communs, date=2026-01-{}T00:00:00Z (le moins de tokens ; un petit modele
@@ -847,7 +851,7 @@ def _read_head(body, n):
     for p in h.parts:
         cols = h.cols
         for k in p:
-            cols = dict(cols or ()).get(k, MISS)
+            cols = dict(cols).get(k, MISS) if isinstance(cols, list) else MISS
         if cols is not None:
             raise CompactError(f"line {n}: no cell for '{{}}': {_path(p)}")
     return h, ups

@@ -16,8 +16,8 @@ import (
 	"unicode/utf8"
 )
 
-// TreeV2Levels are the levels of EncodeTreeV2: every field named on its line
-// (names); columns and common values (columns); fields made of other fields
+// TreeV2Levels are the levels of EncodeTreeV2: three cells at most, then every
+// field named on its line (names, for small models); columns and common values (columns); fields made of other fields
 // too, url=https://x.io/{id} (templates, the default); common beginnings and
 // ends too, date=2026-01-{}T00:00:00Z (max, the fewest tokens).
 var TreeV2Levels = []string{"names", "columns", "templates", "max"}
@@ -27,6 +27,7 @@ const (
 	v2MaxRefs     = 8          // references in a template
 	v2MaxDepth    = 100        // levels of nesting
 	v2MaxDigits   = 4300       // digits of an integer (the limit of Python)
+	v2Few         = 3          // cells of a line at the level "names"
 )
 
 // v2Mark is a value that is not there.
@@ -945,6 +946,18 @@ func v2Template(c *v2Col, refs []*v2Ref) *v2Model {
 	return best
 }
 
+// v2Simple tells whether a field has no list and no object.
+func v2Simple(c *v2Col) bool {
+	for _, v := range c.vals.at {
+		switch v.(type) {
+		case nil, string, bool, json.Number:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // v2Columns gives the columns of a table, and the cheapest writing of each.
 func v2Columns(t *v2Table, tabs *v2Tables, level int) {
 	var flat []*v2Col
@@ -953,8 +966,19 @@ func v2Columns(t *v2Table, tabs *v2Tables, level int) {
 		rows.set(i, o)
 	}
 	t.cols = v2Fields(rows, nil, tabs, &flat)
+	few := 0 // "names": three cells at most (the key is one), of simple fields
+	if t.kind != "list" {
+		few++
+	}
 	for _, c := range flat {
-		v2Choose(c, level)
+		at := level
+		if level == 0 && few < v2Few && len(c.path) == 1 && v2Simple(c) {
+			at = 1
+		}
+		v2Choose(c, at)
+		if c.mode == "pos" {
+			few++
+		}
 	}
 	if level > 1 {
 		t.refs = v2OwnRefs(t, flat)

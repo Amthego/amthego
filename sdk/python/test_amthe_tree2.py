@@ -243,6 +243,8 @@ REFUSED = [
     ("@a[1] x x\n1 2", "column declared twice"),
     ("@a[1] x y=1 y=2\n1", "rule written twice"),
     ("@a[1] x y={}\n1", "no cell for '{}'"),
+    ("@a[1] x o.y.z={}\n1", "no cell for '{}'"),
+    ("@a[1] x x.y={}\n1", "no cell for '{}'"),
     ("@a[1] x x={}{}\n1", "stands alone"),
     ("@a[1] x y={x\n1", "'}' expected in a rule"),
     ("@a[1] x y=" + "{x}" * 9 + "\n1", "more than 8 references"),

@@ -11,6 +11,7 @@ Exclus de l'ecriture (le texte differerait, pas la valeur) : les nombres a virgu
 exponentielle, et les cles qui ressemblent a des entiers (JavaScript les place en premier).
 """
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -36,6 +37,24 @@ def read(text, lenient=False):
         return None
 
 
+# Morceaux de ligne ou d'en-tete, glisses a la place d'un mot : ils menent a des refus qu'un caractere abime n'atteint pas.
+ODD = """. - ? [] {} {x} [1 2 {1 2} {a=1 o={} o.y.z={} a={} a=b{}c a={} a={a} a={b}/{key} a={^a} a={^o.x}- a="{b}" a={{}} a={ a=} a=- a=null
+a="1" a="x y" key key={} key=1 key={key} x{y} x{y{z}} x{y=1} x{} x} b.c=1 b.c={a} b=1 "a b" "a" a> b>c "a>" @a @a[1] @a[] @a{} @a{1}[2] @a[1]^b
+@[1] @{1} @= @ @@ @@= a=1 b=2 1 1.0 -0 1e5 01 true null a:b {a:1} [a,b] ^ ^a ={ =[ a=[ a={b=1} a={b=1}x ?{a=1} ?{ a=?{}""".split()
+
+
+def damage(r, text, other):
+    """Un texte abime : coupe, un caractere enleve ou change, un mot echange, glisse, double ou enleve."""
+    i, how = r.randrange(len(text)), r.randrange(8)
+    if how < 3:
+        return text[:i] + ["", text[i + 1:], r.choice('"[]{}^=,:>.@ -\n\\?\t\r0e') + text[i + 1:]][how]
+    words = re.split("([ \n])", text)                         # mots et separateurs, un sur deux
+    w = r.randrange(0, len(words), 2)
+    new = r.choice(ODD) if how < 6 else r.choice(re.split("[ \n]", other)) if how == 6 else r.choice(["", words[w] + " " + words[w]])
+    words[w] = new if r.random() < .6 else words[w] + r.choice(" \n") + new
+    return "".join(words)
+
+
 def plain_numbers(v):
     """Les nombres de la valeur tiennent-ils exactement dans un nombre JavaScript ?"""
     if isinstance(v, (list, dict)):
@@ -56,12 +75,12 @@ def main():
     encode = [{"data": d, **{level: t2.encode_tree_v2(d, level) for level in t2.LEVELS}} for d in docs]
 
     texts = [t for t, _ in tests.FORMS] + [t for t, _ in tests.REFUSED] + [t for t, _, _ in tests.LENIENT]
+    last = "a"
     while len(texts) < 2 * DOCS:
-        text = t2.encode_tree_v2(g.rows(2, 5), g.r.choice(t2.LEVELS))
-        i = g.r.randrange(len(text))
+        text = t2.encode_tree_v2(g.rows(2, 5) if g.r.random() < .7 else g.doc(), g.r.choice(t2.LEVELS))
         if len(text) < 600:
-            texts.append(g.r.choice([text[:i], text[:i] + text[i + 1:],
-                                     text[:i] + g.r.choice('"[]{}^=,:>.@ -\n\\?\t\r0e') + text[i + 1:]]))
+            texts.append(damage(g.r, text, last))
+            last = text
     decode = []
     for text in texts:
         strict, lenient = read(text), read(text, True)
