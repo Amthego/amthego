@@ -134,6 +134,18 @@ def test_round_trip_keeps_everything(seed):
             assert same(decode_tree_v2(text), x), (level, x, text)
 
 
+def test_keys_and_cited_fields_in_odd_places():
+    """Cas trouves en relisant l'encodeur (2027-01-02) : une cle « 1e999 », et un champ cite avale par un objet en ligne."""
+    odd = {"1e999": {"a": "xx", "b": 1}, "b": {"a": "yy", "b": 2}, "007": {"a": "007", "b": 3}, "true": {"a": "true", "b": 4}}
+    rows = [{"o": {"far": "k%d" % i, "near": i} if i % 4 == 0 else {"near": i}, "p": {"url": "https://x.io/k%d" % i}}
+            if i % 2 == 0 else {"o": {"near": i}} for i in range(16)]
+    nested = [{"id": i, "o": {"ref": "r%d" % i} if i % 3 else {}, "l": [{"u": "http://x/r%d/%d" % (i, j)} for j in range(3)]}
+              for i in range(9)]
+    for data in (odd, rows, nested):
+        for level in LEVELS:
+            assert same(decode_tree_v2(encode_tree_v2(data, level)), data)
+
+
 def test_the_two_versions_are_never_confused(monkeypatch):
     """Un lecteur v1 refuse tout texte v2 ; le lecteur actuel reconnait les deux."""
     g, v1, v2 = Gen(7), [], []
@@ -184,14 +196,20 @@ def test_it_never_costs_more_than_v1_on_real_answers():
     ("@= [a,2,{b:c,d:null}]", ["a", 2, {"b": "c", "d": None}]),                                  # ecriture v1
     ('@ a=1 b="x y" "c d"=? e={f=1}', {"a": 1, "b": "x y", "c d": {"$unknown": {}}, "e": {"f": 1}}),
     ("@a[] x y\n1 -\n- 2 z=3\n.", None),                                                         # « . » : pas de case
+    ("@a[1] x y\n1\u00a02 \x0b", {"a": [{"x": "1\u00a02", "y": "\x0b"}]}),                       # seuls espace et tabulation separent
     ("@a[3] x y=5\n1\n2 y=6\n3 y=-", {"a": [{"x": 1, "y": 5}, {"x": 2, "y": 6}, {"x": 3}]}),
     ("@a[2] n u=/p/{n}?q={{1}}\n7\n- u=8", {"a": [{"n": 7, "u": "/p/7?q={1}"}, {"u": 8}]}),
     ('@a[1] n i={n} t="{n}"\n7', {"a": [{"n": 7, "i": 7, "t": "7"}]}),                           # valeur, ou son texte
+    ("@a[5] n u=/{n}\n1.0\n1e5\n-0\n0.00001\ntrue", {"a": [                                     # un nombre comme il est ecrit
+        {"n": 1.0, "u": "/1.0"}, {"n": 1e5, "u": "/1e5"}, {"n": 0, "u": "/-0"}, {"n": 1e-5, "u": "/0.00001"}, {"n": True}]}),
+    ("@a[3] o{x y} u=/{o.x}\n{1 2}\n{x=5}\n- o.x=7", None),
+    ("@a[2] u=/{o.x}\no.x=7\no={x=7}", {"a": [{"o": {"x": 7}, "u": "/7"}, {"o": {"x": 7}}]}),   # pas dans un objet en ligne
     ("@a[2] d d=2026-{}Z\n01\n-", {"a": [{"d": "2026-01Z"}, {}]}),
     ("@a[2] o{x y} o.z=1\n{1 2}\n{3 - z=4}", {"a": [{"o": {"x": 1, "y": 2, "z": 1}}, {"o": {"x": 3, "z": 4}}]}),
     ("@a[3] o{x} o.z=1\n-\nnull\n{}", {"a": [{}, {"o": None}, {"o": {}}]}),                      # aucune regle ne s'applique
     ("@a[2] x o.z=1\n1\n2 o=-", {"a": [{"x": 1, "o": {"z": 1}}, {"x": 2}]}),
     ("@a{2} key n=1 k={key}\n07\n8 n=2", {"a": {"07": {"n": 1, "k": "07"}, "8": {"n": 2, "k": 8}}}),
+    ("@a{2} key key=5 u=/{key}\na\nb", {"a": {"a": {"key": 5, "u": "/a"}, "b": {"key": 5, "u": "/b"}}}),   # la cle de la ligne
     ("@a{2}[3] key n\nx 1\nx 2\ny 3", {"a": {"x": [{"n": 1}, {"n": 2}], "y": [{"n": 3}]}}),
     ("@a[2] id\n@b.c[2]^a n u={^id}/{n}\n9\n 1\n 2\n8", {"a": [
         {"id": 9, "b": {"c": [{"n": 1, "u": "9/1"}, {"n": 2, "u": "9/2"}]}}, {"id": 8}]}),
@@ -202,7 +220,7 @@ def test_it_never_costs_more_than_v1_on_real_answers():
 ])
 def test_what_each_form_means(text, data):
     if data is None:
-        with pytest.raises(CompactError, match="value missing for x"):
+        with pytest.raises(CompactError, match="value missing for"):
             decode_tree_v2(text)
         return
     assert same(decode_tree_v2(text), data)
@@ -247,6 +265,11 @@ def test_what_each_form_means(text, data):
     ("@a[1] x\n1\n@ b=1", "root fields come first"),
     ("@ a=1 a=2", "field written twice"),
     ("@ a", "'name=value' expected"),
+    ("@ ", "'name=value' expected"),
+    ("@", "'name=value' expected"),
+    ("@a[1] id b=1 c={b}/{id}\n1", "given by another rule"),
+    ("@a[1] id c={id}/ d={c}/\n1", "given by another rule"),
+    ("@a[1] id b=1\n@c[1]^a u={^b}/{^id}\n1\n .", "given by another rule"),
     ("@= " + "[" * 101 + "]" * 101, "nested deeper than 100"),
     ("@[] " + "a{" * 200, "nested deeper than 100"),
     ("@[] " + ".".join("a" * 300) + "=1", "nested deeper than 100"),

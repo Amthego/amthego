@@ -33,21 +33,23 @@ MISS = _Mark("-")             # champ absent
 _KID = _Mark("liste fille")   # valeur ecrite sur les lignes du dessous
 
 # --- texte -----------------------------------------------------------------
-_COST = re.compile(r" ?[A-Za-z]+| ?\d{1,3}|[^\sA-Za-z\d]+|\s+")
+_SP = " \t\r"                                              # separent les mots ; \n finit la ligne
+_GAP = "\x00-\x20\x7f-\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"    # espaces et controles : jamais nus
+_COST = re.compile(" ?[A-Za-z]+| ?[0-9]{1,3}|[^ A-Za-z0-9]+| +")
 _NUM = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 _NUMLIKE = re.compile(r"[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?")
-_EXACT = re.compile(r"-?[0-9]{1,15}(\.[0-9]*[1-9])?")     # nombre ecrit pareil dans tous les langages
+_INT_KEY = re.compile("0|-?[1-9][0-9]{0,14}")
 _WORDS = frozenset(("", "-", ".", "?", "null", "true", "false"))
-_STOP = '"[]{}^=,:>.'                                      # finit un nom nu
-_BAD_NAME = re.compile(r'[\s"\[\]{}^=,:>.]|^@')            # jamais nu dans un nom
-_BAD_CELL = re.compile(r'[\s"]|^[\[{@]|[=?][\[{]')         # jamais nu dans une case
-_BAD_IN = re.compile(r'[\s"\[\]{},]')                      # jamais nu entre crochets
-_BAD_RULE = re.compile(r'[\s"]|^[\[?]|\{\{|\}\}')          # jamais nu dans une regle
-_NAMED = re.compile(r'[^\s"\[\]{}^=,:>]+=')                # « nom=... »
+_STOP = _SP + '"[]{}^=,:>.'                                # finit un nom nu
+_BAD_NAME = re.compile(rf'[{_GAP}"\[\]{{}}^=,:>.]|^@')      # jamais nu dans un nom
+_BAD_CELL = re.compile(rf'[{_GAP}"]|^[\[{{@]|[=?][\[{{]')   # jamais nu dans une case
+_BAD_IN = re.compile(rf'[{_GAP}"\[\]{{}},]')                # jamais nu entre crochets
+_BAD_RULE = re.compile(rf'[{_GAP}"]|^[\[?]|{{{{|}}}}')       # jamais nu dans une regle
+_NAMED = re.compile(rf'[^{_GAP}"\[\]{{}}^=,:>]+=')          # « nom=... »
 
 
 def cost(s):
-    """Nombre de tokens estime (le meme calcul que `estimate_tokens`)."""
+    """Nombre de tokens estime."""
     return len(_COST.findall(s))
 
 
@@ -114,14 +116,18 @@ def _rule(text):
     return _q(text) if text in _WORDS or _BAD_RULE.search(text) or _NUMLIKE.fullmatch(text) else text
 
 
+def _number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def _text(v):
-    """Texte d'une valeur citee par un modele : un texte, ou un nombre ecrit pareil partout ; None sinon."""
-    if isinstance(v, str):
-        return v
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        s = json.dumps(v)
-        return s if _EXACT.fullmatch(s) else None
-    return None
+    """Texte d'une valeur citee par un modele : un texte, ou un nombre comme il est ecrit ; None pour le reste."""
+    return v if isinstance(v, str) else json.dumps(v) if _number(v) else None
+
+
+def _key_value(k):
+    """Valeur de {key} seul : un entier si la cle en est un, sinon la cle."""
+    return int(k) if _INT_KEY.fullmatch(k) else k
 
 
 # --- forme des donnees -----------------------------------------------------
@@ -263,7 +269,8 @@ class _Col:
     de sa case}. Un objet mis en colonnes a ses champs dans kids. mode :
       opt   nom=valeur, sur la ligne           def   valeur commune, dans l'en-tete
       pos   une case                           tpl   modele fait d'autres valeurs, dans l'en-tete
-      part  une case, partie variable d'un texte dont le debut et la fin sont dans l'en-tete"""
+      part  une case, partie variable d'un texte dont le debut et la fin sont dans l'en-tete
+      in    dans un objet ecrit en ligne"""
     __slots__ = ("path", "alive", "vals", "cells", "kids", "solid", "mode", "rule", "want", "price", "cited")
 
     def __init__(self, path, alive, vals):
@@ -375,11 +382,9 @@ def _own_refs(t, flat):
     for c in flat:
         if c.mode not in ("def", "tpl") and (t.kind == "list" or c.path != ("key",)):
             texts = {i: _text(v) for i, v in c.vals.items()}
-            if not any(x is None and isinstance(c.vals[i], (int, float)) and not isinstance(c.vals[i], bool) or c.vals[i] is _KID
-                       for i, x in texts.items()):
-                out.append(_Ref(_path(c.path), c, c.vals, {i: x for i, x in texts.items() if x is not None}))
+            out.append(_Ref(_path(c.path), c, c.vals, {i: x for i, x in texts.items() if x is not None}))
     if t.kind != "list":
-        out.append(_Ref("key", None, {i: _atom(k) for i, k in enumerate(t.keys)}, dict(enumerate(t.keys))))
+        out.append(_Ref("key", None, {i: _key_value(k) for i, k in enumerate(t.keys)}, dict(enumerate(t.keys))))
     return out
 
 
@@ -462,20 +467,26 @@ def _columns(t, tabs, own, level):
                     for r in f[2]:
                         if r.col is not None:
                             r.col.cited = True
-        own[t.path] = [r for r in own[t.path] if r.col is None or r.col.mode != "tpl"]
 
     def settle(cols):
         for c in cols.values():
             if c.kids is not None:
                 c.solid = settle(c.kids)
+                if not c.solid:                        # un champ cite par un modele reste visible sur la ligne
+                    c.solid = [k for k in c.kids.values() if k.cited]
+                    for k in c.solid:
+                        k.mode = "pos"
                 if c.solid:
                     c.mode = "pos" if any(k.mode in ("pos", "part") for k in c.solid) else "def"
                 else:                                  # aucun champ en colonne : objet en ligne
+                    for k in c.kids.values():
+                        k.mode = "in"
                     _leaf(c, tabs)
                     _choose(c, min(level, 1))
         return [c for c in cols.values() if c.mode != "opt"]
 
     t.solid = settle(t.cols)
+    own[t.path] = [r for r in own[t.path] if r.col is None or r.col.mode not in ("tpl", "in")]
 
 
 # --- encodeur --------------------------------------------------------------
@@ -631,7 +642,7 @@ def _bare_name(s, i):
     if s[i:i + 1] == '"':
         return _string(s, i)
     j = i
-    while j < len(s) and s[j] not in _STOP and not s[j].isspace():
+    while j < len(s) and s[j] not in _STOP:
         j += 1
     if j == i:
         raise CompactError(f"name expected: {s[i:i + 40]!r}")
@@ -657,7 +668,7 @@ def _deeper(depth):
 def _value(s, i=0, depth=0):
     """Valeur en ligne a partir de i -> (valeur, suite). Lit aussi l'ecriture v1 : [a,b], {k:v}."""
     c = s[i:i + 1]
-    if c == "?" and (i + 1 == len(s) or s[i + 1] in ",]}{" or s[i + 1].isspace()):
+    if c == "?" and (i + 1 == len(s) or s[i + 1] in _SP + ",]}{"):
         if s[i + 1:i + 2] != "{":
             return {UNKNOWN: {}}, i + 1
         d, j = _value(s, i + 1, _deeper(depth))
@@ -667,7 +678,7 @@ def _value(s, i=0, depth=0):
     if c and c in "[{":
         end, out, i, depth = ("]", [], i + 1, _deeper(depth)) if c == "[" else ("}", {}, i + 1, _deeper(depth))
         while True:
-            while i < len(s) and (s[i] == "," or s[i].isspace()):
+            while i < len(s) and s[i] in _SP + ",":
                 i += 1
             if s[i:i + 1] == end:
                 return out, i + 1
@@ -681,19 +692,19 @@ def _value(s, i=0, depth=0):
                 k, i = _string(s, i)
             else:
                 j = i
-                while j < len(s) and s[j] not in ',:="[]{}' and not s[j].isspace():
+                while j < len(s) and s[j] not in _SP + ',:="[]{}':
                     j += 1
                 k, i = s[i:j], j
             if s[i:i + 1] not in ("=", ":"):
                 raise CompactError(f"'name=value' expected: {s[:80]!r}")
             i += 1
-            while i < len(s) and s[i].isspace():
+            while i < len(s) and s[i] in _SP:
                 i += 1
             if k in out:
                 raise CompactError(f"field written twice: {k!r}")
             out[k], i = _value(s, i, depth)
     j = i
-    while j < len(s) and s[j] not in ',]}"[{' and not s[j].isspace():
+    while j < len(s) and s[j] not in _SP + ',]}"[{':
         j += 1
     if j == i:
         raise CompactError(f"value expected: {s[:80]!r}")
@@ -722,15 +733,15 @@ def _read_word(w):
     return v
 
 
-def _split(s, inside=False):
-    """Mots d'une ligne ; "...", [...] et {...} gardent leurs espaces. Entre accolades, une virgule separe aussi."""
+def _split(s, seps=_SP):
+    """Mots d'une ligne ; "...", [...] et {...} gardent leurs espaces."""
     out, i, z = [], 0, len(s)
     while i < z:
-        if s[i].isspace() or inside and s[i] == ",":
+        if s[i] in seps:
             i += 1
             continue
         a = i
-        while i < z and not s[i].isspace() and not (inside and s[i] == ","):
+        while i < z and s[i] not in seps:
             if s[i] == '"':
                 i = _string(s, i)[1]
             elif s[i] in "[{" and (i == a or s[i - 1] in "=?"):
@@ -778,8 +789,8 @@ def _read_model(s):
 
 
 _QUOTED = r'"(?:[^"\\]|\\.)*"'
-_NAMES = "(?:" + _QUOTED + r'|[^\s"\[\]{}^=:>])'          # noms, points et virgules
-_HEAD = re.compile(f"@({_NAMES}*)" + r"(\{[0-9]*\})?(\[[0-9]*\])?" + rf"(?:\^({_NAMES}+))?(?:\s+(.*))?", re.S)
+_NAMES = rf'(?:{_QUOTED}|[^{_SP}"\[\]{{}}^=:>])'             # noms, points et virgules
+_HEAD = re.compile(rf"@({_NAMES}*)(\{{[0-9]*\}})?(\[[0-9]*\])?(?:\^({_NAMES}+))?(?:[{_SP}]+(.*))?", re.S)
 
 
 class _Head:
@@ -837,7 +848,7 @@ def _once(cols):
 def _read_cols(s, i, h, cols, depth):
     """Colonnes « nom » et « nom{...} », et regles « nom=texte », a partir de i -> suite."""
     while True:
-        while i < len(s) and s[i].isspace():
+        while i < len(s) and s[i] in _SP:
             i += 1
         if i >= len(s) or s[i] == "}":
             if (i < len(s)) != (depth > 0):
@@ -848,7 +859,7 @@ def _read_cols(s, i, h, cols, depth):
         if end == "=" and not depth:
             i = _read_rule(s, j + 1, h, p)
             continue
-        if len(p) > 1 or end and end not in "{}" and not end.isspace():
+        if len(p) > 1 or end not in _SP + "{}":
             raise CompactError(f"unreadable column: {s[i:i + 40]!r}")
         kids = None
         if end == "{":
@@ -866,7 +877,7 @@ def _read_rule(s, i, h, p):
     if p in h.common or p in h.models or p in h.parts:
         raise CompactError(f"rule written twice: {_path(p)}")
     j = i
-    while j < len(s) and not s[j].isspace():           # un modele nu peut contenir un nom entre guillemets
+    while j < len(s) and s[j] not in _SP:              # un modele nu peut contenir un nom entre guillemets
         j = _string(s, j)[1] if s[j] == '"' else _close(s, j) if s[j] == "[" and j == i or s[j] == "{" and (
             j == i or s[j - 1] == "?") and _is_object(s, j) else j + 1
     w = s[i:j]
@@ -924,22 +935,24 @@ def _copy(v):
 
 
 class _Line:
-    """Une ligne lue : son objet, sa cle, les champs fermes (« - » ou {}), ceux qu'une regle a remplis, et les listes
-    filles deja commencees."""
-    __slots__ = ("o", "head", "key", "closed", "filled", "lists")
+    """Une ligne lue : son objet, les valeurs qu'un modele peut citer ({chemin: (valeur, texte)}), les champs fermes
+    (« - » ou {}), ceux qu'une regle a remplis, et les listes filles deja commencees."""
+    __slots__ = ("o", "head", "said", "closed", "filled", "lists")
 
-    def __init__(self, head, key):
-        self.o, self.head, self.key, self.closed, self.filled, self.lists = {}, head, key, set(), set(), set()
+    def __init__(self, head):
+        self.o, self.head, self.said, self.closed, self.filled, self.lists = {}, head, {}, set(), set(), set()
 
-    def look(self, path):
-        return self.key if path == ("key",) and self.key is not None else _get(self.o, path)
+    def say(self, path, v, w):
+        """Note une valeur citee : un texte, ou un nombre comme il est ecrit."""
+        if isinstance(v, str) or _number(v):
+            self.said[path] = v, v if isinstance(v, str) else w
 
 
 class _Reader:
     def __init__(self, lenient, warnings, limit):
         self.lenient, self.warnings, self.room = lenient, warnings, limit
         self.data, self.whole, self.root = {}, None, None
-        self.heads, self.kids, self.stack, self.widths = {}, {}, [], [0]
+        self.heads, self.kids, self.cited, self.stack, self.widths = {}, {}, set(), [], [0]
 
     def warn(self, msg):
         if not self.lenient:
@@ -989,13 +1002,11 @@ class _Reader:
             out = []
             for part in parts:
                 if not isinstance(part, str):
-                    at, name = up if part[0] else line, part[1]
-                    v = at.look(name) if at else MISS
-                    part = _text(v)
-                    if part is None:                   # valeur absente, ou sans texte sur : la regle ne dit rien
+                    row = up if part[0] else line
+                    said = row.said.get(part[1]) if row else None
+                    if said is None:                   # ni un texte ni un nombre : la regle ne dit rien
                         break
-                    if alias:                          # la valeur meme ; une cle se lit comme une case
-                        part = _atom(v) if name == ("key",) and at.key is not None else v
+                    part = said[0 if alias else 1]
                 out.append(part)
             else:
                 v = out[0] if alias else "".join(out)
@@ -1012,7 +1023,7 @@ class _Reader:
                 break
             w, at = words[at], at + 1
             if sub is not None and w[0] == "{":
-                inner = _split(w[1:-1], True)
+                inner = _split(w[1:-1], _SP + ",")
                 v = self.cells(sub, inner, p, line, n) if inner else {}
                 if not inner:
                     line.closed.add(p)
@@ -1025,6 +1036,8 @@ class _Reader:
                 line.closed.add(p)
             else:
                 o[k] = v
+                if p in self.cited:
+                    line.say(p, v, w)
         for w in words[at:]:
             got = _read_named(w)
             if not got:
@@ -1036,13 +1049,15 @@ class _Reader:
                 line.closed.add(path + p)
             else:
                 _put(o, p, v, n)
+                if path + p in self.cited:
+                    line.say(path + p, v, got[1])
         return o
 
     def header(self, body, n):
         h, ups, top = _read_head(body, n)
         if top:
             self.close()
-            self.heads, self.kids, self.root, self.stack, self.widths = {}, {}, h, [], [0]
+            self.heads, self.kids, self.cited, self.root, self.stack, self.widths = {}, {}, set(), h, [], [0]
             box = [] if h.kind == "list" else {}
             if h.path:
                 if self.whole is not None:
@@ -1059,6 +1074,12 @@ class _Reader:
         for q in ups:
             self.kids.setdefault(q, {})[h.path] = h
         self.heads[h.path] = h
+        for parts, _ in h.models.values():
+            for up, p in (x for x in parts if not isinstance(x, str)):
+                self.cited.add(p)
+                for t in [self.heads[q] for q in ups if q in self.heads] if up else [h]:
+                    if (p in t.common or p in t.models) and (t.kind == "list" or p != ("key",)):
+                        raise CompactError(f"line {n}: a rule cites {_path(p)}, given by another rule")
 
     def close(self):
         """Fin d'une section : les nombres annonces sont-ils les bons ?"""
@@ -1070,7 +1091,7 @@ class _Reader:
     def row(self, line, body, n):
         if self.root is None:
             raise CompactError(f"line {n}: no list declared before this row")
-        depth = len(line) - len(line.lstrip())
+        depth = len(line) - len(line.lstrip(_SP))
         if self.lenient:
             while len(self.widths) > 1 and depth < self.widths[-1]:
                 self.widths.pop()
@@ -1099,8 +1120,10 @@ class _Reader:
             key = _read_word(words.pop(0))
         elif words == ["."]:
             words = []
-        new = _Line(h, key)
+        new = _Line(h)
         new.o = self.cells(h.cols, words, (), new, n)
+        if key is not None:
+            new.said[("key",)] = _key_value(key), key
         self.rules(new, up)
         self.store(h, key, new.o, up, n)
         self.stack.append(new)
@@ -1148,17 +1171,17 @@ def decode_tree_v2(text, lenient=False, warnings=None, max_expanded=MAX_EXPANDED
     faux, des cases manquantes en fin de ligne et n'importe quelle largeur d'indentation ; chaque ecart est ajoute a
     `warnings`. max_expanded borne ce que les regles de l'en-tete peuvent produire."""
     r = _Reader(lenient, warnings, max_expanded)
-    lines = [(n, line, line.strip()) for n, line in enumerate(text.split("\n"), 1) if line.strip()]
+    lines = [(n, line, line.strip(_SP)) for n, line in enumerate(text.split("\n"), 1) if line.strip(_SP)]
     for n, line, body in lines:
         if line.startswith("@="):
-            v, j = _value(body, len(body) - len(body[2:].lstrip()))
+            v, j = _value(body, len(body) - len(body[2:].lstrip(_SP)))
             if j != len(body) or len(lines) > 1:
                 raise CompactError(f"line {n}: a root value stands alone")
             return v
-        if line[0] == "@" and line[1:2].isspace():
+        if line[0] == "@" and line[1:2] in _SP:
             if r.root is not None:
                 raise CompactError(f"line {n}: root fields come first")
-            for w in _split(body[1:]):
+            for w in _split(body[1:]) or [""]:
                 got = _read_named(w)
                 if not got or len(got[0]) != 1:
                     raise CompactError(f"line {n}: 'name=value' expected: {w[:60]!r}")
@@ -1176,9 +1199,9 @@ def decode_tree_v2(text, lenient=False, warnings=None, max_expanded=MAX_EXPANDED
 def is_tree_v2(text):
     """Le texte est-il un arbre v2 ? Sa premiere ligne en @ suffit : `@ nom=`, `@=`, ou un en-tete sans « : » (un
     en-tete v1 en a toujours un, et sa racine commence par @@)."""
-    line = next((x.strip() for x in text.split("\n") if x[:1] == "@"), "")
+    line = next((x.strip(_SP) for x in text.split("\n") if x[:1] == "@"), "")
     m = _HEAD.fullmatch(line)
-    return line[:2] in ("@", "@=") or line[1:2].isspace() or bool(m and (m[2] or m[3]))
+    return line[:1] == "@" and line[1:2] in _SP + "=" or bool(m and (m[2] or m[3]))
 
 
 # --- guide -----------------------------------------------------------------
@@ -1213,7 +1236,7 @@ def _features(text):
     """Ecritures qu'un arbre v2 emploie."""
     out, children = {""}, set()
     for n, line in enumerate(text.split("\n"), 1):
-        if line[:1] == "@" and line[1:2] != "=" and not line[1:2].isspace():
+        if line[:1] == "@" and line[1:2] not in _SP + "=":
             h, ups, _ = _read_head(line.strip(), n)
             out |= {"table"} | ({"object"} if any(k for _, k in h.cols) else set()) | (set() if h.kind == "list" else {"map"})
             out |= {"tag"} if children & set(ups) else set()
@@ -1227,8 +1250,8 @@ def _features(text):
         elif line[:1] == "@":
             out |= {"root"} if line[1:2] != "=" else set()
         bare = re.sub(_QUOTED, '""', line)
-        out |= {"inline"} if re.search(r"\[|\{[^\s{}=]+=", bare) else set()
-        out |= {"unknown"} if re.search(r"(^|[\s=\[{])\?($|[\s\]}{])", bare) else set()
+        out |= {"inline"} if re.search("\\[|\\{[^ {}=]+=", bare) else set()
+        out |= {"unknown"} if re.search("(^|[ =[{])\\?($|[] }{])", bare) else set()
     return out
 
 
