@@ -190,20 +190,22 @@ def test_it_never_costs_more_than_v1_on_real_answers():
 
 
 # --- ce que chaque ecriture veut dire ---------------------------------------------------------------------------------
-@pytest.mark.parametrize("text, data", [
+FORMS = [
     ("@= 5", 5),
     ("@= [a 2 {b=c d=null}]", ["a", 2, {"b": "c", "d": None}]),
     ("@= [a,2,{b:c,d:null}]", ["a", 2, {"b": "c", "d": None}]),                                  # ecriture v1
     ('@ a=1 b="x y" "c d"=? e={f=1}', {"a": 1, "b": "x y", "c d": {"$unknown": {}}, "e": {"f": 1}}),
-    ("@a[] x y\n1 -\n- 2 z=3\n.", None),                                                         # « . » : pas de case
+    ("@a[] x y\n1 -\n- 2 z=3", {"a": [{"x": 1}, {"y": 2, "z": 3}]}),
     ("@a[1] x y\n1\u00a02 \x0b", {"a": [{"x": "1\u00a02", "y": "\x0b"}]}),                       # seuls espace et tabulation separent
     ("@a[3] x y=5\n1\n2 y=6\n3 y=-", {"a": [{"x": 1, "y": 5}, {"x": 2, "y": 6}, {"x": 3}]}),
     ("@a[2] n u=/p/{n}?q={{1}}\n7\n- u=8", {"a": [{"n": 7, "u": "/p/7?q={1}"}, {"u": 8}]}),
     ('@a[1] n i={n} t="{n}"\n7', {"a": [{"n": 7, "i": 7, "t": "7"}]}),                           # valeur, ou son texte
     ("@a[5] n u=/{n}\n1.0\n1e5\n-0\n0.00001\ntrue", {"a": [                                     # un nombre comme il est ecrit
         {"n": 1.0, "u": "/1.0"}, {"n": 1e5, "u": "/1e5"}, {"n": 0, "u": "/-0"}, {"n": 1e-5, "u": "/0.00001"}, {"n": True}]}),
-    ("@a[3] o{x y} u=/{o.x}\n{1 2}\n{x=5}\n- o.x=7", None),
     ("@a[2] u=/{o.x}\no.x=7\no={x=7}", {"a": [{"o": {"x": 7}, "u": "/7"}, {"o": {"x": 7}}]}),   # pas dans un objet en ligne
+    ('@a[2] "a b" c={"a b"} d=x{"a b"}\n5\n6', {"a": [{"a b": 5, "c": 5, "d": "x5"}, {"a b": 6, "c": 6, "d": "x6"}]}),
+    ('@a[2] id u="see {id}, \\"{id}\\"" v="{{id}}"\n5\n6', {"a": [
+        {"id": 5, "u": 'see 5, "5"', "v": "{id}"}, {"id": 6, "u": 'see 6, "6"', "v": "{id}"}]}),
     ("@a[2] d d=2026-{}Z\n01\n-", {"a": [{"d": "2026-01Z"}, {}]}),
     ("@a[2] o{x y} o.z=1\n{1 2}\n{3 - z=4}", {"a": [{"o": {"x": 1, "y": 2, "z": 1}}, {"o": {"x": 3, "z": 4}}]}),
     ("@a[3] o{x} o.z=1\n-\nnull\n{}", {"a": [{}, {"o": None}, {"o": {}}]}),                      # aucune regle ne s'applique
@@ -217,22 +219,23 @@ def test_it_never_costs_more_than_v1_on_real_answers():
     ("@a[3]^.,a id\n1\n 2\n  3", {"a": [{"id": 1, "a": [{"id": 2, "a": [{"id": 3}]}]}]}),        # recursion
     ("@a[2] t=[]\n@t[1]^a x\n.\n.\n 5", {"a": [{"t": []}, {"t": [{"x": 5}]}]}),                   # une liste remplace
     ("@a[1] x\n1\n@b.c[1] y\n2", {"a": [{"x": 1}], "b": {"c": [{"y": 2}]}}),
-])
+]
+
+
+@pytest.mark.parametrize("text, data", FORMS)
 def test_what_each_form_means(text, data):
-    if data is None:
-        with pytest.raises(CompactError, match="value missing for"):
-            decode_tree_v2(text)
-        return
     assert same(decode_tree_v2(text), data)
     for level in LEVELS:
         assert same(decode_tree_v2(encode_tree_v2(data, level)), data)
 
 
-@pytest.mark.parametrize("text, error", [
+REFUSED = [
     ("@a[2] x\n1", "2 rows announced, 1 written"),
     ("@a{2} key x\nk 1", "2 rows announced"),
     ("@a{2}[2] key x\nk 1\nk 2", "2 keys announced, 1 written"),
     ("@a[1] x y\n1", "value missing for y"),
+    ("@a[] x y\n1 2\n.", "value missing for x"),                                                 # « . » : pas de case
+    ("@a[] o{x y}\n{x=5}", "value missing for o.x"),
     ("@a[1] x\n1 2", "'name=value' expected"),
     ("@a[1] x\n1 x=2", "field written twice"),
     ("@a[1] x\n1 y=2 y=3", "field written twice"),
@@ -248,6 +251,22 @@ def test_what_each_form_means(text, data):
     ("@a[1] o{x\n{1}", "unbalanced"),
     ("@a[1] x: y\n1 2", "unreadable column"),
     ("@a x\n1", "unreadable header"),
+    ("@a[" + "9" * 5000 + "] x\n1", "unreadable header"),
+    ("@a[-1] x\n1", "unreadable header"),
+    ("@a[2", "unreadable header"),
+    ("@a[2]{3} x\n1", "unreadable header"),
+    ("@a[2]^ x\n1", "unreadable header"),
+    ("@a[2]^b, x\n1", "unreadable header"),
+    ("@a[2]^b^c x\n1", "unreadable header"),
+    ("@a[1] x o=[1]y\n1", "unexpected text next to a value"),
+    ('@a[1] x\n"a"b', "unexpected text next to a value"),
+    ('@a[1] x y=a"b c"\n1', "unexpected text next to a value"),
+    ('@a[1] x y="a"b\n1', "unexpected text next to a value"),
+    ('@a[1] x\n12"ab c"', "unexpected text next to a value"),
+    ('@a{1} key\nk"b"', "unexpected text next to a value"),
+    ("@a[1] o{x y}\n{1 2}x", "unexpected text next to a value"),
+    ("@a[1] o{x y}\n{1 2}x}", "unexpected text next to a value"),
+    ("@a[1] x o=?{x}\n1", "'name=value' expected"),
     ("@a{1} x\n1", "first column 'key' expected"),
     ("@a{2} key x\nk 1\nk 2", "key written twice"),
     ("@a[1] x\n 1", "without a parent"),
@@ -273,19 +292,26 @@ def test_what_each_form_means(text, data):
     ("@= " + "[" * 101 + "]" * 101, "nested deeper than 100"),
     ("@[] " + "a{" * 200, "nested deeper than 100"),
     ("@[] " + ".".join("a" * 300) + "=1", "nested deeper than 100"),
-])
+]
+
+
+@pytest.mark.parametrize("text, error", REFUSED)
 def test_refusals_say_why(text, error):
     with pytest.raises(CompactError) as e:
         decode_tree_v2(text)
     assert error in str(e.value)
 
 
+LENIENT = [
+    ("@a[9] x\n1\n2", {"a": [{"x": 1}, {"x": 2}]}, 1),
+    ("@a[2] x y z\n1\n2 3 w=4", {"a": [{"x": 1}, {"x": 2, "y": 3, "w": 4}]}, 2),
+    ("@a[1] x\n@b[2]^a y\n1\n    2\n    3", {"a": [{"x": 1, "b": [{"y": 2}, {"y": 3}]}]}, 0),
+    ("@a[1] x\n1 y=", {"a": [{"x": 1, "y": ""}]}, 1),
+]
+
+
 def test_lenient_reading_says_what_it_accepted():
-    for text, data, n in [
-            ("@a[9] x\n1\n2", {"a": [{"x": 1}, {"x": 2}]}, 1),
-            ("@a[2] x y z\n1\n2 3 w=4", {"a": [{"x": 1}, {"x": 2, "y": 3, "w": 4}]}, 2),
-            ("@a[1] x\n@b[2]^a y\n1\n    2\n    3", {"a": [{"x": 1, "b": [{"y": 2}, {"y": 3}]}]}, 0),
-            ("@a[1] x\n1 y=", {"a": [{"x": 1, "y": ""}]}, 1)]:
+    for text, data, n in LENIENT:
         warnings = []
         assert same(decode_tree_v2(text, lenient=True, warnings=warnings), data) and len(warnings) == n, warnings
 

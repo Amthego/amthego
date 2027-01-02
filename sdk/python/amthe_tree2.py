@@ -39,6 +39,7 @@ _COST = re.compile(" ?[A-Za-z]+| ?[0-9]{1,3}|[^ A-Za-z0-9]+| +")
 _NUM = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 _NUMLIKE = re.compile(r"[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?")
 _INT_KEY = re.compile("0|-?[1-9][0-9]{0,14}")
+_COUNT = re.compile("[0-9]{0,15}")
 _WORDS = frozenset(("", "-", ".", "?", "null", "true", "false"))
 _STOP = _SP + '"[]{}^=,:>.'                                # finit un nom nu
 _BAD_NAME = re.compile(rf'[{_GAP}"\[\]{{}}^=,:>.]|^@')      # jamais nu dans un nom
@@ -324,15 +325,20 @@ def _in_word(ch):
     return ch > "\x7f" or ch.isalnum()
 
 
+def _holds(n, c):
+    """Une regle doit etre vraie pour au moins trois lignes sur quatre."""
+    return 4 * n >= 3 * len(c.alive)
+
+
 def _most(c):
-    """Valeur presente dans plus de la moitie des lignes, ou MISS."""
+    """Valeur commune a presque toutes les lignes, ou MISS."""
     best, n = MISS, 0
     for i in c.cells:
         v = c.vals[i]
         if n == 0:
             best = v
         n += 1 if _same(best, v) else -1
-    return best if 2 * sum(1 for i in c.cells if _same(best, c.vals[i])) > len(c.alive) else MISS
+    return best if _holds(sum(1 for i in c.cells if _same(best, c.vals[i])), c) else MISS
 
 
 def _exceptions(c, want):
@@ -388,33 +394,28 @@ def _own_refs(t, flat):
     return out
 
 
-def _refs(t, flat, own):
-    """{ligne: [(renvoi, texte)]} de tout ce que les modeles de la table peuvent citer."""
+def _refs(t, own):
+    """Tout ce que les modeles de la table peuvent citer, avec les champs de la ligne parente."""
     refs, up = list(own[t.path]), t.parents[0]
     if len(t.parents) == 1 and up is not None:
         for r in own[up.path]:
             here = [(i, at) for i, at in enumerate(t.ups) if at in r.texts]
             refs.append(_Ref("^" + r.name, None, {i: r.vals[at] for i, at in here}, {i: r.texts[at] for i, at in here}))
-    index = {}
-    for r in refs:
-        if len(set(r.texts.values())) > 1:
-            for i, x in r.texts.items():
-                if len(x) > 1:
-                    index.setdefault(i, []).append((r, x))
-    return index
+    return [r for r in refs if len(set(r.texts.values())) > 1]
 
 
-def _template(c, index):
+def _template(c, refs):
     """Ecrit un champ avec d'autres valeurs de la ligne : (regle, predictions, renvois) ou None."""
     texts = {i: _text(v) for i, v in c.vals.items() if v is not _KID}
     idx = [i for i, x in texts.items() if x is not None and len(x) > 1]
-    if len(idx) < 2 or 2 * len(idx) <= len(c.alive):
+    if len(idx) < 2 or not _holds(len(idx), c):
         return None
     some, best = idx[::max(1, len(idx) // 16)], None
     for p in dict.fromkeys((idx[0], idx[len(idx) // 2], idx[-1])):
         s, here, seen = texts[p], [], set()
-        for r, x in sorted(index.get(p, ()), key=lambda rx: -len(rx[1])):
-            if (x in s and x not in seen and r.col is not c and (r.col is None or r.col.mode != "tpl")
+        found = [(r, r.texts[p]) for r in refs if len(r.texts.get(p, "")) > 1 and r.texts[p] in s]
+        for r, x in sorted(found, key=lambda rx: -len(rx[1])):
+            if (x not in seen and r.col is not c and (r.col is None or r.col.mode != "tpl")
                     and 2 * sum(1 for i in some if r.texts.get(i) and r.texts[i] in texts[i]) >= len(some)):
                 seen.add(x)
                 here.append((r, x))
@@ -441,7 +442,7 @@ def _template(c, index):
                 if all(i in r.texts for r in used):
                     want[i] = used[0].vals[i] if alias else "".join(y if isinstance(y, str) else y.texts[i] for y in parts)
             ok = sum(1 for i, v in want.items() if i in c.cells and _same(v, c.vals[i]))
-            if 2 * ok > len(c.alive) and (best is None or ok > best[0]):
+            if _holds(ok, c) and (best is None or ok > best[0]):
                 text = "".join(_esc(y) if isinstance(y, str) else "{" + y.name + "}" for y in parts)
                 best = ok, text if alias else _q(text) if len(parts) == 1 else _rule(text), want, used
     return best and best[1:]
@@ -455,9 +456,9 @@ def _columns(t, tabs, own, level):
         _choose(c, level)
     own[t.path] = _own_refs(t, flat) if level > 1 else []
     if level > 1 and len(t.rows) > 1:
-        index = _refs(t, flat, own)
+        refs = _refs(t, own)
         for c in reversed(flat):
-            f = None if c.cited else _template(c, index)
+            f = None if c.cited else _template(c, refs)
             if f:
                 p = cost(" " + _path(c.path) + "=" + f[0]) + _exceptions(c, f[1])
                 if p < c.price:
@@ -564,14 +565,15 @@ def _split_root(o, path=()):
     return roots, rest
 
 
-def encode_tree_v2(data, level="max"):
+def encode_tree_v2(data, level="templates"):
     """Document JSON -> arbre v2. `decode_tree_v2` redonne exactement `data` (l'ordre des champs d'un objet n'est pas
     garanti, comme en JSON).
 
     level="names"     : chaque champ est nomme sur sa ligne (pour les tres petits modeles) ;
     level="columns"   : colonnes nommees une fois, et valeurs communes dans l'en-tete ;
     level="templates" : plus les champs faits d'autres champs, url=https://x.io/{id} ;
-    level="max"       : plus les debuts et fins communs, date=2026-01-{}T00:00:00Z."""
+    level="max"       : plus les debuts et fins communs, date=2026-01-{}T00:00:00Z (le moins de tokens ; un petit modele
+                        repond parfois le morceau au lieu du texte entier)."""
     if level not in LEVELS:
         raise CompactError(f"unknown level: {level!r}, one of {LEVELS}")
     _check(data)
@@ -717,20 +719,23 @@ def _read_cell(w):
         return MISS
     if w[:1] in ('"', "[", "{") or w == "?" or w[:2] == "?{":
         v, j = _value(w)
-        if j != len(w):
-            raise CompactError(f"extra text after the value: {w[:80]!r}")
+        _ended(w, j)
         return v
-    return _atom(w)
+    return _atom(_read_word(w))
 
 
 def _read_word(w):
     """Une case toujours lue comme du texte."""
-    if w[:1] != '"':
+    if '"' not in w:
         return w
-    v, j = _string(w, 0)
-    if j != len(w):
-        raise CompactError(f"extra text after the value: {w[:80]!r}")
+    v, j = _string(w, 0) if w[0] == '"' else ("", 0)
+    _ended(w, j)
     return v
+
+
+def _ended(w, j):
+    if j != len(w):
+        raise CompactError(f"unexpected text next to a value: {w[:80]!r}")
 
 
 def _split(s, seps=_SP):
@@ -788,9 +793,27 @@ def _read_model(s):
     return parts + (["".join(buf)] if buf else [])
 
 
-_QUOTED = r'"(?:[^"\\]|\\.)*"'
-_NAMES = rf'(?:{_QUOTED}|[^{_SP}"\[\]{{}}^=:>])'             # noms, points et virgules
-_HEAD = re.compile(rf"@({_NAMES}*)(\{{[0-9]*\}})?(\[[0-9]*\])?(?:\^({_NAMES}+))?(?:[{_SP}]+(.*))?", re.S)
+def _start(s):
+    """Debut d'un en-tete, « @chemin{K}[N]^parents » -> (chemin, K, N, parents, suite) ; None si ce n'en est pas un.
+    K et N : None, ou les chiffres ecrits ; un parent : un chemin, « @ » (la liste racine) ou « . » (la racine)."""
+    try:
+        path, i = ((), 1) if s[1:2] in ("{", "[") else _read_path(s, 1)
+        sizes, ups = [], []
+        for a, b in ("{}", "[]"):
+            size = None
+            if s[i:i + 1] == a:
+                j = s.find(b, i)
+                size, i = s[i + 1:j], j + 1
+                if not i or not _COUNT.fullmatch(size):
+                    return None
+            sizes.append(size)
+        while s[i:i + 1] == ("," if ups else "^"):
+            i += 1
+            up, i = (s[i], i + 1) if s[i:i + 1] in ("@", ".") else _read_path(s, i)
+            ups.append(up)
+    except CompactError:
+        return None
+    return None if sizes == [None, None] or s[i:i + 1] not in _SP else (path, *sizes, ups, i)
 
 
 class _Head:
@@ -800,22 +823,17 @@ class _Head:
 
 
 def _read_head(body, n):
-    """En-tete -> (_Head, chemins des tables parentes, est-ce une table racine ?)."""
-    m = _HEAD.fullmatch(body)
-    if not m or not (m[2] or m[3]):
+    """En-tete -> (_Head, tables parentes)."""
+    start = _start(body)
+    if not start:
         raise CompactError(f"line {n}: unreadable header: {body[:80]!r}")
     h = _Head()
-    h.path, h.kind = (), "list" if not m[2] else "lists" if m[3] else "map"
-    if m[1]:
-        h.path, j = _read_path(m[1])
-        if j != len(m[1]):
-            raise CompactError(f"line {n}: unreadable header: {body[:80]!r}")
-    count = m[2] if h.kind == "map" else m[3]
-    h.n, h.keys = (int(x[1:-1]) if x and len(x) > 2 else None for x in (count, m[2] if h.kind == "lists" else None))
+    h.path, keys, rows, ups, i = start
+    h.kind = "list" if keys is None else "map" if rows is None else "lists"
+    h.n, h.keys = (int(x) if x else None for x in ((keys, None) if h.kind == "map" else (rows, keys)))
     h.seen = h.seen_keys = 0
     h.cols, h.common, h.models, h.parts = [], {}, {}, {}
-    s = m[5] or ""
-    _read_cols(s, 0, h, h.cols, 0)
+    _read_cols(body, i, h, h.cols, 0)
     if h.kind != "list":
         if h.cols[:1] != [("key", None)]:
             raise CompactError(f"line {n}: first column 'key' expected")
@@ -827,17 +845,7 @@ def _read_head(body, n):
             cols = dict(cols or ()).get(k, MISS)
         if cols is not None:
             raise CompactError(f"line {n}: no cell for '{{}}': {_path(p)}")
-    ups, i, up, top = [], 0, m[4] or "", m[4] is None
-    while i < len(up):
-        if up[i] == ".":
-            top, i = True, i + 1
-        else:
-            q, i = ((), i + 1) if up[i] == "@" else _read_path(up, i)
-            ups.append(q)
-        if i < len(up) and (up[i] != "," or i + 1 == len(up)):
-            raise CompactError(f"line {n}: unreadable header: {body[:80]!r}")
-        i += 1
-    return h, ups, top
+    return h, ups
 
 
 def _once(cols):
@@ -876,10 +884,11 @@ def _read_rule(s, i, h, p):
     """Regle du champ p, dont le texte commence en i -> suite."""
     if p in h.common or p in h.models or p in h.parts:
         raise CompactError(f"rule written twice: {_path(p)}")
-    j = i
+    j = i + (s[i:i + 2] == "?{")
+    if s[j:j + 1] == "[" or _is_object(s, j):
+        j = _close(s, j)
     while j < len(s) and s[j] not in _SP:              # un modele nu peut contenir un nom entre guillemets
-        j = _string(s, j)[1] if s[j] == '"' else _close(s, j) if s[j] == "[" and j == i or s[j] == "{" and (
-            j == i or s[j - 1] == "?") and _is_object(s, j) else j + 1
+        j = _string(s, j)[1] if s[j] == '"' else j + 1
     w = s[i:j]
     if w in ("", "-"):
         raise CompactError(f"value expected: {_path(p)}=")
@@ -888,7 +897,9 @@ def _read_rule(s, i, h, p):
         h.common[p] = v, _size(v)
         return j
     quoted = w[0] == '"'
-    parts = _read_model(_read_word(w))
+    parts = _read_model(_read_word(w) if quoted else w)
+    if not quoted and any('"' in x for x in parts if isinstance(x, str)):
+        _ended(w, 0)
     refs = [x for x in parts if not isinstance(x, str)]
     if () in refs:
         if len(refs) > 1:
@@ -1023,6 +1034,7 @@ class _Reader:
                 break
             w, at = words[at], at + 1
             if sub is not None and w[0] == "{":
+                _ended(w, _close(w, 0))
                 inner = _split(w[1:-1], _SP + ",")
                 v = self.cells(sub, inner, p, line, n) if inner else {}
                 if not inner:
@@ -1054,8 +1066,8 @@ class _Reader:
         return o
 
     def header(self, body, n):
-        h, ups, top = _read_head(body, n)
-        if top:
+        h, ups = _read_head(body, n)
+        if not ups or "." in ups:
             self.close()
             self.heads, self.kids, self.cited, self.root, self.stack, self.widths = {}, {}, set(), h, [], [0]
             box = [] if h.kind == "list" else {}
@@ -1071,6 +1083,7 @@ class _Reader:
             raise CompactError(f"line {n}: child list without its parent list")
         if h.path in self.heads:
             raise CompactError(f"line {n}: list declared twice: {_path(h.path) or '@'}")
+        ups = [() if q == "@" else q for q in ups if q != "."]
         for q in ups:
             self.kids.setdefault(q, {})[h.path] = h
         self.heads[h.path] = h
@@ -1200,19 +1213,18 @@ def is_tree_v2(text):
     """Le texte est-il un arbre v2 ? Sa premiere ligne en @ suffit : `@ nom=`, `@=`, ou un en-tete sans « : » (un
     en-tete v1 en a toujours un, et sa racine commence par @@)."""
     line = next((x.strip(_SP) for x in text.split("\n") if x[:1] == "@"), "")
-    m = _HEAD.fullmatch(line)
-    return line[:1] == "@" and line[1:2] in _SP + "=" or bool(m and (m[2] or m[3]))
+    return line[:1] == "@" and (line[1:2] in _SP + "=" or _start(line) is not None)
 
 
 # --- guide -----------------------------------------------------------------
 TREE_V2_DEMO = {"status": "open", "orders": [
-    {"id": "o1", "client": "Anne Roy", "total": 12.5, "ship": {"city": "Laval", "zip": "H7A"}, "currency": "CAD",
+    {"id": "o1", "client": "Anne Roy", "total": 12.5, "ship": {"city": "Laval", "zip": "H7A"}, "state": "on-time",
      "url": "https://x.io/o/o1", "lines": [{"sku": "A7", "qty": 2}, {"sku": "B1", "qty": 1}]},
-    {"id": "o2", "client": "Cote", "total": 8, "ship": {"city": "Levis", "zip": "G6V"}, "currency": "USD",
+    {"id": "o2", "client": "Cote", "total": 8, "ship": {"city": "Levis", "zip": "G6V"}, "state": "late",
      "url": "https://x.io/o/o2"},
-    {"id": "o3", "client": "Morin", "total": 4, "currency": "CAD", "url": "https://x.io/o/o3",
+    {"id": "o3", "client": "Morin", "total": 4, "state": "on-time", "url": "https://x.io/o/o3",
      "lines": [{"sku": "A7", "qty": 9}]},
-    {"id": "o4", "client": "Gagnon", "total": 31, "ship": {"city": "Gaspe", "zip": "G4X"}, "currency": "CAD",
+    {"id": "o4", "client": "Gagnon", "total": 31, "ship": {"city": "Gaspe", "zip": "G4X"}, "state": "on-time",
      "url": "https://x.io/o/o4"}]}
 _GUIDE = (
     ("", "Data in AMTHE tree format: same content as JSON, each name written once."),
@@ -1237,7 +1249,8 @@ def _features(text):
     out, children = {""}, set()
     for n, line in enumerate(text.split("\n"), 1):
         if line[:1] == "@" and line[1:2] not in _SP + "=":
-            h, ups, _ = _read_head(line.strip(), n)
+            h, ups = _read_head(line.strip(_SP), n)
+            ups = [q for q in ups if q != "."]
             out |= {"table"} | ({"object"} if any(k for _, k in h.cols) else set()) | (set() if h.kind == "list" else {"map"})
             out |= {"tag"} if children & set(ups) else set()
             out |= {"child"} if ups else set()
@@ -1249,7 +1262,7 @@ def _features(text):
             line = " ".join(_inline(v) for v, _ in h.common.values() if isinstance(v, (list, dict)))
         elif line[:1] == "@":
             out |= {"root"} if line[1:2] != "=" else set()
-        bare = re.sub(_QUOTED, '""', line)
+        bare = re.sub(r'"(?:[^"\\]|\\.)*"', '""', line)
         out |= {"inline"} if re.search("\\[|\\{[^ {}=]+=", bare) else set()
         out |= {"unknown"} if re.search("(^|[ =[{])\\?($|[] }{])", bare) else set()
     return out

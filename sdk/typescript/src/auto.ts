@@ -21,6 +21,7 @@ import {
   cell, cellIn, encodeTreeIndented, decodeTreeIndented, inline, isUnknown, parseInline, rawTokens, scalarOut, split,
   TreeIndentedError, unknown, UNKNOWN,
 } from "./tree_indented.js";
+import { decodeTreeV2, encodeTreeV2 } from "./tree_v2.js";
 import { DECODERS as FORME_DECODERS, ENCODERS as FORME_ENCODERS, FORMES, J, loads, pyEq, pyStrip, WS } from "./formes.js";
 
 type Obj = { [k: string]: Json };
@@ -547,7 +548,8 @@ export function estimateTokens(text: string): number {
 
 export const FORMS_RELATIONS = ["complet", "lignes", "tableau", "symboles"] as const;
 export const FORMS_DOCUMENT = ["arbre", "arbre_n", "arbre_ids", "objets", "strict", ...FORMES] as const;
-export type Form = (typeof FORMS_RELATIONS)[number] | (typeof FORMS_DOCUMENT)[number];
+/** « arbre2 » (l'arbre v2) n'est choisie que si `forms` la demande : un lecteur 0.2.19 ou plus ancien ne la connait pas. */
+export type Form = (typeof FORMS_RELATIONS)[number] | (typeof FORMS_DOCUMENT)[number] | "arbre2";
 export type Task = "lire" | "ecrire";
 
 /** Fiabilite mesuree (reussites, essais) de chaque forme quand un modele lit ou ecrit : voir docs/BENCHMARK_AMTHE.md. */
@@ -573,6 +575,7 @@ const ENCODE: Record<Form, (d: Json) => string> = {
   objets: encodeObjects,
   strict: encodeStrict,
   ...FORME_ENCODERS,
+  arbre2: guarded((d: Json) => encodeTreeV2(d)),
 };
 
 const DECODE: Record<string, (t: string) => Json> = {
@@ -587,6 +590,7 @@ const DECODE: Record<string, (t: string) => Json> = {
   strict: decodeStrict,
   objets_json: decodeStrict,
   ...FORME_DECODERS,
+  arbre2: guarded((t: string) => decodeTreeV2(t)),
 };
 
 const ORDER = Object.keys(ENCODE) as Form[];
@@ -700,7 +704,7 @@ export function decodeAuto(text: string, opts: { lenient?: boolean; warnings?: s
   else if (body.includes("RELATION [")) form = "complet";
   else throw err("unknown AMTHE form: '#amthe <form>' is missing");
   if (!Object.prototype.hasOwnProperty.call(DECODE, form)) throw err(`unknown AMTHE form: ${JSON.stringify(form)}`);
-  if (form === "arbre" || form === "arbre_n") {
+  if (form === "arbre" || form === "arbre_n" || form === "arbre2") {
     return guarded(decodeTreeIndented)(body, { lenient: opts.lenient, warnings: opts.warnings });
   }
   return DECODE[form](body);
