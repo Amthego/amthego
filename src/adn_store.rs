@@ -400,7 +400,7 @@ pub struct AdnStore {
 /// lue en debut de message (`registry_changed`, la meme requete qu'avant).
 /// Une lecture n'est servie de la memoire que si :
 /// - la version de sa table est celle lue en debut de message ;
-/// - cette version a ete lue il y a moins d'une seconde ;
+/// - cette version a ete lue il y a moins de 250 ms ;
 /// - ce processus n'a rien ecrit dans ces tables depuis (`db::touched`).
 ///
 /// Sinon, relue dans la base, comme avant.
@@ -878,6 +878,12 @@ impl AdnStore {
                 receipt_hash TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_receipts_request ON execution_receipts(agent, request_id);
+            CREATE TABLE IF NOT EXISTS step_claims (
+                agent TEXT NOT NULL,
+                request_id TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                PRIMARY KEY (agent, request_id)
+            );
             CREATE TABLE IF NOT EXISTS ledger_entries (
                 source TEXT NOT NULL,
                 ledger_ref TEXT NOT NULL,
@@ -3724,6 +3730,14 @@ impl AdnStore {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![audit_hash, agent, action, agent_key, expires_at, policy_hash, amount, mandate, request_id, sig_sha256, args_b64],
         )?;
+        // Le jeton prend le relais de la reservation (`claim_step`) : un recu
+        // `failed` rouvre l'etape tout de suite, sans attendre son echeance.
+        if let Some(rid) = request_id {
+            self.conn.execute(
+                "DELETE FROM step_claims WHERE agent = ?1 AND request_id = ?2",
+                params![agent, rid],
+            )?;
+        }
         Ok(())
     }
 
@@ -3842,6 +3856,60 @@ impl AdnStore {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })
             .optional()
+    }
+
+    /// Reserve l'etape (agent, request_id) DANS la transaction d'ecriture
+    /// (red team 2026-12-28). Les controles d'idempotence du debut du message
+    /// (`receipt_for_request`, `open_step`) se font hors de cette transaction,
+    /// et le jeton n'est inscrit qu'apres : des demandes simultanees du meme
+    /// request_id passaient toutes ces controles et recevaient chacune un
+    /// jeton. Ici, sous le verrou d'ecriture de la base (donc aussi contre un
+    /// autre serveur), on refait ces controles et on prend l'etape jusqu'a
+    /// `until` ; `record_issued_token_signed` la rend au jeton.
+    /// `Some(raison)` : etape deja prise ou close, refus.
+    pub fn claim_step(
+        &self,
+        agent: &str,
+        request_id: &str,
+        now: i64,
+        until: i64,
+        grace: i64,
+    ) -> Result<Option<&'static str>, rusqlite::Error> {
+        if let Some(r) = self.receipt_for_request(agent, request_id)? {
+            return Ok(Some(if r.status == "ok" {
+                "already_executed"
+            } else {
+                "execution_unknown"
+            }));
+        }
+        if let Some((_, exp, used)) = self.open_step(agent, request_id)? {
+            if used.is_some() {
+                return Ok(Some("execution_unconfirmed"));
+            }
+            if exp.saturating_add(grace) >= now {
+                return Ok(Some("token_outstanding"));
+            }
+        }
+        let held: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT expires_at FROM step_claims WHERE agent = ?1 AND request_id = ?2",
+                params![agent, request_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if held.is_some_and(|h| h >= now) {
+            return Ok(Some("token_outstanding"));
+        }
+        self.conn.execute(
+            "DELETE FROM step_claims WHERE (agent = ?1 AND request_id = ?2) OR expires_at < ?3",
+            params![agent, request_id, now - 86_400],
+        )?;
+        self.conn.execute(
+            "INSERT INTO step_claims (agent, request_id, expires_at) VALUES (?1, ?2, ?3)",
+            params![agent, request_id, until],
+        )?;
+        Ok(None)
     }
 
     /// Un recu `failed` existe-t-il pour ce request_id (preuve a usage unique liberee) ?
@@ -7115,6 +7183,69 @@ mod tests {
             .unwrap();
         assert_eq!(n, 4);
         drop(s);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    /// Red team 4 (2026-12-28) : l'etape prise dans la transaction refuse la
+    /// seconde demande avant que le jeton soit inscrit ; le jeton reprend
+    /// l'etape, et un recu `failed` la rouvre tout de suite.
+    #[test]
+    fn claim_step_holds_the_step_until_the_token_takes_over() {
+        let tmp = std::env::temp_dir().join(format!("amthe_test_claim_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let s = AdnStore::open(tmp.to_str().unwrap()).unwrap();
+        let (now, until, grace) = (1_000, 1_065, 5);
+        assert_eq!(s.claim_step("bot", "r1", now, until, grace).unwrap(), None);
+        assert_eq!(
+            s.claim_step("bot", "r1", now + 1, until, grace).unwrap(),
+            Some("token_outstanding")
+        );
+        // Autre agent, autre etape : libres.
+        assert_eq!(s.claim_step("bot2", "r1", now, until, grace).unwrap(), None);
+        assert_eq!(s.claim_step("bot", "r2", now, until, grace).unwrap(), None);
+        // Le jeton est inscrit : il prend le relais.
+        s.record_issued_token_signed(
+            "sha256:aa",
+            "bot",
+            "payer",
+            None,
+            now + 60,
+            None,
+            None,
+            None,
+            Some("r1"),
+            "x",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            s.claim_step("bot", "r1", now + 2, until, grace).unwrap(),
+            Some("token_outstanding")
+        );
+        // Recu `failed` : l'etape se rouvre aussitot.
+        s.record_receipt(
+            "sha256:aa",
+            "bot",
+            "payer",
+            Some("r1"),
+            "gate",
+            "failed",
+            None,
+            None,
+            now + 3,
+            "h",
+        )
+        .unwrap();
+        assert_eq!(
+            s.claim_step("bot", "r1", now + 4, until, grace).unwrap(),
+            None
+        );
+        // Reservation echue (jeton jamais inscrit) : reprise possible.
+        assert_eq!(
+            s.claim_step("bot", "r2", until + 1, until + 66, grace)
+                .unwrap(),
+            None
+        );
         let _ = std::fs::remove_file(&tmp);
     }
 

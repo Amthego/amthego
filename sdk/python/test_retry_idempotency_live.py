@@ -186,3 +186,34 @@ def test_step_memory_validation():
     from amthe_guard import AmtheGuard
     with pytest.raises(ValueError):
         AmtheGuard("00" * 32, step_memory=-1)
+
+
+def test_concurrent_retries_of_one_step_get_one_token(env):
+    """Red team 2026-12-28 : douze demandes SIMULTANEES du meme request_id.
+    Les controles d'idempotence se faisaient hors de la transaction
+    d'ecriture et le jeton etait inscrit apres : jusqu'a 5 jetons pour la
+    meme etape, donc 5 paiements avec des gardes distincts. Maintenant
+    l'etape est prise sous le verrou d'ecriture : un seul jeton."""
+    import threading
+    m, key, make, bot_allowed, port = env
+    bot = bot_allowed("pay_invoice")
+    for trial in range(4):
+        rid = f"RACE-{trial}"
+        n = 12
+        barrier, ok, denied = threading.Barrier(n), [], []
+
+        def go():
+            barrier.wait()
+            try:
+                with redirect_stdout(io.StringIO()):
+                    ok.append(bot.authorize("pay_invoice", amount=499, request_id=rid))
+            except m.ActionDenied as e:
+                denied.append(e.reason)
+
+        threads = [threading.Thread(target=go) for _ in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert len(ok) == 1, (rid, len(ok))
+        assert set(denied) == {"token_outstanding"} and len(denied) == n - 1
