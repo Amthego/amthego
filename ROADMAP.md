@@ -898,6 +898,23 @@ Mesurées ou constatées dans ce dépôt ; à corriger ou à assumer.
     données.
   - Conseil juridique et fiscal à prendre auprès d'un professionnel.
 
+## Arbre Amthe v2 (2027-01-02, `docs/AMTHE_ARBRE_V2_SPEC.md`)
+
+Le but : les mêmes données en moins de tokens, sans rien perdre, pour ce
+qu'un programme écrit et qu'un modèle lit. Mesures et limites :
+`docs/BENCHMARK_ARBRE_V2.md`.
+
+- **Fait :** le format, en Python, TypeScript, Go et Java (mêmes textes,
+  mêmes refus), la commande `amthe tree --v2`, le proxy MCP
+  (`--compact-level`), le banc de mesure contre onze autres formats.
+- **Décidé par les mesures :** pas de délimiteur `|`, pas d'identifiants
+  coupés, pas de dates relatives, pas de dictionnaire (peu ou pas de gain,
+  ou lecture moins bonne) ; une valeur commune est devant les colonnes et
+  sans exception.
+- **Reste :** la lecture par de grands modèles (il faut une clé d'API ou des
+  lecteurs humains) ; l'écriture par un modèle ; en faire le format par
+  défaut du proxy, quand les lecteurs à jour seront répandus.
+
 ## Écrire sous un budget de sortie fixe (2026-11-29, `scripts/writing_budget_benchmark.py`)
 
 - Question d'Olivier : écrire moins de jetons laisse-t-il plus de puissance

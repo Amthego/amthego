@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -1756,7 +1757,6 @@ public final class TreeV2 {
         {"map", "`@name{N} key a`: N entries, each line starts with its key."},
         {"child", "`@name[N]^parent`: child list, indented under its parent."},
         {"tag", "`name>`: line of the list name."},
-        {"common", "`c=v` on an `@` line: every item has it."},
         {"except", "`c=v` on an `@` line: every item has it, unless its line says `c=...`."},
         {"model", "`{id}` there: the item's id."},
         {"parent", "`{^id}` there: the parent's id."},
@@ -1765,23 +1765,21 @@ public final class TreeV2 {
         {"unknown", "`?`: unknown."}};
 
     private static final Pattern GONE = Pattern.compile("(^|[ ={])-(\\z|[ }])");
-    private static final Pattern EXTRA = Pattern.compile("(^| )[^ {}=]+=");
-    private static final Pattern INLINE = Pattern.compile("\\[|\\{[^ {}=]+=");
+    private static final Pattern EXTRA = Pattern.compile("(?:^| )([^ {}=]+)=");
     private static final Pattern UNK = Pattern.compile("(^|[ =\\[{])\\?(\\z|[\\] }{])");
 
-    /** The writings a tree uses. */
+    /**
+     * The writings of a tree that need an explanation. The others (columns, name=value, lists...) are read better
+     * without one: measured on small models, docs/BENCHMARK_ARBRE_V2.md.
+     */
     private static Set<String> features(String text) {
-        Set<String> out = new HashSet<>(List.of("")), parents = new HashSet<>();
+        Set<String> out = new HashSet<>(List.of("")), parents = new HashSet<>(), given = new HashSet<>();
         String[] lines = text.split("\n", -1);
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
-            if (line.startsWith("@") && (gap(line, 1) || line.charAt(1) == '=')) {
-                if (gap(line, 1)) out.add("root");
-            } else if (line.startsWith("@")) {
+            boolean row = !line.startsWith("@");
+            if (!row && !gap(line, 1) && line.charAt(1) != '=') {
                 Head h = new Head(trim(line), i + 1);
-                out.add("table");
-                if (!h.kind.equals("list")) out.add("map");
-                if (!h.given.isEmpty() || !h.parts.isEmpty()) out.add("common");
                 if (!h.parts.isEmpty()) out.add("part");
                 for (Column c : h.cols) if (c.kids != null) out.add("object");
                 for (String u : h.ups) {
@@ -1791,19 +1789,23 @@ public final class TreeV2 {
                 }
                 parents.addAll(h.ups);
                 for (Rule r : h.models) {
+                    given.add(withoutTexts(name(r.path.get(r.path.size() - 1))));
                     for (Part x : r.parts) if (x.kind != 't') out.add(x.kind == '^' ? "parent" : "model");
                 }
                 List<String> values = new ArrayList<>();
-                for (Rule r : h.common) if (r.value instanceof List || r.value instanceof Map) values.add(inline(r.value));
+                for (Rule r : h.common) {
+                    given.add(withoutTexts(name(r.path.get(r.path.size() - 1))));
+                    if (r.value instanceof List || r.value instanceof Map) values.add(inline(r.value));
+                }
                 line = String.join(" ", values);
             }
             line = withoutTexts(line);
-            if (!lines[i].startsWith("@") && GONE.matcher(line).find()) out.add("missing");
-            if (!lines[i].startsWith("@") && EXTRA.matcher(line).find()) out.add("named");
-            if (INLINE.matcher(line).find()) out.add("inline");
+            if (row && GONE.matcher(line).find()) out.add("missing");
             if (UNK.matcher(line).find()) out.add("unknown");
+            for (Matcher m = EXTRA.matcher(line); row && m.find(); ) { // this row may contradict the header
+                if (given.contains(m.group(1).substring(m.group(1).lastIndexOf('.') + 1))) out.add("except");
+            }
         }
-        if (out.contains("named") && out.remove("common")) out.add("except"); // a row may then contradict the header
         return out;
     }
 
@@ -1828,13 +1830,13 @@ public final class TreeV2 {
     }
 
     /**
-     * The instruction for a model that READS an Amthe tree, version 2: only the rules the text uses
-     * (30 to 210 tokens). Without a text (null): all the rules, and a demonstration.
+     * The instruction for a model that READS an Amthe tree, version 2: one sentence, and only the rules of the text
+     * that cannot be guessed. Without a text (null): all the rules, and a demonstration.
      */
     public static String guide(String text) {
         Set<String> used = text == null ? null : features(text);
         List<String> out = new ArrayList<>();
-        for (String[] g : GUIDE) if (used == null ? !g[0].equals("common") : used.contains(g[0])) out.add(g[1]);
+        for (String[] g : GUIDE) if (used == null || used.contains(g[0])) out.add(g[1]);
         if (used == null) out.add("Example, " + DEMO + " is written:\n" + encode(Tree.parseJson(DEMO)));
         return String.join("\n", out);
     }

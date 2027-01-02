@@ -5,18 +5,19 @@ tapé à la main. Le format : [AMTHE_ARBRE_V2_SPEC.md](AMTHE_ARBRE_V2_SPEC.md).
 
 ## En bref
 
-25 vrais documents gardés de côté, mesurés une seule fois, avec la version finale. Moyenne par document, en tokens OpenAI
-(o200k) ; plus petit = mieux.
+25 vrais documents gardés de côté, mesurés une seule fois, avec la version finale du format. Moyenne par document, en tokens
+OpenAI (o200k) ; plus petit = mieux. La consigne a été raccourcie ensuite, d'après le banc de lecture : seule la colonne
+« Consigne comprise » a été recalculée.
 
 | Format | % du JSON compact | Consigne comprise | Relus à l'identique |
 |---|---|---|---|
 | PLOON | 52,4 | — | 0/25 |
-| **v2 `max`** | 69,4 | 77,2 | 25/25 |
-| **v2 `columns`** | 72,1 | 79,2 | 25/25 |
+| **v2 `max`** | 69,4 | 71,7 | 25/25 |
+| **v2 `columns`** | 72,1 | 73,9 | 25/25 |
 | ZON | 80,0 | — | 14/25 |
 | TRON | 82,9 | — | 25/25 |
 | Tauq | 84,2 | — | non vérifié |
-| **v2 `names`** | 84,8 | 91,3 | 25/25 |
+| **v2 `names`** | 84,8 | 86,2 | 25/25 |
 | Amthe v1 | 85,1 | 105,8 | 25/25 |
 | GCF | 90,1 | — | non vérifié |
 | PAKT | 94,9 | — | 22/25 |
@@ -33,8 +34,8 @@ tapé à la main. Le format : [AMTHE_ARBRE_V2_SPEC.md](AMTHE_ARBRE_V2_SPEC.md).
   de paramètres : JSON 90 % ± 9 de bonnes réponses, `names` 79 % ± 11, TOON 75 % ± 12, v1 65 % ± 14, `columns` 65 % ± 14,
   `max` 46 % ± 14.
 - **Aucun grand modèle n'a été testé.** Ce banc compare des façons d'écrire ; il ne dit pas ce qu'un grand modèle en lit.
-- **Consigne** : de 33 à 179 tokens, selon les règles employées. Avec elle, le gain moyen de `columns` tombe à 21 %,
-  et 4 documents sur 25 (`carte_tiled`, `npm_axios`, `npm_lodash`, `wd_adams`) deviennent plus longs que le JSON. Donnée une
+- **Consigne** : de 9 à 99 tokens, selon les règles employées. Avec elle, le gain moyen de `columns` tombe à 26 %,
+  et 0 documents sur 25 deviennent plus longs que le JSON. Donnée une
   fois pour plusieurs documents, elle ne compte plus. Ces petits modèles lisent d'ailleurs presque aussi bien sans elle :
   62 % ± 14.
 
@@ -102,31 +103,31 @@ seule raison.
 
 | Document | JSON compact | TOON | TRON | CSV | v1 | **v2 `names`** | **v2 `columns`** | **v2 `max`** | consigne `columns` |
 |---|---|---|---|---|---|---|---|---|---|
-| `voitures` | 2286 | 1217 | 1267 | 1172 | 1211 | 1715 | 1207 | 1053 | 33 |
-| `manchots` | 2059 | 914 | 1003 | 859 | 1888 | 1701 | 750 | 750 | 49 |
-| `vols` | 1875 | 1330 | 1382 | 1206 | 1260 | 1459 | 1256 | 964 | 33 |
-| `orge` | 1213 | 838 | 871 | 734 | 694 | 755 | 543 | 543 | 49 |
-| `chomage` | 2047 | 1508 | 1557 | 1453 | 1457 | 1600 | 1355 | 1014 | 49 |
-| `personnes` | 2805 | 3050 | 2136 | — | 2127 | 2140 | 1897 | 1854 | 84 |
-| `pays` | 3996 | 3623 | 2862 | — | 3422 | 3096 | 2765 | 2757 | 160 |
-| `jenkins` | 3371 | 3712 | 2912 | — | 3304 | 2614 | 2329 | 2057 | 126 |
-| `gsoc` | 6263 | 5869 | 5933 | — | 6218 | 6093 | 5735 | 5670 | 90 |
-| `instruments` | 2798 | 3422 | 1233 | — | 1642 | 2345 | 1013 | 1013 | 75 |
-| `npm_koa` | 20708 | 17949 | 18199 | — | 19931 | 18645 | 17088 | 16946 | 179 |
-| `pypi_numpy` | 3651 | 3160 | 3205 | — | 3160 | 3354 | 2508 | 2189 | 106 |
-| `gltf_robot` | 5019 | 5740 | 3834 | — | 4458 | 4519 | 3973 | 3967 | 115 |
-| `carte_tiled` | 3338 | 3374 | 3338 | — | 3318 | 3314 | 3312 | 3312 | 58 |
-| `package_react` | 2368 | 2579 | 2368 | — | 2284 | 2272 | 2272 | 2272 | 34 |
-| `eslint` | 2121 | 2332 | 2113 | — | 2006 | 2059 | 2059 | 2059 | 34 |
-| `datapackage` | 1342 | 1407 | 1299 | — | 1261 | 1223 | 1106 | 1106 | 179 |
-| `crates_tokio` | 2545 | 2733 | 2208 | — | 2223 | 1967 | 664 | 619 | 113 |
-| `crates_rand` | 1106 | 1283 | 898 | — | 917 | 877 | 771 | 748 | 95 |
-| `npm_axios` | 418 | 453 | 418 | — | 389 | 380 | 380 | 380 | 58 |
-| `npm_express` | 553 | 575 | 548 | — | 499 | 486 | 486 | 485 | 58 |
-| `npm_lodash` | 211 | 215 | 210 | — | 192 | 186 | 186 | 186 | 58 |
-| `pypi_django` | 932 | 863 | 824 | — | 842 | 808 | 750 | 747 | 115 |
-| `pypi_requests` | 919 | 847 | 811 | — | 835 | 808 | 750 | 719 | 115 |
-| `wd_adams` | 386 | 431 | 317 | — | 341 | 300 | 273 | 273 | 147 |
+| `voitures` | 2286 | 1217 | 1267 | 1172 | 1211 | 1715 | 1207 | 1053 | 9 |
+| `manchots` | 2059 | 914 | 1003 | 859 | 1888 | 1701 | 750 | 750 | 9 |
+| `vols` | 1875 | 1330 | 1382 | 1206 | 1260 | 1459 | 1256 | 964 | 9 |
+| `orge` | 1213 | 838 | 871 | 734 | 694 | 755 | 543 | 543 | 9 |
+| `chomage` | 2047 | 1508 | 1557 | 1453 | 1457 | 1600 | 1355 | 1014 | 9 |
+| `personnes` | 2805 | 3050 | 2136 | — | 2127 | 2140 | 1897 | 1854 | 35 |
+| `pays` | 3996 | 3623 | 2862 | — | 3422 | 3096 | 2765 | 2757 | 64 |
+| `jenkins` | 3371 | 3712 | 2912 | — | 3304 | 2614 | 2329 | 2057 | 42 |
+| `gsoc` | 6263 | 5869 | 5933 | — | 6218 | 6093 | 5735 | 5670 | 31 |
+| `instruments` | 2798 | 3422 | 1233 | — | 1642 | 2345 | 1013 | 1013 | 35 |
+| `npm_koa` | 20708 | 17949 | 18199 | — | 19931 | 18645 | 17088 | 16946 | 99 |
+| `pypi_numpy` | 3651 | 3160 | 3205 | — | 3160 | 3354 | 2508 | 2189 | 41 |
+| `gltf_robot` | 5019 | 5740 | 3834 | — | 4458 | 4519 | 3973 | 3967 | 38 |
+| `carte_tiled` | 3338 | 3374 | 3338 | — | 3318 | 3314 | 3312 | 3312 | 9 |
+| `package_react` | 2368 | 2579 | 2368 | — | 2284 | 2272 | 2272 | 2272 | 9 |
+| `eslint` | 2121 | 2332 | 2113 | — | 2006 | 2059 | 2059 | 2059 | 9 |
+| `datapackage` | 1342 | 1407 | 1299 | — | 1261 | 1223 | 1106 | 1106 | 74 |
+| `crates_tokio` | 2545 | 2733 | 2208 | — | 2223 | 1967 | 664 | 619 | 48 |
+| `crates_rand` | 1106 | 1283 | 898 | — | 917 | 877 | 771 | 748 | 9 |
+| `npm_axios` | 418 | 453 | 418 | — | 389 | 380 | 380 | 380 | 9 |
+| `npm_express` | 553 | 575 | 548 | — | 499 | 486 | 486 | 485 | 9 |
+| `npm_lodash` | 211 | 215 | 210 | — | 192 | 186 | 186 | 186 | 9 |
+| `pypi_django` | 932 | 863 | 824 | — | 842 | 808 | 750 | 747 | 31 |
+| `pypi_requests` | 919 | 847 | 811 | — | 835 | 808 | 750 | 719 | 31 |
+| `wd_adams` | 386 | 431 | 317 | — | 341 | 300 | 273 | 273 | 42 |
 
 `columns` est le plus court des formats relus à l'identique partout sur 23 documents sur 25 ; CSV fait mieux que lui sur
 3 des 8 tableaux simples des deux jeux. Les plus gros gains de `columns` : `crates_tokio` (−74 %), `instruments` (−64 %), `manchots` (−64 %), `orge` (−55 %). Les plus petits :

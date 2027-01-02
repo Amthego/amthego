@@ -1245,7 +1245,6 @@ _GUIDE = (
     ("map", "`@name{N} key a`: N entries, each line starts with its key."),
     ("child", "`@name[N]^parent`: child list, indented under its parent."),
     ("tag", "`name>`: line of the list name."),
-    ("common", "`c=v` on an `@` line: every item has it."),
     ("except", "`c=v` on an `@` line: every item has it, unless its line says `c=...`."),
     ("model", "`{id}` there: the item's id."),
     ("parent", "`{^id}` there: the parent's id."),
@@ -1255,37 +1254,33 @@ _GUIDE = (
 
 
 def _features(text):
-    """Ecritures qu'un arbre v2 emploie."""
-    out, children = {""}, set()
+    """Ecritures d'un arbre v2 qu'il faut expliquer. Les autres (colonnes, `nom=valeur`, listes...) se lisent mieux sans
+    explication : mesure sur de petits modeles, docs/BENCHMARK_ARBRE_V2.md."""
+    out, parents, given = {""}, set(), set()
     for n, line in enumerate(text.split("\n"), 1):
         row = line[:1] != "@"
         if not row and line[1:2] not in _SP + "=":
             h, ups = _read_head(line.strip(_SP), n)
-            ups = [q for q in ups if q != "."]
-            out |= {"table"} | ({"object"} if any(k for _, k in h.cols) else set()) | (set() if h.kind == "list" else {"map"})
-            out |= {"tag"} if children & set(ups) else set()
-            out |= {"child"} if ups else set()
-            children |= set(ups)
-            out |= {"common"} if h.common or h.models or h.parts else set()
-            out |= {"part"} if h.parts else set()
+            ups = {q for q in ups if q != "."}
+            out |= {"object"} if any(k for _, k in h.cols) else set()
+            out |= ({"child"} if ups else set()) | ({"tag"} if parents & ups else set()) | ({"part"} if h.parts else set())
+            parents |= ups
             for parts, _ in h.models.values():
                 out |= {"parent" if x[0] else "model" for x in parts if not isinstance(x, str)}
+            given |= {re.sub('^".*', '""', _name(p[-1])) for p in (*h.common, *h.models)}
             line = " ".join(_inline(v) for v, _ in h.common.values() if isinstance(v, (list, dict)))
-        elif not row:
-            out |= {"root"} if line[1:2] != "=" else set()
         bare = re.sub(r'"(?:[^"\\]|\\.)*"', '""', line)
         out |= {"missing"} if row and re.search("(^|[ ={])-($|[ }])", bare) else set()
-        out |= {"named"} if row and re.search("(^| )[^ {}=]+=", bare) else set()
-        out |= {"inline"} if re.search("\\[|\\{[^ {}=]+=", bare) else set()
+        out |= {"except"} if row and given & {x.split(".")[-1] for x in re.findall("(?:^| )([^ {}=]+)=", bare)} else set()
         out |= {"unknown"} if re.search("(^|[ =[{])\\?($|[] }{])", bare) else set()
-    return out - {"common"} | {"except"} if {"common", "named"} <= out else out
+    return out
 
 
 def tree_v2_guide(text=None):
-    """Consigne pour un modele qui LIT un arbre v2 : seulement les regles que `text` emploie (30 a 210 tokens). Sans
-    texte : toutes les regles, et une demonstration."""
-    used = {k for k, _ in _GUIDE} - {"common"} if text is None else _features(text)
-    out = [x for k, x in _GUIDE if k in used]
+    """Consigne pour un modele qui LIT un arbre v2 : une phrase, et seulement les regles de `text` qui ne se devinent
+    pas. Sans texte : toutes les regles, et une demonstration."""
+    used = None if text is None else _features(text)
+    out = [x for k, x in _GUIDE if used is None or k in used]
     if text is None:
         out.append("Example, " + json.dumps(TREE_V2_DEMO, separators=(",", ":")) + " is written:\n" + encode_tree_v2(TREE_V2_DEMO))
     return "\n".join(out)

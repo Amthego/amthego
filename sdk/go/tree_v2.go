@@ -77,8 +77,7 @@ var (
 	reV2Named  = regexp.MustCompile(`^[^` + v2Gap + `"\[\]{}^=,:>]+=`)    // "name=..."
 	reV2Quoted = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)                  // for the guide
 	reV2Gone   = regexp.MustCompile(`(^|[ ={])-($|[ }])`)                 // for the guide
-	reV2Extra  = regexp.MustCompile(`(^| )[^ {}=]+=`)                     // for the guide
-	reV2Inline = regexp.MustCompile(`\[|\{[^ {}=]+=`)                     // for the guide
+	reV2Extra  = regexp.MustCompile(`(?:^| )([^ {}=]+)=`)                 // for the guide
 	reV2Unk    = regexp.MustCompile(`(^|[ =[{])\?($|[\] }{])`)            // for the guide
 )
 
@@ -2484,7 +2483,6 @@ var v2Guide = []struct{ use, text string }{
 	{"map", "`@name{N} key a`: N entries, each line starts with its key."},
 	{"child", "`@name[N]^parent`: child list, indented under its parent."},
 	{"tag", "`name>`: line of the list name."},
-	{"common", "`c=v` on an `@` line: every item has it."},
 	{"except", "`c=v` on an `@` line: every item has it, unless its line says `c=...`."},
 	{"model", "`{id}` there: the item's id."},
 	{"parent", "`{^id}` there: the parent's id."},
@@ -2493,18 +2491,14 @@ var v2Guide = []struct{ use, text string }{
 	{"unknown", "`?`: unknown."},
 }
 
-// v2Features gives the writings a tree uses.
+// v2Features gives the writings of a tree that need an explanation. The others (columns, name=value, lists...) are read
+// better without one: measured on small models, docs/BENCHMARK_ARBRE_V2.md.
 func v2Features(text string) map[string]bool {
-	out, parents := map[string]bool{"": true}, map[string]bool{}
+	out, parents, given := map[string]bool{"": true}, map[string]bool{}, map[string]bool{}
 	for i, line := range strings.Split(text, "\n") {
 		row := !strings.HasPrefix(line, "@")
-		if !row && (v2AtGap(line, 1) || line[1] == '=') {
-			out["root"] = out["root"] || v2AtGap(line, 1)
-		} else if !row {
+		if !row && !v2AtGap(line, 1) && line[1] != '=' {
 			h, ups := v2ReadHead(strings.Trim(line, v2Space), i+1)
-			out["table"] = true
-			out["map"] = out["map"] || h.kind != "list"
-			out["common"] = out["common"] || len(h.given)+len(h.parts) > 0
 			out["part"] = out["part"] || len(h.parts) > 0
 			for _, c := range h.cols {
 				out["object"] = out["object"] || c.object
@@ -2522,6 +2516,9 @@ func v2Features(text string) map[string]bool {
 					out["parent"] = out["parent"] || x.kind == '^'
 				}
 			}
+			for _, r := range append(append([]*v2Rule{}, h.common...), h.models...) {
+				given[reV2Quoted.ReplaceAllString(v2Name(r.path[len(r.path)-1]), `""`)] = true
+			}
 			var values []string
 			for _, r := range h.common {
 				switch r.value.(type) {
@@ -2533,17 +2530,18 @@ func v2Features(text string) map[string]bool {
 		}
 		line = reV2Quoted.ReplaceAllString(line, `""`)
 		out["missing"] = out["missing"] || row && reV2Gone.MatchString(line)
-		out["named"] = out["named"] || row && reV2Extra.MatchString(line)
-		out["inline"] = out["inline"] || reV2Inline.MatchString(line)
 		out["unknown"] = out["unknown"] || reV2Unk.MatchString(line)
+		if row {
+			for _, m := range reV2Extra.FindAllStringSubmatch(line, -1) { // this row may contradict the header
+				out["except"] = out["except"] || given[m[1][strings.LastIndex(m[1], ".")+1:]]
+			}
+		}
 	}
-	out["except"] = out["common"] && out["named"] // a row may then contradict the header
-	out["common"] = out["common"] && !out["named"]
 	return out
 }
 
-// TreeV2Guide is the instruction for a model that READS an Amthe tree, version 2: only the rules the text uses (30 to
-// 210 tokens). Without a text (""): all the rules, and a demonstration.
+// TreeV2Guide is the instruction for a model that READS an Amthe tree, version 2: one sentence, and only the rules of the
+// text that cannot be guessed. Without a text (""): all the rules, and a demonstration.
 func TreeV2Guide(text string) (guide string, err error) {
 	defer v2Catch(&err)
 	var used map[string]bool
@@ -2552,7 +2550,7 @@ func TreeV2Guide(text string) (guide string, err error) {
 	}
 	var out []string
 	for _, g := range v2Guide {
-		if used == nil && g.use != "common" || used[g.use] {
+		if used == nil || used[g.use] {
 			out = append(out, g.text)
 		}
 	}

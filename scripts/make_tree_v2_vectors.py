@@ -91,8 +91,13 @@ def main():
             if lenient:
                 v["lenient"], v["warnings"] = lenient
             decode.append(v)
-    guide = [{"text": None, "guide": t2.tree_v2_guide()}]
-    guide += [{"text": e["max"], "guide": t2.tree_v2_guide(e["max"])} for e in encode[:60]]
+    guide, seen = [{"text": None, "guide": t2.tree_v2_guide()}], set()
+    for i, e in enumerate(encode):                                       # les premiers, puis chaque autre choix de regles
+        for level in t2.LEVELS:
+            said = t2.tree_v2_guide(e[level])
+            if said not in seen or i < 60 and level == "max":
+                guide.append({"text": e[level], "guide": said})
+            seen.add(said)
 
     rows = [f'"{k}":[\n' + ",\n".join(json.dumps(v, ensure_ascii=False, separators=(",", ":")) for v in part) + "\n]"
             for k, part in (("encode", encode), ("decode", decode), ("guide", guide))]

@@ -300,9 +300,9 @@ commune, modèle, partie) avec une estimation de tokens indépendante du modèle
 
 Tout autre rédacteur est libre de ses choix : un texte est valide dès que la lecture stricte l'accepte.
 
-**Consigne.** `tree_v2_guide(texte)` donne les seules règles que le texte emploie, en anglais : de 30 à 210 tokens. À
-mettre devant les données. Sur un petit document elle peut coûter autant que le format fait gagner ; donnée une fois
-pour plusieurs documents, elle ne compte plus.
+**Consigne.** `tree_v2_guide(texte)` donne une phrase, et les seules règles du texte qui ne se devinent pas, en
+anglais : de 9 à 115 tokens. À mettre devant les données. Sur un petit document elle peut coûter autant que le format
+fait gagner ; donnée une fois pour plusieurs documents, elle ne compte plus.
 
 ## 10. Avec la v1
 

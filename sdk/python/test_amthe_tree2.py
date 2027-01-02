@@ -167,7 +167,7 @@ def test_the_mcp_proxy_writes_it_with_only_the_rules_it_uses():
     out, saved = compact_result({"content": [{"type": "text", "text": x} for x in texts]}, level="columns")
     legend, tree = out["content"][0]["text"].split("\n", 1)
     assert same(decode_tree_v2(tree), data) and tree.startswith("@orders[12] url=https://x.io/orders/{id} id n\n")
-    assert legend == "[" + " ".join(x for k, x in t2._GUIDE if k in ("", "table", "common", "model")) + "]"
+    assert legend == "[" + " ".join(x for k, x in t2._GUIDE if k in ("", "model")) + "]"
     assert saved == len(texts[0]) - len(legend) - 1 - len(tree) and [x["text"] for x in out["content"][1:]] == texts[1:]
 
 
@@ -388,21 +388,25 @@ def test_only_json_is_written():
         encode_tree_v2({}, "turbo")
 
 
-def test_the_guide_explains_only_what_the_text_uses():
+def test_the_guide_explains_only_what_cannot_be_guessed():
+    """Une consigne plus longue coute des tokens et fait moins bien lire (docs/BENCHMARK_ARBRE_V2.md)."""
     def rules(x, level="columns"):
         said = tree_v2_guide(encode_tree_v2(x, level)).split("\n")
         assert said == [text for _, text in t2._GUIDE if text in said]
         return " ".join(k for k, text in t2._GUIDE if k and text in said)
-    assert rules(5) == rules({}) == ""
-    assert rules([{"a": 1, "b": 2}, {"a": 3, "b": 4}]) == "table"
-    assert rules([{"a": "-", "b": "x=1"}, {"a": "c - d", "b": "{y=2} ? [3]"}]) == "table"          # des textes, pas des regles
-    assert rules([{"a": 1, "b": 2}, {"a": 3}, {"a": 5, "b": 6}, {"a": 5, "b": 7}]) == "table missing"
-    assert rules(ORDERS) == "root table missing object common model"
-    assert rules(ORDERS, "names") == "root table named except model inline"           # une ligne peut contredire l'en-tete
-    assert rules(t2.TREE_V2_DEMO) == "root table missing named object child except model"
-    assert rules({"m": {k: {"at": f"2026-11-{n}T00:00:00Z", "b": [1]} for k, n in zip("wxyz", (12, 15, 17, 28))}}, "max") == "table map common part inline"
+    assert rules(5) == rules({}) == rules([{"a": 1, "b": 2}, {"a": 3, "b": 4}]) == ""
+    assert rules([{"a": "-", "b": "x=1"}, {"a": "c - d", "b": "{y=2} ? [3]"}]) == ""                # des textes, pas des regles
+    assert rules([{"a": 1, "b": 2}, {"a": 3}, {"a": 5, "b": 6}, {"a": 5, "b": 7}]) == "missing"
+    assert rules(ORDERS) == "missing object model"
+    assert rules(ORDERS, "names") == "model"
+    assert rules(t2.TREE_V2_DEMO) == "missing object child model"
+    assert rules({"m": {k: {"at": f"2026-11-{n}T00:00:00Z", "b": [1]} for k, n in zip("wxyz", (12, 15, 17, 28))}}, "max") == "part"
+    page = [{"id": f"p{i}", "u r": {"l": f"https://x.io/p{i}"}, "n": i} for i in range(5)]
+    assert rules(page) == "model"
+    assert rules(page[:4] + [{**page[4], "u r": {"l": "-"}}]) == "except model"                      # une ligne contredit l'en-tete
+    assert rules(page[:4] + [{**page[4], "l2": 1}]) == "model"                                       # celle-ci ajoute un champ
     demo = tree_v2_guide()
-    assert [text for _, text in t2._GUIDE if text in demo.split("\n")] == [text for k, text in t2._GUIDE if k != "common"]
+    assert [text for _, text in t2._GUIDE if text in demo.split("\n")] == [text for _, text in t2._GUIDE]
     assert json.dumps(t2.TREE_V2_DEMO, separators=(",", ":")) in demo
     assert same(decode_tree_v2(demo[demo.index("is written:\n") + 12:]), t2.TREE_V2_DEMO)
 

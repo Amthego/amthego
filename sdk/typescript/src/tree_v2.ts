@@ -1386,7 +1386,6 @@ const GUIDE: readonly (readonly [string, string])[] = [
   ["map", "`@name{N} key a`: N entries, each line starts with its key."],
   ["child", "`@name[N]^parent`: child list, indented under its parent."],
   ["tag", "`name>`: line of the list name."],
-  ["common", "`c=v` on an `@` line: every item has it."],
   ["except", "`c=v` on an `@` line: every item has it, unless its line says `c=...`."],
   ["model", "`{id}` there: the item's id."],
   ["parent", "`{^id}` there: the parent's id."],
@@ -1395,43 +1394,40 @@ const GUIDE: readonly (readonly [string, string])[] = [
   ["unknown", "`?`: unknown."],
 ];
 
-/** Ecritures qu'un arbre v2 emploie. */
+/** Ecritures d'un arbre v2 qu'il faut expliquer. Les autres (colonnes, `nom=valeur`, listes...) se lisent mieux sans explication :
+ *  mesure sur de petits modeles, docs/BENCHMARK_ARBRE_V2.md. */
 function features(text: string): Set<string> {
   const out = new Set([""]);
   const parents = new Set<string>();
+  const given = new Set<string>();
   text.split("\n").forEach((raw, i) => {
+    const row = raw[0] !== "@";
     let line = raw;
-    if (line[0] === "@" && (atGap(line, 1) || line[1] === "=")) {
-      if (line[1] !== "=") out.add("root");
-    } else if (line[0] === "@") {
+    if (!row && !atGap(line, 1) && line[1] !== "=") {
       const [h, all] = readHead(trim(line), i + 1);
       const ups = all.filter((u) => u !== ".");
-      out.add("table");
       if (h.cols.some((c) => c.kids)) out.add("object");
-      if (h.kind !== "list") out.add("map");
-      if (ups.some((u) => parents.has(u))) out.add("tag");
       if (ups.length) out.add("child");
-      for (const u of ups) parents.add(u);
-      if (h.common.size || h.models.size || h.parts.size) out.add("common");
+      if (ups.some((u) => parents.has(u))) out.add("tag");
       if (h.parts.size) out.add("part");
+      for (const u of ups) parents.add(u);
       for (const m of h.models.values()) for (const x of m.parts) if (typeof x !== "string") out.add(x.up ? "parent" : "model");
+      for (const r of [...h.common.values(), ...h.models.values()]) given.add(nameOf(r.path[r.path.length - 1]!).replace(/^".*/, '""'));
       line = [...h.common.values()].map((r) => r.value).filter((v) => typeof v === "object" && v !== null).map(inline).join(" ");
     }
     const rest = line.replace(/"(?:[^"\\]|\\.)*"/g, '""');
-    if (raw[0] !== "@" && /(^|[ ={])-($|[ }])/.test(rest)) out.add("missing");
-    if (raw[0] !== "@" && /(^| )[^ {}=]+=/.test(rest)) out.add("named");
-    if (/\[|\{[^ {}=]+=/.test(rest)) out.add("inline");
+    if (row && /(^|[ ={])-($|[ }])/.test(rest)) out.add("missing");
+    if (row && given.size) for (const m of rest.matchAll(/(?:^| )([^ {}=]+)=/g)) if (given.has(m[1]!.split(".").pop()!)) out.add("except");
     if (/(^|[ =[{])\?($|[\] }{])/.test(rest)) out.add("unknown");
   });
-  if (out.has("named") && out.delete("common")) out.add("except"); // une ligne peut alors contredire l'en-tete
   return out;
 }
 
-/** Consigne pour un modele qui LIT un arbre v2 : seulement les regles que `text` emploie (30 a 210 tokens). Sans texte :
- *  toutes les regles, et une demonstration. */
+/** Consigne pour un modele qui LIT un arbre v2 : une phrase, et seulement les regles de `text` qui ne se devinent pas. Sans
+ *  texte : toutes les regles, et une demonstration. */
 export function treeV2Guide(text?: string): string {
   const used = text === undefined ? null : features(text);
-  const out = GUIDE.filter(([k]) => (used ? used.has(k) : k !== "common")).map(([, x]) => x);
+  const out = GUIDE.filter(([k]) => !used || used.has(k)).map(([, x]) => x);
   if (!used) out.push("Example, " + JSON.stringify(DEMO) + " is written:\n" + encodeTreeV2(DEMO));
   return out.join("\n");
 }

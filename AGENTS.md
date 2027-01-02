@@ -840,13 +840,17 @@ o4 client_2
   and `{Laval H7A}` on the rows). Any other field is `name=value` at the
   end of its row (`note=fragile`).
 - `amthe_tree2.encode_tree_v2(data, level="columns")`,
-  `decode_tree_v2(text)`, `tree_v2_guide(text)` (only the rules that text
-  uses: put it before the data). Command line: `amthe tree encode --v2
+  `decode_tree_v2(text)`, `tree_v2_guide(text)` (one sentence, and
+  only the rules that cannot be guessed: put it before the data). Command line: `amthe tree encode --v2
   [--level names|columns|max]`, `amthe tree guide --v2 --sample out.amthe`.
 - Levels: `names` keeps at most three unnamed cells per row and no shared
   value in the header (small models read both badly); `columns` is the
   default; `max` also factors common beginnings and ends
   (`date=2026-11-{}`), the fewest tokens.
+- Measured on 25 real documents kept aside: 28 % fewer tokens than compact
+  JSON (31 % at `max`; version 1: 15 %), before the guide, which costs 9 to
+  99 tokens. Small local models still read JSON best; no large model was
+  tested.
 - Same text in Python, TypeScript, Go and Java. `decode_tree_indented` and
   `amthe tree decode` recognize both versions. Readers up to 0.2.19 refuse
   a version 2 text, so `encode_auto` writes it only on request

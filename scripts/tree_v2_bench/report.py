@@ -90,8 +90,9 @@ tapé à la main. Le format : [AMTHE_ARBRE_V2_SPEC.md](AMTHE_ARBRE_V2_SPEC.md).
 
 ## En bref
 
-{n} vrais documents gardés de côté, mesurés une seule fois, avec la version finale. Moyenne par document, en tokens OpenAI
-(o200k) ; plus petit = mieux.
+{n} vrais documents gardés de côté, mesurés une seule fois, avec la version finale du format. Moyenne par document, en tokens
+OpenAI (o200k) ; plus petit = mieux. La consigne a été raccourcie ensuite, d'après le banc de lecture : seule la colonne
+« Consigne comprise » a été recalculée.
 
 {table(["Format", "% du JSON compact", "Consigne comprise", "Relus à l'identique"],
        [[NAMES[f], fr(part(hs, f)), fr(part(hs, f, guided=True)) if f + " consigne" in next(iter(hs.values())) else "—",
