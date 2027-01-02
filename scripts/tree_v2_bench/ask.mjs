@@ -1,7 +1,8 @@
 // node ask.mjs <modele.gguf> <taches.json> <sortie.jsonl> [threads] : pose les questions a un modele local, sans hasard.
 // Demande node-llama-cpp : npm install --prefix scripts/tree_v2_bench --no-save node-llama-cpp@3.22.5
 // Une tache deja dans la sortie n'est pas reposee. Le document n'est lu qu'une fois pour toutes ses questions.
-// SANS_MEMOIRE=1 : tout est relu pour chaque question. Les reponses doivent etre les memes ; c'est le controle de ce banc.
+// SANS_MEMOIRE=1 : tout est relu pour chaque question. C'est le controle de ce banc : autant de reponses justes, et presque
+// toutes les memes. LOT=64 change seulement la taille des calculs, donc les arrondis : un petit modele change aussi d'avis.
 import fs from "node:fs";
 import { getLlama, HarmonyChatWrapper, resolveChatWrapper, TokenBias } from "node-llama-cpp";
 
@@ -10,7 +11,7 @@ const old = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8").split("\n"
 const done = new Set(old.map((l) => JSON.parse(l).id));
 const llama = await getLlama({ gpu: false, build: "never", logLevel: "error" });
 const model = await llama.loadModel({ modelPath });
-const context = await model.createContext({ contextSize: 6144, threads: +threads, batchSize: 512, swaFullCache: true });
+const context = await model.createContext({ contextSize: 6144, threads: +threads, batchSize: +(process.env.LOT ?? 512), swaFullCache: true });
 const seq = context.getSequence();
 // On ne garde de la lecture precedente que le debut exactement commun. Sans ce `false`, la bibliotheque garde aussi les mots
 // communs plus loin, decales : deux textes presque pareils se melangent, et les reponses sont fausses (trouve le 2027-01-02).

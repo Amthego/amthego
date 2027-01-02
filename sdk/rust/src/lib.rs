@@ -54,7 +54,7 @@ pub struct Options {
     pub lenient: bool,
     /// Characters the rules of the text may produce.
     pub max_expanded: usize,
-    /// Demands the last line `@end`, `format!("{tree}\n@end")`: a text cut anywhere is then refused. This line may say the
+    /// Demands the last line `@end`, `format!("{tree}\n@end")`: no cut can then lose data silently. This line may say the
     /// counts again, `@end orders=8 lines=21`: they are checked.
     pub end: bool,
 }

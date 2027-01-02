@@ -85,6 +85,7 @@ def main():
         " a=1 k=3 m=1 b.c=1", "\ta=1\t", " a=2", " k=2", " a=1 a=1", " z=0", " z=1", " a=01", " a=", " =1", ' "a"=1', " a=x", " b.c=2",
         " a = 1", " a=1 m", " a=1.0", ' a="1"')]
     texts += tests.BY_GEMINI
+    texts += ["@ a=1\n@ b=2\n@c[1] x\n1", "@ a=1\n\n@ b=2", "@ a=1\n@ a=2", "@ a=1\n@c[1] x\n1\n@b=2", "@ a=1\n@c[1] x\n1\n@ b=2"]
     last = "a"
     while len(texts) < 2 * DOCS:
         text = t2.encode_tree_v2(g.rows(2, 5) if g.r.random() < .7 else g.doc(), g.r.choice(t2.LEVELS))

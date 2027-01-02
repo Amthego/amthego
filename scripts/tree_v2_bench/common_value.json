@@ -9,7 +9,7 @@
    36
   ],
   "ministral3-3b": [
-   33,
+   35,
    36
   ],
   "qwen3.5-4b": [
@@ -19,15 +19,15 @@
  },
  "commune, devant les colonnes": {
   "gemma4-e2b": [
-   7,
+   6,
    36
   ],
   "granite4-3b": [
-   26,
+   27,
    36
   ],
   "ministral3-3b": [
-   33,
+   35,
    36
   ],
   "qwen3.5-4b": [
@@ -37,15 +37,15 @@
  },
  "commune, sur chaque ligne": {
   "gemma4-e2b": [
-   21,
+   27,
    36
   ],
   "granite4-3b": [
-   33,
+   34,
    36
   ],
   "ministral3-3b": [
-   31,
+   35,
    36
   ],
   "qwen3.5-4b": [
@@ -55,7 +55,7 @@
  },
  "avec exceptions, devant les colonnes": {
   "gemma4-e2b": [
-   4,
+   6,
    36
   ],
   "granite4-3b": [
@@ -63,7 +63,7 @@
    36
   ],
   "ministral3-3b": [
-   18,
+   17,
    36
   ],
   "qwen3.5-4b": [
@@ -73,15 +73,15 @@
  },
  "avec exceptions, sur chaque ligne": {
   "gemma4-e2b": [
-   32,
+   35,
    36
   ],
   "granite4-3b": [
-   27,
+   28,
    36
   ],
   "ministral3-3b": [
-   33,
+   36,
    36
   ],
   "qwen3.5-4b": [

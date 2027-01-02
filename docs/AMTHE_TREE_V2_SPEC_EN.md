@@ -12,7 +12,8 @@ this page and the vectors disagree, the vectors are right and this page has a bu
 its JSON) is read by `sdk/python/test_amthe_tree2.py`.
 
 To have a model **write**, keep JSON or the [tree, version 1](AMTHE_ARBRE_INDENTE_SPEC.md): they were measured for that, this
-one was not.
+one was not. Keep JSON between two programs as well, and for a small model (4 billion parameters or fewer), which reads this
+one less well.
 
 ## 1. At a glance
 
@@ -47,7 +48,7 @@ alone is a column, and each row gives its cells in that order. At the end of a r
 ## 2. Grammar
 
 ```ebnf
-document = ( "@= " value | [ root NL ] { section } ) [ end ] ;
+document = ( "@= " value | { root NL } { section } ) [ end ] ;
 root     = "@" " " name "=" value { " " name "=" value } ;
 section  = header NL { header NL } { row NL } ;                (* the table, its child lists, then the rows *)
 header   = "@" [ path ] size [ "^" parent { "," parent } ] { " " rule } { " " column } ;
@@ -75,6 +76,7 @@ end      = "@end" { " " path "=" N } ;                         (* the last line,
 - A writer puts the rules before the columns; a reader accepts them in any order.
 - A reader also accepts the inline values of version 1: `[a,b]`, `{name:value}`.
 - A line whose first character is `@` is a header, the root or the end. Every other line is a row.
+- Several root lines in a row add up; they come before any header. A writer writes only one.
 
 ## 3. Texts and quotes
 
@@ -262,7 +264,7 @@ excess, field written twice, quotes or brackets not closed, indentation without 
 
 **The end line.** Each table announces its rows, but nothing announces the tables: cut just between two tables, a text is
 accepted, and a table is missing. A last line `@end` settles this, for one or two tokens: `encode_tree_v2(data) + "\n@end"`. A
-reader always accepts it; with the option `end`, it demands it, and a text cut anywhere is then refused. It may say again the
+reader always accepts it; with the option `end`, it demands it, and no cut can then lose data silently. It may say again the
 number of rows of its tables, as in version 1: `@end orders=4 lines=3`. Each number given is checked; a table that does not
 exist has zero.
 
@@ -276,9 +278,9 @@ exist has zero.
 | width of indentation | accepted if it is consistent |
 
 **What strict reading does not see**, as with JSON: a character changed inside a value. And, without the option `end`, a text
-cut between two tables or in the middle of its very last cell. Measured without it on 143,384 texts damaged at random: 97 % of cuts, 97 % of lost lines, 100 % of
-doubled lines and 99.9 % of wrong indentations are refused, but only half of changed characters. If the text goes through an
-unsafe place, sign the data (section 12).
+cut between two tables or in the middle of its very last cell. Measured without it on 143,384 texts damaged at random: 97 % of
+cuts, 97 % of lost lines, 100 % of doubled lines and 99.9 % of wrong indentations are refused, but only half of changed
+characters. If the text goes through an unsafe place, sign the data (section 12).
 
 ## 8. Limits against hostile texts
 
@@ -306,8 +308,8 @@ A reader reads everything, without any setting. The writer has three levels, to 
 For each field, the writer compares the cost of each form (`name=` on each row, column, common value, model, part) with an
 estimate of tokens that does not depend on the model, and keeps the cheapest.
 - **A common value is in front of the columns, and true for every row.** The format allows exceptions (`currency=USD` on one
-  row), but the writer makes none: small models then answer the exception for the other rows (51 right answers of 144, against
-  127 when each row carries its value).
+  row), but the writer makes none: small models then answer the exception for the other rows (52 right answers of 144, against
+  134 when each row carries its value).
 - A model `{id}` must be true for at least three rows out of four; the others carry their value. At the level `names`, a
   table with a list of objects on one of its rows has none: each row says everything.
 - An object becomes columns if it is there on at least half of the rows, with nearly always the same fields.

@@ -1744,8 +1744,8 @@ public final class TreeV2 {
     }
 
     /**
-     * The same; end demands the last line "@end" (encode(data) + "\n@end"): a text cut anywhere is then
-     * refused. This line may say the counts again, "@end orders=8 lines=21": they are checked.
+     * The same; end demands the last line "@end" (encode(data) + "\n@end"): no cut can then lose data
+     * silently. This line may say the counts again, "@end orders=8 lines=21": they are checked.
      */
     public static Object decode(String text, boolean lenient, List<String> warnings, int maxExpanded, boolean end) {
         Reader r = new Reader(lenient, warnings, maxExpanded);

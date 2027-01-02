@@ -69,8 +69,8 @@ C'est un vrai texte de l'arbre v2 : les cinq SDK l'écrivent et le relisent à l
 
 - `?{cause=info}` : la sonde n'a rien transmis. `?{cause=evenement}` : il ne s'est encore rien passé. Ce sont les causes
   d'AMTHE Math.
-- La dernière ligne est facultative. Elle coûte ici 26 tokens, et prouve que rien ne manque : un lecteur qui l'exige refuse
-  ce texte coupé à n'importe quel endroit ([section 7](AMTHE_ARBRE_V2_SPEC.md#7-lecture-stricte-et-lecture-tolérante)).
+- La dernière ligne est facultative. Elle coûte ici 26 tokens, et montre que rien ne manque : pour un lecteur qui
+  l'exige, aucune coupure ne fait perdre des données en silence ([section 7](AMTHE_ARBRE_V2_SPEC.md#7-lecture-stricte-et-lecture-tolérante)).
 
 ### Qui peut rembourser ?
 
@@ -148,20 +148,21 @@ vérifie pas qu'on les a bien remplies (section 6, point 3).
 | Structure, types, nombres, textes, ordre des listes | **fait** | les 48 documents du banc de mesure, et des milliers de documents au hasard dans cinq langages, relus à l'identique. JavaScript ne distingue pas `1` et `1.0`. L'ordre des champs d'un objet n'est pas garanti, comme en JSON |
 | Octets du fichier d'origine | non | les données sont exactes, pas les espaces du fichier. Pour signer : la [forme canonique](AMTHE_ARBRE_V2_SPEC.md#12-forme-canonique--signer-hacher-comparer) |
 | Sens, cause, émotion, intention | hors du format | il garde exactement ce qui est écrit ; il ne peut pas garantir que c'est juste |
-| Compréhension | **mesurée** en partie | lire une valeur, retrouver, relier, compter, additionner, absent et nul : [mesures](BENCHMARK_ARBRE_V2.md). Pas mesurés : raisonnement, résumé, émotions |
+| Compréhension | **mesurée** en partie | GPT 6.2 et Gemini : 137 réponses justes sur 140 en `columns`. Petits modèles locaux : moins bien que le JSON, surtout sur des données imbriquées (49 % contre 75 %). [Mesures](BENCHMARK_ARBRE_V2.md). Pas mesurés : raisonnement, résumé, émotions |
 | Compression | **mesurée** | sept tokenizers, documents gardés de côté, douze formats en plus du JSON |
 | Moteur de choix | en partie | par champ et par table dans le rédacteur ; par sorte de données et par tâche dans `choose_format`, avec des taux de réussite mesurés. Le modèle qui lira n'y est pas encore un réglage |
 | Validateur | **fait** | lecture stricte dans cinq langages, et un [vérificateur](../conformance/tree_v2/README.md) pour tout autre programme |
 | Implémentations indépendantes | non | cinq langages, mais un seul auteur |
 | Adaptateurs | JSON seulement | YAML, CSV, CBOR… : par leur JSON |
-| Textes piégés ou coupés | **fait** | bornes de profondeur, de taille et de renvois ; tout écart est refusé, avec sa ligne ; `@end` pour les coupures |
+| Textes piégés ou coupés | **fait** | bornes de profondeur, de taille et de renvois ; tout écart à la grammaire est refusé, avec sa ligne ; `@end` pour les coupures. Une valeur altérée ne se voit pas sans empreinte, [comme en JSON](BENCHMARK_ARBRE_V2.md#texte-abîmé-ou-coupé) |
 | Provenance, permissions, signatures | à côté du format | AMTHE Math (niveaux de confiance ; l'exemple de la section 2), jetons et reçus d'Amthego |
 | Versions | **fait** | une version se reconnaît à la première ligne ; une syntaxe inconnue est refusée, jamais devinée |
 
 ## 6. Ce qui manque, dans l'ordre
 
-1. **Mesurer de grands modèles.** Le test est prêt à coller dans Gemini, GPT, Claude et Mistral :
-   [conformance/tree_v2/ia](../conformance/tree_v2/ia/README.md). Sans ces réponses, aucun seuil n'est sérieux.
+1. **Mesurer plus de grands modèles.** GPT 6.2 et Gemini lisent `columns` presque sans faute ; restent Claude, Mistral, le
+   niveau `max` et des documents plus longs. Le test se colle dans une conversation :
+   [conformance/tree_v2/ia](../conformance/tree_v2/ia/README.md).
 2. **Le modèle comme réglage du moteur.** `choose_format` choisit déjà la forme la moins chère parmi les mieux lues ; il lui
    faut ces mesures, modèle par modèle.
 3. **Un vérificateur de vocabulaire.** Refuser un fait sans statut, une référence vers rien, une somme de deux devises.
@@ -181,7 +182,7 @@ Ensuite seulement, un domaine à la fois, avec quelqu'un qui s'en sert.
 | Coût d'un changement de syntaxe | nul : une seule grammaire |
 | Compatibilité entre versions | [section 10](AMTHE_ARBRE_V2_SPEC.md#10-avec-la-v1) : le sens d'un texte ne change plus |
 | Conformité des extensions | pas d'extension dans la v2 ; une règle nouvelle demande une nouvelle version |
-| Seuils de compréhension | ouverte : il faut d'abord les grands modèles |
+| Seuils de compréhension | proposée : 95 %, et jamais moins que le JSON sur les mêmes questions. Grands modèles : `columns`. Petits modèles : JSON, ou `names` si c'est mesuré aussi bien |
 | Données multimodales volumineuses | ouverte : référence et empreinte, à écrire |
 | Références externes | portées comme des textes, jamais suivies |
 | Données confidentielles | hors du format : permissions et coffre d'Amthego |

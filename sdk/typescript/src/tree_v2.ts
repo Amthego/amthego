@@ -12,8 +12,8 @@ export const TREE_V2_LEVELS = ["names", "columns", "max"] as const;
  *  columns : toutes les colonnes utiles, une table par liste fille (par defaut) ; max : plus les debuts et fins communs, le moins de tokens.
  *  Dans l'en-tete : les valeurs communes (sauf names) et les champs faits d'autres champs, url=https://x.io/{id}. */
 export type TreeV2Level = (typeof TREE_V2_LEVELS)[number];
-/** end : la derniere ligne @end (`encodeTreeV2(data) + "\n@end"`) est exigee ; un texte coupe n'importe ou est alors refuse.
- *  Elle peut redire des comptes, `@end orders=8 lines=21` : ils sont verifies. */
+/** end : la derniere ligne @end (`encodeTreeV2(data) + "\n@end"`) est exigee ; aucune coupure ne peut alors perdre des
+ *  donnees en silence. Elle peut redire des comptes, `@end orders=8 lines=21` : ils sont verifies. */
 export type TreeV2Options = { lenient?: boolean; warnings?: string[]; maxExpanded?: number; end?: boolean };
 
 type Obj = { [k: string]: Json };

@@ -1,15 +1,15 @@
-{"id": "invoices|commune, derrière les colonnes", "a": ["Canada", "USD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD"], "ms": 3656}
-{"id": "invoices|commune, devant les colonnes", "a": ["Canada", "USD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD", "CAD"], "ms": 3341}
-{"id": "invoices|commune, sur chaque ligne", "a": ["Canada", "Canada", "Canada", "CAD", "Canada", "Canada", "CAD", "Canada", "Canada", "CAD", "Canada", "Canada"], "ms": 3373}
-{"id": "logs|commune, derrière les colonnes", "a": ["ca-east", "false", "staging", "production", "staging", "true", "false", "false", "f80b946", "true", "staging", "ef86dcf"], "ms": 4107}
-{"id": "logs|commune, devant les colonnes", "a": ["ca-east", "ca-east", "staging", "ca-east", "ca-east", "ca-east", "ca-east", "production", "f80b946", "true", "staging", "ef86dcf"], "ms": 4891}
-{"id": "logs|commune, sur chaque ligne", "a": ["ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east"], "ms": 5105}
-{"id": "lots|commune, derrière les colonnes", "a": ["kg", "kg", "kg", "kg A", "kg", "kg A", "kg A", "kg A", "kg A", "kg A", "", "kg B"], "ms": 3674}
-{"id": "lots|commune, devant les colonnes", "a": ["Pelletier", "kg", "lb", "kg", "kg", "kg", "kg A", "kg A", "kg A", "kg A", "", "kg"], "ms": 3735}
-{"id": "lots|commune, sur chaque ligne", "a": ["Pelletier", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "kg A Gaspe", "", "kg B Gaspe"], "ms": 5452}
-{"id":"invoices|avec exceptions, devant les colonnes","a":["late","USD","late","late","late","late","status=late","late","late","late","late","late"],"ms":3734}
-{"id":"invoices|avec exceptions, sur chaque ligne","a":["late","paid","paid","paid","paid","paid","paid","paid","late","paid","paid","paid"],"ms":3335}
-{"id":"logs|avec exceptions, devant les colonnes","a":["retry=false","retry=false","retry=false","retry=true","retry=false","true","retry=false","retry=false","retry=false","retry=true","staging","retry=false"],"ms":4788}
-{"id":"logs|avec exceptions, sur chaque ligne","a":["false","false","false","false","false","true","false","false","false","true","staging","false"],"ms":3434}
-{"id":"lots|avec exceptions, devant les colonnes","a":["B","kg","lb","kg","kg","kg","kg","kg","kg","kg","","kg"],"ms":3251}
-{"id":"lots|avec exceptions, sur chaque ligne","a":["kg","A","A","A","A","A","kg A","A","A","A","","B"],"ms":3995}
+{"id":"invoices|commune, derrière les colonnes","a":["Canada","USD","CAD","CAD","CAD","CAD","CAD","CAD","CAD","CAD","CAD","CAD"],"ms":3445}
+{"id":"invoices|commune, devant les colonnes","a":["Canada","USD","CAD","CAD","CAD","CAD","CAD","CAD","CAD","Canada","CAD","CAD"],"ms":3272}
+{"id":"invoices|commune, sur chaque ligne","a":["Canada","Canada","Canada","CAD","Canada","Canada","Canada","Canada","Canada","Canada","Canada","Canada"],"ms":3329}
+{"id":"invoices|avec exceptions, devant les colonnes","a":["late","USD","late","late","late","late","late","late","late","222670b","late","late"],"ms":3818}
+{"id":"invoices|avec exceptions, sur chaque ligne","a":["late","paid","paid","paid","paid","paid","paid","paid","late","paid","paid","paid"],"ms":3292}
+{"id":"logs|commune, derrière les colonnes","a":["ca-east","false","false","production","staging","true","false","false","false","true","staging","production"],"ms":3457}
+{"id":"logs|commune, devant les colonnes","a":["ca-east","region=ca-east","staging","410fb91","ca-east","ca-east","ca-east","production","staging","true","staging","ef86dcf"],"ms":4777}
+{"id":"logs|commune, sur chaque ligne","a":["ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east"],"ms":5150}
+{"id":"logs|avec exceptions, devant les colonnes","a":["retry=false","false","retry=false","retry=true","retry=false","true","retry=false","eee2092","retry=false","retry=true","staging","ef86dcf"],"ms":5133}
+{"id":"logs|avec exceptions, sur chaque ligne","a":["false","false","false","false","false","true","false","false","false","true","false","false"],"ms":3349}
+{"id":"lots|commune, derrière les colonnes","a":["kg","kg","A","kg","kg","kg","kg A","kg A","kg A","kg","kg","B"],"ms":3521}
+{"id":"lots|commune, devant les colonnes","a":["Pelletier","Morin","lb","kg","kg","kg","kg A","kg A","kg A","kg","kg","B"],"ms":3710}
+{"id":"lots|commune, sur chaque ligne","a":["Gaspe","Gaspe","Gaspe","kg","kg","kg","kg","Gaspe","kg","kg","kg","B Gaspe"],"ms":3788}
+{"id":"lots|avec exceptions, devant les colonnes","a":["B","kg","lb","B","kg","B","kg","kg","kg","B","B","B"],"ms":3394}
+{"id":"lots|avec exceptions, sur chaque ligne","a":["A","A","A","A","A","A","A","A","A","A","A","B"],"ms":3335}

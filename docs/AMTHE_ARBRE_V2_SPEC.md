@@ -12,7 +12,8 @@ mêmes. Si cette page et les vecteurs se contredisent, les vecteurs ont raison e
 exemple ci-dessous (un bloc Amthe, puis son JSON) est relu par `sdk/python/test_amthe_tree2.py`.
 
 Pour faire **écrire** un modèle, gardez le JSON ou
-l'[arbre v1](AMTHE_ARBRE_INDENTE_SPEC.md) : ils ont été mesurés pour ça, pas celui-ci.
+l'[arbre v1](AMTHE_ARBRE_INDENTE_SPEC.md) : ils ont été mesurés pour ça, pas celui-ci. Gardez aussi le JSON entre deux
+programmes, et pour un petit modèle (4 milliards de paramètres ou moins), qui lit moins bien celui-ci.
 
 ## 1. En un coup d'œil
 
@@ -48,7 +49,7 @@ ordre. À la fin d'une ligne, un `nom=valeur` ne vaut que pour elle.
 ## 2. Grammaire
 
 ```ebnf
-document = ( "@= " valeur | [ racine NL ] { section } ) [ fin ] ;
+document = ( "@= " valeur | { racine NL } { section } ) [ fin ] ;
 racine   = "@" " " nom "=" valeur { " " nom "=" valeur } ;
 section  = en_tete NL { en_tete NL } { ligne NL } ;            (* la table, ses listes filles, puis les lignes *)
 en_tete  = "@" [ chemin ] taille [ "^" parent { "," parent } ] { " " regle } { " " colonne } ;
@@ -76,6 +77,7 @@ fin      = "@end" { " " chemin "=" N } ;                       (* la derniere li
 - Le rédacteur met les règles devant les colonnes ; le lecteur les accepte dans n'importe quel ordre.
 - Le lecteur accepte aussi les valeurs en ligne de la v1 : `[a,b]`, `{nom:valeur}`.
 - Une ligne dont le premier caractère est `@` est un en-tête, la racine ou la fin. Toute autre ligne est une ligne de données.
+- Plusieurs lignes racine de suite se cumulent ; elles viennent avant tout en-tête. Un rédacteur n'en écrit qu'une.
 
 ## 3. Textes et guillemets
 
@@ -267,8 +269,8 @@ impossible.
 
 **La ligne de fin.** Chaque table annonce ses lignes, mais rien n'annonce les tables : coupé juste entre deux tables, un
 texte est accepté, et il manque une table. Une dernière ligne `@end` le règle, pour un ou deux tokens :
-`encode_tree_v2(data) + "\n@end"`. Le lecteur l'accepte toujours ; avec l'option `end`, il l'exige, et un texte coupé
-n'importe où est alors refusé. Elle peut redire le nombre de lignes de ses tables, comme en v1 :
+`encode_tree_v2(data) + "\n@end"`. Le lecteur l'accepte toujours ; avec l'option `end`, il l'exige, et aucune coupure ne
+peut alors faire perdre des données en silence. Elle peut redire le nombre de lignes de ses tables, comme en v1 :
 `@end commandes=4 lignes=3`. Chaque nombre donné est vérifié ; une table qui n'existe pas en a zéro.
 
 **Tolérant** (`lenient=True`) n'assouplit que ceci, avec un avertissement (sauf pour l'indentation) :
@@ -281,9 +283,10 @@ n'importe où est alors refusé. Elle peut redire le nombre de lignes de ses tab
 | largeur d'indentation | acceptée si elle est cohérente |
 
 **Ce que la lecture stricte ne voit pas**, comme un JSON : un caractère changé à l'intérieur d'une valeur. Et, sans
-l'option `end`, un texte coupé entre deux tables ou au milieu de sa toute dernière case. Mesuré sans elle sur 143 384 textes abîmés au hasard : 97 % des
-coupures, 97 % des lignes perdues, 100 % des lignes doublées et 99,9 % des indentations fausses sont refusées, mais
-seulement la moitié des caractères changés. Si le texte traverse un endroit peu sûr, signez les données (section 12).
+l'option `end`, un texte coupé entre deux tables ou au milieu de sa toute dernière case. Mesuré sans elle sur 143 384
+textes abîmés au hasard : 97 % des coupures, 97 % des lignes perdues, 100 % des lignes doublées et 99,9 % des indentations
+fausses sont refusées, mais seulement la moitié des caractères changés. Si le texte traverse un endroit peu sûr, signez les
+données (section 12).
 
 ## 8. Bornes contre les textes piégés
 
@@ -311,9 +314,9 @@ Le lecteur lit tout, sans réglage. Le rédacteur a trois niveaux, à choisir se
 Pour chaque champ, le rédacteur compare le coût de chaque écriture (`nom=` sur chaque ligne, colonne, valeur
 commune, modèle, partie) avec une estimation de tokens indépendante du modèle visé, et garde la moins chère.
 - **Une valeur commune est devant les colonnes, et vraie pour toutes les lignes.** Sur 144 réponses
-  (36 questions à quatre petits modèles) : 100 justes quand elle est devant, 89 derrière, 120 si chaque ligne la répète. Le format
+  (36 questions à quatre petits modèles) : 102 justes quand elle est devant, 91 derrière, 131 si chaque ligne la répète. Le format
   permet des exceptions (`devise=USD` sur une ligne), mais le rédacteur n'en écrit pas : ces modèles répondent alors
-  l'exception pour les autres lignes (51 bonnes réponses sur 144, contre 127 quand chaque ligne la porte).
+  l'exception pour les autres lignes (52 bonnes réponses sur 144, contre 134 quand chaque ligne la porte).
 - Un modèle `{id}` doit être vrai sur au moins trois lignes sur quatre ; les autres portent leur valeur. Au niveau `names`,
   une table dont une ligne porte une liste d'objets n'en a pas : chaque ligne dit tout.
 - Un objet devient des colonnes s'il est là sur au moins la moitié des lignes, avec presque toujours les mêmes champs.

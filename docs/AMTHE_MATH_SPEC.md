@@ -4,8 +4,9 @@ Un message `profil=math` décrit ce qu'un agent A transmet à un agent B : des
 faits, qui les affirme, qui a le droit d'autoriser quoi, et des contraintes
 qu'on vérifie sur la réécriture S2 que B en fait. Implémentation de
 référence : `sdk/python/amthe_math.py`. Exemples et résultats attendus :
-`conformance/math/`. Ce format est expérimental ; il n'est pas utilisé par le
-serveur.
+`conformance/math/` (un cas expliqué pas à pas : [qui peut rembourser une
+livraison](AMTHE_MASTER.md#qui-peut-rembourser-)). Ce format est expérimental ;
+le serveur ne s'en sert que si on le lui demande (`AMTHE_DECIDER=math`).
 
     python3 sdk/python/amthe_math.py message.amthe relu.amthe
 

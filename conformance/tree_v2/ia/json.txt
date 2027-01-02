@@ -1,5 +1,6 @@
 Test de lecture (JSON). Réponds aux 40 questions avec les données ci-dessous.
-Réponds par 40 lignes « numéro. réponse », la valeur seule, sans explication. N'écris pas de code et n'utilise pas d'outil.
+Réponds dans un bloc de code, par 40 lignes « numéro. réponse » : la valeur seule, sans explication, les adresses en entier.
+N'écris pas de programme et n'utilise pas d'outil.
 Un champ vaut null s'il est écrit null, inconnu s'il est écrit {"$unknown":{}}, absent s'il n'est pas là.
 
 --- données ---

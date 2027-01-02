@@ -904,16 +904,25 @@ Le but : les mêmes données en moins de tokens, sans rien perdre, pour ce
 qu'un programme écrit et qu'un modèle lit. Mesures et limites :
 `docs/BENCHMARK_ARBRE_V2.md`.
 
-- **Fait :** le format, en Python, TypeScript, Go et Java (mêmes textes,
-  mêmes refus), la commande `amthe tree --v2`, le proxy MCP
-  (`--compact-level`), le banc de mesure contre onze autres formats.
+- **Fait :** le format, en Python, TypeScript, Go, Java et Rust (mêmes
+  textes, mêmes refus), la spécification en français et en anglais, des
+  vecteurs et un vérificateur pour tout autre programme
+  (`conformance/tree_v2`), la commande `amthe tree --v2`, le proxy MCP
+  (`--compact-level`), la ligne `@end` contre les coupures, le banc de
+  mesure contre douze autres formats.
 - **Décidé par les mesures :** pas de délimiteur `|`, pas d'identifiants
   coupés, pas de dates relatives, pas de dictionnaire (peu ou pas de gain,
   ou lecture moins bonne) ; une valeur commune est devant les colonnes et
   sans exception.
-- **Reste :** la lecture par de grands modèles (il faut une clé d'API ou des
-  lecteurs humains) ; l'écriture par un modèle ; en faire le format par
-  défaut du proxy, quand les lecteurs à jour seront répandus.
+- **Mesuré :** GPT 6.2 et Gemini lisent `columns` presque sans faute, comme
+  le JSON ; de petits modèles locaux le lisent moins bien que le JSON,
+  surtout des données imbriquées.
+- **Reste :** la lecture par Claude et Mistral, et sur de longs documents (le
+  test à coller : `conformance/tree_v2/ia`) ; refaire le JSON de GPT en
+  conversation temporaire ; l'écriture par un modèle ; en faire le format
+  par défaut du proxy, quand les lecteurs à jour seront répandus.
+- **Ensuite :** choisir l'écriture selon le modèle qui va lire. L'ensemble,
+  et ce qui manque, dans l'ordre : `docs/AMTHE_MASTER.md`.
 
 ## Écrire sous un budget de sortie fixe (2026-11-29, `scripts/writing_budget_benchmark.py`)
 

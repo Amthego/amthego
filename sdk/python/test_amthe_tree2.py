@@ -1,4 +1,5 @@
 """Tests de amthe_tree2 (arbre v2) : sans perte, jamais confondu avec la v1, refus clairs, textes pieges bornes."""
+import contextlib
 import json
 import math
 import random
@@ -244,16 +245,22 @@ def test_the_reading_test_for_large_models_and_its_grader():
     """conformance/tree_v2/ia : les fichiers sont ceux du script, une reponse juste vaut 40/40 meme decoree, une fausse est vue."""
     sys.path.insert(0, str(REPO / "scripts" / "tree_v2_bench"))
     import ia
-    d, q = ia.le_test()
-    for form in ("columns", "json"):
-        assert (ia.DIR / f"{form}.txt").read_text(encoding="utf-8") == ia.texte(d, q, form)
-    right = [want for _, _, want in q]
+    for hard in (True, False):
+        d, q = ia.le_test(hard)
+        for form in ("columns", "json"):
+            assert (ia.DIR / f"{'dur_' * hard}{form}.txt").read_text(encoding="utf-8") == ia.texte(d, q, form)
+        assert len({t for _, t, _ in q}) == len(q) == (60 if hard else 40)
+        right = [want for _, _, want in q]
+        assert all(ok for *_, ok in ia.noter("\n\n".join(f"* {w}" for w in right), q))               # des puces, sans numero
     for line in ("{i}. {w}", "{i}) {w}.", "**{i}.** `{w}`", "{i} : « {w} »", "- {i}. **{w}**", "{i}. [{w}]({w})", "{i}.{w}"):
         said = "Voici :\n\n" + "\n".join(line.format(i=i, w=w) for i, w in enumerate(right, 1))
         assert all(ok for *_, ok in ia.noter(said, q)), line
     assert ia.propre("12,50") == ia.propre("12.5") and ia.propre("Payée") == ia.propre("payee") and ia.propre("nul") != ia.propre("null")
     wrong = [f"{i}. {w if i != 7 else 'USD'}" for i, w in enumerate(right, 1) if i != 9]
     assert [i for i, (*_, ok) in enumerate(ia.noter("\n".join(wrong), q), 1) if not ok] == [7, 9]
+    lost = ["boutique.ca" if w.startswith("https://") else w for w in right]                           # le lien perdu a la copie
+    assert [ok for *_, ok in ia.noter("\n".join(f"{i}. {w}" for i, w in enumerate(lost, 1)), q)] == [
+        None if w == "boutique.ca" else True for w in lost]
 
 
 def test_the_mcp_proxy_writes_it_with_only_the_rules_it_uses():
@@ -434,6 +441,13 @@ def test_refusals_say_why(text, error):
     assert error in str(e.value)
 
 
+def test_several_root_lines_add_up_before_any_table():
+    assert same(decode_tree_v2("@ a=1\n\n@ b=2\n@c[1] x\n1"), {"a": 1, "b": 2, "c": [{"x": 1}]})
+    for text, error in (("@ a=1\n@ a=2", "field written twice"), ("@ a=1\n@c[1] x\n1\n@b=2", "line 4: unreadable header")):
+        with pytest.raises(CompactError, match=error):
+            decode_tree_v2(text)
+
+
 LENIENT = [
     ("@a[9] x\n1\n2", {"a": [{"x": 1}, {"x": 2}]}, 1),
     ("@a[2] x y z\n1\n2 3 w=4", {"a": [{"x": 1}, {"x": 2, "y": 3, "w": 4}]}, 2),
@@ -576,6 +590,9 @@ def test_the_last_line_end_turns_any_cut_into_an_error():
     assert "droits" not in decode_tree_v2(parts[0])                     # sans @end : accepte, et il manque une table
     counts = "\n@end messages=4 essais=3 droits=3"                        # les comptes, comme en v1 : verifies
     assert decode_tree_v2("\n@droits".join(parts) + counts) == master
+    for i in range(len("\n@droits".join(parts) + counts)):                 # coupe dans les comptes : lu, et rien ne manque
+        with contextlib.suppress(CompactError):
+            assert decode_tree_v2(("\n@droits".join(parts) + counts)[:i], end=True) == master
     for text in (parts[0] + counts, "\n@droits".join(parts) + counts.replace("4", "5"), "\n@droits".join(parts) + "\n@end rien=1"):
         with pytest.raises(CompactError, match="rows announced"):
             decode_tree_v2(text)

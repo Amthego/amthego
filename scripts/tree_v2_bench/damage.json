@@ -1,0 +1,7 @@
+{
+ "un espace de retrait en moins": {"columns": [69, 0, 0]},
+ "un espace de retrait en trop": {"columns": [114, 0, 0]},
+ "une ligne perdue": {"columns": [114, 0, 0]},
+ "texte coupé": {"columns": [3383, 20, 0], "columns avec @end exigé": [3408, 0, 0], "json": [10006, 0, 0]},
+ "un caractère effacé": {"columns": [958, 2442, 4], "json": [3827, 6180, 0]}
+}

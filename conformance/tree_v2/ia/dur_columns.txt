@@ -1,0 +1,196 @@
+Test de lecture (AMTHE). Réponds aux 60 questions avec les données ci-dessous.
+Réponds dans un bloc de code, par 60 lignes « numéro. réponse » : la valeur seule, sans explication, les adresses en entier.
+N'écris pas de programme et n'utilise pas d'outil.
+Un champ vaut null s'il est écrit null, inconnu s'il est écrit ?, absent s'il n'est pas là.
+
+--- données ---
+AMTHE tree, same content as JSON:
+`-`: no such field.
+`o{x y}`: object o with fields x y, also in `{ }` on the lines.
+`@name[N]^parent`: child list, indented under its parent.
+`{id}` there: the item's id.
+`?`: unknown.
+
+@ entrepot=Nord version="2.0"
+@clients[12] fiche=https://entrepot.ca/clients/{id}/fiche id nom ville palier code solde
+K-554 Morin Levis argent 27 ?
+K-858 Pelletier Mirabel argent "0033" -1.75
+K-238 Fortin Gatineau argent "0014" -56.0
+K-357 Tremblay Laval bronze 60 ?
+K-827 Cote Rimouski or "0086" null
+K-721 Lavoie Granby or 69 ?
+K-538 Gagnon Laval or "0033" -
+K-377 Roy Mirabel or 41 -
+K-464 Gauthier Mirabel argent "0022" 94.5
+K-347 Ouellet Laval or 90 ?
+K-687 Belanger Rimouski argent 92 null
+K-641 Bouchard Gatineau argent 13 22.25
+@produits{8} key nom poids stock rayon
+P-52 lampe 2.1 254 A-13
+P-34 chaise 3.6 257 A-15
+P-22 bureau 2.3 87 D-16
+P-33 etagere 2.9 331 A-07
+P-70 tapis 7.7 333 C-17
+P-82 miroir 1.3 115 B-19
+P-28 horloge 6.4 8 B-13
+P-76 coussin 7.9 290 C-15
+@commandes[16] devise=CAD suivi=https://entrepot.ca/suivi/{client}/{id} id client jour priorite statut payee transport{mode code delai} poids remise
+@lignes[51]^commandes produit qte prix lot
+@retours[18]^lignes motif nb
+B-1824 K-238 2026-10-05 1 prete true {camion Z91 9} 84.2 -
+ P-70 3 84.75 L-2774
+ P-33 12 79.25 L-8603
+  erreur 3
+B-4172 K-641 2026-11-12 1 prete true {train Y66 1} 36.0 ?
+ P-33 6 65.0 L-2303
+ P-70 11 48.75 L-1222
+ P-76 2 89.25 L-6283
+  casse 2
+ P-82 8 13.5 L-7653
+B-7355 K-357 2026-11-25 4 partie true - 62.8 ?
+ P-70 6 71.5 L-4006
+ P-33 7 46.75 L-7533
+ P-52 7 93.5 L-3950
+B-3637 K-238 2026-11-12 5 prete false {avion Z10 13} 84.2 15
+ P-34 2 69.5 L-6697
+ P-82 3 69.25 L-3933
+  erreur 3
+B-4129 K-858 2026-11-20 1 bloquee true {avion X72 3} 87.7 ?
+ P-22 9 27.75 L-5533
+ P-33 9 72.75 L-5732
+ P-70 11 17.0 L-2255
+B-5329 K-377 2026-11-24 5 partie true {avion Y59 7} 53.0 null
+ P-52 3 23.25 L-6597
+ P-70 9 53.75 L-5950
+ P-76 12 29.75 L-2095
+  erreur 3
+B-2347 K-347 2026-11-16 4 bloquee true {avion Z83 1} 87.1 -
+ P-33 1 52.0 L-5173
+ P-70 2 73.25 L-5178
+ P-52 2 39.25 L-7967
+ P-28 6 22.0 L-9289
+B-5179 K-827 2026-10-08 4 bloquee true {camion Y35 1} 35.3 10
+ P-28 7 69.0 L-4743
+ P-22 11 57.5 L-3564
+ P-76 11 98.0 L-6531
+B-1671 K-687 2026-11-17 4 partie true {train Z90 11} 47.8 ?
+ P-22 3 20.0 L-6670
+ P-34 4 88.5 L-4595
+  casse 1
+ P-76 3 92.75 L-7521
+ P-82 4 50.25 L-8435
+B-8054 K-554 2026-11-03 1 partie false {camion Y60 5} 25.3 -
+ P-82 1 39.5 L-7249
+  erreur 3
+  casse 2
+ P-28 10 40.75 L-3687
+ P-33 10 54.5 L-8670
+ P-76 10 23.25 L-7125
+  retard 1
+  erreur 2
+B-3327 K-238 2026-11-30 4 prete false {camion Y11 2} 8.7 0
+ P-28 10 26.5 L-6163
+ P-82 2 7.0 L-3037
+B-5393 K-687 2026-11-03 2 bloquee true - 51.4 null
+ P-82 5 44.5 L-4136
+ P-76 11 35.25 L-2013
+B-5379 K-827 2026-10-27 5 prete true {camion Z62 10} 36.5 -
+ P-82 11 27.5 L-6328
+ P-34 1 28.75 L-8796
+ P-28 2 20.75 L-5229
+ P-22 9 85.75 L-9604
+  retard 3
+B-7726 K-827 2026-10-21 4 bloquee false {train Z88 6} 72.9 ?
+ P-70 9 84.75 L-2609
+  retard 2
+  casse 3
+ P-28 1 15.5 L-5480
+ P-33 11 82.75 L-7790
+ P-76 2 4.0 L-7320
+  retard 2
+  casse 3
+B-8721 K-721 2026-11-21 1 prete false {avion X75 15} 61.4 15
+ P-70 2 63.75 L-2469
+ P-33 5 87.5 L-3905
+ P-82 4 70.25 L-5470
+ P-28 10 94.75 L-2184
+B-5827 K-238 2026-11-12 3 prete true {avion Y44 4} 13.8 ?
+ P-22 4 95.5 L-2287
+ P-33 3 97.5 L-9237
+  erreur 1
+  casse 3
+ P-28 7 80.5 L-7861
+  casse 3
+  retard 3
+@equipes{4}[9] key quart chef nb
+lundi matin Roy 3
+lundi nuit Ouellet 9
+lundi soir Tremblay 8
+mardi nuit Morin 6
+mardi soir Ouellet 6
+jeudi soir Gauthier 4
+jeudi nuit Belanger 4
+jeudi matin Lavoie 6
+samedi soir Ouellet 8
+--- fin des données ---
+
+1. Quel est le champ statut de la commande B-2347 ?
+2. Quel est le champ priorite de la commande B-5827 ?
+3. Quel est le champ jour de la commande B-7726 ?
+4. Quel est le champ poids de la commande B-8721 ?
+5. Quel est le champ client de la commande B-1671 ?
+6. Quel est le champ transport.mode de la commande B-5329 ?
+7. Quel est le champ transport.code de la commande B-1824 ?
+8. Quel est le champ transport.delai de la commande B-5379 ?
+9. Quel est le suivi (adresse complète) de la commande B-7726 ?
+10. Quel est le suivi (adresse complète) de la commande B-8054 ?
+11. Quel est le suivi (adresse complète) de la commande B-5329 ?
+12. Quelle est la fiche (adresse complète) du client K-538 ?
+13. Quelle est la fiche (adresse complète) du client K-377 ?
+14. Dans la commande B-1671, quel est le champ qte du produit P-82 ?
+15. Dans la commande B-3637, quel est le champ qte du produit P-82 ?
+16. Dans la commande B-3327, quel est le champ prix du produit P-28 ?
+17. Dans la commande B-5393, quel est le champ prix du produit P-82 ?
+18. Dans la commande B-7726, quel est le champ lot du produit P-76 ?
+19. Dans la commande B-8721, quel est le champ lot du produit P-82 ?
+20. Dans la commande B-5329, produit P-76, quel est le nb du retour « erreur » ?
+21. Dans la commande B-5827, produit P-28, quel est le nb du retour « casse » ?
+22. Dans la commande B-5827, produit P-33, quel est le nb du retour « casse » ?
+23. Quelle commande contient le lot L-7249 ?
+24. Quelle commande contient le lot L-4136 ?
+25. Quelle commande contient le lot L-7125 ?
+26. De quel produit est le lot L-3933 ?
+27. De quel produit est le lot L-4595 ?
+28. Quel est le nom du client de la commande B-3327 ?
+29. Quel est le nom du client de la commande B-2347 ?
+30. Dans quelle ville habite le client de la commande B-8054 ?
+31. Dans quelle ville habite le client de la commande B-5393 ?
+32. Quel est le nom du produit du lot L-7320 ?
+33. Quel est le nom du produit du lot L-8670 ?
+34. Dans quel rayon est rangé le produit du lot L-3564 ?
+35. Dans quel rayon est rangé le produit du lot L-6283 ?
+36. Combien de commandes ont le statut bloquee ?
+37. Combien de commandes ont le statut partie ?
+38. Combien de commandes partent en train ?
+39. Combien de commandes contiennent le produit P-82 ?
+40. Combien de commandes contiennent le produit P-22 ?
+41. Combien de clients sont au palier or ?
+42. Combien de commandes ne sont pas payées (payee = false) ?
+43. Quelle est la somme des qte du produit P-70, toutes commandes ensemble ?
+44. Quelle est la somme des qte du produit P-76, toutes commandes ensemble ?
+45. Quelle est la somme des qte de toutes les lignes de la commande B-3637 ?
+46. Quelle est la somme des qte de toutes les lignes de la commande B-7355 ?
+47. Quelle est la somme des qte de toutes les lignes de la commande B-1671 ?
+48. Combien font qte × prix pour le lot L-7653 ?
+49. Combien font qte × prix pour le lot L-8435 ?
+50. Quel est le champ solde de K-827 ? Réponds null, absent ou inconnu si c'est le cas.
+51. Quel est le champ solde de K-357 ? Réponds null, absent ou inconnu si c'est le cas.
+52. Quel est le champ solde de K-538 ? Réponds null, absent ou inconnu si c'est le cas.
+53. Quel est le champ remise de B-5393 ? Réponds null, absent ou inconnu si c'est le cas.
+54. Quel est le champ remise de B-7355 ? Réponds null, absent ou inconnu si c'est le cas.
+55. Quel est le champ remise de B-2347 ? Réponds null, absent ou inconnu si c'est le cas.
+56. Le champ code du client K-377 est-il un texte ou un nombre ? Réponds texte ou nombre.
+57. Le champ code du client K-238 est-il un texte ou un nombre ? Réponds texte ou nombre.
+58. Le champ code du client K-554 est-il un texte ou un nombre ? Réponds texte ou nombre.
+59. Quelle commande a le plus grand poids ?
+60. Quel produit (son code) a le plus grand stock ?

@@ -5,9 +5,9 @@ tapé à la main. Le format : [AMTHE_ARBRE_V2_SPEC.md](AMTHE_ARBRE_V2_SPEC.md).
 
 ## En bref
 
-25 vrais documents gardés de côté pendant la conception : la façon d'écrire n'a pas été retouchée après les avoir mesurés.
-Moyenne par document, en tokens OpenAI (o200k) ; plus petit = mieux. La consigne, elle, a été raccourcie ensuite, d'après
-le banc de lecture.
+25 vrais documents gardés de côté pendant la conception. `columns` et `max` n'ont pas été retouchés après les avoir mesurés ;
+la consigne et le niveau `names` l'ont été ensuite, d'après les questions de lecture seulement. Moyenne par document, en tokens
+OpenAI (o200k) ; plus petit = mieux.
 
 | Format | % du JSON compact | Consigne comprise | Relus à l'identique |
 |---|---|---|---|
@@ -34,11 +34,13 @@ le banc de lecture.
   PLOON est plus court, mais il perd des champs.
 - **Octets : plus petit aussi que les formats binaires.** `columns` prend 66 % des octets du JSON compact, MessagePack 82 %,
   CBOR 83 % ; compressés par gzip : 94 %, 104 % et 102 %.
-- **Lecture : `names` se lit presque comme le JSON, `columns` comme TOON, `max` nettement moins bien.** Les mêmes
-  48 questions à 4 modèles locaux de 2 à 4 milliards de paramètres, soit 192 réponses par format :
-  JSON 95 % ± 3 de bonnes réponses, `names` 91 % ± 4, TOON 85 % ± 5, v1 75 % ± 6, `columns` 85 % ± 5,
-  `max` 56 % ± 7.
-- **Aucun grand modèle n'a été testé.** Ce banc compare des façons d'écrire ; il ne dit pas ce qu'un grand modèle en lit.
+- **Lecture, grands modèles : GPT 6.2 et Gemini lisent `columns` presque sans faute**, 137 réponses justes sur 140
+  (JSON : 129 sur 132). Un [test à coller](../conformance/tree_v2/ia/README.md), fait à la main ; Claude et Mistral restent à faire.
+- **Lecture, petits modèles : moins bien que le JSON.** Tables simples, les mêmes 48 questions à 4 modèles locaux de 2 à 4 milliards de paramètres, soit 192 réponses
+  par format : JSON compact 95 % ± 3, v2 `names` 91 % ± 4, v2 `columns` 85 % ± 5, TOON 85 % ± 5, Amthe v1 75 % ± 6, v2 `max` 56 % ± 7.
+  Données imbriquées (commandes et leurs lignes, projets, tâches et étapes, champs absents ou nuls) : TOON 78 % ± 6, JSON compact 75 % ± 6, v2 `names` 74 % ± 6, v2 `columns` 49 % ± 7.
+  Pour eux : le JSON, ou `names`.
+- **Lecture, modèle local plus gros**, gpt-oss 20B (20 milliards de paramètres), sur les mêmes données imbriquées : TOON 24/24, JSON compact 24/24, v2 `names` 23/24, v2 `columns` 23/24.
 - **Consigne** : de 9 à 99 tokens, selon les règles employées. Avec elle, le gain moyen de `columns` tombe à 26 %,
   et aucun document ne devient plus long que le JSON.
   Une première consigne expliquait aussi ce qui se devine (colonnes, `nom=valeur`) : `columns` était lu à 79 % ± 6,
@@ -176,32 +178,73 @@ pour leurs vrais octets, pas pour leur base64 ; CBOR est écrit sous sa forme la
 
 ## Lecture
 
+### Grands modèles
+
+Un test collé à la main dans une conversation, sans outil, et noté par `ia.py` :
+[textes, questions et réponses reçues](../conformance/tree_v2/ia/README.md). Questions : valeurs, adresses à composer, lignes filles,
+parents, comptes, sommes, et `null`, absent ou inconnu.
+
+| Modèle | Test | v2 `columns` | JSON compact |
+|---|---|---|---|
+| GPT 6.2 | 40 questions | 40/40 | 40/40 |
+| Gemini (version non notée) | 40 questions | 40/40 | 32/32 (8 adresses perdues à la copie) |
+| GPT 6.2 | 60 questions, plus dures | 57/60 | 57/60 |
+
+Les erreurs :
+
+| Modèle | Question | Attendu | Répondu, v2 `columns` | Répondu, JSON |
+|---|---|---|---|---|
+| GPT 6.2 | Dans quel rayon est rangé le produit du lot L-6283 ? | C-15 | B-19 | B-19 |
+| GPT 6.2 | Combien de commandes contiennent le produit P-82 ? | 8 | 6 | 6 |
+| GPT 6.2 | Quelle est la somme des qte du produit P-76, toutes commandes ensemble ? | 51 | 40 | 40 |
+
+- B-19 est le rayon du produit de la ligne suivante, dans la même commande : la bonne colonne, une ligne trop bas. Il manque 11 à la
+  somme, la quantité d'une seule ligne.
+- GPT a donné **les mêmes 60 réponses dans les deux formats**, erreurs comprises : rien ne montre que le format en soit la cause. Mais
+  si la deuxième conversation se souvenait de la première, ce contrôle ne vaut rien : à refaire en conversation temporaire.
+
+Un sans-faute à 40 questions permet d'affirmer au moins 91 % de bonnes réponses
+(intervalle à 95 %), à 100 questions au moins 96 %.
+
+### Petits modèles
+
+**Ces chiffres ont été refaits le 2 janvier 2027.** Le banc avait un défaut : d'un texte au suivant, la bibliothèque gardait les
+morceaux communs du texte d'avant, décalés, et deux textes presque pareils pouvaient se mélanger. Les questions ont été reposées.
+Réponses identiques à celles d'avant : Gemma 4 E2B 484 sur 552, Ministral 3 3B 520 sur 552, Granite 4 3B 547 sur 552, Qwen 3.5 4B 48 sur 48. Sur les
+tables simples, la moyenne d'un format a bougé d'au plus 0,5 point. Pour Qwen, lent et jamais touché, ces
+48 questions ont suffi ; ses autres réponses d'avant sont gardées. Contrôle du banc corrigé, sur 78 questions : tout relire depuis
+le début à chaque fois donne la même réponse 69 fois et 41 réponses justes, contre 39 pour le banc. Ce n'est pas le
+banc, ce sont les arrondis : deux relectures complètes, qui ne diffèrent que par la taille des calculs, donnent la même réponse
+20 fois sur 24. Un petit modèle hésite souvent entre deux réponses : ne lisez rien dans un écart de quelques points.
+
+#### Tables simples
+
 4 petits modèles locaux, sans hasard (température 0), 4 tables de données fictives, douze questions par table : dix
 « quelle est la valeur de ce champ », deux « quelle ligne a cette valeur ». Mêmes données et mêmes questions pour chaque
 modèle et chaque format, précédées de la consigne réelle du format. Une réponse est juste si elle est exactement la valeur.
 
 | Format | Tokens par texte | Gemma 4 E2B | Granite 4 3B | Ministral 3 3B | Qwen 3.5 4B | Tous |
 |---|---|---|---|---|---|---|
-| JSON compact | 546 | 90 % | 90 % | 100 % | 100 % | 95 % ± 3 |
+| JSON compact | 546 | 92 % | 90 % | 100 % | 100 % | 95 % ± 3 |
 | TOON | 390 | 75 % | 79 % | 94 % | 92 % | 85 % ± 5 |
 | Amthe v1 | 611 | 65 % | 56 % | 92 % | 88 % | 75 % ± 6 |
-| **v2 `names`** | 373 | 79 % | 88 % | 98 % | 100 % | 91 % ± 4 |
-| **v2 `columns`** | 312 | 67 % | 81 % | 98 % | 94 % | 85 % ± 5 |
-| **v2 `max`** | 294 | 50 % | 42 % | 65 % | 67 % | 56 % ± 7 |
-| v2 `columns`, consigne longue | 344 | 65 % | 69 % | 90 % | 94 % | 79 % ± 6 |
+| **v2 `names`** | 373 | 77 % | 88 % | 98 % | 100 % | 91 % ± 4 |
+| **v2 `columns`** | 312 | 71 % | 81 % | 96 % | 94 % | 85 % ± 5 |
+| **v2 `max`** | 294 | 48 % | 42 % | 67 % | 67 % | 56 % ± 7 |
+| v2 `columns`, consigne longue | 344 | 67 % | 69 % | 88 % | 94 % | 79 % ± 6 |
 | v2 `columns`, sans consigne | 297 | 62 % | 81 % | 100 % | 98 % | 85 % ± 5 |
 
 Par genre de table, tous modèles ensemble (entre parenthèses : tokens par texte, consigne comprise) :
 
 | Format | douze colonnes simples | objets imbriqués | valeurs presque toujours pareilles | adresses faites d'autres champs |
 |---|---|---|---|---|
-| JSON compact | 92 % (693) | 96 % (459) | 96 % (563) | 96 % (471) |
+| JSON compact | 92 % (693) | 96 % (459) | 98 % (563) | 96 % (471) |
 | TOON | 83 % (455) | 65 % (310) | 96 % (395) | 96 % (401) |
 | Amthe v1 | 75 % (647) | 71 % (616) | 81 % (563) | 73 % (618) |
-| **v2 `names`** | 81 % (514) | 90 % (372) | 98 % (415) | 96 % (193) |
-| **v2 `columns`** | 83 % (414) | 69 % (329) | 92 % (312) | 96 % (193) |
-| **v2 `max`** | 54 % (393) | 44 % (329) | 54 % (279) | 71 % (174) |
-| v2 `columns`, consigne longue | 75 % (438) | 65 % (353) | 79 % (352) | 98 % (233) |
+| **v2 `names`** | 81 % (514) | 85 % (372) | 96 % (415) | 100 % (193) |
+| **v2 `columns`** | 83 % (414) | 71 % (329) | 88 % (312) | 100 % (193) |
+| **v2 `max`** | 52 % (393) | 44 % (329) | 56 % (279) | 71 % (174) |
+| v2 `columns`, consigne longue | 79 % (438) | 62 % (353) | 79 % (352) | 96 % (233) |
 | v2 `columns`, sans consigne | 81 % (407) | 73 % (300) | 96 % (305) | 92 % (176) |
 
 L'intervalle (±) est celui à 95 % d'une proportion ; deux formats dont l'écart est plus petit ne sont pas départagés.
@@ -210,37 +253,103 @@ Parmi les erreurs, la réponse était la valeur d'une autre colonne de la ligne,
 
 | Format | Erreurs | autre colonne | autre ligne |
 |---|---|---|---|
-| JSON compact | 10 | 2 | 6 |
+| JSON compact | 9 | 2 | 5 |
 | TOON | 29 | 22 | 3 |
 | Amthe v1 | 48 | 23 | 14 |
-| **v2 `names`** | 17 | 6 | 6 |
-| **v2 `columns`** | 29 | 15 | 7 |
-| **v2 `max`** | 85 | 13 | 9 |
-| v2 `columns`, consigne longue | 40 | 17 | 8 |
+| **v2 `names`** | 18 | 7 | 7 |
+| **v2 `columns`** | 28 | 13 | 7 |
+| **v2 `max`** | 85 | 14 | 10 |
+| v2 `columns`, consigne longue | 40 | 20 | 7 |
 | v2 `columns`, sans consigne | 28 | 19 | 4 |
 
-### Où écrire une valeur que toutes les lignes ont ?
+#### Données imbriquées
+
+`relations.py` : des commandes et leurs lignes, des projets avec leurs tâches et leurs étapes, et des fiches où un champ est
+parfois absent, parfois nul. Questions par format : Gemma 4 E2B 72, Granite 4 3B 36, Ministral 3 3B 72, Qwen 3.5 4B 36.
+Une phrase au lieu de la valeur demandée compte comme fausse, même si la valeur s'y trouve : 14 dans v2 `columns`, 1 dans v2 `names`.
+
+| Format | Gemma 4 E2B | Granite 4 3B | Ministral 3 3B | Qwen 3.5 4B | Tous |
+|---|---|---|---|---|---|
+| TOON | 65 % | 72 % | 90 % | 83 % | 78 % ± 6 |
+| JSON compact | 65 % | 58 % | 89 % | 81 % | 75 % ± 6 |
+| **v2 `names`** | 68 % | 64 % | 78 % | 86 % | 74 % ± 6 |
+| **v2 `columns`** | 35 % | 44 % | 54 % | 69 % | 49 % ± 7 |
+
+Par genre de question, tous modèles ensemble :
+
+| Question | TOON | JSON compact | **v2 `names`** | **v2 `columns`** |
+|---|---|---|---|---|
+| case d'une ligne fille | 86 % | 81 % | 89 % | 64 % |
+| texte fait de l'id du parent | 75 % | 92 % | 92 % | 46 % |
+| texte fait de l'id | 100 % | 100 % | 100 % | 100 % |
+| compter les filles | 100 % | 71 % | 62 % | 29 % |
+| additionner les filles | 38 % | 17 % | 21 % | 12 % |
+| retrouver le parent | 96 % | 96 % | 96 % | 29 % |
+| valeur, champs parfois absents | 96 % | 100 % | 96 % | 92 % |
+| champ nul | 92 % | 92 % | 92 % | 75 % |
+| champ absent | 25 % | 33 % | 21 % | 8 % |
+
+- **Un petit modèle lit nettement moins bien `columns` ici.** Les colonnes d'une liste fille y sont annoncées une seule fois,
+  tout en haut : il perd la colonne et le parent. TOON redit les colonnes et le nombre de lignes à chaque liste ; `names` écrit
+  la liste sur la ligne de son parent, avec chaque nom, comme le JSON.
+- Aucun format n'aide vraiment à additionner : ces modèles calculent mal. Faites calculer le programme.
+
+#### Un modèle plus gros
+
+gpt-oss 20B (20 milliards de paramètres) réfléchit brièvement avant de répondre. Sur deux de ces documents :
+24/24 en TOON, 24/24 en JSON compact, 23/24 en v2 `names`, 23/24 en v2 `columns`. L'écart des petits modèles a presque disparu.
+
+#### Où écrire une valeur que toutes les lignes ont ?
 
 Le même champ demandé pour chacune des douze lignes de trois tables (`common_value.py`) :
 
 | Le champ | Gemma 4 E2B | Granite 4 3B | Ministral 3 3B | Qwen 3.5 4B | Tous |
 |---|---|---|---|---|---|
-| commune, derrière les colonnes | 2/36 | 24/36 | 33/36 | 30/36 | 89/144 |
-| commune, devant les colonnes | 7/36 | 26/36 | 33/36 | 34/36 | 100/144 |
-| commune, sur chaque ligne | 21/36 | 33/36 | 31/36 | 35/36 | 120/144 |
-| avec exceptions, devant les colonnes | 4/36 | 5/36 | 18/36 | 24/36 | 51/144 |
-| avec exceptions, sur chaque ligne | 32/36 | 27/36 | 33/36 | 35/36 | 127/144 |
+| commune, derrière les colonnes | 2/36 | 24/36 | 35/36 | 30/36 | 91/144 |
+| commune, devant les colonnes | 6/36 | 27/36 | 35/36 | 34/36 | 102/144 |
+| commune, sur chaque ligne | 27/36 | 34/36 | 35/36 | 35/36 | 131/144 |
+| avec exceptions, devant les colonnes | 6/36 | 5/36 | 17/36 | 24/36 | 52/144 |
+| avec exceptions, sur chaque ligne | 35/36 | 28/36 | 36/36 | 35/36 | 134/144 |
 
 D'où trois choix du format : une valeur commune est **devant** les colonnes ; elle est vraie pour **toutes** les lignes ; et
 le niveau `names`, fait pour ces petits modèles, n'en écrit pas du tout.
 
+## Texte abîmé ou coupé
+
+Une seule faute à la fois, à chaque endroit possible, sur les données du test de 60 questions. Le lecteur la refuse-t-il ?
+
+| Faute | Format | Essais | Refusés | Autres données, sans alerte |
+|---|---|---|---|---|
+| un espace de retrait en moins | v2 `columns` | 69 | 69 | 0 |
+| un espace de retrait en trop | v2 `columns` | 114 | 114 | 0 |
+| une ligne perdue | v2 `columns` | 114 | 114 | 0 |
+| texte coupé | v2 `columns` | 3403 | 3383 | 20 |
+| texte coupé | v2 `columns`, `@end` exigé | 3408 | 3408 | 0 |
+| texte coupé | JSON compact | 10006 | 10006 | 0 |
+| un caractère effacé | v2 `columns` | 3404 | 958 | 2442 |
+| un caractère effacé | JSON compact | 10007 | 3827 | 6180 |
+
+- **L'indentation est fragile, mais ne trompe presque jamais.** Un espace de trop ou de moins, ou une ligne de données perdue, et
+  le texte entier est refusé : l'en-tête annonce le nombre de lignes. Sur 143 384 autres textes, courts et pris au hasard, 99,9 %
+  des indentations fausses et 97 % des lignes perdues l'étaient aussi
+  ([section 7](AMTHE_ARBRE_V2_SPEC.md#7-lecture-stricte-et-lecture-tolérante)). Le risque est donc un texte illisible, par
+  exemple après un copier-coller qui mange les espaces.
+- **Exigez `@end` si le texte peut être coupé.** Sans elle, quelques coupures perdent la fin en silence. Un JSON coupé est toujours
+  refusé.
+- **Aucun des deux ne protège une valeur.** Un caractère effacé passe sans alerte 72 % du temps, 62 % en JSON : l'Amthe répète
+  moins, il a donc moins de quoi se contredire, et une faute dans un en-tête touche toute la table. Pour détecter une altération,
+  joignez une empreinte (`amthe tree hash`).
+
 ## Ce que ces mesures ne disent pas
 
-- Aucun grand modèle (GPT, Claude, Gemini) n'a été interrogé.
+- Peu de grands modèles ont répondu, sur un ou deux documents, et jamais au niveau `max`.
 - Le tokenizer « Claude (ancien, public) » n'est pas celui des modèles Claude actuels, qui n'est pas publié.
-- Les questions de lecture sont simples : pas de calcul, pas de synthèse, des tables de 8 à 12 lignes.
+- Les textes sont courts (des tables de 3 à 12 lignes pour les petits modèles, 51 au plus pour les grands) et les questions
+  simples : trouver, relier, compter, additionner. Ni résumé, ni raisonnement.
+- Un seul passage par modèle et par texte : l'écart d'une exécution à l'autre n'est pas mesuré pour les grands modèles.
 - Le format est fait pour des données **écrites par un programme et lues par un modèle**. Faire écrire la v2 à un modèle
-  n'a pas été mesuré : pour ça, voir la v1 et Amthe strict ([BENCHMARK_AMTHE.md](BENCHMARK_AMTHE.md)).
+  n'a pas été mesuré, et les deux documents reçus jusqu'ici qu'aucun programme n'avait écrits ont été refusés, pour une petite faute
+  chacun. Pour ça, voir la v1 et Amthe strict ([BENCHMARK_AMTHE.md](BENCHMARK_AMTHE.md)).
 - D'autres formats existent. Ceux-ci sont ceux qui avaient, le jour de la mesure, un paquet npm qui écrit et relit du JSON
   quelconque, et les formats courants (CSV, XML, YAML).
 
@@ -253,8 +362,11 @@ python3 scripts/tree_v2_bench/sizes.py held_out
 python3 scripts/tree_v2_bench/reading.py make      # puis ask.mjs, un modèle à la fois
 python3 scripts/tree_v2_bench/reading.py score
 python3 scripts/tree_v2_bench/common_value.py make # pareil, puis : common_value.py score
+python3 scripts/tree_v2_bench/relations.py make    # pareil, puis : relations.py score
+python3 scripts/tree_v2_bench/damage.py            # textes abîmés ou coupés
 python3 scripts/tree_v2_bench/report.py
 ```
 
 Les sources publiques et leurs empreintes sont dans `corpus.py`, les réponses brutes des modèles dans
-`reading_<modèle>.jsonl` et `common_value_<modèle>.jsonl`.
+`reading_<modèle>.jsonl`, `relations_<modèle>.jsonl` et `common_value_<modèle>.jsonl`, et le contrôle du banc dans
+`control.json` (`SANS_MEMOIRE=1`).

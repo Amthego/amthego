@@ -1,0 +1,6 @@
+{
+ "relu": {"gemma4-e2b": [53, 31, 32, 60], "granite4-3b": [6, 4, 4, 6], "ministral3-3b": [10, 4, 5, 12]},
+ "arrondi": {"gemma4-e2b": [9, 12], "ministral3-3b": [11, 12]},
+ "ancien_banc": {"gemma4-e2b": [484, 552], "ministral3-3b": [520, 552], "granite4-3b": [547, 552], "qwen3.5-4b": [48, 48]},
+ "ecart": 0.52
+}

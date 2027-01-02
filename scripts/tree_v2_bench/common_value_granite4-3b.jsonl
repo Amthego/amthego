@@ -1,15 +1,15 @@
-{"id": "invoices|commune, derrière les colonnes", "a": ["Canada", "Canada", "Canada", "Canada", "Canada", "CAD", "CAD", "CAD", "CAD", "Canada", "Canada", "Canada"], "ms": 7422}
-{"id": "invoices|commune, devant les colonnes", "a": ["Canada", "Canada", "Canada", "CAD", "Canada", "CAD", "CAD", "CAD", "CAD", "Canada", "Canada", "Canada"], "ms": 7420}
-{"id": "invoices|commune, sur chaque ligne", "a": ["Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada", "Canada"], "ms": 7334}
-{"id": "logs|commune, derrière les colonnes", "a": ["ca-east", "ca-east", "production", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east"], "ms": 8236}
-{"id": "logs|commune, devant les colonnes", "a": ["ca-east", "ca-east", "production", "ca-east", "ca-east", "production", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east"], "ms": 8349}
-{"id": "logs|commune, sur chaque ligne", "a": ["ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east", "ca-east"], "ms": 8463}
-{"id": "lots|commune, derrière les colonnes", "a": ["Gaspe", "Gaspe", "Gaspe", "Gaspe", "A", "kg", "A", "A", "A", "A", "", "Gaspe"], "ms": 7427}
-{"id": "lots|commune, devant les colonnes", "a": ["Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "c29a80b", "Gaspe", "Gaspe", "A", "Gaspe", "", "Gaspe"], "ms": 8038}
-{"id": "lots|commune, sur chaque ligne", "a": ["Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "A", "Gaspe", "Gaspe", "A", "Gaspe", "", "Gaspe"], "ms": 8128}
-{"id":"invoices|avec exceptions, devant les colonnes","a":["late","late","late","The status of I-104 is CAD.","late","late","CAD","late","late","late","late","late"],"ms":8440}
-{"id":"invoices|avec exceptions, sur chaque ligne","a":["late","paid","paid","paid","paid","paid","CAD","paid","late","CAD","CAD","CAD paid"],"ms":7324}
-{"id":"logs|avec exceptions, devant les colonnes","a":["retry=false","retry=false","retry=false","retry=true","retry=true","true","retry=true","retry=false","retry=true","retry=true","staging","retry=true"],"ms":8464}
-{"id":"logs|avec exceptions, sur chaque ligne","a":["false","false","false","false","false","true","true","false","false","false","false","false"],"ms":7195}
-{"id":"lots|avec exceptions, devant les colonnes","a":["B","B","B","B","B","kg","B","B","B","B","","B"],"ms":7214}
-{"id":"lots|avec exceptions, sur chaque ligne","a":["A","A","A","A","A","A","A","A","A","A","","A"],"ms":6993}
+{"id":"invoices|commune, derrière les colonnes","a":["Canada","Canada","Canada","Canada","Canada","CAD","CAD","CAD","CAD","Canada","Canada","Canada"],"ms":7460}
+{"id":"invoices|commune, devant les colonnes","a":["Canada","Canada","Canada","CAD","Canada","CAD","CAD","CAD","CAD","Canada","Canada","Canada"],"ms":7478}
+{"id":"invoices|commune, sur chaque ligne","a":["Canada","Canada","Canada","Canada","Canada","Canada","Canada","Canada","Canada","Canada","Canada","Canada"],"ms":7295}
+{"id":"invoices|avec exceptions, devant les colonnes","a":["late","late","late","The status of I-104 is CAD.","late","late","CAD","late","late","late","late","late"],"ms":8506}
+{"id":"invoices|avec exceptions, sur chaque ligne","a":["late","paid","paid","paid","paid","paid","CAD","paid","late","CAD","CAD","CAD paid"],"ms":7265}
+{"id":"logs|commune, derrière les colonnes","a":["ca-east","ca-east","production","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east"],"ms":8571}
+{"id":"logs|commune, devant les colonnes","a":["ca-east","ca-east","production","ca-east","ca-east","production","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east"],"ms":8591}
+{"id":"logs|commune, sur chaque ligne","a":["ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east","ca-east"],"ms":8677}
+{"id":"logs|avec exceptions, devant les colonnes","a":["retry=false","retry=false","retry=false","retry=true","retry=true","true","retry=true","retry=false","retry=true","retry=true","staging","retry=true"],"ms":8677}
+{"id":"logs|avec exceptions, sur chaque ligne","a":["false","false","false","false","false","true","true","false","false","false","false","false"],"ms":7560}
+{"id":"lots|commune, derrière les colonnes","a":["Gaspe","Gaspe","Gaspe","Gaspe","A","kg","A","A","A","A","A","Gaspe"],"ms":7971}
+{"id":"lots|commune, devant les colonnes","a":["Gaspe","Gaspe","Gaspe","Gaspe","Gaspe","c29a80b","Gaspe","Gaspe","A","Gaspe","Gaspe","Gaspe"],"ms":8627}
+{"id":"lots|commune, sur chaque ligne","a":["Gaspe","Gaspe","Gaspe","Gaspe","Gaspe","A","Gaspe","Gaspe","A","Gaspe","Gaspe","Gaspe"],"ms":8990}
+{"id":"lots|avec exceptions, devant les colonnes","a":["B","B","B","B","B","kg","B","B","B","B","B","B"],"ms":7992}
+{"id":"lots|avec exceptions, sur chaque ligne","a":["A","A","A","A","A","A","A","A","A","A","A","A"],"ms":7568}

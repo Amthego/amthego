@@ -365,7 +365,7 @@ applicable).
 | Form | Data | Tokens vs JSON compact | Model accuracy |
 |---|---|---|---|
 | Indented tree | Nested tabular data (orders → lines → options) | **−39 %** (10,792 against 17,577) | Reading 36/36, against 35/36 for JSON (Gemma 4 31B) |
-| Indented tree, version 2 | 25 real documents kept aside | **−28 %**, −31 % at level `max` (version 1: −15 %; TRON: −17 %; TOON: −5 %) | Four small local models: 85 % right answers, as TOON (85 %); level `names` 91 %, JSON 95 %. [Measures](BENCHMARK_ARBRE_V2.md) |
+| Indented tree, version 2 | 25 real documents kept aside | **−28 %**, −31 % at level `max` (version 1: −15 %; TRON: −17 %; TOON: −5 %) | GPT 6.2 and Gemini: 137 of 140 right, as with JSON (129 of 132). Four small local models read it less well than JSON: 85 % against 95 % on simple tables, 49 % against 75 % on nested data (level `names`: 91 % and 74 %). [Measures](BENCHMARK_ARBRE_V2.md) |
 | Indented tree with `/N` counts | Same | −35 % | Writing 12/12 identical, in strict mode |
 | Indented tree | Real API responses (PyPI, npm, crates.io, Wikidata), 6 tokenizers | −39 to −49 % on tabular parts, −8 to −13 % on object-rich data | Reading on par with JSON |
 | Compact Amthe in lines | Effective policies | **−62 %** (782 against 2,039) | Reading: Opus 36/36 |

@@ -848,21 +848,27 @@ o4 client_2
   read the rest badly); `columns` is the default; `max` also factors common
   beginnings and ends (`date=2026-11-{}`), the fewest tokens.
 - Each table announces its rows, nothing announces the tables: add a last
-  line `@end` (`encode_tree_v2(data) + "\n@end"`) and read with `end=True`,
-  and a text cut anywhere is refused. It may repeat row counts, which are
+  line `@end` (`encode_tree_v2(data) + "\n@end"`) and read with `end=True`:
+  no cut can then lose data silently. It may repeat row counts, which are
   checked: `@end orders=3 lines=3`.
 - Measured on 25 real documents kept aside: 28 % fewer tokens than compact
   JSON (31 % at `max`; version 1: 15 %), before the guide, which costs 9 to
   99 tokens. In bytes: 66 % of compact JSON (MessagePack 82 %, CBOR 83 %).
-  Right answers of four small local models: JSON 95 %,
-  `names` 91 %, `columns` 85 %, TOON 85 %, `max` 56 %. No large model was tested.
+- Reading `columns`: GPT 6.2 and Gemini gave 137 right answers out of 140
+  (JSON: 129 of 132). Four small local models (2 to 4 billion parameters)
+  read it less well than JSON: 85 % against 95 % on simple tables
+  (`names` 91 %, TOON 85 %, `max` 56 %), 49 % against 75 % on nested
+  data (`names` 74 %, TOON 78 %). For them, use JSON or `names`. A local
+  model of 20 billion (gpt-oss) got 23 of 24 on nested data, JSON 24.
 - Same text in Python, TypeScript, Go, Java and Rust (`sdk/rust`, the tree
   only). `decode_tree_indented` and
   `amthe tree decode` recognize both versions. Readers up to 0.2.19 refuse
   a version 2 text, so `encode_auto` writes it only on request
   (`forms=["arbre2"]`).
 - To have a model **write**, keep version 1, strict or JSON: version 2 was
-  not measured for that.
+  not measured for that, and the two texts received so far that no program
+  had written were refused, for a small mistake each.
+  Between programs, keep JSON: after gzip the tree is only 6 % smaller.
 - To sign or compare documents, use the data, never the text: a tree, its
   JSON and the same tree at another level have one fingerprint,
   `amthe_guard.args_sha256(data)` or `amthe tree hash file`.

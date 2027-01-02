@@ -1217,7 +1217,7 @@ def decode_tree_v2(text, lenient=False, warnings=None, max_expanded=MAX_EXPANDED
     """Arbre v2 -> document JSON. Strict : tout ecart leve CompactError. lenient=True accepte un nombre de lignes
     faux, des cases manquantes en fin de ligne et n'importe quelle largeur d'indentation ; chaque ecart est ajoute a
     `warnings`. max_expanded borne ce que les regles de l'en-tete peuvent produire. end=True exige la derniere ligne
-    @end (`encode_tree_v2(data) + "\\n@end"`) : un texte coupe n'importe ou est alors refuse. Elle peut redire des
+    @end (`encode_tree_v2(data) + "\\n@end"`) : aucune coupure ne peut alors perdre des donnees en silence. Elle peut redire des
     comptes, `@end orders=8 lines=21` : ils sont verifies."""
     r = _Reader(lenient, warnings, max_expanded)
     lines, foot = _lines(text, end)

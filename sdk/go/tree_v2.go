@@ -2415,7 +2415,7 @@ type TreeV2Options struct {
 	Lenient     bool
 	Warnings    *[]string
 	MaxExpanded int
-	// End demands the last line @end, tree + "\n@end": a text cut anywhere is then refused. This line may say the counts
+	// End demands the last line @end, tree + "\n@end": no cut can then lose data silently. This line may say the counts
 	// again, "@end orders=8 lines=21": they are checked.
 	End bool
 }
