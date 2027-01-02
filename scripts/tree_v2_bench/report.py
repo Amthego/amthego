@@ -9,7 +9,8 @@ HERE = Path(__file__).resolve().parent
 PAGE = HERE.parents[1] / "docs" / "BENCHMARK_ARBRE_V2.md"
 NAMES = {"json": "JSON compact", "json_indent": "JSON indenté", "toon": "TOON", "tron": "TRON", "zon": "ZON", "gcf": "GCF",
          "tauq": "Tauq", "pakt": "PAKT", "ploon": "PLOON", "yaml": "YAML", "xml": "XML", "csv": "CSV", "v1": "Amthe v1",
-         "names": "**v2 `names`**", "columns": "**v2 `columns`**", "max": "**v2 `max`**", "sans": "v2 `columns`, sans consigne"}
+         "names": "**v2 `names`**", "columns": "**v2 `columns`**", "max": "**v2 `max`**", "columns_long": "v2 `columns`, consigne longue",
+         "columns_sans": "v2 `columns`, sans consigne"}
 TOKENIZERS = {"o200k": "OpenAI o200k", "claude_old": "Claude (ancien, public)", "gemini": "Gemini", "llama3": "Llama 3",
               "qwen3": "Qwen 3", "deepseek_v3": "DeepSeek V3", "mistral_nemo": "Mistral Nemo"}
 MODELS = {"gemma4-e2b": "Gemma 4 E2B", "granite4-3b": "Granite 4 3B", "ministral3-3b": "Ministral 3 3B", "qwen3.5-4b": "Qwen 3.5 4B",
@@ -101,14 +102,14 @@ OpenAI (o200k) ; plus petit = mieux. La consigne a été raccourcie ensuite, d'a
 - **Tokens : c'est le plus court des formats sans perte mesurés ici.** `columns` prend {fr(100 - part(hs, 'columns'), 0)} % de tokens de moins que le JSON
   compact, `max` {fr(100 - part(hs, 'max'), 0)} %, la v1 {fr(100 - part(hs, 'v1'), 0)} %. Le meilleur autre format relu à l'identique partout, {NAMES[best]} : {fr(100 - part(hs, best), 0)} %.
   PLOON est plus court, mais il perd des champs.
-- **Lecture : le JSON reste mieux lu par de petits modèles.** {asked} questions par format à {len(models)} modèles locaux de 2 à 4 milliards
+- **Lecture : `names` se lit presque comme le JSON, `columns` comme TOON, `max` nettement moins bien.** {asked} questions par format à {len(models)} modèles locaux de 2 à 4 milliards
   de paramètres : JSON {rate(('', 'json', ''), True)} de bonnes réponses, `names` {rate(('', 'names', ''), True)}, TOON {rate(('', 'toon', ''), True)}, v1 {rate(('', 'v1', ''), True)}, `columns` {rate(('', 'columns', ''), True)},
   `max` {rate(('', 'max', ''), True)}.
 - **Aucun grand modèle n'a été testé.** Ce banc compare des façons d'écrire ; il ne dit pas ce qu'un grand modèle en lit.
 - **Consigne** : de {min(s['columns consigne'][0] for s in hs.values())} à {max(s['columns consigne'][0] for s in hs.values())} tokens, selon les règles employées. Avec elle, le gain moyen de `columns` tombe à {fr(100 - part(hs, 'columns', guided=True), 0)} %,
-  et {len(small)} documents sur {n}{' (' + ', '.join(f'`{k}`' for k in small) + ')' if small else ''} deviennent plus longs que le JSON. Donnée une
-  fois pour plusieurs documents, elle ne compte plus. Ces petits modèles lisent d'ailleurs presque aussi bien sans elle :
-  {rate(('', 'sans', ''), True)}.
+  et {f"{len(small)} documents sur {n} ({', '.join(f'`{k}`' for k in small)}) deviennent plus longs" if small else 'aucun document ne devient plus long'} que le JSON.
+  Une première consigne expliquait aussi ce qui se devine (colonnes, `nom=valeur`) : `columns` était lu à {rate(('', 'columns_long', ''), True)},
+  contre {rate(('', 'columns', ''), True)} avec la consigne courte et {rate(('', 'columns_sans', ''), True)} sans consigne.
 
 ## Tokens
 

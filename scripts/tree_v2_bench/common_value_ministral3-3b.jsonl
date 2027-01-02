@@ -7,3 +7,9 @@
 {"id": "lots|commune, derrière les colonnes", "a": ["Gaspe", "Gaspe", "A", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "", "The origin for **L-584** is not present in the provided data. The `@lots[12"], "ms": 10631}
 {"id": "lots|commune, devant les colonnes", "a": ["Gaspe", "Gaspe", "A", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "", "The origin for **L-584** is not present in the provided dataset. The `@lots` section does"], "ms": 10383}
 {"id": "lots|commune, sur chaque ligne", "a": ["Gaspe", "Gaspe", "A", "A", "Gaspe", "A", "Gaspe", "Gaspe", "Gaspe", "Gaspe", "", "A"], "ms": 8717}
+{"id":"invoices|avec exceptions, devant les colonnes","a":["late","USD","late","paid","CAD","paid","paid","status=paid","status=late","paid","paid","paid"],"ms":9011}
+{"id":"invoices|avec exceptions, sur chaque ligne","a":["late","paid","paid","paid","paid","paid","paid","paid","late","paid","paid","paid"],"ms":8949}
+{"id":"logs|avec exceptions, devant les colonnes","a":["false","false","false","`false`","production","true","false","production","false","true","`false`","production"],"ms":8679}
+{"id":"logs|avec exceptions, sur chaque ligne","a":["false","false","false","false","false","true","false","false","false","true","false","false"],"ms":7830}
+{"id":"lots|avec exceptions, devant les colonnes","a":["B","B","B","kg","kg","kg","kg","B","B","B","","B"],"ms":8184}
+{"id":"lots|avec exceptions, sur chaque ligne","a":["A","A","A","A","A","A","A","A","A","A","","The grade for **L-584** is **B**. *(Note: There is no entry with L-"],"ms":9453}

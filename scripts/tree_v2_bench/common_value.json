@@ -53,6 +53,40 @@
    36
   ]
  },
- "avec exceptions, devant les colonnes": {},
- "avec exceptions, sur chaque ligne": {}
+ "avec exceptions, devant les colonnes": {
+  "gemma4-e2b": [
+   4,
+   36
+  ],
+  "granite4-3b": [
+   5,
+   36
+  ],
+  "ministral3-3b": [
+   18,
+   36
+  ],
+  "qwen3.5-4b": [
+   24,
+   36
+  ]
+ },
+ "avec exceptions, sur chaque ligne": {
+  "gemma4-e2b": [
+   32,
+   36
+  ],
+  "granite4-3b": [
+   27,
+   36
+  ],
+  "ministral3-3b": [
+   33,
+   36
+  ],
+  "qwen3.5-4b": [
+   35,
+   36
+  ]
+ }
 }

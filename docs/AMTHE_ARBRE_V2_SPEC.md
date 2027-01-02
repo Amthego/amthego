@@ -292,7 +292,7 @@ commune, modèle, partie) avec une estimation de tokens indépendante du modèle
 - **Une valeur commune est devant les colonnes, et vraie pour toutes les lignes.** Mesuré sur quatre petits modèles,
   144 questions : 100 bonnes réponses quand elle est devant, 89 derrière, 120 si chaque ligne la répète. Le format
   permet des exceptions (`devise=USD` sur une ligne), mais le rédacteur n'en écrit pas : ces modèles répondent alors
-  l'exception pour les autres lignes (14 bonnes réponses sur 28, contre 26 avec une colonne).
+  l'exception pour les autres lignes (51 bonnes réponses sur 144, contre 127 quand chaque ligne la porte).
 - Un modèle `{id}` doit être vrai sur au moins trois lignes sur quatre ; les autres portent leur valeur.
 - Un objet devient des colonnes s'il est là sur au moins la moitié des lignes, avec presque toujours les mêmes champs.
 - Un début ou une fin commune n'est jamais coupé dans un mot ; une unité collée à un nombre (`12px`, `00Z`) est un

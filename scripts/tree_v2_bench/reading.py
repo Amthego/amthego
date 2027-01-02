@@ -9,8 +9,8 @@ ligne ») : W, douze colonnes simples ; G, des objets imbriques ; D, des valeurs
 adresses faites d'autres champs. Une reponse est juste si elle est exactement la valeur (casse et guillemets a part).
 Deux niveaux qui ecrivent le meme texte ne sont demandes qu'une fois : l'identifiant les nomme tous (« T|users|names,columns »).
 Chaque texte est precede de sa consigne reelle : rien pour le JSON, une phrase pour TOON, `tree_guide()` pour la v1,
-`tree_v2_guide(texte)` pour la v2. « sans » : le texte du niveau `columns`, sans aucune consigne. Reponse gloutonne
-(temperature 0)."""
+`tree_v2_guide(texte)` pour la v2. « columns_long », « columns_sans » : le texte du niveau `columns`, avec la premiere
+consigne (elle expliquait aussi ce qui se devine), et sans aucune consigne. Reponse gloutonne (temperature 0)."""
 import collections
 import json
 import os
@@ -142,7 +142,7 @@ def templates(r):
 
 
 FAMILIES = {"W": wide, "G": grouped, "D": constants, "T": templates}
-FORMATS = ("json", "toon", "v1", *amthe_tree2.LEVELS, "sans")
+FORMATS = ("json", "toon", "v1", *amthe_tree2.LEVELS, "columns_long", "columns_sans")
 
 
 def flat(o):
@@ -178,6 +178,15 @@ def data():
     return {f"{f}|{made[f][i][0]}": dict([made[f][i]]) for i in range(3) for f in "DGTW"}
 
 
+def long_guide(text):
+    """La premiere consigne : toutes les regles que le texte emploie, meme celles qui se devinent."""
+    heads, rows = ([re.sub('"[^"]*"', '""', x) for x in text.split("\n") if (x[:1] == "@") == h] for h in (True, False))
+    named, given = (any(re.search("(^| )[^ {}=]+=", x) for x in part) for part in (rows, heads))
+    used = amthe_tree2._features(text) | {"table"} | ({"named"} if named else set()) | ({"except"} if given else set())
+    rules = [(k, r if k != "except" or named else r.split(",")[0] + ".") for k, r in amthe_tree2._GUIDE]
+    return "\n".join(r for k, r in rules if k in used)
+
+
 def documents():
     """{famille|table: {format: texte donne au modele}}"""
     docs, out = data(), {}
@@ -193,7 +202,8 @@ def documents():
         for level in amthe_tree2.LEVELS:
             t = amthe_tree2.encode_tree_v2(x, level)
             out[k][level] = amthe_tree2.tree_v2_guide(t) + "\n\n" + t
-        out[k]["sans"] = "Data:\n\n" + amthe_tree2.encode_tree_v2(x)
+        t = amthe_tree2.encode_tree_v2(x)
+        out[k] |= {"columns_long": long_guide(t) + "\n\n" + t, "columns_sans": "Data:\n\n" + t}
     return out
 
 
@@ -276,7 +286,7 @@ def main():
             c = [s.get((fam, f, m), [0, 0, 0, 0]) for m in models]
             t = [sum(x[i] for x in c) for i in range(4)]
             if t[1]:
-                print(f"{f:10}", *(f"{100 * x[0] / x[1]:>12.0f} %" if x[1] else f"{'-':>14}" for x in c),
+                print(f"{f:12}", *(f"{100 * x[0] / x[1]:>12.0f} %" if x[1] else f"{'-':>14}" for x in c),
                       f"{100 * t[0] / t[1]:>6.0f} % ({t[1]})  {t[2]:>6} / {t[3]}")
 
 

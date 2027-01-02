@@ -30,14 +30,14 @@ OpenAI (o200k) ; plus petit = mieux. La consigne a été raccourcie ensuite, d'a
 - **Tokens : c'est le plus court des formats sans perte mesurés ici.** `columns` prend 28 % de tokens de moins que le JSON
   compact, `max` 31 %, la v1 15 %. Le meilleur autre format relu à l'identique partout, TRON : 17 %.
   PLOON est plus court, mais il perd des champs.
-- **Lecture : le JSON reste mieux lu par de petits modèles.** 48 questions par format à 1 modèles locaux de 2 à 4 milliards
-  de paramètres : JSON 90 % ± 9 de bonnes réponses, `names` 79 % ± 11, TOON 75 % ± 12, v1 65 % ± 14, `columns` 65 % ± 14,
-  `max` 46 % ± 14.
+- **Lecture : `names` se lit presque comme le JSON, `columns` comme TOON, `max` nettement moins bien.** 192 questions par format à 4 modèles locaux de 2 à 4 milliards
+  de paramètres : JSON 95 % ± 3 de bonnes réponses, `names` 91 % ± 4, TOON 85 % ± 5, v1 75 % ± 6, `columns` 85 % ± 5,
+  `max` 56 % ± 7.
 - **Aucun grand modèle n'a été testé.** Ce banc compare des façons d'écrire ; il ne dit pas ce qu'un grand modèle en lit.
 - **Consigne** : de 9 à 99 tokens, selon les règles employées. Avec elle, le gain moyen de `columns` tombe à 26 %,
-  et 0 documents sur 25 deviennent plus longs que le JSON. Donnée une
-  fois pour plusieurs documents, elle ne compte plus. Ces petits modèles lisent d'ailleurs presque aussi bien sans elle :
-  62 % ± 14.
+  et aucun document ne devient plus long que le JSON.
+  Une première consigne expliquait aussi ce qui se devine (colonnes, `nom=valeur`) : `columns` était lu à 79 % ± 6,
+  contre 85 % ± 5 avec la consigne courte et 85 % ± 5 sans consigne.
 
 ## Tokens
 
@@ -136,31 +136,33 @@ il n'y a presque rien à mettre en commun.
 
 ## Lecture
 
-1 petits modèles locaux, sans hasard (température 0), des tables de données fictives, douze questions par table : dix
+4 petits modèles locaux, sans hasard (température 0), des tables de données fictives, douze questions par table : dix
 « quelle est la valeur de ce champ », deux « quelle ligne a cette valeur ». Mêmes données et mêmes questions pour chaque
 format, précédées de la consigne réelle du format. Une réponse est juste si elle est exactement la valeur.
 
-| Format | Tokens par texte | Gemma 4 E2B | Tous |
-|---|---|---|---|
-| JSON compact | 546 | 90 % | 90 % ± 9 |
-| TOON | 390 | 75 % | 75 % ± 12 |
-| Amthe v1 | 611 | 65 % | 65 % ± 14 |
-| **v2 `names`** | 414 | 79 % | 79 % ± 11 |
-| **v2 `columns`** | 344 | 65 % | 65 % ± 14 |
-| **v2 `max`** | 331 | 46 % | 46 % ± 14 |
-| v2 `columns`, sans consigne | 297 | 62 % | 62 % ± 14 |
+| Format | Tokens par texte | Gemma 4 E2B | Granite 4 3B | Ministral 3 3B | Qwen 3.5 4B | Tous |
+|---|---|---|---|---|---|---|
+| JSON compact | 546 | 90 % | 90 % | 100 % | 100 % | 95 % ± 3 |
+| TOON | 390 | 75 % | 79 % | 94 % | 92 % | 85 % ± 5 |
+| Amthe v1 | 611 | 65 % | 56 % | 92 % | 88 % | 75 % ± 6 |
+| **v2 `names`** | 373 | 79 % | 88 % | 98 % | 100 % | 91 % ± 4 |
+| **v2 `columns`** | 312 | 67 % | 81 % | 98 % | 94 % | 85 % ± 5 |
+| **v2 `max`** | 294 | 50 % | 42 % | 65 % | 67 % | 56 % ± 7 |
+| v2 `columns`, consigne longue | 344 | 65 % | 69 % | 90 % | 94 % | 79 % ± 6 |
+| v2 `columns`, sans consigne | 297 | 62 % | 81 % | 100 % | 98 % | 85 % ± 5 |
 
 Par genre de table, tous modèles ensemble (entre parenthèses : tokens par texte, consigne comprise) :
 
 | Format | douze colonnes simples | objets imbriqués | valeurs presque toujours pareilles | adresses faites d'autres champs |
 |---|---|---|---|---|
-| JSON compact | 83 % (693) | 100 % (459) | 92 % (563) | 83 % (471) |
-| TOON | 50 % (455) | 58 % (310) | 100 % (395) | 92 % (401) |
-| Amthe v1 | 42 % (647) | 58 % (616) | 100 % (563) | 58 % (618) |
-| **v2 `names`** | 58 % (550) | 75 % (424) | 83 % (451) | 100 % (233) |
-| **v2 `columns`** | 33 % (438) | 50 % (353) | 75 % (352) | 100 % (233) |
-| **v2 `max`** | 42 % (433) | 25 % (358) | 50 % (319) | 67 % (214) |
-| v2 `columns`, sans consigne | 50 % (407) | 42 % (300) | 83 % (305) | 75 % (176) |
+| JSON compact | 92 % (693) | 96 % (459) | 96 % (563) | 96 % (471) |
+| TOON | 83 % (455) | 65 % (310) | 96 % (395) | 96 % (401) |
+| Amthe v1 | 75 % (647) | 71 % (616) | 81 % (563) | 73 % (618) |
+| **v2 `names`** | 81 % (514) | 90 % (372) | 98 % (415) | 96 % (193) |
+| **v2 `columns`** | 83 % (414) | 69 % (329) | 92 % (312) | 96 % (193) |
+| **v2 `max`** | 54 % (393) | 44 % (329) | 54 % (279) | 71 % (174) |
+| v2 `columns`, consigne longue | 75 % (438) | 65 % (353) | 79 % (352) | 98 % (233) |
+| v2 `columns`, sans consigne | 81 % (407) | 73 % (300) | 96 % (305) | 92 % (176) |
 
 L'intervalle (±) est celui à 95 % d'une proportion ; deux formats dont l'écart est plus petit ne sont pas départagés.
 
@@ -168,25 +170,26 @@ Parmi les erreurs, la réponse était la valeur d'une autre colonne de la ligne,
 
 | Format | Erreurs | autre colonne | autre ligne |
 |---|---|---|---|
-| JSON compact | 5 | 1 | 2 |
-| TOON | 12 | 10 | 0 |
-| Amthe v1 | 17 | 7 | 3 |
-| **v2 `names`** | 10 | 6 | 1 |
-| **v2 `columns`** | 17 | 7 | 0 |
-| **v2 `max`** | 26 | 6 | 1 |
-| v2 `columns`, sans consigne | 18 | 15 | 1 |
+| JSON compact | 10 | 2 | 6 |
+| TOON | 29 | 22 | 3 |
+| Amthe v1 | 48 | 23 | 14 |
+| **v2 `names`** | 17 | 6 | 6 |
+| **v2 `columns`** | 29 | 15 | 7 |
+| **v2 `max`** | 85 | 13 | 9 |
+| v2 `columns`, consigne longue | 40 | 17 | 8 |
+| v2 `columns`, sans consigne | 28 | 19 | 4 |
 
 ### Où écrire une valeur que toutes les lignes ont ?
 
 Le même champ demandé pour chacune des douze lignes de trois tables (`common_value.py`) :
 
-| Le champ | Gemma 4 E2B | Tous |
-|---|---|---|
-| commune, derrière les colonnes | 2/36 | 89/144 |
-| commune, devant les colonnes | 7/36 | 100/144 |
-| commune, sur chaque ligne | 21/36 | 120/144 |
-| avec exceptions, devant les colonnes | — | 0/0 |
-| avec exceptions, sur chaque ligne | — | 0/0 |
+| Le champ | Gemma 4 E2B | Granite 4 3B | Ministral 3 3B | Qwen 3.5 4B | Tous |
+|---|---|---|---|---|---|
+| commune, derrière les colonnes | 2/36 | 24/36 | 33/36 | 30/36 | 89/144 |
+| commune, devant les colonnes | 7/36 | 26/36 | 33/36 | 34/36 | 100/144 |
+| commune, sur chaque ligne | 21/36 | 33/36 | 31/36 | 35/36 | 120/144 |
+| avec exceptions, devant les colonnes | 4/36 | 5/36 | 18/36 | 24/36 | 51/144 |
+| avec exceptions, sur chaque ligne | 32/36 | 27/36 | 33/36 | 35/36 | 127/144 |
 
 D'où trois choix du format : une valeur commune est **devant** les colonnes ; elle est vraie pour **toutes** les lignes ; et
 le niveau `names`, fait pour ces petits modèles, n'en écrit pas du tout.

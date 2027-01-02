@@ -39,7 +39,7 @@ def write(rows, name, field, where):
     assert decode_tree_v2(text) == {name: rows}, text
     rules = ["", "table"] + (["named"] if where != "ligne" and len(set(texts)) > 1 else [])
     rules += ["except" if "named" in rules else "common"] if "=" in text.split("\n")[0] else []
-    return "\n".join(dict(_GUIDE)[r] for r in rules) + "\n\n" + text, texts
+    return "\n".join({"common": "`c=v` on an `@` line: every item has it.", **dict(_GUIDE)}[r] for r in rules) + "\n\n" + text, texts
 
 
 def tasks():

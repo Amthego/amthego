@@ -849,8 +849,8 @@ o4 client_2
   (`date=2026-11-{}`), the fewest tokens.
 - Measured on 25 real documents kept aside: 28 % fewer tokens than compact
   JSON (31 % at `max`; version 1: 15 %), before the guide, which costs 9 to
-  99 tokens. Small local models still read JSON best; no large model was
-  tested.
+  99 tokens. Right answers of four small local models: JSON 95 %,
+  `names` 91 %, `columns` 85 %, TOON 85 %, `max` 56 %. No large model was tested.
 - Same text in Python, TypeScript, Go and Java. `decode_tree_indented` and
   `amthe tree decode` recognize both versions. Readers up to 0.2.19 refuse
   a version 2 text, so `encode_auto` writes it only on request
