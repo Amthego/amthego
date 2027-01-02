@@ -430,10 +430,17 @@ def test_marks_stay_private():
 
 
 def test_the_published_measures_are_the_raw_results():
-    """docs/BENCHMARK_ARBRE_V2.md est exactement ce que report.py ecrit depuis les resultats bruts."""
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "tree_v2_bench"))
+    """docs/BENCHMARK_ARBRE_V2.md est exactement ce que report.py ecrit depuis les resultats bruts ; les gains du proxy
+    (AGENTS.md) sont ceux du code d'aujourd'hui, legende comprise."""
+    sys.path[:0] = [str(REPO / "scripts" / "tree_v2_bench"), str(REPO / "scripts")]
     import report
+    import tool_result_compaction
     assert report.PAGE.read_text(encoding="utf-8") == report.page()
+    rows, text = tool_result_compaction.measure(), (REPO / "AGENTS.md").read_text(encoding="utf-8")
+    assert rows == json.loads((REPO / "scripts" / "tool_result_compaction.json").read_text(encoding="utf-8"))
+    for kind in {(r["group"], r["style"]) for r in rows}:
+        before, after = (sum(r[k] for r in rows if (r["group"], r["style"]) == kind) for k in ("before", "after_v2"))
+        assert f" {before:,} |" in text and f"| {after:,} (−{100 - 100 * after / before:.0f} %" in text, kind
 
 
 def test_a_header_value_is_true_for_every_row():

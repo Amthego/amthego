@@ -1152,13 +1152,14 @@ the reason and the rule.
 
   | Tool result | Before | After | After, `--compact-level columns` |
   |---|---|---|---|
-  | Real API responses, indented JSON | 50,716 | 28,242 (−44 %) | 21,696 (−57 %) |
-  | Real API responses, compact JSON | 31,652 | 28,913 (−9 %; 3 of 12 converted) | 21,601 (−32 %; 7 of 12) |
-  | Nested data, indented JSON | 114,266 | 25,841 (−77 %) | 23,200 (−80 %) |
-  | Nested data, compact JSON | 50,262 | 25,841 (−49 %) | 23,200 (−54 %) |
+  | Real API responses, indented JSON | 50,716 | 28,242 (−44 %) | 19,354 (−62 %) |
+  | Real API responses, compact JSON | 31,652 | 28,913 (−9 %; 3 of 12 converted) | 19,525 (−38 %; 10 of 12) |
+  | Nested data, indented JSON | 114,266 | 25,841 (−77 %) | 22,135 (−81 %) |
+  | Nested data, compact JSON | 50,262 | 25,841 (−49 %) | 22,135 (−56 %) |
 
   `--compact-level names|columns|max` (2027-01-02) writes version 2 of the
-  tree; the legend, counted here, gives only the rules the text uses.
+  tree; the legend, counted here, gives only the rules that cannot be
+  guessed.
 
 Live test: `sdk/python/test_mcp_proxy_live.py`. A test MCP server records
 every tool it actually runs, so the test proves that a forbidden tool is

@@ -13,7 +13,7 @@ fournisseurs (ROADMAP : -39 % sur l'imbrique, -8 a -13 % sur le reel riche en
 objets) ; ici, aucun tokenizer n'est disponible hors ligne.
 
 2027-01-02 : aussi l'arbre v2 (`--compact-level columns` et `max`), dont la
-legende ne dit que les regles employees. Tokens : scripts/tree_v2_bench.
+legende ne dit que les regles qui ne se devinent pas. Tokens : scripts/tree_v2_bench.
 
   python3 scripts/tool_result_compaction.py
 """
@@ -40,7 +40,7 @@ def docs():
                 yield "imbrique", f"{kind}_{n}_{seed}", nb.gen(kind, n, seed)
 
 
-def main():
+def measure():
     rows = []
     for group, name, d in docs():
         for style, text in (("compact", json.dumps(d, ensure_ascii=False, separators=(",", ":"))),
@@ -50,6 +50,11 @@ def main():
                 res, saved = proxy.compact_result({"content": [{"type": "text", "text": text}]}, level=level)
                 row |= {f"after{form}": len(res["content"][0]["text"]), f"converted{form}": saved > 0}
             rows.append(row)
+    return rows
+
+
+def main():
+    rows = measure()
     out = REPO / "scripts" / "tool_result_compaction.json"
     out.write_text(json.dumps(rows, indent=1, ensure_ascii=False) + "\n")
     print(f"{'jeu':10} {'JSON de depart':14} {'avant':>8} | " + " | ".join(f"{n:>25}" for n in ("arbre v1", "v2 columns", "v2 max")))
