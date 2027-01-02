@@ -96,7 +96,7 @@ jobs:
       - name: Test minimal du binaire
         shell: bash
         run: cargo test --release --lib -q
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: amthe_parser-${{ matrix.tag }}
           path: |
@@ -108,7 +108,7 @@ jobs:
         run: |
           rustup target add ${{ matrix.also }}
           cargo build --release --bin amthe_parser --target ${{ matrix.also }}
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: matrix.also
         with:
           name: amthe_parser-${{ matrix.also_tag }}
@@ -125,7 +125,7 @@ jobs:
           python-version: "3.13"
       - name: Construit la roue
         run: pip wheel ./sdk/python --no-deps -w dist
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: amthe-python
           path: dist/*.whl
