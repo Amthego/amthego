@@ -289,8 +289,8 @@ Le lecteur lit tout, sans réglage. Le rédacteur a trois niveaux, tous avec les
 
 Pour chaque champ, le rédacteur compare le coût de chaque écriture (`nom=` sur chaque ligne, colonne, valeur
 commune, modèle, partie) avec une estimation de tokens indépendante du modèle visé, et garde la moins chère.
-- **Une valeur commune est devant les colonnes, et vraie pour toutes les lignes.** Mesuré sur quatre petits modèles,
-  144 questions : 100 bonnes réponses quand elle est devant, 89 derrière, 120 si chaque ligne la répète. Le format
+- **Une valeur commune est devant les colonnes, et vraie pour toutes les lignes.** Sur 144 réponses
+  (36 questions à quatre petits modèles) : 100 justes quand elle est devant, 89 derrière, 120 si chaque ligne la répète. Le format
   permet des exceptions (`devise=USD` sur une ligne), mais le rédacteur n'en écrit pas : ces modèles répondent alors
   l'exception pour les autres lignes (51 bonnes réponses sur 144, contre 127 quand chaque ligne la porte).
 - Un modèle `{id}` doit être vrai sur au moins trois lignes sur quatre ; les autres portent leur valeur.

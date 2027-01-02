@@ -102,8 +102,9 @@ OpenAI (o200k) ; plus petit = mieux. La consigne a été raccourcie ensuite, d'a
 - **Tokens : c'est le plus court des formats sans perte mesurés ici.** `columns` prend {fr(100 - part(hs, 'columns'), 0)} % de tokens de moins que le JSON
   compact, `max` {fr(100 - part(hs, 'max'), 0)} %, la v1 {fr(100 - part(hs, 'v1'), 0)} %. Le meilleur autre format relu à l'identique partout, {NAMES[best]} : {fr(100 - part(hs, best), 0)} %.
   PLOON est plus court, mais il perd des champs.
-- **Lecture : `names` se lit presque comme le JSON, `columns` comme TOON, `max` nettement moins bien.** {asked} questions par format à {len(models)} modèles locaux de 2 à 4 milliards
-  de paramètres : JSON {rate(('', 'json', ''), True)} de bonnes réponses, `names` {rate(('', 'names', ''), True)}, TOON {rate(('', 'toon', ''), True)}, v1 {rate(('', 'v1', ''), True)}, `columns` {rate(('', 'columns', ''), True)},
+- **Lecture : `names` se lit presque comme le JSON, `columns` comme TOON, `max` nettement moins bien.** Les mêmes
+  {asked // len(models)} questions à {len(models)} modèles locaux de 2 à 4 milliards de paramètres, soit {asked} réponses par format :
+  JSON {rate(('', 'json', ''), True)} de bonnes réponses, `names` {rate(('', 'names', ''), True)}, TOON {rate(('', 'toon', ''), True)}, v1 {rate(('', 'v1', ''), True)}, `columns` {rate(('', 'columns', ''), True)},
   `max` {rate(('', 'max', ''), True)}.
 - **Aucun grand modèle n'a été testé.** Ce banc compare des façons d'écrire ; il ne dit pas ce qu'un grand modèle en lit.
 - **Consigne** : de {min(s['columns consigne'][0] for s in hs.values())} à {max(s['columns consigne'][0] for s in hs.values())} tokens, selon les règles employées. Avec elle, le gain moyen de `columns` tombe à {fr(100 - part(hs, 'columns', guided=True), 0)} %,
@@ -153,9 +154,9 @@ il n'y a presque rien à mettre en commun.
 
 ## Lecture
 
-{len(models)} petits modèles locaux, sans hasard (température 0), des tables de données fictives, douze questions par table : dix
+{len(models)} petits modèles locaux, sans hasard (température 0), {asked // len(models) // 12} tables de données fictives, douze questions par table : dix
 « quelle est la valeur de ce champ », deux « quelle ligne a cette valeur ». Mêmes données et mêmes questions pour chaque
-format, précédées de la consigne réelle du format. Une réponse est juste si elle est exactement la valeur.
+modèle et chaque format, précédées de la consigne réelle du format. Une réponse est juste si elle est exactement la valeur.
 
 {table(["Format", "Tokens par texte", *(MODELS[x] for x in models), "Tous"],
        [[NAMES[f], cost(f), *(rate(("", f, x)) for x in models), rate(("", f, ""), True)] for f in read_formats])}

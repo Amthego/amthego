@@ -444,7 +444,7 @@ def test_the_published_measures_are_the_raw_results():
 
 
 def test_a_header_value_is_true_for_every_row():
-    """Mesure sur quatre petits modeles (2027-01-02), 144 questions : une valeur commune est mieux lue devant les colonnes
+    """Quatre petits modeles, 36 questions chacun (2027-01-02) : une valeur commune est mieux lue devant les colonnes
     (100 justes) que derriere (89), et moins bien que sur chaque ligne (120). Avec des exceptions sur les lignes, ils repondent
     l'exception. Donc : devant, sans exception, et pas du tout au niveau « names ». Le lecteur accepte tout le reste."""
     rows = [{"id": i, "pays": "Canada", "etat": "paye"} for i in range(20)]

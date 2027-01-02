@@ -30,8 +30,9 @@ OpenAI (o200k) ; plus petit = mieux. La consigne a été raccourcie ensuite, d'a
 - **Tokens : c'est le plus court des formats sans perte mesurés ici.** `columns` prend 28 % de tokens de moins que le JSON
   compact, `max` 31 %, la v1 15 %. Le meilleur autre format relu à l'identique partout, TRON : 17 %.
   PLOON est plus court, mais il perd des champs.
-- **Lecture : `names` se lit presque comme le JSON, `columns` comme TOON, `max` nettement moins bien.** 192 questions par format à 4 modèles locaux de 2 à 4 milliards
-  de paramètres : JSON 95 % ± 3 de bonnes réponses, `names` 91 % ± 4, TOON 85 % ± 5, v1 75 % ± 6, `columns` 85 % ± 5,
+- **Lecture : `names` se lit presque comme le JSON, `columns` comme TOON, `max` nettement moins bien.** Les mêmes
+  48 questions à 4 modèles locaux de 2 à 4 milliards de paramètres, soit 192 réponses par format :
+  JSON 95 % ± 3 de bonnes réponses, `names` 91 % ± 4, TOON 85 % ± 5, v1 75 % ± 6, `columns` 85 % ± 5,
   `max` 56 % ± 7.
 - **Aucun grand modèle n'a été testé.** Ce banc compare des façons d'écrire ; il ne dit pas ce qu'un grand modèle en lit.
 - **Consigne** : de 9 à 99 tokens, selon les règles employées. Avec elle, le gain moyen de `columns` tombe à 26 %,
@@ -136,9 +137,9 @@ il n'y a presque rien à mettre en commun.
 
 ## Lecture
 
-4 petits modèles locaux, sans hasard (température 0), des tables de données fictives, douze questions par table : dix
+4 petits modèles locaux, sans hasard (température 0), 4 tables de données fictives, douze questions par table : dix
 « quelle est la valeur de ce champ », deux « quelle ligne a cette valeur ». Mêmes données et mêmes questions pour chaque
-format, précédées de la consigne réelle du format. Une réponse est juste si elle est exactement la valeur.
+modèle et chaque format, précédées de la consigne réelle du format. Une réponse est juste si elle est exactement la valeur.
 
 | Format | Tokens par texte | Gemma 4 E2B | Granite 4 3B | Ministral 3 3B | Qwen 3.5 4B | Tous |
 |---|---|---|---|---|---|---|
