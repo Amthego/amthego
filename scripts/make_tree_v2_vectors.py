@@ -63,7 +63,7 @@ def plain_numbers(v):
 
 
 def main():
-    docs = TRAPS + [tests.ORDERS, t2.TREE_V2_DEMO] + [nb.gen(kind, 6, 3) for kind in ("orders", "org", "contracts")]
+    docs = TRAPS + [tests.ORDERS, t2.TREE_V2_DEMO] + [nb.gen(kind, 6, 3) for kind in nb.KINDS]
     docs += [json.loads(f.read_text()) for f in sorted((REPO / "scripts" / "real_data").glob("*.json"))]
     docs += [x for x, _ in ((d, t) for t, d in tests.FORMS)]
     g = tests.Gen(SEED)

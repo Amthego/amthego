@@ -941,8 +941,8 @@ def parser():
     p.add_argument("--counts", default="head", choices=("head", "end", "line"))
     p.add_argument("--root-lines", action="store_true", help="un champ de la racine par ligne")
     p.add_argument("--v2", action="store_true", help="arbre v2 : le moins de tokens, pour des donnees qu'un modele lit")
-    p.add_argument("--level", default="templates", choices=("names", "columns", "templates", "max"),
-                   help="avec --v2 : names pour un tres petit modele, max pour le moins de tokens")
+    p.add_argument("--level", default="columns", choices=("names", "columns", "max"),
+                   help="avec --v2 : names pour un petit modele, max pour le moins de tokens")
     p.set_defaults(fn=cmd_tree_encode)
     for name, fn, hlp in (("decode", cmd_tree_decode, "arbre indente -> JSON"),
                           ("validate", cmd_tree_validate, "relit l'arbre et le valide avec un JSON Schema")):

@@ -16,11 +16,10 @@ import (
 	"unicode/utf8"
 )
 
-// TreeV2Levels are the levels of EncodeTreeV2: three cells at most, then every
-// field named on its line (names, for small models); columns and common values (columns); fields made of other fields
-// too, url=https://x.io/{id} (templates, the default); common beginnings and
-// ends too, date=2026-01-{}T00:00:00Z (max, the fewest tokens).
-var TreeV2Levels = []string{"names", "columns", "templates", "max"}
+// TreeV2Levels are the levels of EncodeTreeV2: three cells at most, then every field named on its line (names, for small
+// models); every useful column (columns, the default); common beginnings and ends too, date=2026-01-{}T00:00:00Z (max, the
+// fewest tokens). Always in the header: common values, and fields made of other fields, url=https://x.io/{id}.
+var TreeV2Levels = []string{"names", "columns", "max"}
 
 const (
 	v2MaxExpanded = 50_000_000 // characters the rules of a text may produce
@@ -711,7 +710,7 @@ func v2Choose(c *v2Col, level int) {
 			c.use("def", p, &text, want)
 		}
 	}
-	if level < 3 || cells < 3 {
+	if level < 2 || cells < 3 {
 		return
 	}
 	texts := make([]string, 0, cells)
@@ -967,27 +966,23 @@ func v2Columns(t *v2Table, tabs *v2Tables, level int) {
 		rows.set(i, o)
 	}
 	t.cols = v2Fields(rows, nil, tabs, &flat)
-	few := 0 // "names": three cells at most (the key is one), of simple fields
-	if t.kind != "list" {
-		few++
-	}
 	for _, c := range flat {
-		at := level
-		if level == 0 && few < v2Few && len(c.path) == 1 && v2Simple(c) {
-			at = 1
-		}
-		v2Choose(c, at)
-		if c.mode == "pos" {
-			few++
+		v2Choose(c, level)
+	}
+	some := flat
+	if level == 0 { // "names": nothing inside the objects
+		some = nil
+		for _, c := range flat {
+			if len(c.path) == 1 {
+				some = append(some, c)
+			}
 		}
 	}
-	if level > 1 {
-		t.refs = v2OwnRefs(t, flat)
-	}
-	if level > 1 && len(t.rows) > 1 {
+	t.refs = v2OwnRefs(t, some)
+	if len(t.rows) > 1 {
 		refs := v2Refs(t)
-		for k := len(flat) - 1; k >= 0; k-- {
-			c := flat[k]
+		for k := len(some) - 1; k >= 0; k-- {
+			c := some[k]
 			if c.cited {
 				continue
 			}
@@ -1006,6 +1001,19 @@ func v2Columns(t *v2Table, tabs *v2Tables, level int) {
 			for _, r := range m.used {
 				if r.col != nil {
 					r.col.cited = true
+				}
+			}
+		}
+	}
+	if level == 0 { // three cells at most (the key is one), of simple fields
+		few := 0
+		if t.kind != "list" {
+			few++
+		}
+		for _, c := range some {
+			if few < v2Few && c.mode == "opt" && v2Simple(c) {
+				if v2Choose(c, 1); c.mode == "pos" {
+					few++
 				}
 			}
 		}
@@ -1198,10 +1206,10 @@ func v2SplitRoot(o Object, path []string, roots *[]v2Root) Object {
 }
 
 // EncodeTreeV2 writes a JSON document as an Amthe tree, version 2, without loss. level is one of TreeV2Levels; "" is
-// "templates".
+// "columns".
 func EncodeTreeV2(data any, level string) (text string, err error) {
 	defer v2Catch(&err)
-	n := 2
+	n := 1
 	if level != "" {
 		for n = len(TreeV2Levels) - 1; n >= 0 && TreeV2Levels[n] != level; n-- {
 		}

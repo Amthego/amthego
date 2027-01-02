@@ -53,7 +53,7 @@ class TreeV2Test {
                 assertTrue(TreeV2.isTreeV2(text), text);
                 assertEquals(same(data), same(TreeIndented.decode(text)), text);
             }
-            assertEquals(c.get("templates"), TreeV2.encode(data));
+            assertEquals(c.get("columns"), TreeV2.encode(data));
         }
     }
 

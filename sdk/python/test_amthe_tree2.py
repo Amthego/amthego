@@ -1,6 +1,7 @@
 """Tests de amthe_tree2 (arbre v2) : sans perte, jamais confondu avec la v1, refus clairs, textes pieges bornes."""
 import json
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -30,7 +31,7 @@ def same(a, b):
 
 
 def test_the_documented_example():
-    assert encode_tree_v2(ORDERS, "templates") == """\
+    assert encode_tree_v2(ORDERS, "columns") == """\
 @ statut=actif
 @commandes[5] id client total livraison{ville code} devise=CAD url=https://x.io/c/{id}
 c1 "Anne Roy" 12.5 {Laval H7A}
@@ -148,6 +149,25 @@ def test_keys_and_cited_fields_in_odd_places():
             assert same(decode_tree_v2(encode_tree_v2(data, level)), data)
 
 
+def test_every_example_of_the_specification_is_true():
+    page = (REPO / "docs" / "AMTHE_ARBRE_V2_SPEC.md").read_text(encoding="utf-8")
+    pairs = re.findall("```amthe2\n(.*?)\n```\n\n```json\n(.*?)\n```", page, re.S)
+    assert len(pairs) == page.count("```amthe2") > 8
+    for text, data in pairs:
+        assert same(decode_tree_v2(text), json.loads(data)), text
+
+
+def test_the_mcp_proxy_writes_it_with_only_the_rules_it_uses():
+    from amthe_mcp_proxy import compact_result
+    data = {"orders": [{"id": f"o{i}", "n": i + 0.0, "url": f"https://x.io/orders/o{i}"} for i in range(12)]}
+    texts = [json.dumps(data), json.dumps([1]), "plain text", json.dumps({"$unknown": 1})]
+    out, saved = compact_result({"content": [{"type": "text", "text": x} for x in texts]}, level="columns")
+    legend, tree = out["content"][0]["text"].split("\n", 1)
+    assert same(decode_tree_v2(tree), data) and tree.startswith("@orders[12] id n url=https://x.io/orders/{id}\n")
+    assert "`{id}` stands for" in legend and "child list" not in legend and "`{}`" not in legend
+    assert saved == len(texts[0]) - len(legend) - 1 - len(tree) and [x["text"] for x in out["content"][1:]] == texts[1:]
+
+
 def test_a_shared_end_may_be_a_unit_but_never_a_piece_of_a_word():
     rows = [{"w": f"{n}px", "t": f"2026-11-{n}T00:00:00Z", "ref": f"Q{n}", "odd": f"{n}\u0131", "mix": u} for n, u in
             ((12, "7cm"), (15, "9cm"), (17, "xcm"), (28, "cm"))]
@@ -189,7 +209,7 @@ def test_it_never_costs_more_than_v1_on_real_answers():
     total = {"json": 0, "v1": 0, "v2": 0}
     for f in sorted((REPO / "scripts" / "real_data").glob("*.json")):
         d = json.loads(f.read_text())
-        text = encode_tree_v2(d, "templates")
+        text = encode_tree_v2(d, "columns")
         assert same(decode_tree_v2(text), d)
         cost = {"json": c.estimate_tokens(json.dumps(d, ensure_ascii=False, separators=(",", ":"))),
                 "v1": c.estimate_tokens(c.encode_tree_indented(d)), "v2": c.estimate_tokens(text)}
@@ -368,7 +388,7 @@ def test_only_json_is_written():
 def test_the_guide_explains_only_what_the_text_uses():
     flat = tree_v2_guide(encode_tree_v2([{"a": 1, "b": 2}, {"a": 3, "b": 4}]))
     assert "`@name[N] a b c`" in flat and "parent" not in flat and "{id}" not in flat and "key" not in flat
-    full = tree_v2_guide(encode_tree_v2(ORDERS, "templates"))
+    full = tree_v2_guide(encode_tree_v2(ORDERS, "columns"))
     assert "`@ a=1 b=2`" in full and "`o{x y}`" in full and "`{id}`" in full and "`{}`" not in full
     demo = tree_v2_guide()
     assert json.dumps(t2.TREE_V2_DEMO, separators=(",", ":")) in demo

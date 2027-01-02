@@ -24,11 +24,11 @@ public final class TreeV2 {
 
     /**
      * The levels of {@link #encode(Object, String)}: three cells at most, then every field named on
-     * its line (names, for small models); columns and common values (columns); fields made of other
-     * fields too, url=https://x.io/{id} (templates, the default); common beginnings and ends too,
-     * date=2026-01-{}T00:00:00Z (max, the fewest tokens).
+     * its line (names, for small models); every useful column (columns, the default); common
+     * beginnings and ends too, date=2026-01-{}T00:00:00Z (max, the fewest tokens). Always in the
+     * header: common values, and fields made of other fields, url=https://x.io/{id}.
      */
-    public static final List<String> LEVELS = List.of("names", "columns", "templates", "max");
+    public static final List<String> LEVELS = List.of("names", "columns", "max");
 
     private static final int MAX_EXPANDED = 50_000_000; // characters the rules of a text may produce
     private static final int MAX_REFS = 8; // references in a template
@@ -553,7 +553,7 @@ public final class TreeV2 {
             int p = cost(" " + c.id + "=" + text) + exceptions(c, want);
             if (p <= c.price) c.use(Mode.DEF, p, text, want);
         }
-        if (level < 3 || cells < 3) return;
+        if (level < 2 || cells < 3) return;
         List<String> texts = new ArrayList<>();
         for (Object x : c.vals.values()) {
             if (!(x instanceof String s)) return;
@@ -743,18 +743,13 @@ public final class TreeV2 {
         Map<Integer, Map<String, Object>> rows = new LinkedHashMap<>();
         for (int i = 0; i < t.rows.size(); i++) rows.put(i, t.rows.get(i));
         t.cols = fields(rows, List.of(), tables, flat);
-        int few = t.kind.equals("list") ? 0 : 1; // "names": three cells at most (the key is one), of simple fields
-        for (Col c : flat) {
-            boolean simple = level == 0 && few < FEW && c.path.size() == 1
-                    && c.vals.values().stream().allMatch(v -> v == null || v instanceof String || v instanceof Number || v instanceof Boolean);
-            choose(c, simple ? 1 : level);
-            if (c.mode == Mode.POS) few++;
-        }
-        if (level > 1) t.refs = ownRefs(t, flat);
-        if (level > 1 && rows.size() > 1) {
+        for (Col c : flat) choose(c, level);
+        List<Col> some = level > 0 ? flat : flat.stream().filter(c -> c.path.size() == 1).toList(); // "names": nothing inside the objects
+        t.refs = ownRefs(t, some);
+        if (rows.size() > 1) {
             List<Ref> refs = refs(t);
-            for (int k = flat.size() - 1; k >= 0; k--) {
-                Col c = flat.get(k);
+            for (int k = some.size() - 1; k >= 0; k--) {
+                Col c = some.get(k);
                 Model m = c.cited ? null : template(c, refs);
                 if (m == null) continue;
                 int p = cost(" " + c.id + "=" + m.rule) + exceptions(c, m.want);
@@ -762,6 +757,14 @@ public final class TreeV2 {
                 if (c.mode == Mode.PART) setCells(c);
                 c.use(Mode.TPL, p, m.rule, m.want);
                 for (Ref r : m.used) if (r.col != null) r.col.cited = true;
+            }
+        }
+        if (level == 0) { // three cells at most (the key is one), of simple fields
+            int few = t.kind.equals("list") ? 0 : 1;
+            for (Col c : some) {
+                if (few >= FEW || c.mode != Mode.OPT || !c.vals.values().stream().allMatch(v -> v == null || v instanceof String || v instanceof Number || v instanceof Boolean)) continue;
+                choose(c, 1);
+                if (c.mode == Mode.POS) few++;
             }
         }
         t.solid = settle(t.cols, tables, level);
@@ -890,9 +893,9 @@ public final class TreeV2 {
         return rest;
     }
 
-    /** A JSON document as an Amthe tree, version 2, without loss (level "templates"). */
+    /** A JSON document as an Amthe tree, version 2, without loss (level "columns"). */
     public static String encode(Object data) {
-        return encode(data, "templates");
+        return encode(data, "columns");
     }
 
     /** A JSON document as an Amthe tree, version 2, without loss. level: one of {@link #LEVELS}. */

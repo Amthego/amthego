@@ -7,9 +7,9 @@ import type { Json } from "./tree.js";
 import { put } from "./own.js";
 import { isUnknown, TreeIndentedError, UNKNOWN } from "./tree_indented.js";
 
-export const TREE_V2_LEVELS = ["names", "columns", "templates", "max"] as const;
-/** names : trois cases au plus, puis chaque champ nomme sur sa ligne (petits modeles) ; columns : colonnes et valeurs communes ; templates : plus les champs faits
- *  d'autres champs (par defaut) ; max : plus les debuts et fins communs, le moins de tokens. */
+export const TREE_V2_LEVELS = ["names", "columns", "max"] as const;
+/** names : trois cases au plus, puis chaque champ nomme sur sa ligne (petits modeles) ; columns : toutes les colonnes utiles (par defaut) ;
+ *  max : plus les debuts et fins communs, le moins de tokens. Toujours : valeurs communes et champs faits d'autres champs dans l'en-tete. */
 export type TreeV2Level = (typeof TREE_V2_LEVELS)[number];
 export type TreeV2Options = { lenient?: boolean; warnings?: string[]; maxExpanded?: number };
 
@@ -379,7 +379,7 @@ function choose(c: Col, level: number): void {
     }
   }
   const texts = [...c.vals.values()];
-  if (level > 2 && c.cells.size > 2 && texts.every((x) => typeof x === "string")) {
+  if (level > 1 && c.cells.size > 2 && texts.every((x) => typeof x === "string")) {
     const [pre, post] = affix(texts as string[]);
     const cells = new Map<number, string>();
     let p = column;
@@ -520,16 +520,12 @@ function template(c: Col, refs: readonly Ref[]): Model | null {
 function columns(t: Table, tabs: Tables, level: number): void {
   const flat: Col[] = [];
   t.cols = fields(new Map(t.rows.entries()), [], tabs, flat);
-  let few = t.kind === "list" ? 0 : 1; // « names » : trois cases au plus (cle comprise), de champs simples
-  for (const c of flat) {
-    const simple = level === 0 && few < FEW && c.path.length === 1 && [...c.vals.values()].every((v) => v === null || ["string", "number", "boolean"].includes(typeof v));
-    choose(c, simple ? 1 : level);
-    if (c.mode === "pos") few += 1;
-  }
-  t.refs = level > 1 ? ownRefs(t, flat) : [];
-  if (level > 1 && t.rows.length > 1) {
+  for (const c of flat) choose(c, level);
+  const some = level ? flat : flat.filter((c) => c.path.length === 1); // « names » : rien dans les objets
+  t.refs = ownRefs(t, some);
+  if (t.rows.length > 1) {
     const refs = allRefs(t);
-    for (const c of flat.reverse()) {
+    for (const c of [...some].reverse()) {
       const f = c.cited ? null : template(c, refs);
       if (!f) continue;
       const p = cost(" " + pathOf(c.path) + "=" + f.rule) + exceptions(c, f.want);
@@ -540,6 +536,14 @@ function columns(t: Table, tabs: Tables, level: number): void {
       c.rule = f.rule;
       c.want = f.want;
       for (const r of f.used) if (r.col) r.col.cited = true;
+    }
+  }
+  if (!level) { // trois cases au plus (cle comprise), de champs simples
+    let few = t.kind === "list" ? 0 : 1;
+    for (const c of some.filter((x) => x.mode === "opt" && [...x.vals.values()].every((v) => v === null || (v !== KID && typeof v !== "object")))) {
+      if (few >= FEW) break;
+      choose(c, 1);
+      if (c.mode === "pos") few += 1;
     }
   }
   const settle = (cols: Map<string, Col>): Col[] => {
@@ -645,7 +649,7 @@ function splitRoot(o: Obj, path: string[], roots: [string[], Json, Kind][]): Obj
 }
 
 /** Document JSON -> arbre v2. `decodeTreeV2` redonne exactement `data`. */
-export function encodeTreeV2(data: Json, level: TreeV2Level = "templates"): string {
+export function encodeTreeV2(data: Json, level: TreeV2Level = "columns"): string {
   const n = TREE_V2_LEVELS.indexOf(level);
   if (n < 0) throw fail(`unknown level: ${show(String(level))}, one of ${TREE_V2_LEVELS.join(", ")}`);
   check(data);

@@ -11,11 +11,10 @@ import (
 
 type treeV2Vectors struct {
 	Encode []struct {
-		Data      json.RawMessage `json:"data"`
-		Names     string          `json:"names"`
-		Columns   string          `json:"columns"`
-		Templates string          `json:"templates"`
-		Max       string          `json:"max"`
+		Data    json.RawMessage `json:"data"`
+		Names   string          `json:"names"`
+		Columns string          `json:"columns"`
+		Max     string          `json:"max"`
 	} `json:"encode"`
 	Decode []struct {
 		Text     string          `json:"text"`
@@ -57,7 +56,7 @@ func TestTreeV2MatchesPython(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, want := range []string{c.Names, c.Columns, c.Templates, c.Max} {
+		for i, want := range []string{c.Names, c.Columns, c.Max} {
 			got, err := EncodeTreeV2(data, TreeV2Levels[i])
 			if err != nil || got != want {
 				t.Fatalf("%s of %s: %v\n got: %s\nwant: %s", TreeV2Levels[i], c.Data, err, got, want)

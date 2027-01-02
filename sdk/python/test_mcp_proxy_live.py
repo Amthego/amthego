@@ -275,6 +275,14 @@ def test_compact_results_are_lossless_and_shorter(amthe):
         assert s.call("read_logs")["content"][0]["text"] == "fait : read_logs", "un texte simple n'est pas touche"
     finally:
         s.close()
+    s = Session(amthe, f"proxy_{uuid.uuid4().hex[:6]}", ["--server-key", key, "--compact-level", "columns"])
+    try:                                                    # arbre v2 (2027-01-02) : plus court, et les memes donnees
+        from amthe_tree2 import decode_tree_v2
+        v2 = s.call("list_orders")["content"][0]["text"]
+        assert decode_tree_v2(v2.split("\n", 1)[1]) == data and v2.startswith("[Data in AMTHE tree format")
+        assert len(v2.split("\n", 1)[1]) < len(tree)
+    finally:
+        s.close()
 
 
 def test_redact_secrets_masks_them_before_the_model_sees_them(amthe):

@@ -15,7 +15,7 @@ import re
 
 from amthe_compact import UNKNOWN, CompactError, is_unknown
 
-LEVELS = ("names", "columns", "templates", "max")
+LEVELS = ("names", "columns", "max")
 MAX_EXPANDED = 50_000_000     # caracteres que les regles d'un texte peuvent produire (contre les textes pieges)
 MAX_REFS = 8                  # renvois dans un modele
 MAX_DEPTH = 100               # niveaux d'imbrication
@@ -376,7 +376,7 @@ def _choose(c, level):
         p = cost(" " + _path(c.path) + "=" + text) + _exceptions(c, want)
         if p <= c.price:
             c.mode, c.price, c.rule, c.want = "def", p, text, want
-    if level > 2 and len(c.cells) > 2 and all(isinstance(v, str) for v in c.vals.values()):
+    if level > 1 and len(c.cells) > 2 and all(isinstance(v, str) for v in c.vals.values()):
         pre, post = _affix(list(c.vals.values()))
         core = {i: v[len(pre):len(v) - len(post)] for i, v in c.vals.items()}
         if all(core.values()):
@@ -465,15 +465,13 @@ def _columns(t, tabs, own, level):
     """Colonnes d'une table, et l'ecriture la moins chere de chacune."""
     flat = []
     t.cols = _fields(dict(enumerate(t.rows)), (), tabs, flat)
-    few = 0 if t.kind == "list" else 1                 # « names » : trois cases au plus (cle comprise), de champs simples
     for c in flat:
-        plain = level == 0 and few < FEW and len(c.path) == 1 and all(_plain(v) or isinstance(v, str) for v in c.vals.values())
-        _choose(c, 1 if plain else level)
-        few += c.mode == "pos"
-    own[t.path] = _own_refs(t, flat) if level > 1 else []
-    if level > 1 and len(t.rows) > 1:
+        _choose(c, level)
+    some = flat if level else [c for c in flat if len(c.path) == 1]     # « names » : rien dans les objets
+    own[t.path] = _own_refs(t, some)
+    if len(t.rows) > 1:
         refs = _refs(t, own)
-        for c in reversed(flat):
+        for c in reversed(some):
             f = None if c.cited else _template(c, refs)
             if f:
                 p = cost(" " + _path(c.path) + "=" + f[0]) + _exceptions(c, f[1])
@@ -484,6 +482,12 @@ def _columns(t, tabs, own, level):
                     for r in f[2]:
                         if r.col is not None:
                             r.col.cited = True
+    if level == 0:                                     # trois cases au plus (cle comprise), de champs simples
+        few = t.kind != "list"
+        for c in some:
+            if few < FEW and c.mode == "opt" and all(_plain(v) or isinstance(v, str) for v in c.vals.values()):
+                _choose(c, 1)
+                few += c.mode == "pos"
 
     def settle(cols):
         for c in cols.values():
@@ -581,15 +585,15 @@ def _split_root(o, path=()):
     return roots, rest
 
 
-def encode_tree_v2(data, level="templates"):
+def encode_tree_v2(data, level="columns"):
     """Document JSON -> arbre v2. `decode_tree_v2` redonne exactement `data` (l'ordre des champs d'un objet n'est pas
     garanti, comme en JSON).
 
-    level="names"     : trois cases au plus, puis chaque champ nomme sur sa ligne (pour les petits modeles) ;
-    level="columns"   : colonnes nommees une fois, et valeurs communes dans l'en-tete ;
-    level="templates" : plus les champs faits d'autres champs, url=https://x.io/{id} ;
-    level="max"       : plus les debuts et fins communs, date=2026-01-{}T00:00:00Z (le moins de tokens ; un petit modele
-                        repond parfois le morceau au lieu du texte entier)."""
+    level="names"   : trois cases au plus, puis chaque champ nomme sur sa ligne (pour les petits modeles) ;
+    level="columns" : toutes les colonnes utiles, nommees une fois ;
+    level="max"     : plus les debuts et fins communs, date=2026-01-{}T00:00:00Z (le moins de tokens ; un petit modele
+                      repond parfois le morceau au lieu du texte entier).
+    A tous les niveaux, l'en-tete porte les valeurs communes et les champs faits d'autres champs, url=https://x.io/{id}."""
     if level not in LEVELS:
         raise CompactError(f"unknown level: {level!r}, one of {LEVELS}")
     _check(data)

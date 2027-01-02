@@ -62,14 +62,14 @@ def test_guide(tmp_path, capsys):
 
 def test_the_v2_tree_goes_both_ways(tmp_path, capsys):
     """`--v2` ecrit l'arbre v2, `decode` le reconnait seul, `guide --v2` explique ce qu'il emploie (2027-01-02)."""
-    doc = {"orders": [{"id": f"o{i}", "url": f"https://x.io/o{i}", "country": "CA"} for i in range(4)]}
+    doc = {"orders": [{"id": f"o{i}", "url": f"https://x.io/o{i}", "country": "CA", "qty": i, "size": 10 + i, "mass": 20 + i} for i in range(4)]}
     (tmp_path / "d.json").write_text(json.dumps(doc))
     code, tree, _ = run(capsys, "tree", "encode", "--v2", str(tmp_path / "d.json"))
-    assert code == 0 and tree.startswith("@orders[4] id url=https://x.io/{id} country=CA\no0\n")
+    assert code == 0 and tree.startswith("@orders[4] id qty size mass url=https://x.io/{id} country=CA\no0 0 10 20\n")
     (tmp_path / "t.amthe").write_text(tree)
     code, out, _ = run(capsys, "tree", "decode", str(tmp_path / "t.amthe"), "--compact")
     assert code == 0 and json.loads(out) == doc
     code, out, _ = run(capsys, "tree", "guide", "--v2", "--sample", str(tmp_path / "t.amthe"))
     assert code == 0 and "`{id}`" in out and "parent" not in out
     code, out, _ = run(capsys, "tree", "encode", "--v2", "--level", "names", str(tmp_path / "d.json"))
-    assert code == 0 and out.startswith("@orders[4] id url country=CA\no0 https://x.io/o0\n")
+    assert code == 0 and out.startswith("@orders[4] id qty size url=https://x.io/{id} country=CA\no0 0 10 mass=20\n")
