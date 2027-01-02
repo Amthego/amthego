@@ -803,7 +803,11 @@ def cmd_tree_encode(args):
         data = json.loads(_read_in(args.file))
     except ValueError as e:
         raise CliError(f"JSON illisible : {e}") from None
-    print(amthe_compact.encode_tree_indented(data, counts=args.counts, root_lines=args.root_lines))
+    if args.v2:
+        import amthe_tree2
+        print(amthe_tree2.encode_tree_v2(data, level=args.level))
+    else:
+        print(amthe_compact.encode_tree_indented(data, counts=args.counts, root_lines=args.root_lines))
 
 
 def cmd_tree_decode(args):
@@ -843,6 +847,10 @@ def cmd_tree_validate(args):
 
 def cmd_tree_guide(args):
     import amthe_compact
+    if args.v2:
+        import amthe_tree2
+        print(amthe_tree2.tree_v2_guide(_read_in(args.sample) if args.sample else None))
+        return
     print(amthe_compact.tree_guide(json.loads(Path(args.sample).read_text()) if args.sample else None))
 
 
@@ -932,6 +940,9 @@ def parser():
     p.add_argument("file", nargs="?", default="-", help="fichier JSON, ou - pour l'entree standard")
     p.add_argument("--counts", default="head", choices=("head", "end", "line"))
     p.add_argument("--root-lines", action="store_true", help="un champ de la racine par ligne")
+    p.add_argument("--v2", action="store_true", help="arbre v2 : le moins de tokens, pour des donnees qu'un modele lit")
+    p.add_argument("--level", default="templates", choices=("names", "columns", "templates", "max"),
+                   help="avec --v2 : names pour un tres petit modele, max pour le moins de tokens")
     p.set_defaults(fn=cmd_tree_encode)
     for name, fn, hlp in (("decode", cmd_tree_decode, "arbre indente -> JSON"),
                           ("validate", cmd_tree_validate, "relit l'arbre et le valide avec un JSON Schema")):
@@ -946,7 +957,9 @@ def parser():
             p.add_argument("--schema", required=True, help="fichier JSON Schema")
         p.set_defaults(fn=fn)
     p = tr.add_parser("guide", help="le format avec une demo (pour un modele)")
-    p.add_argument("--sample", help="fichier JSON exemple : en-tetes exacts de ce document")
+    p.add_argument("--sample", help="fichier JSON exemple : en-tetes exacts de ce document (avec --v2 : un arbre v2, dont"
+                                    " la consigne n'explique que ce qu'il emploie)")
+    p.add_argument("--v2", action="store_true", help="l'arbre v2")
     p.set_defaults(fn=cmd_tree_guide)
     cf = sub.add_parser("config", help="configuration du serveur signee par le proprietaire").add_subparsers(dest="ccmd", required=True)
     p = cf.add_parser("sign", parents=[common], help="signe la configuration (JSON ou YAML {reglage: valeur})")
