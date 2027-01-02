@@ -387,7 +387,7 @@ also loads with `require("amthego")` on Node 20.19+ and 22.12+.
 
 ## From Go or Java (2026-12-05)
 
-`sdk/go` (Go 1.22+, one dependency: `golang.org/x/text` for NFC) and
+`sdk/go` (Go 1.25+, one dependency: `golang.org/x/text` for NFC) and
 `sdk/java` (Java 17+, no runtime dependency) are smaller clients:
 - register, signed `action_request` with amount, exact arguments,
   key-bound tokens, mandates and policy binding;

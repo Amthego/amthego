@@ -716,7 +716,7 @@ since.
   - Python: `sdk/python`, the `amthego` package on PyPI;
   - TypeScript: `sdk/typescript`, the `amthego` package on npm, Node 20+,
     no runtime dependency;
-  - Go: `sdk/go`, Go 1.22+; Java: `sdk/java`, Java 17+ (in the repository,
+  - Go: `sdk/go`, Go 1.25+; Java: `sdk/java`, Java 17+ (in the repository,
     not on a registry yet);
   - Rust: the server crate itself (`server::guard::Guard` for an executing
     system).
