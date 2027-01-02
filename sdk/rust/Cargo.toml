@@ -1,0 +1,14 @@
+[package]
+name = "amthe-tree"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "The Amthe tree, version 2: a JSON document in far fewer tokens, without loss"
+license = "Apache-2.0"
+repository = "https://github.com/Amthego/amthego"
+readme = "README.md"
+keywords = ["json", "llm", "tokens", "format", "amthe"]
+categories = ["encoding", "parser-implementations"]
+include = ["src/**", "README.md", "LICENSE"]
+
+[dependencies]

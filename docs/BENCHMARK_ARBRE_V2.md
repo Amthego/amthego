@@ -5,9 +5,9 @@ tapé à la main. Le format : [AMTHE_ARBRE_V2_SPEC.md](AMTHE_ARBRE_V2_SPEC.md).
 
 ## En bref
 
-25 vrais documents gardés de côté, mesurés une seule fois, avec la version finale du format. Moyenne par document, en tokens
-OpenAI (o200k) ; plus petit = mieux. La consigne a été raccourcie ensuite, d'après le banc de lecture : seule la colonne
-« Consigne comprise » a été recalculée.
+25 vrais documents gardés de côté pendant la conception : la façon d'écrire n'a pas été retouchée après les avoir mesurés.
+Moyenne par document, en tokens OpenAI (o200k) ; plus petit = mieux. La consigne, elle, a été raccourcie ensuite, d'après
+le banc de lecture.
 
 | Format | % du JSON compact | Consigne comprise | Relus à l'identique |
 |---|---|---|---|
@@ -26,10 +26,14 @@ OpenAI (o200k) ; plus petit = mieux. La consigne a été raccourcie ensuite, d'a
 | YAML | 121,6 | — | 25/25 |
 | XML | 145,3 | — | 3/25 |
 | JSON indenté | 146,4 | — | 25/25 |
+| MessagePack, en base64 | 224,7 | — | 25/25 |
+| CBOR, en base64 | 226,7 | — | 25/25 |
 
 - **Tokens : c'est le plus court des formats sans perte mesurés ici.** `columns` prend 28 % de tokens de moins que le JSON
   compact, `max` 31 %, la v1 15 %. Le meilleur autre format relu à l'identique partout, TRON : 17 %.
   PLOON est plus court, mais il perd des champs.
+- **Octets : plus petit aussi que les formats binaires.** `columns` prend 66 % des octets du JSON compact, MessagePack 82 %,
+  CBOR 83 % ; compressés par gzip : 94 %, 104 % et 102 %.
 - **Lecture : `names` se lit presque comme le JSON, `columns` comme TOON, `max` nettement moins bien.** Les mêmes
   48 questions à 4 modèles locaux de 2 à 4 milliards de paramètres, soit 192 réponses par format :
   JSON 95 % ± 3 de bonnes réponses, `names` 91 % ± 4, TOON 85 % ± 5, v1 75 % ± 6, `columns` 85 % ± 5,
@@ -62,6 +66,8 @@ Moyenne par document, en % des tokens du JSON compact du même document.
 | YAML | 121,6 | 105,1 | 118,8 | 123,2 | 118,8 | 117,7 | 113,8 | 25/25 |
 | XML | 145,3 | 145,6 | 137,6 | 146,3 | 139,1 | 144,1 | 136,5 | 3/25 |
 | JSON indenté | 146,4 | 138,0 | 151,2 | 148,0 | 140,8 | 139,7 | 135,6 | 25/25 |
+| MessagePack, en base64 | 224,7 | 206,6 | 188,4 | 242,3 | 219,8 | 214,7 | 220,0 | 25/25 |
+| CBOR, en base64 | 226,7 | 208,2 | 190,1 | 245,2 | 222,1 | 216,2 | 223,5 | 25/25 |
 
 ### 23 documents qui ont servi à concevoir le format
 
@@ -81,6 +87,8 @@ Moyenne par document, en % des tokens du JSON compact du même document.
 | YAML | 118,5 | 103,5 | 118,0 | 120,5 | 117,5 | 115,5 | 112,1 | 23/23 |
 | XML | 138,9 | 139,4 | 131,6 | 140,1 | 135,1 | 137,9 | 131,6 | 2/23 |
 | JSON indenté | 155,5 | 148,5 | 162,8 | 157,5 | 149,8 | 150,7 | 143,3 | 23/23 |
+| MessagePack, en base64 | 228,5 | 212,0 | 187,3 | 246,7 | 220,1 | 219,4 | 220,3 | 23/23 |
+| CBOR, en base64 | 229,6 | 212,8 | 188,8 | 248,8 | 221,1 | 220,4 | 223,1 | 23/23 |
 
 Le gain est plus grand ici : le format a été réglé sur ces documents. Le chiffre à retenir est celui des documents gardés
 de côté. Huit d'entre eux (`crates_*`, `npm_axios`, `npm_express`, `npm_lodash`, `pypi_django`, `pypi_requests`,
@@ -130,10 +138,41 @@ seule raison.
 | `pypi_requests` | 919 | 847 | 811 | — | 835 | 808 | 750 | 719 | 31 |
 | `wd_adams` | 386 | 431 | 317 | — | 341 | 300 | 273 | 273 | 42 |
 
-`columns` est le plus court des formats relus à l'identique partout sur 23 documents sur 25 ; CSV fait mieux que lui sur
+`columns` est le plus court des formats relus à l'identique partout sur 22 documents sur 25 ; CSV fait mieux que lui sur
 3 des 8 tableaux simples des deux jeux. Les plus gros gains de `columns` : `crates_tokio` (−74 %), `instruments` (−64 %), `manchots` (−64 %), `orge` (−55 %). Les plus petits :
 `carte_tiled` (−1 %), `eslint` (−3 %), `package_react` (−4 %), `gsoc` (−8 %) : du texte libre et des listes de nombres, où
 il n'y a presque rien à mettre en commun.
+
+## Octets
+
+La place sur le disque ou sur le réseau, en % du JSON compact du même document, sans consigne. MessagePack et CBOR comptent ici
+pour leurs vrais octets, pas pour leur base64 ; CBOR est écrit sous sa forme la plus courte.
+
+| Format | Gardés de côté | après gzip | De conception | après gzip |
+|---|---|---|---|---|
+| PLOON | 39,0 | 60,8 | 44,8 | 75,4 |
+| **v2 `max`** | 63,6 | 93,7 | 52,6 | 90,0 |
+| **v2 `columns`** | 65,5 | 93,9 | 54,8 | 90,2 |
+| ZON | 71,0 | 93,7 | 70,8 | 95,1 |
+| TRON | 74,5 | 98,7 | 67,6 | 100,0 |
+| GCF | 76,4 | 99,5 | 75,7 | 103,2 |
+| Amthe v1 | 77,1 | 96,5 | 73,6 | 95,4 |
+| Tauq | 78,4 | 96,9 | 83,0 | 99,4 |
+| **v2 `names`** | 81,4 | 96,7 | 71,4 | 93,3 |
+| MessagePack | 82,0 | 103,7 | 80,7 | 106,3 |
+| CBOR | 83,0 | 101,7 | 80,7 | 104,0 |
+| PAKT | 84,5 | 100,8 | 90,1 | 104,3 |
+| TOON | 85,4 | 97,9 | 96,7 | 101,5 |
+| JSON compact | 100,0 | 100,0 | 100,0 | 100,0 |
+| YAML | 118,5 | 100,3 | 116,8 | 100,8 |
+| XML | 153,2 | 109,9 | 138,2 | 107,9 |
+| JSON indenté | 153,8 | 108,0 | 165,3 | 110,2 |
+
+- `columns` écrit chaque nom de champ une fois ; MessagePack et CBOR le répètent à chaque ligne, comme le JSON.
+- MessagePack est plus petit que `columns` sur 5 documents gardés de côté sur 25 (`gltf_robot`, `carte_tiled`, `package_react`, `eslint`, `npm_axios`), CBOR sur
+  5 : des listes de nombres, des objets tous différents ou du texte libre.
+- **Après gzip, l'écart est petit.** gzip trouve déjà les répétitions : pour de l'archivage, `columns` ne fait gagner que
+  6 % de plus que le JSON. Son intérêt est ce qu'un modèle lit, et il ne lit pas du gzip.
 
 ## Lecture
 

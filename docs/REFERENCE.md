@@ -719,7 +719,8 @@ since.
   - Go: `sdk/go`, Go 1.25+; Java: `sdk/java`, Java 17+ (in the repository,
     not on a registry yet);
   - Rust: the server crate itself (`server::guard::Guard` for an executing
-    system).
+    system); `sdk/rust`, a small crate without dependency for the indented
+    tree, version 2.
 - [`docs/AMTHE_SPEC_v5_0.md`](AMTHE_SPEC_v5_0.md) is the original language
   specification (modalities, uncertainty, provenance).
 
@@ -862,6 +863,7 @@ Their history, audit notes and measurements are in
 | `sdk/python/` | SDK, commands, live tests (`test_*_live.py`). |
 | `sdk/typescript/` | TypeScript SDK and tests. |
 | `sdk/go/`, `sdk/java/` | Go and Java clients and guards, with their tests. |
+| `sdk/rust/` | The indented tree, version 2, in Rust. |
 | `formal/` | Lean model of the decision, checked in CI, and Z3 checks. |
 | `conformance/` | Vectors and the black-box server tester. |
 | `benchmark/` | Public attack benchmark and its cases. |
@@ -889,6 +891,7 @@ python3 -m pytest -q sdk/python/test_*_live.py         # Python, against the rea
 cd sdk/typescript && npm install && npm test           # TypeScript
 cd sdk/go && go test ./...                             # Go
 cd sdk/java && mvn test                                # Java
+cd sdk/rust && cargo test                              # Rust (tree)
 ```
 
 ## License

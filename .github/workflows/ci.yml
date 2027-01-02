@@ -323,6 +323,34 @@ jobs:
           fi
           scripts/pg_tls_test.sh
 
+  rust-sdk:
+    name: SDK Rust (arbre v2)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/rust
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Installe la toolchain Rust stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Formate et sans avertissement
+        run: cargo fmt --check && cargo clippy --all-targets -- -D warnings
+
+      - name: Vecteurs communs, textes pieges et exemple de la documentation
+        run: cargo test
+
+      - name: Compile aussi avec la plus ancienne version annoncee
+        run: |
+          v=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$v" --profile minimal
+          cargo "+$v" build
+
   python-sdk:
     name: SDK Python (pytest + pip-audit)
     runs-on: ubuntu-latest

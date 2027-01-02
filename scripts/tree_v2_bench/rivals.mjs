@@ -12,6 +12,8 @@ import * as pakt from "@sriinnu/pakt";
 import yaml from "yaml";
 import Papa from "papaparse";
 import { XMLBuilder, XMLParser } from "fast-xml-parser";
+import * as msgpack from "@msgpack/msgpack";
+import * as cbor from "cborg";
 
 /** Ce que CSV sait ecrire : un seul tableau d'objets simples. Le nom qui l'entoure, s'il y en a un, est perdu. */
 function flat(d) {
@@ -33,6 +35,9 @@ const FORMATS = {
   xml: [(d) => new XMLBuilder().build({ data: Array.isArray(d) ? { item: d } : d }), (s) => new XMLParser().parse(s).data],
   csv: [(d) => flat(d) && Papa.unparse(flat(d), { newline: "\n", columns: [...new Set(flat(d).flatMap(Object.keys))] }),
     (s) => Papa.parse(s, { header: true, dynamicTyping: true }).data],
+  // Binaires : un modele ne lit que du texte, donc en base64. cborg ecrit chaque valeur sous sa forme CBOR la plus courte.
+  msgpack: [(d) => Buffer.from(msgpack.encode(d)).toString("base64"), (s) => msgpack.decode(Buffer.from(s, "base64"))],
+  cbor: [(d) => Buffer.from(cbor.encode(d)).toString("base64"), (s) => cbor.decode(Buffer.from(s, "base64"))],
 };
 const out = {};
 for (const [name, d] of Object.entries(JSON.parse(fs.readFileSync(process.argv[2], "utf8")))) {

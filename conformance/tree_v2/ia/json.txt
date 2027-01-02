@@ -1,0 +1,48 @@
+Test de lecture (JSON). Reponds aux 40 questions avec les donnees ci-dessous.
+Reponds par 40 lignes « numero. reponse », la valeur seule, sans explication. N'ecris pas de code et n'utilise pas d'outil.
+Un champ vaut null s'il est ecrit null, inconnu s'il est ecrit {"$unknown":{}}, absent s'il n'est pas la.
+
+--- donnees ---
+{"magasin":"Boreal","jour":"2026-11-03","commandes":[{"id":"C-4006","client":"Tremblay","statut":"retard","devise":"CAD","url":"https://boutique.ca/c/C-4006","envoi":{"ville":"Gatineau","code":"J8P"},"acompte":40,"lignes":[{"sku":"etagere-11","qte":7,"prix":23.5,"photo":"https://boutique.ca/c/C-4006/etagere-11.jpg","options":[{"nom":"garantie","cout":24},{"nom":"emballage","cout":4}]},{"sku":"coussin-90","qte":4,"prix":10.5,"photo":"https://boutique.ca/c/C-4006/coussin-90.jpg","options":[{"nom":"gravure","cout":11},{"nom":"garantie","cout":20}]},{"sku":"horloge-61","qte":5,"prix":55.75,"photo":"https://boutique.ca/c/C-4006/horloge-61.jpg","options":[{"nom":"emballage","cout":5},{"nom":"verni","cout":14}]}]},{"id":"C-7533","client":"Gagnon","statut":"payee","devise":"CAD","url":"https://boutique.ca/c/C-7533","envoi":{"ville":"Rimouski","code":"G5L"},"acompte":60,"lignes":[{"sku":"horloge-61","qte":4,"prix":7.25,"photo":"https://boutique.ca/c/C-7533/horloge-61.jpg"},{"sku":"lampe-23","qte":5,"prix":78.0,"photo":"https://boutique.ca/c/C-7533/lampe-23.jpg"},{"sku":"etagere-11","qte":9,"prix":6.25,"photo":"https://boutique.ca/c/C-7533/etagere-11.jpg"},{"sku":"chaise-69","qte":3,"prix":45.75,"photo":"https://boutique.ca/c/C-7533/chaise-69.jpg","options":[{"nom":"verni","cout":12},{"nom":"livraison","cout":9}]}]},{"id":"C-3950","client":"Roy","statut":"ouverte","devise":"CAD","url":"https://boutique.ca/c/C-3950","envoi":{"ville":"Mirabel","code":"J7J"},"acompte":null,"note":"appeler le 21","lignes":[{"sku":"tapis-93","qte":8,"prix":61.75,"photo":"https://boutique.ca/c/C-3950/tapis-93.jpg","options":[{"nom":"gravure","cout":10}]},{"sku":"coussin-90","qte":3,"prix":63.75,"photo":"https://boutique.ca/c/C-3950/coussin-90.jpg","options":[{"nom":"livraison","cout":12},{"nom":"verni","cout":17}]},{"sku":"etagere-11","qte":5,"prix":84.5,"photo":"https://boutique.ca/c/C-3950/etagere-11.jpg","options":[{"nom":"livraison","cout":11}]}]},{"id":"C-6697","client":"Cote","statut":"retard","devise":"CAD","url":"https://boutique.ca/c/C-6697","envoi":{"ville":"Mirabel","code":"J7J"},"acompte":null,"lignes":[{"sku":"chaise-69","qte":2,"prix":42.5,"photo":"https://boutique.ca/c/C-6697/chaise-69.jpg","options":[{"nom":"gravure","cout":12},{"nom":"livraison","cout":11}]},{"sku":"horloge-61","qte":8,"prix":97.5,"photo":"https://boutique.ca/c/C-6697/horloge-61.jpg","options":[{"nom":"garantie","cout":25}]}]},{"id":"C-3933","client":"Bouchard","statut":"ouverte","devise":"CAD","url":"https://boutique.ca/c/C-3933","envoi":{"ville":"Rimouski","code":"G5L"},"acompte":15,"note":"appeler le 9","lignes":[{"sku":"etagere-11","qte":7,"prix":86.25,"photo":"https://boutique.ca/c/C-3933/etagere-11.jpg"},{"sku":"tapis-93","qte":4,"prix":62.0,"photo":"https://boutique.ca/c/C-3933/tapis-93.jpg","options":[{"nom":"garantie","cout":21}]},{"sku":"horloge-61","qte":3,"prix":53.0,"photo":"https://boutique.ca/c/C-3933/horloge-61.jpg","options":[{"nom":"livraison","cout":11},{"nom":"garantie","cout":24}]}]},{"id":"C-5533","client":"Gauthier","statut":"retard","devise":"CAD","url":"https://boutique.ca/c/C-5533","acompte":25,"lignes":[{"sku":"tapis-93","qte":4,"prix":15.75,"photo":"https://boutique.ca/c/C-5533/tapis-93.jpg"},{"sku":"horloge-61","qte":4,"prix":35.0,"photo":"https://boutique.ca/c/C-5533/horloge-61.jpg","options":[{"nom":"verni","cout":15},{"nom":"emballage","cout":4}]},{"sku":"bureau-20","qte":3,"prix":4.25,"photo":"https://boutique.ca/c/C-5533/bureau-20.jpg","options":[{"nom":"emballage","cout":6},{"nom":"livraison","cout":13}]}]},{"id":"C-5732","client":"Morin","statut":"retard","devise":"CAD","url":"https://boutique.ca/c/C-5732","envoi":{"ville":"Levis","code":"G6V"},"acompte":{"$unknown":{}},"lignes":[{"sku":"chaise-69","qte":7,"prix":34.75,"photo":"https://boutique.ca/c/C-5732/chaise-69.jpg"},{"sku":"tapis-93","qte":4,"prix":52.0,"photo":"https://boutique.ca/c/C-5732/tapis-93.jpg","options":[{"nom":"livraison","cout":9},{"nom":"emballage","cout":8}]}]},{"id":"C-2255","client":"Lavoie","statut":"retard","devise":"CAD","url":"https://boutique.ca/c/C-2255","envoi":{"ville":"Gatineau","code":"J8P"},"acompte":{"$unknown":{}},"note":"appeler le 11","lignes":[{"sku":"horloge-61","qte":1,"prix":26.0,"photo":"https://boutique.ca/c/C-2255/horloge-61.jpg"},{"sku":"miroir-51","qte":8,"prix":93.75,"photo":"https://boutique.ca/c/C-2255/miroir-51.jpg","options":[{"nom":"livraison","cout":11},{"nom":"emballage","cout":4}]},{"sku":"chaise-69","qte":4,"prix":62.25,"photo":"https://boutique.ca/c/C-2255/chaise-69.jpg","options":[{"nom":"livraison","cout":9}]}]}],"depots":{"LAV":{"ville":"Laval","places":330},"GAT":{"ville":"Gatineau","places":114},"LEV":{"ville":"Levis","places":306},"GRA":{"ville":"Granby","places":105}}}
+--- fin des donnees ---
+
+1. Quel est le statut de la commande C-3933 ?
+2. Quel est le statut de la commande C-6697 ?
+3. Quel est le statut de la commande C-5533 ?
+4. Dans quelle ville est envoyee la commande C-6697 ?
+5. Dans quelle ville est envoyee la commande C-3950 ?
+6. Quelle est la devise de la commande C-3950 ?
+7. Quelle est la devise de la commande C-7533 ?
+8. Quelle est la devise de la commande C-5732 ?
+9. Quelle est l'url complete de la commande C-4006 ?
+10. Quelle est l'url complete de la commande C-2255 ?
+11. Quelle est l'url complete de la commande C-5732 ?
+12. Quelle est l'url complete de la commande C-7533 ?
+13. Quelle est la photo (adresse complete) de coussin-90 dans la commande C-3950 ?
+14. Quelle est la photo (adresse complete) de chaise-69 dans la commande C-7533 ?
+15. Quelle est la photo (adresse complete) de chaise-69 dans la commande C-6697 ?
+16. Quelle est la photo (adresse complete) de etagere-11 dans la commande C-4006 ?
+17. Dans la commande C-2255, quelle est la quantite (qte) de horloge-61 ?
+18. Dans la commande C-7533, quelle est la quantite (qte) de lampe-23 ?
+19. Dans la commande C-7533, quelle est la quantite (qte) de etagere-11 ?
+20. Dans la commande C-3950, quelle est la quantite (qte) de etagere-11 ?
+21. Dans la commande C-5732, quel est le cout de l'option livraison de tapis-93 ?
+22. Dans la commande C-3933, quel est le cout de l'option livraison de horloge-61 ?
+23. Dans la commande C-7533, quel est le cout de l'option livraison de chaise-69 ?
+24. Quel client a commande l'article dont le prix est 63.75 ?
+25. Quel client a commande l'article dont le prix est 45.75 ?
+26. Quel client a commande l'article dont le prix est 42.5 ?
+27. Combien de lignes a la commande C-7533 ?
+28. Combien de lignes a la commande C-3933 ?
+29. Combien de commandes ont le statut payee ?
+30. Quelle est la somme des quantites (qte) de toutes les lignes de la commande C-3950 ?
+31. Quelle est la somme des quantites (qte) de toutes les lignes de la commande C-2255 ?
+32. Quelle est la somme des quantites (qte) de toutes les lignes de la commande C-6697 ?
+33. Quel est le champ acompte de la commande C-3950 ? Reponds null, absent ou inconnu si c'est le cas.
+34. Quel est le champ acompte de la commande C-6697 ? Reponds null, absent ou inconnu si c'est le cas.
+35. Quel est le champ acompte de la commande C-2255 ? Reponds null, absent ou inconnu si c'est le cas.
+36. Quel est le champ acompte de la commande C-5732 ? Reponds null, absent ou inconnu si c'est le cas.
+37. Quel est le champ note de la commande C-6697 ? Reponds null, absent ou inconnu si c'est le cas.
+38. Quel est le champ note de la commande C-7533 ? Reponds null, absent ou inconnu si c'est le cas.
+39. Combien de places a le depot LEV ?
+40. Quel est le code du depot qui a le plus de places ?

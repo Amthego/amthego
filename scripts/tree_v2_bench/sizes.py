@@ -5,6 +5,8 @@
 
 Chaque texte Amthe est relu et doit redonner exactement le document. Les autres formats sont ecrits et relus par leur
 propre bibliotheque (rivals.mjs). Un nombre de tokens n'est compare qu'au JSON compact du meme document."""
+import base64
+import gzip
 import json
 import subprocess
 import sys
@@ -59,6 +61,12 @@ class Tokens:
             p.wait(timeout=20)
 
 
+def octets(f, text):
+    """[octets, octets apres gzip] ; un format binaire compte pour ce qu'il est, pas pour son base64."""
+    raw = base64.b64decode(text) if f in ("msgpack", "cbor") else text.encode()
+    return [len(raw), len(gzip.compress(raw, 9, mtime=0))]
+
+
 def strict(v):
     return json.dumps(v, sort_keys=True)
 
@@ -104,8 +112,11 @@ def main():
     for i, (n, f, _) in enumerate(flat):
         sizes.setdefault(n, {})[f] = [counts[k][i] for k in TOKENIZERS]
     rows = ",\n".join(f"  {json.dumps(n, ensure_ascii=False)}: {json.dumps(s)}" for n, s in sizes.items())
+    space = ",\n".join(f"  {json.dumps(n, ensure_ascii=False)}: {json.dumps({f: octets(f, t) for f, t in by.items()})}"
+                       for n, by in all_texts.items())
     (HERE / f"sizes_{part}.json").write_text(
-        f'{{"tokenizers": {json.dumps(TOKENIZERS)},\n "exact": {json.dumps(exact)},\n "sizes": {{\n{rows}}}}}\n', encoding="utf-8")
+        f'{{"tokenizers": {json.dumps(TOKENIZERS)},\n "exact": {json.dumps(exact)},\n "sizes": {{\n{rows}}},\n "octets": {{\n{space}}}}}\n',
+        encoding="utf-8")
     formats = list(exact)
     print(f"{part} : {len(docs)} documents, moyenne par document en % du JSON compact")
     print(" " * 13, *(f"{f:>11}" for f in formats))

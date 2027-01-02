@@ -53,7 +53,7 @@ project's working language; the ones a new user needs are in English.
 | [../LICENSING.md](../LICENSING.md) | FR | the two licenses |
 | [ABONNEMENTS.md](ABONNEMENTS.md) | FR | paid access and package publishing |
 | [BENCHMARK_AMTHE.md](BENCHMARK_AMTHE.md) | FR | the format benchmark and how to take part |
-| [BENCHMARK_ARBRE_V2.md](BENCHMARK_ARBRE_V2.md) | FR | the indented tree, version 2, against JSON, TOON, CSV, XML, YAML and six other formats: tokens and reading |
+| [BENCHMARK_ARBRE_V2.md](BENCHMARK_ARBRE_V2.md) | FR | the indented tree, version 2, against JSON, TOON, CSV, MessagePack, CBOR and others: tokens, bytes and reading |
 | [ARTICLE_DRAFT.md](ARTICLE_DRAFT.md), [ANNOUNCEMENT.md](ANNOUNCEMENT.md) | EN, FR | drafts for presenting the project |
 
 ## History

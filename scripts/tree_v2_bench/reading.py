@@ -187,9 +187,9 @@ def long_guide(text):
     return "\n".join(r for k, r in rules if k in used)
 
 
-def documents():
+def documents(docs=None):
     """{famille|table: {format: texte donne au modele}}"""
-    docs, out = data(), {}
+    docs, out = docs or data(), {}
     with tempfile.TemporaryDirectory() as d:
         src, dst = Path(d, "docs.json"), Path(d, "out.json")
         src.write_text(json.dumps(docs), encoding="utf-8")

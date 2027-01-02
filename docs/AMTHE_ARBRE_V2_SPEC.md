@@ -323,4 +323,5 @@ L'ordre des champs d'un objet n'est pas garanti, comme en JSON.
 | TypeScript | `encodeTreeV2(data, level)` | `decodeTreeV2(text, { lenient, warnings })` | `treeV2Guide(text)` |
 | Go | `EncodeTreeV2(data, level)` | `DecodeTreeV2(text, TreeV2Options{...})` | `TreeV2Guide(text)` |
 | Java | `TreeV2.encode(data, level)` | `TreeV2.decode(text, lenient, warnings)` | `TreeV2.guide(text)` |
+| Rust ([`sdk/rust`](../sdk/rust/README.md)) | `encode(&data, level)`, `encode_json(json, level)` | `decode(text)`, `decode_with(text, options)` | `guide(text)` |
 | Terminal | `amthe tree encode --v2 [--level …]` | `amthe tree decode` | `amthe tree guide --v2` |

@@ -8,7 +8,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PAGE = HERE.parents[1] / "docs" / "BENCHMARK_ARBRE_V2.md"
 NAMES = {"json": "JSON compact", "json_indent": "JSON indenté", "toon": "TOON", "tron": "TRON", "zon": "ZON", "gcf": "GCF",
-         "tauq": "Tauq", "pakt": "PAKT", "ploon": "PLOON", "yaml": "YAML", "xml": "XML", "csv": "CSV", "v1": "Amthe v1",
+         "tauq": "Tauq", "pakt": "PAKT", "ploon": "PLOON", "yaml": "YAML", "xml": "XML", "csv": "CSV", "msgpack": "MessagePack", "cbor": "CBOR", "v1": "Amthe v1",
          "names": "**v2 `names`**", "columns": "**v2 `columns`**", "max": "**v2 `max`**", "columns_long": "v2 `columns`, consigne longue",
          "columns_sans": "v2 `columns`, sans consigne"}
 TOKENIZERS = {"o200k": "OpenAI o200k", "claude_old": "Claude (ancien, public)", "gemini": "Gemini", "llama3": "Llama 3",
@@ -18,6 +18,7 @@ MODELS = {"gemma4-e2b": "Gemma 4 E2B", "granite4-3b": "Granite 4 3B", "ministral
 FAMILIES = {"W": "douze colonnes simples", "G": "objets imbriqués", "D": "valeurs presque toujours pareilles",
             "T": "adresses faites d'autres champs"}
 V2, OURS = ("names", "columns", "max"), ("v1", "names", "columns", "max")
+BINARY = ("msgpack", "cbor")
 
 
 def fr(x, digits=1):
@@ -38,9 +39,9 @@ def part(sizes, f, k=0, guided=False):
     return sum(x) / len(x)
 
 
-def total(sizes, f, guided=False):
-    """Tous les documents ensemble, en % du JSON compact."""
-    return 100 * sum(s[f][0] + (s[f + " consigne"][0] if guided else 0) for s in sizes.values() if f in s) / sum(s["json"][0] for s in sizes.values() if f in s)
+def in_tokens(f):
+    """Nom d'un format la ou on compte des tokens : un modele ne lit un format binaire qu'ecrit en texte."""
+    return NAMES[f] + (", en base64" if f in BINARY else "")
 
 
 def exact(d, f):
@@ -52,7 +53,7 @@ def tokens_table(d, formats):
     """Un format par ligne, du plus court au plus long."""
     formats = sorted(formats, key=lambda f: part(d["sizes"], f))
     return table(["Format", *(TOKENIZERS[t] for t in d["tokenizers"]), "Relus à l'identique"],
-                 [[NAMES[f], *(fr(part(d["sizes"], f, k)) for k in range(len(d["tokenizers"]))), exact(d, f)] for f in formats])
+                 [[in_tokens(f), *(fr(part(d["sizes"], f, k)) for k in range(len(d["tokenizers"]))), exact(d, f)] for f in formats])
 
 
 def page():
@@ -60,7 +61,9 @@ def page():
     hs, ds, n, m = held["sizes"], design["sizes"], len(held["sizes"]), len(design["sizes"])
     formats = [f for f in held["exact"] if f not in ("json", "csv")]
     safe = [f for f in formats if f not in OURS and held["exact"][f] == n and design["exact"][f] == m]
+    ho, do = held["octets"], design["octets"]
     flat = {k: x for k, x in {**ds, **hs}.items() if "csv" in x}
+    beaten = {f: [k for k, s in ho.items() if s[f][0] <= s["columns"][0]] for f in BINARY}
     place = load("common_value")
     best = min(safe, key=lambda f: part(hs, f))
     score = {}
@@ -91,17 +94,19 @@ tapé à la main. Le format : [AMTHE_ARBRE_V2_SPEC.md](AMTHE_ARBRE_V2_SPEC.md).
 
 ## En bref
 
-{n} vrais documents gardés de côté, mesurés une seule fois, avec la version finale du format. Moyenne par document, en tokens
-OpenAI (o200k) ; plus petit = mieux. La consigne a été raccourcie ensuite, d'après le banc de lecture : seule la colonne
-« Consigne comprise » a été recalculée.
+{n} vrais documents gardés de côté pendant la conception : la façon d'écrire n'a pas été retouchée après les avoir mesurés.
+Moyenne par document, en tokens OpenAI (o200k) ; plus petit = mieux. La consigne, elle, a été raccourcie ensuite, d'après
+le banc de lecture.
 
 {table(["Format", "% du JSON compact", "Consigne comprise", "Relus à l'identique"],
-       [[NAMES[f], fr(part(hs, f)), fr(part(hs, f, guided=True)) if f + " consigne" in next(iter(hs.values())) else "—",
+       [[in_tokens(f), fr(part(hs, f)), fr(part(hs, f, guided=True)) if f + " consigne" in next(iter(hs.values())) else "—",
          exact(held, f)] for f in sorted(["json", *formats], key=lambda f: part(hs, f))])}
 
 - **Tokens : c'est le plus court des formats sans perte mesurés ici.** `columns` prend {fr(100 - part(hs, 'columns'), 0)} % de tokens de moins que le JSON
   compact, `max` {fr(100 - part(hs, 'max'), 0)} %, la v1 {fr(100 - part(hs, 'v1'), 0)} %. Le meilleur autre format relu à l'identique partout, {NAMES[best]} : {fr(100 - part(hs, best), 0)} %.
   PLOON est plus court, mais il perd des champs.
+- **Octets : plus petit aussi que les formats binaires.** `columns` prend {fr(part(ho, 'columns'), 0)} % des octets du JSON compact, MessagePack {fr(part(ho, 'msgpack'), 0)} %,
+  CBOR {fr(part(ho, 'cbor'), 0)} % ; compressés par gzip : {fr(part(ho, 'columns', 1), 0)} %, {fr(part(ho, 'msgpack', 1), 0)} % et {fr(part(ho, 'cbor', 1), 0)} %.
 - **Lecture : `names` se lit presque comme le JSON, `columns` comme TOON, `max` nettement moins bien.** Les mêmes
   {asked // len(models)} questions à {len(models)} modèles locaux de 2 à 4 milliards de paramètres, soit {asked} réponses par format :
   JSON {rate(('', 'json', ''), True)} de bonnes réponses, `names` {rate(('', 'names', ''), True)}, TOON {rate(('', 'toon', ''), True)}, v1 {rate(('', 'v1', ''), True)}, `columns` {rate(('', 'columns', ''), True)},
@@ -151,6 +156,20 @@ seule raison.
 {sum(s['csv'][0] < s['columns'][0] for s in flat.values())} des {len(flat)} tableaux simples des deux jeux. Les plus gros gains de `columns` : {", ".join(f"`{k}` ({fr(100 * hs[k]['columns'][0] / hs[k]['json'][0] - 100, 0)} %)" for k in win[:4])}. Les plus petits :
 {", ".join(f"`{k}` ({fr(100 * hs[k]['columns'][0] / hs[k]['json'][0] - 100, 0)} %)" for k in win[:-5:-1])} : du texte libre et des listes de nombres, où
 il n'y a presque rien à mettre en commun.
+
+## Octets
+
+La place sur le disque ou sur le réseau, en % du JSON compact du même document, sans consigne. MessagePack et CBOR comptent ici
+pour leurs vrais octets, pas pour leur base64 ; CBOR est écrit sous sa forme la plus courte.
+
+{table(["Format", "Gardés de côté", "après gzip", "De conception", "après gzip"],
+       [[NAMES[f], *(fr(part(x, f, k)) for x in (ho, do) for k in (0, 1))] for f in sorted(["json", *formats], key=lambda f: part(ho, f))])}
+
+- `columns` écrit chaque nom de champ une fois ; MessagePack et CBOR le répètent à chaque ligne, comme le JSON.
+- MessagePack est plus petit que `columns` sur {len(beaten['msgpack'])} documents gardés de côté sur {n} ({", ".join(f"`{k}`" for k in beaten['msgpack'])}), CBOR sur
+  {len(beaten['cbor'])} : des listes de nombres, des objets tous différents ou du texte libre.
+- **Après gzip, l'écart est petit.** gzip trouve déjà les répétitions : pour de l'archivage, `columns` ne fait gagner que
+  {fr(100 - part(ho, 'columns', 1), 0)} % de plus que le JSON. Son intérêt est ce qu'un modèle lit, et il ne lit pas du gzip.
 
 ## Lecture
 
