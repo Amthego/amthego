@@ -2,11 +2,12 @@
 
     python3 scripts/tree_v2_bench/reading.py make                # -> cache/reading_tasks.json
     node scripts/tree_v2_bench/ask.mjs <modele.gguf> <cache>/reading_tasks.json scripts/tree_v2_bench/reading_<modele>.jsonl
-    python3 scripts/tree_v2_bench/reading.py score
+    python3 scripts/tree_v2_bench/reading.py score              # -> reading.json
 
 Quatre familles de tables, trois tables chacune, douze questions par table (dix « lire une case », deux « retrouver la
 ligne ») : W, douze colonnes simples ; G, des objets imbriques ; D, des valeurs presque toujours pareilles ; T, des
 adresses faites d'autres champs. Une reponse est juste si elle est exactement la valeur (casse et guillemets a part).
+Deux niveaux qui ecrivent le meme texte ne sont demandes qu'une fois : l'identifiant les nomme tous (« T|users|names,columns »).
 Chaque texte est precede de sa consigne reelle : rien pour le JSON, une phrase pour TOON, `tree_guide()` pour la v1,
 `tree_v2_guide(texte)` pour la v2. Reponse gloutonne (temperature 0)."""
 import collections
@@ -177,7 +178,7 @@ def data():
 
 
 def documents():
-    """{famille|table|format: texte donne au modele}"""
+    """{famille|table: {format: texte donne au modele}}"""
     docs, out = data(), {}
     with tempfile.TemporaryDirectory() as d:
         src, dst = Path(d, "docs.json"), Path(d, "out.json")
@@ -185,12 +186,12 @@ def documents():
         subprocess.run(["node", str(HERE / "rivals.mjs"), str(src), str(dst)], check=True)
         toon = {k: v["toon"]["t"] for k, v in json.loads(dst.read_text(encoding="utf-8")).items()}
     for k, x in docs.items():
-        out[k + "|json"] = "Data (JSON):\n" + json.dumps(x, ensure_ascii=False, separators=(",", ":"))
-        out[k + "|toon"] = "Data is in TOON format (2-space indent, arrays show length and fields).\n\n" + toon[k]
-        out[k + "|v1"] = amthe_compact.tree_guide() + "\n\nData:\n" + amthe_compact.encode_tree_indented(x)
+        out[k] = {"json": "Data (JSON):\n" + json.dumps(x, ensure_ascii=False, separators=(",", ":")),
+                  "toon": "Data is in TOON format (2-space indent, arrays show length and fields).\n\n" + toon[k],
+                  "v1": amthe_compact.tree_guide() + "\n\nData:\n" + amthe_compact.encode_tree_indented(x)}
         for level in amthe_tree2.LEVELS:
             t = amthe_tree2.encode_tree_v2(x, level)
-            out[f"{k}|{level}"] = amthe_tree2.tree_v2_guide(t) + "\n\n" + t
+            out[k][level] = amthe_tree2.tree_v2_guide(t) + "\n\n" + t
     return out
 
 
@@ -224,27 +225,43 @@ def score():
     for path in sorted(HERE.glob("reading_*.jsonl")):
         for line in path.read_text(encoding="utf-8").splitlines():
             r = json.loads(line)
-            key, fmt = r["id"].rsplit("|", 1)
-            c = out.setdefault((key[0], fmt, path.stem[len("reading_"):]), [0, 0, 0, 0])
+            key, formats = r["id"].rsplit("|", 1)
+            got = [0, 0, 0, 0]
             for a, (q, want, row, col) in zip(r["a"], asked[key], strict=True):
                 ok = right(a, want, q.split(" of ")[0].split("the ")[-1])
-                c[0] += ok
-                c[1] += 1
+                got[0] += ok
+                got[1] += 1
                 if not ok:
-                    c[2 if any(right(a, x) for x in row) else 3] += any(right(a, x) for x in row + col)
+                    got[2 if any(right(a, x) for x in row) else 3] += any(right(a, x) for x in row + col)
+            for f in formats.split(","):
+                c = out.setdefault((key[0], f, path.stem[len("reading_"):]), [0, 0, 0, 0])
+                c[:] = map(sum, zip(c, got))
     return out
 
 
 def main():
     if sys.argv[1] == "make":
-        docs, asked = documents(), {k: questions(next(iter(x.values()))) for k, x in data().items()}
-        tasks = [{"id": k, "doc": t, "q": [q[0] for q in asked[k.rsplit("|", 1)[0]]], "max": 48} for k, t in docs.items()]
+        asked, tasks = {k: questions(next(iter(x.values()))) for k, x in data().items()}, []
+        for k, by in documents().items():
+            for t in dict.fromkeys(by.values()):
+                tasks.append({"id": f"{k}|{','.join(f for f in by if by[f] == t)}", "doc": t, "q": [q[0] for q in asked[k]], "max": 48})
         CACHE.mkdir(parents=True, exist_ok=True)
         (CACHE / "reading_tasks.json").write_text(json.dumps(tasks, ensure_ascii=False), encoding="utf-8")
         print(f"{len(tasks)} textes, {sum(len(t['q']) for t in tasks)} questions -> {CACHE / 'reading_tasks.json'}")
         return
     s = score()
     models = sorted({m for _, _, m in s})
+    from sizes import Tokens
+    docs = documents()
+    flat = [(k, f, t) for k, by in docs.items() for f, t in by.items()]
+    tok = Tokens(("o200k",))
+    tokens = {}
+    for (k, f, _), n in zip(flat, tok.count([t for _, _, t in flat])["o200k"], strict=True):
+        tokens.setdefault(k[0], {}).setdefault(f, []).append(n)           # consigne comprise, une table a la fois
+    tok.close()
+    rows = ",\n".join("  " + json.dumps([*k, *v]) for k, v in sorted(s.items()))
+    (HERE / "reading.json").write_text(f'{{"tokens": {json.dumps(tokens)},\n "columns": ["family", "format", "model", "right", "asked", '
+                                       f'"other_column", "other_row"],\n "scores": [\n{rows}]}}\n', encoding="utf-8")
     for fam in FAMILIES:
         print(f"\n{fam:10}", *(f"{m[:13]:>14}" for m in models), f"{'TOUS':>14}   autre colonne / autre ligne")
         for f in FORMATS:

@@ -328,20 +328,6 @@ function affix(vs: readonly string[]): [string, string] {
 /** Une regle doit etre vraie pour au moins trois lignes sur quatre. */
 const holds = (n: number, c: Col): boolean => 4 * n >= 3 * c.alive.size;
 
-/** Valeur commune a presque toutes les lignes, ou MISS. */
-function most(c: Col): Cell {
-  let best: Cell = MISS;
-  let n = 0;
-  for (const i of c.cells.keys()) {
-    const v = c.vals.get(i)!;
-    if (n === 0) best = v;
-    n += same(best, v) ? 1 : -1;
-  }
-  let seen = 0;
-  for (const i of c.cells.keys()) if (same(best, c.vals.get(i))) seen += 1;
-  return holds(seen, c) ? best : MISS;
-}
-
 /** Cout des lignes qui contredisent une regle. */
 function exceptions(c: Col, want: Map<number, Json>): number {
   const named = cost(" " + c.name + "=");
@@ -351,7 +337,8 @@ function exceptions(c: Col, want: Map<number, Json>): number {
   return n;
 }
 
-/** Ecriture la moins chere d'un champ, sans modele. */
+/** Ecriture la moins chere d'un champ, sans modele : nomme sur chaque ligne ; une fois dans l'en-tete, si toutes les lignes ont
+ *  la meme valeur ; en colonne (level > 0) ; en colonne sans son debut ni sa fin communs (level > 1). */
 function choose(c: Col, level: number): void {
   let total = 0;
   for (const x of c.cells.values()) total += cost(" " + x);
@@ -364,22 +351,19 @@ function choose(c: Col, level: number): void {
     c.mode = "pos";
     c.price = column + total;
   }
-  if (c.alive.size < 2 || 2 * c.cells.size <= c.alive.size) return;
-  const v = most(c);
-  if (v !== MISS && !(isObj(v) && !Object.keys(v).length)) {
-    const text = typeof v === "string" ? ruleOf(esc(v)) : inline(v as Json);
-    const want = new Map<number, Json>();
-    for (const i of c.alive.keys()) want.set(i, v as Json);
-    const p = cost(" " + pathOf(c.path) + "=" + text) + exceptions(c, want);
+  const texts = [...c.vals.values()];
+  const v = texts[0] as Json;
+  if (!gaps && c.alive.size > 1 && !(isObj(v) && !Object.keys(v).length) && texts.every((x) => same(v, x))) {
+    const text = typeof v === "string" ? ruleOf(esc(v)) : inline(v);
+    const p = cost(" " + pathOf(c.path) + "=" + text);
     if (p <= c.price) {
       c.mode = "def";
       c.price = p;
       c.rule = text;
-      c.want = want;
+      c.want = new Map([...c.alive.keys()].map((i) => [i, v]));
     }
   }
-  const texts = [...c.vals.values()];
-  if (level > 1 && c.cells.size > 2 && texts.every((x) => typeof x === "string")) {
+  if (level > 1 && c.cells.size > 2 && 2 * c.cells.size > c.alive.size && texts.every((x) => typeof x === "string")) {
     const [pre, post] = affix(texts as string[]);
     const cells = new Map<number, string>();
     let p = column;
@@ -1385,29 +1369,30 @@ export function isTreeV2(text: string): boolean {
 const DEMO: Json = {
   status: "open",
   orders: [
-    { id: "o1", client: "Anne Roy", total: 12.5, ship: { city: "Laval", zip: "H7A" }, state: "on-time", url: "https://x.io/o/o1",
+    { id: "o1", client: "Anne Roy", total: 12.5, ship: { city: "Laval", zip: "H7A" }, currency: "CAD", url: "https://x.io/o/o1",
       lines: [{ sku: "A7", qty: 2 }, { sku: "B1", qty: 1 }] },
-    { id: "o2", client: "Cote", total: 8, ship: { city: "Levis", zip: "G6V" }, state: "late", url: "https://x.io/o/o2" },
-    { id: "o3", client: "Morin", total: 4, state: "on-time", url: "https://x.io/o/o3", lines: [{ sku: "A7", qty: 9 }] },
-    { id: "o4", client: "Gagnon", total: 31, ship: { city: "Gaspe", zip: "G4X" }, state: "on-time", url: "https://x.io/o/o4" },
+    { id: "o2", client: "Cote", total: 8, ship: { city: "Levis", zip: "G6V" }, currency: "CAD", note: "gift", url: "https://x.io/o/o2" },
+    { id: "o3", client: "Morin", total: 4, currency: "CAD", url: "https://x.io/o/o3", lines: [{ sku: "A7", qty: 9 }] },
+    { id: "o4", client: "Gagnon", total: 31, ship: { city: "Gaspe", zip: "G4X" }, currency: "CAD", url: "https://x.io/o/o4" },
   ],
 };
 const GUIDE: readonly (readonly [string, string])[] = [
-  ["", "Data in AMTHE tree format: same content as JSON, each name written once."],
-  ["root", "`@ a=1 b=2`: fields of the whole document."],
-  ["table", "`@name[N] a b c`: a list of N items and its columns. Then one line per item: its values in the order of the"
-    + " columns (`-` = missing), then `field=value` for its other fields."],
-  ["object", "`o{x y}` in the columns: an object o with fields x and y; the line has its values in `{ }`."],
-  ["map", "`@name{N} key a b`: N entries of an object; the first value of a line is the entry's key."],
-  ["child", "`@name[N]^parent`: a child list; its lines come under their parent, one space deeper."],
-  ["tag", "`name>` at the start of a line tells which child list it belongs to."],
-  ["common", "`field=value` at the end of an `@` line: every item has it, unless its own line says `field=...`"
-    + " (`field=-` = missing)."],
-  ["model", "There, `{id}` stands for the item's own value of id."],
-  ["parent", "There, `{^id}` stands for the id of the item's parent."],
-  ["part", "There, `{}` stands for what the item's line gives: answer with the whole text."],
-  ["inline", "`[a b]`: a list. `{x=1 y=2}`: an object."],
-  ["unknown", "`?`: an unknown value, not null and not missing."],
+  ["", "AMTHE tree, same content as JSON:"],
+  ["root", "`@ a=1`: document fields."],
+  ["table", "`@name[N] a b`: N items, one per line, values in the order of columns a b."],
+  ["missing", "`-`: no such field."],
+  ["named", "`c=v` on a line: one more field."],
+  ["object", "`o{x y}`: object o with fields x y, also in `{ }` on the lines."],
+  ["map", "`@name{N} key a`: N entries, each line starts with its key."],
+  ["child", "`@name[N]^parent`: child list, indented under its parent."],
+  ["tag", "`name>`: line of the list name."],
+  ["common", "`c=v` on an `@` line: every item has it."],
+  ["except", "`c=v` on an `@` line: every item has it, unless its line says `c=...`."],
+  ["model", "`{id}` there: the item's id."],
+  ["parent", "`{^id}` there: the parent's id."],
+  ["part", "`{}` there: what the line gives; answer with the whole text."],
+  ["inline", "`[a b]`: list. `{x=1}`: object."],
+  ["unknown", "`?`: unknown."],
 ];
 
 /** Ecritures qu'un arbre v2 emploie. */
@@ -1433,17 +1418,20 @@ function features(text: string): Set<string> {
       line = [...h.common.values()].map((r) => r.value).filter((v) => typeof v === "object" && v !== null).map(inline).join(" ");
     }
     const rest = line.replace(/"(?:[^"\\]|\\.)*"/g, '""');
+    if (raw[0] !== "@" && /(^|[ ={])-($|[ }])/.test(rest)) out.add("missing");
+    if (raw[0] !== "@" && /(^| )[^ {}=]+=/.test(rest)) out.add("named");
     if (/\[|\{[^ {}=]+=/.test(rest)) out.add("inline");
     if (/(^|[ =[{])\?($|[\] }{])/.test(rest)) out.add("unknown");
   });
+  if (out.has("named") && out.delete("common")) out.add("except"); // une ligne peut alors contredire l'en-tete
   return out;
 }
 
-/** Consigne pour un modele qui LIT un arbre v2 : seulement les regles que `text` emploie (80 a 250 tokens). Sans texte :
+/** Consigne pour un modele qui LIT un arbre v2 : seulement les regles que `text` emploie (30 a 210 tokens). Sans texte :
  *  toutes les regles, et une demonstration. */
 export function treeV2Guide(text?: string): string {
   const used = text === undefined ? null : features(text);
-  const out = GUIDE.filter(([k]) => !used || used.has(k)).map(([, x]) => x);
+  const out = GUIDE.filter(([k]) => (used ? used.has(k) : k !== "common")).map(([, x]) => x);
   if (!used) out.push("Example, " + JSON.stringify(DEMO) + " is written:\n" + encodeTreeV2(DEMO));
   return out.join("\n");
 }

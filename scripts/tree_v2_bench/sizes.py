@@ -19,6 +19,14 @@ import amthe_compact  # noqa: E402
 import amthe_tree2  # noqa: E402
 
 TOKENIZERS = ("o200k", "claude_old", "gemini", "llama3", "qwen3", "deepseek_v3", "mistral_nemo")
+TOON_GUIDE = "Data is in TOON format (2-space indent, arrays show length and fields)."     # celle que TOON conseille
+
+
+def guide(f, text):
+    """Ce qu'on dit au modele avant le texte ; None : rien de publie ou rien a dire."""
+    if f in amthe_tree2.LEVELS:
+        return amthe_tree2.tree_v2_guide(text)
+    return {"toon": TOON_GUIDE, "v1": amthe_compact.tree_guide()}.get(f)
 
 
 class Tokens:
@@ -76,9 +84,9 @@ def texts(docs):
     return out, exact
 
 
-def average(sizes, f, k):
-    """Moyenne par document, en % du JSON compact du meme document."""
-    part = [100 * s[f][k] / s["json"][k] for s in sizes.values() if f in s]
+def average(sizes, f, k, guided=False):
+    """Moyenne par document, en % du JSON compact du meme document ; guided : consigne comprise."""
+    part = [100 * (s[f][k] + (s[f + " consigne"][k] if guided else 0)) / s["json"][k] for s in sizes.values() if f in s]
     return sum(part) / len(part)
 
 
@@ -87,6 +95,7 @@ def main():
     docs = corpus.PARTS[part]()
     all_texts, exact = texts(docs)
     flat = [(n, f, t) for n, by in all_texts.items() for f, t in by.items()]
+    flat += [(n, f + " consigne", g) for n, f, t in flat if (g := guide(f, t))]
     tok = Tokens()
     counts = tok.count([t for _, _, t in flat])
     tok.close()
@@ -102,6 +111,7 @@ def main():
     for k, name in enumerate(TOKENIZERS):
         print(f"{name:13}", *(f"{average(sizes, f, k):9.1f}" for f in formats))
     print(f"{'relus':13}", *(f"{exact[f]:>6}/{len(docs)}" for f in formats))
+    print("avec consigne (o200k) :", *(f"{f} {average(sizes, f, 0, True):.1f} %," for f in formats if f + " consigne" in next(iter(sizes.values()))))
 
 
 if __name__ == "__main__":

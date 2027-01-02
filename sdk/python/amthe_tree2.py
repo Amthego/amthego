@@ -343,17 +343,6 @@ def _holds(n, c):
     return 4 * n >= 3 * len(c.alive)
 
 
-def _most(c):
-    """Valeur commune a presque toutes les lignes, ou MISS."""
-    best, n = MISS, 0
-    for i in c.cells:
-        v = c.vals[i]
-        if n == 0:
-            best = v
-        n += 1 if _same(best, v) else -1
-    return best if _holds(sum(1 for i in c.cells if _same(best, c.vals[i])), c) else MISS
-
-
 def _exceptions(c, want):
     """Cout des lignes qui contredisent une regle."""
     named = cost(" " + _name(c.path[-1]) + "=")
@@ -362,21 +351,21 @@ def _exceptions(c, want):
 
 
 def _choose(c, level):
-    """Ecriture la moins chere d'un champ, sans modele."""
+    """Ecriture la moins chere d'un champ, sans modele : nomme sur chaque ligne ; une fois dans l'en-tete, si toutes les
+    lignes ont la meme valeur (avec des exceptions, un petit modele repond l'exception pour toutes) ; en colonne
+    (level > 0) ; en colonne sans son debut ni sa fin communs (level > 1)."""
     name, total = _name(c.path[-1]), sum(cost(" " + x) for x in c.cells.values())
     c.mode, c.rule, c.price = "opt", None, cost(" " + name + "=") * len(c.cells) + total
     gaps = len(c.alive) - len(c.cells)
     if level > 0 and cost(" " + name) + total + gaps <= c.price:
         c.mode, c.price = "pos", cost(" " + name) + total + gaps
-    if len(c.alive) < 2 or 2 * len(c.cells) <= len(c.alive):
-        return
-    v = _most(c)
-    if v is not MISS and v != {}:
-        text, want = _rule(_esc(v)) if isinstance(v, str) else _inline(v), dict.fromkeys(c.alive, v)
-        p = cost(" " + _path(c.path) + "=" + text) + _exceptions(c, want)
+    v = c.vals[next(iter(c.cells))] if c.cells else {}
+    if len(c.cells) == len(c.alive) > 1 and v != {} and all(_same(v, x) for x in c.vals.values()):
+        text = _rule(_esc(v)) if isinstance(v, str) else _inline(v)
+        p = cost(" " + _path(c.path) + "=" + text)
         if p <= c.price:
-            c.mode, c.price, c.rule, c.want = "def", p, text, want
-    if level > 1 and len(c.cells) > 2 and all(isinstance(v, str) for v in c.vals.values()):
+            c.mode, c.price, c.rule, c.want = "def", p, text, dict.fromkeys(c.alive, v)
+    if level > 1 and len(c.cells) > 2 and 2 * len(c.cells) > len(c.alive) and all(isinstance(v, str) for v in c.vals.values()):
         pre, post = _affix(list(c.vals.values()))
         core = {i: v[len(pre):len(v) - len(post)] for i, v in c.vals.items()}
         if all(core.values()):
@@ -1237,37 +1226,39 @@ def is_tree_v2(text):
 
 # --- guide -----------------------------------------------------------------
 TREE_V2_DEMO = {"status": "open", "orders": [
-    {"id": "o1", "client": "Anne Roy", "total": 12.5, "ship": {"city": "Laval", "zip": "H7A"}, "state": "on-time",
+    {"id": "o1", "client": "Anne Roy", "total": 12.5, "ship": {"city": "Laval", "zip": "H7A"}, "currency": "CAD",
      "url": "https://x.io/o/o1", "lines": [{"sku": "A7", "qty": 2}, {"sku": "B1", "qty": 1}]},
-    {"id": "o2", "client": "Cote", "total": 8, "ship": {"city": "Levis", "zip": "G6V"}, "state": "late",
+    {"id": "o2", "client": "Cote", "total": 8, "ship": {"city": "Levis", "zip": "G6V"}, "currency": "CAD", "note": "gift",
      "url": "https://x.io/o/o2"},
-    {"id": "o3", "client": "Morin", "total": 4, "state": "on-time", "url": "https://x.io/o/o3",
+    {"id": "o3", "client": "Morin", "total": 4, "currency": "CAD", "url": "https://x.io/o/o3",
      "lines": [{"sku": "A7", "qty": 9}]},
-    {"id": "o4", "client": "Gagnon", "total": 31, "ship": {"city": "Gaspe", "zip": "G4X"}, "state": "on-time",
+    {"id": "o4", "client": "Gagnon", "total": 31, "ship": {"city": "Gaspe", "zip": "G4X"}, "currency": "CAD",
      "url": "https://x.io/o/o4"}]}
 _GUIDE = (
-    ("", "Data in AMTHE tree format: same content as JSON, each name written once."),
-    ("root", "`@ a=1 b=2`: fields of the whole document."),
-    ("table", "`@name[N] a b c`: a list of N items and its columns. Then one line per item: its values in the order of the"
-              " columns (`-` = missing), then `field=value` for its other fields."),
-    ("object", "`o{x y}` in the columns: an object o with fields x and y; the line has its values in `{ }`."),
-    ("map", "`@name{N} key a b`: N entries of an object; the first value of a line is the entry's key."),
-    ("child", "`@name[N]^parent`: a child list; its lines come under their parent, one space deeper."),
-    ("tag", "`name>` at the start of a line tells which child list it belongs to."),
-    ("common", "`field=value` at the end of an `@` line: every item has it, unless its own line says `field=...`"
-               " (`field=-` = missing)."),
-    ("model", "There, `{id}` stands for the item's own value of id."),
-    ("parent", "There, `{^id}` stands for the id of the item's parent."),
-    ("part", "There, `{}` stands for what the item's line gives: answer with the whole text."),
-    ("inline", "`[a b]`: a list. `{x=1 y=2}`: an object."),
-    ("unknown", "`?`: an unknown value, not null and not missing."))
+    ("", "AMTHE tree, same content as JSON:"),
+    ("root", "`@ a=1`: document fields."),
+    ("table", "`@name[N] a b`: N items, one per line, values in the order of columns a b."),
+    ("missing", "`-`: no such field."),
+    ("named", "`c=v` on a line: one more field."),
+    ("object", "`o{x y}`: object o with fields x y, also in `{ }` on the lines."),
+    ("map", "`@name{N} key a`: N entries, each line starts with its key."),
+    ("child", "`@name[N]^parent`: child list, indented under its parent."),
+    ("tag", "`name>`: line of the list name."),
+    ("common", "`c=v` on an `@` line: every item has it."),
+    ("except", "`c=v` on an `@` line: every item has it, unless its line says `c=...`."),
+    ("model", "`{id}` there: the item's id."),
+    ("parent", "`{^id}` there: the parent's id."),
+    ("part", "`{}` there: what the line gives; answer with the whole text."),
+    ("inline", "`[a b]`: list. `{x=1}`: object."),
+    ("unknown", "`?`: unknown."))
 
 
 def _features(text):
     """Ecritures qu'un arbre v2 emploie."""
     out, children = {""}, set()
     for n, line in enumerate(text.split("\n"), 1):
-        if line[:1] == "@" and line[1:2] not in _SP + "=":
+        row = line[:1] != "@"
+        if not row and line[1:2] not in _SP + "=":
             h, ups = _read_head(line.strip(_SP), n)
             ups = [q for q in ups if q != "."]
             out |= {"table"} | ({"object"} if any(k for _, k in h.cols) else set()) | (set() if h.kind == "list" else {"map"})
@@ -1279,18 +1270,20 @@ def _features(text):
             for parts, _ in h.models.values():
                 out |= {"parent" if x[0] else "model" for x in parts if not isinstance(x, str)}
             line = " ".join(_inline(v) for v, _ in h.common.values() if isinstance(v, (list, dict)))
-        elif line[:1] == "@":
+        elif not row:
             out |= {"root"} if line[1:2] != "=" else set()
         bare = re.sub(r'"(?:[^"\\]|\\.)*"', '""', line)
+        out |= {"missing"} if row and re.search("(^|[ ={])-($|[ }])", bare) else set()
+        out |= {"named"} if row and re.search("(^| )[^ {}=]+=", bare) else set()
         out |= {"inline"} if re.search("\\[|\\{[^ {}=]+=", bare) else set()
         out |= {"unknown"} if re.search("(^|[ =[{])\\?($|[] }{])", bare) else set()
-    return out
+    return out - {"common"} | {"except"} if {"common", "named"} <= out else out
 
 
 def tree_v2_guide(text=None):
-    """Consigne pour un modele qui LIT un arbre v2 : seulement les regles que `text` emploie (80 a 250 tokens). Sans
+    """Consigne pour un modele qui LIT un arbre v2 : seulement les regles que `text` emploie (30 a 210 tokens). Sans
     texte : toutes les regles, et une demonstration."""
-    used = {k for k, _ in _GUIDE} if text is None else _features(text)
+    used = {k for k, _ in _GUIDE} - {"common"} if text is None else _features(text)
     out = [x for k, x in _GUIDE if k in used]
     if text is None:
         out.append("Example, " + json.dumps(TREE_V2_DEMO, separators=(",", ":")) + " is written:\n" + encode_tree_v2(TREE_V2_DEMO))

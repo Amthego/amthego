@@ -6,6 +6,11 @@ décodeur sont la référence : en cas de désaccord avec ce texte, c'est un bug
 de ce texte. Vérification : `decode(encode(x)) == x` sur 30 000 documents
 JSON aléatoires avec valeurs pièges (`sdk/python/test_amthe_compact.py`).
 
+La [version 2](AMTHE_ARBRE_V2_SPEC.md) (2027-01-02) prend moins de tokens, pour
+des données qu'un programme écrit et qu'un modèle lit. Pour un texte qu'un
+modèle **écrit**, la v1 reste la forme mesurée. `decode_tree_indented` lit les
+deux.
+
 ## 1. Modèle de données
 
 Un document est une valeur JSON quelconque, plus une valeur **inconnue**

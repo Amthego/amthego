@@ -33,12 +33,12 @@ def same(a, b):
 def test_the_documented_example():
     assert encode_tree_v2(ORDERS, "columns") == """\
 @ statut=actif
-@commandes[5] id client total livraison{ville code} devise=CAD url=https://x.io/c/{id}
-c1 "Anne Roy" 12.5 {Laval H7A}
-c2 Cote 8 {Levis G6V} devise=USD
-c3 Morin 4 -
-c4 Gagnon 31 -
-c5 Roy 2 {Gaspe G4X}"""
+@commandes[5] id client total livraison{ville code} devise url=https://x.io/c/{id}
+c1 "Anne Roy" 12.5 {Laval H7A} CAD
+c2 Cote 8 {Levis G6V} USD
+c3 Morin 4 - CAD
+c4 Gagnon 31 - CAD
+c5 Roy 2 {Gaspe G4X} CAD"""
     for level in LEVELS:
         assert same(decode_tree_v2(encode_tree_v2(ORDERS, level)), ORDERS)
 
@@ -155,6 +155,9 @@ def test_every_example_of_the_specification_is_true():
     assert len(pairs) == page.count("```amthe2") > 8
     for text, data in pairs:
         assert same(decode_tree_v2(text), json.loads(data)), text
+    for name in ("AGENTS.md", "docs/REFERENCE.md"):                    # la, exactement ce que l'encodeur ecrit
+        texts = [x for x in re.findall("```\n(@.*?)\n```", (REPO / name).read_text(encoding="utf-8"), re.S) if is_tree_v2(x)]
+        assert len(texts) == 1 and encode_tree_v2(decode_tree_v2(texts[0])) == texts[0], name
 
 
 def test_the_mcp_proxy_writes_it_with_only_the_rules_it_uses():
@@ -164,7 +167,7 @@ def test_the_mcp_proxy_writes_it_with_only_the_rules_it_uses():
     out, saved = compact_result({"content": [{"type": "text", "text": x} for x in texts]}, level="columns")
     legend, tree = out["content"][0]["text"].split("\n", 1)
     assert same(decode_tree_v2(tree), data) and tree.startswith("@orders[12] id n url=https://x.io/orders/{id}\n")
-    assert "`{id}` stands for" in legend and "child list" not in legend and "`{}`" not in legend
+    assert legend == "[" + " ".join(x for k, x in t2._GUIDE if k in ("", "table", "common", "model")) + "]"
     assert saved == len(texts[0]) - len(legend) - 1 - len(tree) and [x["text"] for x in out["content"][1:]] == texts[1:]
 
 
@@ -386,11 +389,20 @@ def test_only_json_is_written():
 
 
 def test_the_guide_explains_only_what_the_text_uses():
-    flat = tree_v2_guide(encode_tree_v2([{"a": 1, "b": 2}, {"a": 3, "b": 4}]))
-    assert "`@name[N] a b c`" in flat and "parent" not in flat and "{id}" not in flat and "key" not in flat
-    full = tree_v2_guide(encode_tree_v2(ORDERS, "columns"))
-    assert "`@ a=1 b=2`" in full and "`o{x y}`" in full and "`{id}`" in full and "`{}`" not in full
+    def rules(x, level="columns"):
+        said = tree_v2_guide(encode_tree_v2(x, level)).split("\n")
+        assert said == [text for _, text in t2._GUIDE if text in said]
+        return " ".join(k for k, text in t2._GUIDE if k and text in said)
+    assert rules(5) == rules({}) == ""
+    assert rules([{"a": 1, "b": 2}, {"a": 3, "b": 4}]) == "table"
+    assert rules([{"a": "-", "b": "x=1"}, {"a": "c - d", "b": "{y=2} ? [3]"}]) == "table"          # des textes, pas des regles
+    assert rules([{"a": 1, "b": 2}, {"a": 3}, {"a": 5, "b": 6}, {"a": 5, "b": 7}]) == "table missing"
+    assert rules(ORDERS) == "root table missing object common model"
+    assert rules(ORDERS, "names") == "root table named except model inline"           # une ligne peut contredire l'en-tete
+    assert rules(t2.TREE_V2_DEMO) == "root table missing named object child except model"
+    assert rules({"m": {k: {"at": f"2026-11-{n}T00:00:00Z", "b": [1]} for k, n in zip("wxyz", (12, 15, 17, 28))}}, "max") == "table map common part inline"
     demo = tree_v2_guide()
+    assert [text for _, text in t2._GUIDE if text in demo.split("\n")] == [text for k, text in t2._GUIDE if k != "common"]
     assert json.dumps(t2.TREE_V2_DEMO, separators=(",", ":")) in demo
     assert same(decode_tree_v2(demo[demo.index("is written:\n") + 12:]), t2.TREE_V2_DEMO)
 
@@ -411,3 +423,18 @@ def test_speed_on_a_large_document():
 
 def test_marks_stay_private():
     assert MISS not in (None, "-") and "amthe_tree2" in sys.modules
+
+
+def test_a_header_value_is_true_for_every_row():
+    """Mesure sur de petits modeles (2027-01-02) : une valeur commune avec des exceptions sur les lignes est mal lue (ils
+    repondent l'exception) ; sans exception, aussi bien qu'une case. L'encodeur n'en ecrit donc plus ; le lecteur les lit."""
+    rows = [{"id": i, "pays": "Canada", "etat": "paye"} for i in range(20)]
+    for level in LEVELS:
+        assert encode_tree_v2(rows, level).startswith("@[20] id pays=Canada etat=paye\n0\n")
+    rows[3]["etat"] = "retard"
+    for level in LEVELS:
+        assert encode_tree_v2(rows, level).startswith("@[20] id etat pays=Canada\n0 paye\n")
+    del rows[5]["pays"]
+    assert encode_tree_v2(rows).startswith("@[20] id pays etat\n0 Canada paye\n")
+    assert decode_tree_v2("@[3] id etat=paye\n0\n1 etat=retard\n2 etat=-") == [
+        {"id": 0, "etat": "paye"}, {"id": 1, "etat": "retard"}, {"id": 2}]

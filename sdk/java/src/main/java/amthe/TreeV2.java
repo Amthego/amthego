@@ -515,18 +515,6 @@ public final class TreeV2 {
         return 4L * n >= 3L * c.alive.size();
     }
 
-    /** The value nearly all the rows share, or MISS. */
-    private static Object most(Col c) {
-        Object best = MISS;
-        int n = 0, seen = 0;
-        for (int i : c.cells.keySet()) {
-            if (n == 0) best = c.vals.get(i);
-            n += same(best, c.vals.get(i)) ? 1 : -1;
-        }
-        for (int i : c.cells.keySet()) if (same(best, c.vals.get(i))) seen++;
-        return holds(seen, c) ? best : MISS;
-    }
-
     /** Cost of the rows that contradict a rule. */
     private static int exceptions(Col c, Map<Integer, Object> want) {
         int named = cost(" " + c.name + "="), n = 0;
@@ -537,23 +525,26 @@ public final class TreeV2 {
         return n;
     }
 
-    /** The cheapest writing of a field, templates aside. */
+    /**
+     * The cheapest writing of a field, templates aside: named on every row; once in the header, if all
+     * the rows have the same value; a column (level > 0); a column without its common beginning and
+     * end (level > 1).
+     */
     private static void choose(Col c, int level) {
         int total = 0, cells = c.cells.size(), rows = c.alive.size();
         for (String x : c.cells.values()) total += cost(" " + x);
         c.use(Mode.OPT, cost(" " + c.name + "=") * cells + total, null, Map.of());
         int column = cost(" " + c.name) + rows - cells;
         if (level > 0 && column + total <= c.price) c.use(Mode.POS, column + total, null, Map.of());
-        if (rows < 2 || 2L * cells <= rows) return;
-        Object v = most(c);
-        if (v != MISS && !(v instanceof Map<?, ?> m && m.isEmpty())) {
+        Object v = cells > 0 ? c.vals.get(c.cells.keySet().iterator().next()) : Map.of();
+        if (rows > 1 && cells == rows && !(v instanceof Map<?, ?> m && m.isEmpty()) && c.vals.values().stream().allMatch(x -> same(v, x))) {
             String text = v instanceof String s ? ruleText(escape(s)) : inline(v);
             Map<Integer, Object> want = new LinkedHashMap<>();
             for (int i : c.alive.keySet()) want.put(i, v);
-            int p = cost(" " + c.id + "=" + text) + exceptions(c, want);
+            int p = cost(" " + c.id + "=" + text);
             if (p <= c.price) c.use(Mode.DEF, p, text, want);
         }
-        if (level < 2 || cells < 3) return;
+        if (level < 2 || cells < 3 || 2L * cells <= rows) return;
         List<String> texts = new ArrayList<>();
         for (Object x : c.vals.values()) {
             if (!(x instanceof String s)) return;
@@ -1749,29 +1740,32 @@ public final class TreeV2 {
     // --- guide -----------------------------------------------------------------
 
     private static final String DEMO = "{\"status\":\"open\",\"orders\":["
-            + "{\"id\":\"o1\",\"client\":\"Anne Roy\",\"total\":12.5,\"ship\":{\"city\":\"Laval\",\"zip\":\"H7A\"},\"state\":\"on-time\","
+            + "{\"id\":\"o1\",\"client\":\"Anne Roy\",\"total\":12.5,\"ship\":{\"city\":\"Laval\",\"zip\":\"H7A\"},\"currency\":\"CAD\","
             + "\"url\":\"https://x.io/o/o1\",\"lines\":[{\"sku\":\"A7\",\"qty\":2},{\"sku\":\"B1\",\"qty\":1}]},"
-            + "{\"id\":\"o2\",\"client\":\"Cote\",\"total\":8,\"ship\":{\"city\":\"Levis\",\"zip\":\"G6V\"},\"state\":\"late\",\"url\":\"https://x.io/o/o2\"},"
-            + "{\"id\":\"o3\",\"client\":\"Morin\",\"total\":4,\"state\":\"on-time\",\"url\":\"https://x.io/o/o3\",\"lines\":[{\"sku\":\"A7\",\"qty\":9}]},"
-            + "{\"id\":\"o4\",\"client\":\"Gagnon\",\"total\":31,\"ship\":{\"city\":\"Gaspe\",\"zip\":\"G4X\"},\"state\":\"on-time\",\"url\":\"https://x.io/o/o4\"}]}";
+            + "{\"id\":\"o2\",\"client\":\"Cote\",\"total\":8,\"ship\":{\"city\":\"Levis\",\"zip\":\"G6V\"},\"currency\":\"CAD\",\"note\":\"gift\",\"url\":\"https://x.io/o/o2\"},"
+            + "{\"id\":\"o3\",\"client\":\"Morin\",\"total\":4,\"currency\":\"CAD\",\"url\":\"https://x.io/o/o3\",\"lines\":[{\"sku\":\"A7\",\"qty\":9}]},"
+            + "{\"id\":\"o4\",\"client\":\"Gagnon\",\"total\":31,\"ship\":{\"city\":\"Gaspe\",\"zip\":\"G4X\"},\"currency\":\"CAD\",\"url\":\"https://x.io/o/o4\"}]}";
 
     private static final String[][] GUIDE = {
-        {"", "Data in AMTHE tree format: same content as JSON, each name written once."},
-        {"root", "`@ a=1 b=2`: fields of the whole document."},
-        {"table", "`@name[N] a b c`: a list of N items and its columns. Then one line per item: its values in the order of the"
-                + " columns (`-` = missing), then `field=value` for its other fields."},
-        {"object", "`o{x y}` in the columns: an object o with fields x and y; the line has its values in `{ }`."},
-        {"map", "`@name{N} key a b`: N entries of an object; the first value of a line is the entry's key."},
-        {"child", "`@name[N]^parent`: a child list; its lines come under their parent, one space deeper."},
-        {"tag", "`name>` at the start of a line tells which child list it belongs to."},
-        {"common", "`field=value` at the end of an `@` line: every item has it, unless its own line says `field=...`"
-                + " (`field=-` = missing)."},
-        {"model", "There, `{id}` stands for the item's own value of id."},
-        {"parent", "There, `{^id}` stands for the id of the item's parent."},
-        {"part", "There, `{}` stands for what the item's line gives: answer with the whole text."},
-        {"inline", "`[a b]`: a list. `{x=1 y=2}`: an object."},
-        {"unknown", "`?`: an unknown value, not null and not missing."}};
+        {"", "AMTHE tree, same content as JSON:"},
+        {"root", "`@ a=1`: document fields."},
+        {"table", "`@name[N] a b`: N items, one per line, values in the order of columns a b."},
+        {"missing", "`-`: no such field."},
+        {"named", "`c=v` on a line: one more field."},
+        {"object", "`o{x y}`: object o with fields x y, also in `{ }` on the lines."},
+        {"map", "`@name{N} key a`: N entries, each line starts with its key."},
+        {"child", "`@name[N]^parent`: child list, indented under its parent."},
+        {"tag", "`name>`: line of the list name."},
+        {"common", "`c=v` on an `@` line: every item has it."},
+        {"except", "`c=v` on an `@` line: every item has it, unless its line says `c=...`."},
+        {"model", "`{id}` there: the item's id."},
+        {"parent", "`{^id}` there: the parent's id."},
+        {"part", "`{}` there: what the line gives; answer with the whole text."},
+        {"inline", "`[a b]`: list. `{x=1}`: object."},
+        {"unknown", "`?`: unknown."}};
 
+    private static final Pattern GONE = Pattern.compile("(^|[ ={])-(\\z|[ }])");
+    private static final Pattern EXTRA = Pattern.compile("(^| )[^ {}=]+=");
     private static final Pattern INLINE = Pattern.compile("\\[|\\{[^ {}=]+=");
     private static final Pattern UNK = Pattern.compile("(^|[ =\\[{])\\?(\\z|[\\] }{])");
 
@@ -1804,9 +1798,12 @@ public final class TreeV2 {
                 line = String.join(" ", values);
             }
             line = withoutTexts(line);
+            if (!lines[i].startsWith("@") && GONE.matcher(line).find()) out.add("missing");
+            if (!lines[i].startsWith("@") && EXTRA.matcher(line).find()) out.add("named");
             if (INLINE.matcher(line).find()) out.add("inline");
             if (UNK.matcher(line).find()) out.add("unknown");
         }
+        if (out.contains("named") && out.remove("common")) out.add("except"); // a row may then contradict the header
         return out;
     }
 
@@ -1832,12 +1829,12 @@ public final class TreeV2 {
 
     /**
      * The instruction for a model that READS an Amthe tree, version 2: only the rules the text uses
-     * (80 to 250 tokens). Without a text (null): all the rules, and a demonstration.
+     * (30 to 210 tokens). Without a text (null): all the rules, and a demonstration.
      */
     public static String guide(String text) {
         Set<String> used = text == null ? null : features(text);
         List<String> out = new ArrayList<>();
-        for (String[] g : GUIDE) if (used == null || used.contains(g[0])) out.add(g[1]);
+        for (String[] g : GUIDE) if (used == null ? !g[0].equals("common") : used.contains(g[0])) out.add(g[1]);
         if (used == null) out.add("Example, " + DEMO + " is written:\n" + encode(Tree.parseJson(DEMO)));
         return String.join("\n", out);
     }

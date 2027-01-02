@@ -110,6 +110,11 @@ refusé. Pour désactiver une vérification, il faut le dire :
     `scripts/make_tree_indented_vectors.py`). Deux différences de texte
     seulement, jamais de valeur : un nombre comme 1e-7 s'écrit à la façon
     de JavaScript, et une clé qui ressemble à un entier passe en premier.
+  - `encodeTreeV2`, `decodeTreeV2`, `isTreeV2`, `treeV2Guide` (2027-01-02) :
+    l'arbre v2, plus court, pour des données qu'un modèle lit
+    ([spécification](../../docs/AMTHE_ARBRE_V2_SPEC.md)). Mêmes textes, mêmes
+    lectures et mêmes refus que le SDK Python (`test/tree_v2_vectors.json`,
+    produit par `scripts/make_tree_v2_vectors.py`).
   - les formes de documents (2026-12-21) : `encodeSerie`, `encodeGraphe`,
     `encodeConversation`, `encodeAppels`, `encodeMatrice`, `encodeMixte`,
     `encodeChangements`, `encodeRelationnel`, chacune avec son

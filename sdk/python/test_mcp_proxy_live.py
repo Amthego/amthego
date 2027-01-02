@@ -279,7 +279,7 @@ def test_compact_results_are_lossless_and_shorter(amthe):
     try:                                                    # arbre v2 (2027-01-02) : plus court, et les memes donnees
         from amthe_tree2 import decode_tree_v2
         v2 = s.call("list_orders")["content"][0]["text"]
-        assert decode_tree_v2(v2.split("\n", 1)[1]) == data and v2.startswith("[Data in AMTHE tree format")
+        assert decode_tree_v2(v2.split("\n", 1)[1]) == data and v2.startswith("[AMTHE tree")
         assert len(v2.split("\n", 1)[1]) < len(tree)
     finally:
         s.close()

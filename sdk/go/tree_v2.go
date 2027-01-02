@@ -76,6 +76,8 @@ var (
 	reV2Rule   = regexp.MustCompile(`[` + v2Gap + `"]|^[\[?]|\{\{|\}\}`)  // never bare in a rule
 	reV2Named  = regexp.MustCompile(`^[^` + v2Gap + `"\[\]{}^=,:>]+=`)    // "name=..."
 	reV2Quoted = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)                  // for the guide
+	reV2Gone   = regexp.MustCompile(`(^|[ ={])-($|[ }])`)                 // for the guide
+	reV2Extra  = regexp.MustCompile(`(^| )[^ {}=]+=`)                     // for the guide
 	reV2Inline = regexp.MustCompile(`\[|\{[^ {}=]+=`)                     // for the guide
 	reV2Unk    = regexp.MustCompile(`(^|[ =[{])\?($|[\] }{])`)            // for the guide
 )
@@ -635,29 +637,21 @@ func v2Affix(vs []string) (string, string) {
 // v2Holds: a rule must be true for at least three rows out of four.
 func v2Holds(n int, c *v2Col) bool { return 4*n >= 3*len(c.alive.rows) }
 
-// v2Most gives the value nearly all the rows share, or v2Miss.
-func v2Most(c *v2Col) any {
-	var best any = v2Miss
-	n, seen := 0, 0
-	for _, i := range c.cells.rows {
-		if n == 0 {
-			best = c.vals.at[i]
-		}
-		if v2Same(best, c.vals.at[i]) {
-			n++
-		} else {
-			n--
-		}
+// v2Shared tells whether every row has the same value, and not an empty object.
+func v2Shared(c *v2Col) bool {
+	if len(c.cells.rows) < 2 || len(c.cells.rows) < len(c.alive.rows) {
+		return false
+	}
+	v := c.vals.at[c.cells.rows[0]]
+	if o, ok := v.(Object); ok && len(o) == 0 {
+		return false
 	}
 	for _, i := range c.cells.rows {
-		if v2Same(best, c.vals.at[i]) {
-			seen++
+		if !v2Same(v, c.vals.at[i]) {
+			return false
 		}
 	}
-	if v2Holds(seen, c) {
-		return best
-	}
-	return v2Miss
+	return true
 }
 
 // v2Exceptions is the cost of the rows that contradict a rule.
@@ -680,7 +674,8 @@ func (c *v2Col) use(mode string, price int, rule *string, want v2ByRow[any]) {
 	c.mode, c.price, c.rule, c.want = mode, price, rule, want
 }
 
-// v2Choose takes the cheapest writing of a field, templates aside.
+// v2Choose takes the cheapest writing of a field, templates aside: named on every row; once in the header, if all the rows
+// have the same value; a column (level > 0); a column without its common beginning and end (level > 1).
 func v2Choose(c *v2Col, level int) {
 	total, cells, rows := 0, len(c.cells.rows), len(c.alive.rows)
 	for _, x := range c.cells.at {
@@ -691,26 +686,23 @@ func v2Choose(c *v2Col, level int) {
 	if level > 0 && column+total <= c.price {
 		c.use("pos", column+total, nil, v2ByRow[any]{})
 	}
-	if rows < 2 || 2*cells <= rows {
-		return
-	}
-	v := v2Most(c)
-	if o, ok := v.(Object); v != any(v2Miss) && !(ok && len(o) == 0) {
+	if v2Shared(c) {
+		v := c.vals.at[c.cells.rows[0]]
 		var text string
 		if s, ok := v.(string); ok {
 			text = v2RuleText(v2Escape.Replace(s))
 		} else {
 			text = v2Inline(v)
 		}
-		want := v2ByRow[any]{}
-		for _, i := range c.alive.rows {
-			want.set(i, v)
-		}
-		if p := v2Cost(" "+c.id+"="+text) + v2Exceptions(c, &want); p <= c.price {
+		if p := v2Cost(" " + c.id + "=" + text); p <= c.price {
+			want := v2ByRow[any]{}
+			for _, i := range c.alive.rows {
+				want.set(i, v)
+			}
 			c.use("def", p, &text, want)
 		}
 	}
-	if level < 2 || cells < 3 {
+	if level < 2 || cells < 3 || 2*cells <= rows {
 		return
 	}
 	texts := make([]string, 0, cells)
@@ -2472,37 +2464,39 @@ func IsTreeV2(text string) bool {
 // --- guide -----------------------------------------------------------------
 
 const v2Demo = `{"status":"open","orders":[` +
-	`{"id":"o1","client":"Anne Roy","total":12.5,"ship":{"city":"Laval","zip":"H7A"},"state":"on-time",` +
+	`{"id":"o1","client":"Anne Roy","total":12.5,"ship":{"city":"Laval","zip":"H7A"},"currency":"CAD",` +
 	`"url":"https://x.io/o/o1","lines":[{"sku":"A7","qty":2},{"sku":"B1","qty":1}]},` +
-	`{"id":"o2","client":"Cote","total":8,"ship":{"city":"Levis","zip":"G6V"},"state":"late","url":"https://x.io/o/o2"},` +
-	`{"id":"o3","client":"Morin","total":4,"state":"on-time","url":"https://x.io/o/o3","lines":[{"sku":"A7","qty":9}]},` +
-	`{"id":"o4","client":"Gagnon","total":31,"ship":{"city":"Gaspe","zip":"G4X"},"state":"on-time","url":"https://x.io/o/o4"}]}`
+	`{"id":"o2","client":"Cote","total":8,"ship":{"city":"Levis","zip":"G6V"},"currency":"CAD","note":"gift","url":"https://x.io/o/o2"},` +
+	`{"id":"o3","client":"Morin","total":4,"currency":"CAD","url":"https://x.io/o/o3","lines":[{"sku":"A7","qty":9}]},` +
+	`{"id":"o4","client":"Gagnon","total":31,"ship":{"city":"Gaspe","zip":"G4X"},"currency":"CAD","url":"https://x.io/o/o4"}]}`
 
 var v2Guide = []struct{ use, text string }{
-	{"", "Data in AMTHE tree format: same content as JSON, each name written once."},
-	{"root", "`@ a=1 b=2`: fields of the whole document."},
-	{"table", "`@name[N] a b c`: a list of N items and its columns. Then one line per item: its values in the order of the" +
-		" columns (`-` = missing), then `field=value` for its other fields."},
-	{"object", "`o{x y}` in the columns: an object o with fields x and y; the line has its values in `{ }`."},
-	{"map", "`@name{N} key a b`: N entries of an object; the first value of a line is the entry's key."},
-	{"child", "`@name[N]^parent`: a child list; its lines come under their parent, one space deeper."},
-	{"tag", "`name>` at the start of a line tells which child list it belongs to."},
-	{"common", "`field=value` at the end of an `@` line: every item has it, unless its own line says `field=...`" +
-		" (`field=-` = missing)."},
-	{"model", "There, `{id}` stands for the item's own value of id."},
-	{"parent", "There, `{^id}` stands for the id of the item's parent."},
-	{"part", "There, `{}` stands for what the item's line gives: answer with the whole text."},
-	{"inline", "`[a b]`: a list. `{x=1 y=2}`: an object."},
-	{"unknown", "`?`: an unknown value, not null and not missing."},
+	{"", "AMTHE tree, same content as JSON:"},
+	{"root", "`@ a=1`: document fields."},
+	{"table", "`@name[N] a b`: N items, one per line, values in the order of columns a b."},
+	{"missing", "`-`: no such field."},
+	{"named", "`c=v` on a line: one more field."},
+	{"object", "`o{x y}`: object o with fields x y, also in `{ }` on the lines."},
+	{"map", "`@name{N} key a`: N entries, each line starts with its key."},
+	{"child", "`@name[N]^parent`: child list, indented under its parent."},
+	{"tag", "`name>`: line of the list name."},
+	{"common", "`c=v` on an `@` line: every item has it."},
+	{"except", "`c=v` on an `@` line: every item has it, unless its line says `c=...`."},
+	{"model", "`{id}` there: the item's id."},
+	{"parent", "`{^id}` there: the parent's id."},
+	{"part", "`{}` there: what the line gives; answer with the whole text."},
+	{"inline", "`[a b]`: list. `{x=1}`: object."},
+	{"unknown", "`?`: unknown."},
 }
 
 // v2Features gives the writings a tree uses.
 func v2Features(text string) map[string]bool {
 	out, parents := map[string]bool{"": true}, map[string]bool{}
 	for i, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "@") && (v2AtGap(line, 1) || line[1] == '=') {
+		row := !strings.HasPrefix(line, "@")
+		if !row && (v2AtGap(line, 1) || line[1] == '=') {
 			out["root"] = out["root"] || v2AtGap(line, 1)
-		} else if strings.HasPrefix(line, "@") {
+		} else if !row {
 			h, ups := v2ReadHead(strings.Trim(line, v2Space), i+1)
 			out["table"] = true
 			out["map"] = out["map"] || h.kind != "list"
@@ -2534,14 +2528,18 @@ func v2Features(text string) map[string]bool {
 			line = strings.Join(values, " ")
 		}
 		line = reV2Quoted.ReplaceAllString(line, `""`)
+		out["missing"] = out["missing"] || row && reV2Gone.MatchString(line)
+		out["named"] = out["named"] || row && reV2Extra.MatchString(line)
 		out["inline"] = out["inline"] || reV2Inline.MatchString(line)
 		out["unknown"] = out["unknown"] || reV2Unk.MatchString(line)
 	}
+	out["except"] = out["common"] && out["named"] // a row may then contradict the header
+	out["common"] = out["common"] && !out["named"]
 	return out
 }
 
-// TreeV2Guide is the instruction for a model that READS an Amthe tree, version 2: only the rules the text uses (80 to
-// 250 tokens). Without a text (""): all the rules, and a demonstration.
+// TreeV2Guide is the instruction for a model that READS an Amthe tree, version 2: only the rules the text uses (30 to
+// 210 tokens). Without a text (""): all the rules, and a demonstration.
 func TreeV2Guide(text string) (guide string, err error) {
 	defer v2Catch(&err)
 	var used map[string]bool
@@ -2550,7 +2548,7 @@ func TreeV2Guide(text string) (guide string, err error) {
 	}
 	var out []string
 	for _, g := range v2Guide {
-		if used == nil || used[g.use] {
+		if used == nil && g.use != "common" || used[g.use] {
 			out = append(out, g.text)
 		}
 	}

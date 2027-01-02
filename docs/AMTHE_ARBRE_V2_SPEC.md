@@ -20,7 +20,7 @@ l'[arbre v1](AMTHE_ARBRE_INDENTE_SPEC.md) : ils ont été mesurés pour ça, pas
 c1 "Anne Roy" 12.5 {Laval H7A}
  clavier 2
  souris 1
-c2 Cote 8 {Levis G6V} devise=USD
+c2 Cote 8 {Levis G6V}
 c3 Morin 4 -
  ecran 9
 c4 Gagnon 31 {Gaspe G4X} note="livrer avant 17 h"
@@ -30,7 +30,7 @@ c4 Gagnon 31 {Gaspe G4X} note="livrer avant 17 h"
 {"statut": "ouvert", "commandes": [
   {"id": "c1", "client": "Anne Roy", "total": 12.5, "envoi": {"ville": "Laval", "code": "H7A"}, "devise": "CAD",
    "url": "https://x.io/c/c1", "lignes": [{"article": "clavier", "qte": 2}, {"article": "souris", "qte": 1}]},
-  {"id": "c2", "client": "Cote", "total": 8, "envoi": {"ville": "Levis", "code": "G6V"}, "devise": "USD",
+  {"id": "c2", "client": "Cote", "total": 8, "envoi": {"ville": "Levis", "code": "G6V"}, "devise": "CAD",
    "url": "https://x.io/c/c2"},
   {"id": "c3", "client": "Morin", "total": 4, "devise": "CAD", "url": "https://x.io/c/c3",
    "lignes": [{"article": "ecran", "qte": 9}]},
@@ -212,7 +212,7 @@ p4 ?{sigma=0.3}
 
 | Règle | Sens |
 |---|---|
-| `devise=CAD` | valeur commune (n'importe quelle valeur, même `tags=[a b]`) |
+| `devise=CAD` | valeur commune à toutes les lignes (n'importe quelle valeur, même `tags=[a b]`) |
 | `url=https://x.io/{id}` | modèle : `{id}` est la valeur d'`id` sur la ligne, `{^id}` celle de la ligne parente, `{key}` la clé |
 | `jour=2026-11-{}T00:00:00Z` | partie : le champ est **aussi** une colonne, et sa case ne porte que ce que `{}` remplace |
 
@@ -261,7 +261,7 @@ déclaré, règle impossible.
 | largeur d'indentation | acceptée si elle est cohérente |
 
 **Ce que la lecture stricte ne voit pas**, comme un JSON : un caractère changé à l'intérieur d'une valeur. Et un
-texte coupé au milieu de sa toute dernière case reste lisible. Mesuré sur 126 378 textes abîmés au hasard : 97 % des
+texte coupé au milieu de sa toute dernière case reste lisible. Mesuré sur 125 624 textes abîmés au hasard : 98 % des
 coupures, 97 % des lignes perdues, 100 % des lignes doublées et 99,9 % des indentations fausses sont refusées, mais
 seulement la moitié des caractères changés. Si le texte traverse un endroit peu sûr, signez-le.
 
@@ -289,15 +289,21 @@ modèles `{id}`.
 | `max` | plus les parties `{}` | le moins de tokens ; un petit modèle répond parfois le morceau au lieu du texte entier |
 
 Pour chaque champ, le rédacteur compare le coût de chaque écriture (`nom=` sur chaque ligne, colonne, valeur
-commune, modèle, partie) avec une estimation de tokens indépendante du modèle visé, et garde la moins chère. Une
-règle doit être vraie sur au moins trois lignes sur quatre. Un objet devient des colonnes s'il est là sur au moins
-la moitié des lignes, avec presque toujours les mêmes champs. Un début ou une fin commune n'est jamais coupé dans un
-mot ; une unité collée à un nombre (`12px`, `00Z`) est un mot à part.
+commune, modèle, partie) avec une estimation de tokens indépendante du modèle visé, et garde la moins chère.
+- **Une valeur commune est vraie pour toutes les lignes.** Le format permet des exceptions (`devise=USD` sur une
+  ligne), mais le rédacteur n'en écrit pas : mesuré sur de petits modèles, ils répondent alors l'exception pour les
+  autres lignes (14 bonnes réponses sur 28, contre 26 avec une colonne). Sans exception, l'en-tête se lit aussi bien
+  qu'une colonne (18 sur 24 contre 16).
+- Un modèle `{id}` doit être vrai sur au moins trois lignes sur quatre ; les autres portent leur valeur.
+- Un objet devient des colonnes s'il est là sur au moins la moitié des lignes, avec presque toujours les mêmes champs.
+- Un début ou une fin commune n'est jamais coupé dans un mot ; une unité collée à un nombre (`12px`, `00Z`) est un
+  mot à part.
 
 Tout autre rédacteur est libre de ses choix : un texte est valide dès que la lecture stricte l'accepte.
 
-**Consigne.** `tree_v2_guide(texte)` donne les seules règles que le texte emploie (80 à 250 tokens, en anglais). À
-mettre devant les données, une fois.
+**Consigne.** `tree_v2_guide(texte)` donne les seules règles que le texte emploie, en anglais : de 30 à 210 tokens. À
+mettre devant les données. Sur un petit document elle peut coûter autant que le format fait gagner ; donnée une fois
+pour plusieurs documents, elle ne compte plus.
 
 ## 10. Avec la v1
 

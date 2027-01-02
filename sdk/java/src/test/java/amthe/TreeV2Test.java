@@ -141,7 +141,7 @@ class TreeV2Test {
         }
         String words = "a".repeat(1_000_000), quoted = "\"" + "\\\"".repeat(300_000) + "\"";
         assertEquals(List.of(Map.of("x", words, "y", "\"".repeat(300_000))), TreeV2.decode("@[1] x y\n" + words + " " + quoted));
-        assertTrue(TreeV2.guide("@[1] x y\n" + words + " " + quoted).startsWith("Data in AMTHE"));
+        assertTrue(TreeV2.guide("@[1] x y\n" + words + " " + quoted).startsWith("AMTHE tree"));
         assertEquals(200_000, assertTimeout(Duration.ofSeconds(8), () -> (Map<?, ?>) TreeV2.decode("@{} key\n" + many(200_000, "#").replace(' ', '\n'))).size());
     }
 
