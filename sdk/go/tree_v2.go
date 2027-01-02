@@ -1,7 +1,7 @@
 // The Amthe tree, version 2 (2027-01-02): a JSON document in far fewer tokens,
 // without loss. Same text, same reading, same refusals and same guide as the
 // Python SDK (amthe_tree2), tested against
-// sdk/typescript/test/tree_v2_vectors.json. Rules: docs/AMTHE_ARBRE_V2_SPEC.md.
+// conformance/tree_v2/vectors.json. Rules: docs/AMTHE_TREE_V2_SPEC_EN.md.
 // Values are the tree values of tree.go: Object, []any, json.Number, string,
 // bool, nil.
 package amthe

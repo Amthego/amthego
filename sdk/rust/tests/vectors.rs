@@ -1,12 +1,15 @@
 //! Same text, same reading, same refusals and same guide as the Python SDK: scripts/make_tree_v2_vectors.py.
 
+mod common;
+
 use amthe_tree::{decode, decode_with, encode, full_guide, guide, is_tree, Level, Options, Value};
+use common::sha256;
 
 fn vectors() -> Value {
     let file = std::env::var("AMTHE_TREE_V2_VECTORS").unwrap_or_else(|_| {
         concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../typescript/test/tree_v2_vectors.json"
+            "/../../conformance/tree_v2/vectors.json"
         )
         .to_string()
     });
@@ -37,6 +40,8 @@ fn writes_what_python_writes_and_reads_it_back() {
             assert_eq!(tree, text(c, name), "{name} of {data}");
             assert_eq!(&decode(&tree).expect(&tree), data, "{tree}");
             assert!(is_tree(&tree), "{tree}");
+            let same = decode(&tree).expect(&tree).canonical().expect(&tree);
+            assert_eq!(sha256(&same), text(c, "sha256"), "{tree}"); // one fingerprint, whatever the text
         }
     }
 }
@@ -85,4 +90,40 @@ fn explains_what_python_explains() {
             None => assert_eq!(full_guide(), text(c, "guide")),
         }
     }
+}
+
+/// The canonical JSON is the one of the arguments of an action: same bodies, same fingerprints, same refusals.
+#[test]
+fn canonical_json_is_the_one_of_the_other_sdks() {
+    assert_eq!(
+        sha256("abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../conformance/vectors.json"
+    );
+    let v = Value::parse(&std::fs::read_to_string(file).expect(file)).expect("JSON");
+    let cases = list(&v, "args");
+    assert!(cases.len() >= 90);
+    let mut twice = Vec::new();
+    for c in cases {
+        let body = text(c, "body");
+        let got = Value::parse(body).and_then(|v| v.canonical());
+        match (c.get("sha256").and_then(Value::as_str), got) {
+            (Some(want), got) => assert_eq!(sha256(&got.expect(body)), want, "{body}"),
+            (None, Ok(_)) => twice.push(body),
+            (None, Err(_)) => {}
+        }
+    }
+    // A guard also refuses a field written twice; here the last one counts, as in most readers of JSON.
+    assert_eq!(
+        twice,
+        [
+            r#"{"a":1,"a":2}"#,
+            r#"{"a":1,"\u0061":2}"#,
+            r#"{"a":{"b":1,"b":1}}"#,
+            r#"[{"a":1,"a":1}]"#
+        ]
+    );
 }

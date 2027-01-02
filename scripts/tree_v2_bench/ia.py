@@ -2,7 +2,7 @@
 ou a coller dans une conversation neuve, quarante questions, et un correcteur.
 
     python3 scripts/tree_v2_bench/ia.py ecrire                  # -> conformance/tree_v2/ia/{columns,json}.txt
-    python3 scripts/tree_v2_bench/ia.py noter reponse.txt       # la reponse de l'IA, copiee telle quelle
+    python3 scripts/tree_v2_bench/ia.py noter reponse.txt [...]  # les reponses, copiees telles quelles : une colonne chacune
 
 Meme document et memes questions dans les deux fichiers : `json.txt` est le temoin. Une difference entre les notes vient donc
 du format, pas des questions."""
@@ -10,6 +10,7 @@ import json
 import random
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -65,32 +66,32 @@ def questions(d, r):
     for c in r.sample(cs, 3):
         q.append(("case", f"Quel est le statut de la commande {c['id']} ?", c["statut"]))
     for c in r.sample([c for c in cs if "envoi" in c], 2):
-        q.append(("case", f"Dans quelle ville est envoyee la commande {c['id']} ?", c["envoi"]["ville"]))
+        q.append(("case", f"Dans quelle ville est envoyée la commande {c['id']} ?", c["envoi"]["ville"]))
     for c in r.sample(cs, 3):
         q.append(("valeur commune", f"Quelle est la devise de la commande {c['id']} ?", c["devise"]))
     for c in r.sample(cs, 4):
-        q.append(("texte avec {id}", f"Quelle est l'url complete de la commande {c['id']} ?", c["url"]))
+        q.append(("texte avec {id}", f"Quelle est l'url complète de la commande {c['id']} ?", c["url"]))
     for c, x in lignes[:4]:
-        q.append(("texte avec {^id}", f"Quelle est la photo (adresse complete) de {x['sku']} dans la commande {c['id']} ?", x["photo"]))
+        q.append(("texte avec {^id}", f"Quelle est la photo (adresse complète) de {x['sku']} dans la commande {c['id']} ?", x["photo"]))
     for c, x in lignes[4:8]:
-        q.append(("ligne fille", f"Dans la commande {c['id']}, quelle est la quantite (qte) de {x['sku']} ?", str(x["qte"])))
+        q.append(("ligne fille", f"Dans la commande {c['id']}, quelle est la quantité (qte) de {x['sku']} ?", str(x["qte"])))
     for c, x, o in options[:3]:
-        q.append(("petite-fille", f"Dans la commande {c['id']}, quel est le cout de l'option {o['nom']} de {x['sku']} ?", str(o["cout"])))
+        q.append(("petite-fille", f"Dans la commande {c['id']}, quel est le coût de l'option {o['nom']} de {x['sku']} ?", str(o["cout"])))
     for c, x in seul[:3]:
-        q.append(("retrouver le parent", f"Quel client a commande l'article dont le prix est {x['prix']} ?", c["client"]))
+        q.append(("retrouver le parent", f"Quel client a commandé l'article dont le prix est {x['prix']} ?", c["client"]))
     for c in r.sample(cs, 2):
         q.append(("compter", f"Combien de lignes a la commande {c['id']} ?", str(len(c["lignes"]))))
     q.append(("compter", "Combien de commandes ont le statut payee ?", str(sum(c["statut"] == "payee" for c in cs))))
     for c in r.sample(cs, 3):
-        q.append(("additionner", f"Quelle est la somme des quantites (qte) de toutes les lignes de la commande {c['id']} ?",
+        q.append(("additionner", f"Quelle est la somme des quantités (qte) de toutes les lignes de la commande {c['id']} ?",
                   str(sum(x["qte"] for x in c["lignes"]))))
     genre = {"null": "nul", "absent": "absent", "inconnu": "inconnu"}
     for want, k in (("null", "acompte"), ("null", "acompte"), ("inconnu", "acompte"), ("inconnu", "acompte"), ("absent", "note"), ("absent", "note")):
         pool = [c for c in cs if etat(c, k) == want and not any(c["id"] in t and k in t for _, t, _ in q)]
-        q.append((genre[want], f"Quel est le champ {k} de la commande {r.choice(pool)['id']} ? Reponds null, absent ou inconnu si c'est le cas.", want))
+        q.append((genre[want], f"Quel est le champ {k} de la commande {r.choice(pool)['id']} ? Réponds null, absent ou inconnu si c'est le cas.", want))
     k = r.choice(list(d["depots"]))
-    q.append(("cle", f"Combien de places a le depot {k} ?", str(d["depots"][k]["places"])))
-    q.append(("cle", "Quel est le code du depot qui a le plus de places ?", max(d["depots"], key=lambda k: d["depots"][k]["places"])))
+    q.append(("cle", f"Combien de places a le dépôt {k} ?", str(d["depots"][k]["places"])))
+    q.append(("cle", "Quel est le code du dépôt qui a le plus de places ?", max(d["depots"], key=lambda k: d["depots"][k]["places"])))
     return q
 
 
@@ -102,16 +103,17 @@ def texte(d, q, forme):
         assert json.dumps(amthe_tree2.decode_tree_v2(data), sort_keys=True) == json.dumps(d, sort_keys=True)
         nom, data = "AMTHE", amthe_tree2.tree_v2_guide(data) + "\n\n" + data
     inconnu = '{"$unknown":{}}' if forme == "json" else "?"
-    return (f"Test de lecture ({nom}). Reponds aux {len(q)} questions avec les donnees ci-dessous.\n"
-            f"Reponds par {len(q)} lignes « numero. reponse », la valeur seule, sans explication. N'ecris pas de code et n'utilise pas d'outil.\n"
-            f"Un champ vaut null s'il est ecrit null, inconnu s'il est ecrit {inconnu}, absent s'il n'est pas la.\n\n"
-            f"--- donnees ---\n{data}\n--- fin des donnees ---\n\n" + "\n".join(f"{i}. {t}" for i, (_, t, _) in enumerate(q, 1)) + "\n")
+    return (f"Test de lecture ({nom}). Réponds aux {len(q)} questions avec les données ci-dessous.\n"
+            f"Réponds par {len(q)} lignes « numéro. réponse », la valeur seule, sans explication. N'écris pas de code et n'utilise pas d'outil.\n"
+            f"Un champ vaut null s'il est écrit null, inconnu s'il est écrit {inconnu}, absent s'il n'est pas là.\n\n"
+            f"--- données ---\n{data}\n--- fin des données ---\n\n" + "\n".join(f"{i}. {t}" for i, (_, t, _) in enumerate(q, 1)) + "\n")
 
 
 def propre(s):
-    s = s.strip().strip("*").strip().strip("\"'`«»“”").strip().lower()
-    s = s[:-1] if s.endswith(".") and not re.search(r"\.\w+\.$", s) else s
-    s = re.sub(r"(?<=\d),(?=\d)", ".", s)
+    """La reponse, sans sa decoration : gras, guillemets, lien, accents, point final, virgule des decimales."""
+    s = re.sub(r"^\[(.*?)\]\(.*\)$", r"\1", s.strip().strip("*").strip()).strip("\"'`«»“”<> \u00a0").lower()
+    s = "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
+    s = re.sub(r"(?<=\d),(?=\d)", ".", s.rstrip("."))
     try:
         return float(s)
     except ValueError:
@@ -119,30 +121,36 @@ def propre(s):
 
 
 def noter(reponse, q):
-    """{numero: reponse donnee} ; une ligne par question, quelle que soit la decoration."""
+    """[(genre, question, attendu, repondu ou None, juste ?)] : une ligne « numero. reponse » par question."""
     dit = {int(m[1]): m[2] for m in re.finditer(r"^\W*(\d{1,2})\s*[.):\-–]+\**\s*(.*)$", reponse, re.M)}
     return [(genre, t, want, dit.get(i), i in dit and propre(dit[i]) == propre(want)) for i, (genre, t, want) in enumerate(q, 1)]
 
 
-def main():
+def le_test():
+    """Le document et ses quarante questions : toujours les memes."""
     r = random.Random(2027)
     d = document(r)
     q = questions(d, r)
     assert len(q) == 40, len(q)
+    return d, q
+
+
+def main():
+    d, q = le_test()
     if sys.argv[1] == "ecrire":
-        DIR.mkdir(parents=True, exist_ok=True)
         for forme in ("columns", "json"):
             (DIR / f"{forme}.txt").write_text(texte(d, q, forme), encoding="utf-8")
-            print(DIR / f"{forme}.txt", len(texte(d, q, forme)), "caracteres")
+            print(DIR / f"{forme}.txt", len(texte(d, q, forme)), "caractères")
         return
-    notes = noter(Path(sys.argv[2]).read_text(encoding="utf-8"), q)
-    for genre in dict.fromkeys(g for g, *_ in notes):
-        x = [ok for g, *_, ok in notes if g == genre]
-        print(f"{genre:22} {sum(x)}/{len(x)}")
-    for i, (_, t, want, got, ok) in enumerate(notes, 1):
-        if not ok:
-            print(f"  {i}. {t}\n     attendu {want} ; repondu {got}")
-    print(f"TOTAL {sum(ok for *_, ok in notes)}/{len(notes)}")
+    notes = {f: noter(Path(f).read_text(encoding="utf-8"), q) for f in sys.argv[2:]}
+    print(" " * 24 + "  ".join(Path(f).stem[:16].rjust(16) for f in notes))
+    for genre in [*dict.fromkeys(g for g, *_ in q), "TOTAL"]:
+        x = [[ok for g, *_, ok in n if genre in (g, "TOTAL")] for n in notes.values()]
+        print(f"{genre:24}" + "  ".join(f"{sum(oks)}/{len(oks)}".rjust(16) for oks in x))
+    for f, n in notes.items():
+        for i, (_, t, want, got, ok) in enumerate(n, 1):
+            if not ok:
+                print(f"{Path(f).stem} {i}. {t}\n    attendu : {want} ; répondu : {got or 'rien'}")
 
 
 if __name__ == "__main__":

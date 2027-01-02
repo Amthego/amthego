@@ -39,15 +39,16 @@ let same = decode_to_json(&tree)?;                       // the same document
 | `decode_with(&str, Options)` | read a text a model wrote: `lenient` accepts wrong counts and missing last cells, with a warning for each |
 | `guide(&str)` | the sentence to put before a tree: only the rules this text needs |
 | `is_tree(&str)` | is it a tree of version 2? |
+| `value.canonical()` | canonical JSON (RFC 8785): the bytes to hash or sign, never the text of a tree |
 
 `Value` keeps a document exactly: `1` apart from `1.0`, integers up to 4300 digits, fields in order.
 
 ## What is checked
 
 - Same text, same reading and same refusals as the Python, TypeScript, Go and Java SDKs, on the same vectors
-  (`sdk/typescript/test/tree_v2_vectors.json`).
+  ([`conformance/tree_v2`](../../conformance/tree_v2/README.md)).
 - Damaged texts are refused or read, never a panic; what the rules of a text can produce is bounded.
 - No dependency, no `unsafe`. Rust 1.70 or later.
 
-Rules of the format: [docs/AMTHE_ARBRE_V2_SPEC.md](../../docs/AMTHE_ARBRE_V2_SPEC.md).
+Rules of the format: [docs/AMTHE_TREE_V2_SPEC_EN.md](../../docs/AMTHE_TREE_V2_SPEC_EN.md).
 Measures, against JSON, TOON, TRON, CSV, MessagePack, CBOR and others: [docs/BENCHMARK_ARBRE_V2.md](../../docs/BENCHMARK_ARBRE_V2.md).

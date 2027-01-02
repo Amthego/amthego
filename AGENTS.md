@@ -817,7 +817,7 @@ amthe tree guide --sample sample.json    # the format and a demo, for a model's 
   the `jsonschema` package.
 
 **Version 2 of the tree** (2027-01-02, spec:
-`docs/AMTHE_ARBRE_V2_SPEC.md`, measures: `docs/BENCHMARK_ARBRE_V2.md`).
+`docs/AMTHE_TREE_V2_SPEC_EN.md`, measures: `docs/BENCHMARK_ARBRE_V2.md`).
 Same data, fewer tokens, for what **a program writes and a model reads**:
 
 ```
@@ -859,6 +859,11 @@ o4 client_2
   (`forms=["arbre2"]`).
 - To have a model **write**, keep version 1, strict or JSON: version 2 was
   not measured for that.
+- To sign or compare documents, use the data, never the text: a tree, its
+  JSON and the same tree at another level have one fingerprint,
+  `amthe_guard.args_sha256(data)` or `amthe tree hash file`.
+- Another implementation, in any language, is checked as a black box by
+  `python3 conformance/tree_v2/check.py --write your-program`.
 
 `text, headers = amthe_compact.tree_instructions(sample, [example])` writes
 the prompt (headers to copy, complete examples) and returns the headers for

@@ -13,7 +13,8 @@
 //! ```
 //!
 //! Same text, same reading and same refusals as the Python, TypeScript, Go and Java SDKs: the five pass the same vectors.
-//! Rules of the format: `docs/AMTHE_ARBRE_V2_SPEC.md` in the repository. No dependency, no `unsafe`.
+//! Rules of the format: `docs/AMTHE_TREE_V2_SPEC_EN.md` in the repository. To sign or compare documents, use
+//! [`Value::canonical`], never the text of a tree. No dependency, no `unsafe`.
 
 #![forbid(unsafe_code)]
 

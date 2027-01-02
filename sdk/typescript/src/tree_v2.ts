@@ -1,5 +1,5 @@
 // Arbre v2 (2027-01-02) : portage exact de amthe_tree2 (SDK Python). Meme texte, meme lecture, memes refus, meme
-// consigne : verifie par test/tree_v2_vectors.json. Regles du format : docs/AMTHE_ARBRE_V2_SPEC.md.
+// consigne : verifie par conformance/tree_v2/vectors.json. Regles du format : docs/AMTHE_ARBRE_V2_SPEC.md.
 //
 // Limites, connues et sans perte de valeur : les memes que l'arbre v1 (voir tree_indented.ts) : 1.0 s'ecrit « 1 », et
 // une cle qui ressemble a un entier passe en premier.

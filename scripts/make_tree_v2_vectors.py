@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-make_tree_v2_vectors.py -- vecteurs communs de l'arbre v2 : les SDK TypeScript, Go et Java ecrivent exactement ces
-textes, et lisent, refusent et expliquent exactement comme le SDK Python (2027-01-02).
+make_tree_v2_vectors.py -- vecteurs communs de l'arbre v2 : les SDK TypeScript, Go, Java et Rust ecrivent exactement
+ces textes, et lisent, refusent et expliquent exactement comme le SDK Python (2027-01-02). Leur mode d'emploi, pour une
+autre implementation : conformance/tree_v2/README.md.
 
-    python3 scripts/make_tree_v2_vectors.py                 # -> sdk/typescript/test/tree_v2_vectors.json
+    python3 scripts/make_tree_v2_vectors.py                 # -> conformance/tree_v2/vectors.json
     python3 scripts/make_tree_v2_vectors.py 5000 /tmp/v.json 7   # autres documents (graine 7), pour un essai plus long :
-    AMTHE_TREE_V2_VECTORS=/tmp/v.json npm test              # lu par les tests des trois SDK
+    AMTHE_TREE_V2_VECTORS=/tmp/v.json npm test              # lu par les tests des quatre SDK
 
 Exclus de l'ecriture (le texte differerait, pas la valeur) : les nombres a virgule entiers (1.0) ou en notation
 exponentielle, et les cles qui ressemblent a des entiers (JavaScript les place en premier).
@@ -21,10 +22,11 @@ sys.path.insert(0, str(REPO / "sdk" / "python"))
 import amthe_tree2 as t2  # noqa: E402
 import test_amthe_tree2 as tests  # noqa: E402
 from amthe_compact import CompactError  # noqa: E402
+from amthe_guard import args_sha256  # noqa: E402
 from make_tree_indented_vectors import TRAPS, nb, portable  # noqa: E402
 
 DOCS = int(sys.argv[1]) if len(sys.argv) > 1 else 260
-OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else REPO / "sdk" / "typescript" / "test" / "tree_v2_vectors.json"
+OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else REPO / "conformance" / "tree_v2" / "vectors.json"
 SEED = int(sys.argv[3]) if len(sys.argv) > 3 else 2027
 
 
@@ -72,7 +74,7 @@ def main():
         x = g.doc()
         if portable(x) and len(json.dumps(x)) < 2500:
             docs.append(x)
-    encode = [{"data": d, **{level: t2.encode_tree_v2(d, level) for level in t2.LEVELS}} for d in docs]
+    encode = [{"data": d, "sha256": args_sha256(d), **{level: t2.encode_tree_v2(d, level) for level in t2.LEVELS}} for d in docs]
 
     texts = [t for t, _ in tests.FORMS] + [t for t, _ in tests.REFUSED] + [t for t, _, _ in tests.LENIENT]
     last = "a"

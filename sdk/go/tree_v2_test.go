@@ -12,6 +12,7 @@ import (
 type treeV2Vectors struct {
 	Encode []struct {
 		Data    json.RawMessage `json:"data"`
+		SHA256  string          `json:"sha256"`
 		Names   string          `json:"names"`
 		Columns string          `json:"columns"`
 		Max     string          `json:"max"`
@@ -33,7 +34,7 @@ func loadTreeV2(t *testing.T) treeV2Vectors {
 	t.Helper()
 	file := os.Getenv("AMTHE_TREE_V2_VECTORS")
 	if file == "" {
-		file = filepath.Join("..", "typescript", "test", "tree_v2_vectors.json")
+		file = filepath.Join("..", "..", "conformance", "tree_v2", "vectors.json")
 	}
 	b, err := os.ReadFile(file)
 	if err != nil {
@@ -67,6 +68,9 @@ func TestTreeV2MatchesPython(t *testing.T) {
 			}
 			if back, err := DecodeTreeIndented(got, DecodeOptions{}); err != nil || sortedJSON(back) != sortedJSON(data) || !IsTreeV2(got) {
 				t.Fatalf("not recognized: %v\n%s", err, got)
+			}
+			if sum, err := ArgsSHA256(back); err != nil || sum != c.SHA256 { // one fingerprint, whatever the text
+				t.Fatalf("fingerprint %s, %s expected: %v\n%s", sum, c.SHA256, err, got)
 			}
 		}
 	}

@@ -1,7 +1,10 @@
 """Tests de amthe_tree2 (arbre v2) : sans perte, jamais confondu avec la v1, refus clairs, textes pieges bornes."""
 import json
+import math
 import random
 import re
+import struct
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -54,6 +57,16 @@ KEYS = ["id", "name", "url", "user", "key", "a", "b", "c", "a.b", "a b", "é", "
         "|", "/2", "日", "k\n"]
 
 
+def real(r):
+    """Un nombre a virgule : n'importe quel double, un nombre ordinaire, ou un double a mi-chemin entre ses deux ecritures
+    les plus courtes (1397524057064040.25), que les langages n'arrondissent pas tous du meme cote."""
+    k = r.random()
+    if k < .3:
+        x = struct.unpack("<d", r.randbytes(8))[0]
+        return x if math.isfinite(x) else .5
+    return round(r.uniform(-999, 999), r.randint(1, 6)) if k < .6 else r.randrange(-2 ** 53, 2 ** 53) / 2 ** r.randint(1, 60)
+
+
 class Gen:
     def __init__(self, seed):
         self.r = random.Random(seed)
@@ -68,7 +81,7 @@ class Gen:
         if k < .55:
             return self.word() + r.choice(["", " " + self.word()])
         if k < .75:
-            return r.choice([r.randint(-5, 3000), 0, 1, 1.0, 1.5, -0.0, 1e21, 1e-7, 123456789012345678901, 0.1])
+            return r.choice([r.randint(-5, 3000), 0, 1, 1.0, 1.5, -0.0, 1e21, 1e-7, 123456789012345678901, real(r), real(r)])
         return r.choice([True, False, None, r.choice(NASTY) + r.choice(NASTY)])
 
     def value(self, d):
@@ -150,14 +163,72 @@ def test_keys_and_cited_fields_in_odd_places():
 
 
 def test_every_example_of_the_specification_is_true():
-    page = (REPO / "docs" / "AMTHE_ARBRE_V2_SPEC.md").read_text(encoding="utf-8")
-    pairs = re.findall("```amthe2\n(.*?)\n```\n\n```json\n(.*?)\n```", page, re.S)
-    assert len(pairs) == page.count("```amthe2") > 8
-    for text, data in pairs:
-        assert same(decode_tree_v2(text), json.loads(data)), text
+    shape = []
+    for name in ("AMTHE_ARBRE_V2_SPEC.md", "AMTHE_TREE_V2_SPEC_EN.md"):
+        page = (REPO / "docs" / name).read_text(encoding="utf-8")
+        pairs = re.findall("```amthe2\n(.*?)\n```\n\n```json\n(.*?)\n```", page, re.S)
+        assert len(pairs) == page.count("```amthe2") > 8
+        for text, data in pairs:
+            assert same(decode_tree_v2(text), json.loads(data)), text
+        shape.append(re.findall(r"^(?:## \d+|\||\d\.)", page, re.M))
+    assert shape[0] == shape[1]                                          # memes sections, tableaux et regles dans les deux langues
     for name in ("AGENTS.md", "docs/REFERENCE.md"):                    # la, exactement ce que l'encodeur ecrit
         texts = [x for x in re.findall("```\n(@.*?)\n```", (REPO / name).read_text(encoding="utf-8"), re.S) if is_tree_v2(x)]
         assert len(texts) == 1 and encode_tree_v2(decode_tree_v2(texts[0])) == texts[0], name
+
+
+def test_the_published_vectors_are_what_this_code_writes():
+    """conformance/tree_v2 : textes, lectures, refus, avertissements, consignes et empreintes du code d'aujourd'hui."""
+    from amthe_guard import args_sha256
+    vectors = json.loads((REPO / "conformance" / "tree_v2" / "vectors.json").read_text(encoding="utf-8"))
+    for v in vectors["encode"]:
+        for level in LEVELS:
+            assert encode_tree_v2(v["data"], level) == v[level]
+            assert args_sha256(decode_tree_v2(v[level])) == args_sha256(v["data"]) == v["sha256"]
+    for v in vectors["decode"]:
+        for name, lenient in (("data", False), ("lenient", True)):
+            said = []
+            try:
+                assert same(decode_tree_v2(v["text"], lenient=lenient, warnings=said), v[name]), v["text"]
+                assert not lenient or len(said) == v["warnings"], v["text"]
+            except CompactError:
+                assert name not in v, v["text"]
+    for v in vectors["guide"]:
+        assert tree_v2_guide(v["text"]) == v["guide"]
+
+
+def test_the_conformance_program_sees_a_wrong_implementation(tmp_path):
+    folder = REPO / "conformance" / "tree_v2"
+    good = (folder / "adapter.py").read_text(encoding="utf-8").replace("Path(__file__).resolve().parents[2]", f"Path({str(REPO)!r})")
+    wrong = {"lit 1.0 comme 1": ("print(json.dumps(answer))", "print(json.dumps(answer).replace('.0,', ','))"),
+             "refuse moins": ('q.get("lenient", False)', "True"), "perd null": ("print(json.dumps(answer))", "print(json.dumps(answer).replace('null', '0'))"),
+             "ecrit toujours pareil": ('q["level"]', '"columns"')}
+    out = {}
+    for name, (a, b) in {"juste": ("", ""), **wrong}.items():
+        assert a in good
+        (tmp_path / "a.py").write_text(good.replace(a, b) if a else good, encoding="utf-8")
+        r = subprocess.run([sys.executable, str(folder / "check.py"), "--write", sys.executable, str(tmp_path / "a.py")], capture_output=True, text=True)
+        out[name] = r.returncode, r.stdout
+    assert [code for code, _ in out.values()] == [0, 0, 1, 1, 0]
+    assert "kept apart" in out["juste"][1] and "780 with the text of the SDKs" in out["juste"][1]
+    assert "the same number here" in out["lit 1.0 comme 1"][1] and "must be refused" in out["refuse moins"][1]
+    assert "780 of 780 documents written without loss" in out["ecrit toujours pareil"][1] and "780 with" not in out["ecrit toujours pareil"][1]
+
+
+def test_the_reading_test_for_large_models_and_its_grader():
+    """conformance/tree_v2/ia : les fichiers sont ceux du script, une reponse juste vaut 40/40 meme decoree, une fausse est vue."""
+    sys.path.insert(0, str(REPO / "scripts" / "tree_v2_bench"))
+    import ia
+    d, q = ia.le_test()
+    for form in ("columns", "json"):
+        assert (ia.DIR / f"{form}.txt").read_text(encoding="utf-8") == ia.texte(d, q, form)
+    right = [want for _, _, want in q]
+    for line in ("{i}. {w}", "{i}) {w}.", "**{i}.** `{w}`", "{i} : « {w} »", "- {i}. **{w}**", "{i}. [{w}]({w})", "{i}.{w}"):
+        said = "Voici :\n\n" + "\n".join(line.format(i=i, w=w) for i, w in enumerate(right, 1))
+        assert all(ok for *_, ok in ia.noter(said, q)), line
+    assert ia.propre("12,50") == ia.propre("12.5") and ia.propre("Payée") == ia.propre("payee") and ia.propre("nul") != ia.propre("null")
+    wrong = [f"{i}. {w if i != 7 else 'USD'}" for i, w in enumerate(right, 1) if i != 9]
+    assert [i for i, (*_, ok) in enumerate(ia.noter("\n".join(wrong), q), 1) if not ok] == [7, 9]
 
 
 def test_the_mcp_proxy_writes_it_with_only_the_rules_it_uses():

@@ -1,8 +1,8 @@
-Test de lecture (AMTHE). Reponds aux 40 questions avec les donnees ci-dessous.
-Reponds par 40 lignes « numero. reponse », la valeur seule, sans explication. N'ecris pas de code et n'utilise pas d'outil.
-Un champ vaut null s'il est ecrit null, inconnu s'il est ecrit ?, absent s'il n'est pas la.
+Test de lecture (AMTHE). Réponds aux 40 questions avec les données ci-dessous.
+Réponds par 40 lignes « numéro. réponse », la valeur seule, sans explication. N'écris pas de code et n'utilise pas d'outil.
+Un champ vaut null s'il est écrit null, inconnu s'il est écrit ?, absent s'il n'est pas là.
 
---- donnees ---
+--- données ---
 AMTHE tree, same content as JSON:
 `-`: no such field.
 `o{x y}`: object o with fields x y, also in `{ }` on the lines.
@@ -78,45 +78,45 @@ LAV Laval 330
 GAT Gatineau 114
 LEV Levis 306
 GRA Granby 105
---- fin des donnees ---
+--- fin des données ---
 
 1. Quel est le statut de la commande C-3933 ?
 2. Quel est le statut de la commande C-6697 ?
 3. Quel est le statut de la commande C-5533 ?
-4. Dans quelle ville est envoyee la commande C-6697 ?
-5. Dans quelle ville est envoyee la commande C-3950 ?
+4. Dans quelle ville est envoyée la commande C-6697 ?
+5. Dans quelle ville est envoyée la commande C-3950 ?
 6. Quelle est la devise de la commande C-3950 ?
 7. Quelle est la devise de la commande C-7533 ?
 8. Quelle est la devise de la commande C-5732 ?
-9. Quelle est l'url complete de la commande C-4006 ?
-10. Quelle est l'url complete de la commande C-2255 ?
-11. Quelle est l'url complete de la commande C-5732 ?
-12. Quelle est l'url complete de la commande C-7533 ?
-13. Quelle est la photo (adresse complete) de coussin-90 dans la commande C-3950 ?
-14. Quelle est la photo (adresse complete) de chaise-69 dans la commande C-7533 ?
-15. Quelle est la photo (adresse complete) de chaise-69 dans la commande C-6697 ?
-16. Quelle est la photo (adresse complete) de etagere-11 dans la commande C-4006 ?
-17. Dans la commande C-2255, quelle est la quantite (qte) de horloge-61 ?
-18. Dans la commande C-7533, quelle est la quantite (qte) de lampe-23 ?
-19. Dans la commande C-7533, quelle est la quantite (qte) de etagere-11 ?
-20. Dans la commande C-3950, quelle est la quantite (qte) de etagere-11 ?
-21. Dans la commande C-5732, quel est le cout de l'option livraison de tapis-93 ?
-22. Dans la commande C-3933, quel est le cout de l'option livraison de horloge-61 ?
-23. Dans la commande C-7533, quel est le cout de l'option livraison de chaise-69 ?
-24. Quel client a commande l'article dont le prix est 63.75 ?
-25. Quel client a commande l'article dont le prix est 45.75 ?
-26. Quel client a commande l'article dont le prix est 42.5 ?
+9. Quelle est l'url complète de la commande C-4006 ?
+10. Quelle est l'url complète de la commande C-2255 ?
+11. Quelle est l'url complète de la commande C-5732 ?
+12. Quelle est l'url complète de la commande C-7533 ?
+13. Quelle est la photo (adresse complète) de coussin-90 dans la commande C-3950 ?
+14. Quelle est la photo (adresse complète) de chaise-69 dans la commande C-7533 ?
+15. Quelle est la photo (adresse complète) de chaise-69 dans la commande C-6697 ?
+16. Quelle est la photo (adresse complète) de etagere-11 dans la commande C-4006 ?
+17. Dans la commande C-2255, quelle est la quantité (qte) de horloge-61 ?
+18. Dans la commande C-7533, quelle est la quantité (qte) de lampe-23 ?
+19. Dans la commande C-7533, quelle est la quantité (qte) de etagere-11 ?
+20. Dans la commande C-3950, quelle est la quantité (qte) de etagere-11 ?
+21. Dans la commande C-5732, quel est le coût de l'option livraison de tapis-93 ?
+22. Dans la commande C-3933, quel est le coût de l'option livraison de horloge-61 ?
+23. Dans la commande C-7533, quel est le coût de l'option livraison de chaise-69 ?
+24. Quel client a commandé l'article dont le prix est 63.75 ?
+25. Quel client a commandé l'article dont le prix est 45.75 ?
+26. Quel client a commandé l'article dont le prix est 42.5 ?
 27. Combien de lignes a la commande C-7533 ?
 28. Combien de lignes a la commande C-3933 ?
 29. Combien de commandes ont le statut payee ?
-30. Quelle est la somme des quantites (qte) de toutes les lignes de la commande C-3950 ?
-31. Quelle est la somme des quantites (qte) de toutes les lignes de la commande C-2255 ?
-32. Quelle est la somme des quantites (qte) de toutes les lignes de la commande C-6697 ?
-33. Quel est le champ acompte de la commande C-3950 ? Reponds null, absent ou inconnu si c'est le cas.
-34. Quel est le champ acompte de la commande C-6697 ? Reponds null, absent ou inconnu si c'est le cas.
-35. Quel est le champ acompte de la commande C-2255 ? Reponds null, absent ou inconnu si c'est le cas.
-36. Quel est le champ acompte de la commande C-5732 ? Reponds null, absent ou inconnu si c'est le cas.
-37. Quel est le champ note de la commande C-6697 ? Reponds null, absent ou inconnu si c'est le cas.
-38. Quel est le champ note de la commande C-7533 ? Reponds null, absent ou inconnu si c'est le cas.
-39. Combien de places a le depot LEV ?
-40. Quel est le code du depot qui a le plus de places ?
+30. Quelle est la somme des quantités (qte) de toutes les lignes de la commande C-3950 ?
+31. Quelle est la somme des quantités (qte) de toutes les lignes de la commande C-2255 ?
+32. Quelle est la somme des quantités (qte) de toutes les lignes de la commande C-6697 ?
+33. Quel est le champ acompte de la commande C-3950 ? Réponds null, absent ou inconnu si c'est le cas.
+34. Quel est le champ acompte de la commande C-6697 ? Réponds null, absent ou inconnu si c'est le cas.
+35. Quel est le champ acompte de la commande C-2255 ? Réponds null, absent ou inconnu si c'est le cas.
+36. Quel est le champ acompte de la commande C-5732 ? Réponds null, absent ou inconnu si c'est le cas.
+37. Quel est le champ note de la commande C-6697 ? Réponds null, absent ou inconnu si c'est le cas.
+38. Quel est le champ note de la commande C-7533 ? Réponds null, absent ou inconnu si c'est le cas.
+39. Combien de places a le dépôt LEV ?
+40. Quel est le code du dépôt qui a le plus de places ?

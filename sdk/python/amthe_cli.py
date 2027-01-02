@@ -845,6 +845,18 @@ def cmd_tree_validate(args):
     return 0
 
 
+def cmd_tree_hash(args):
+    """Empreinte d'un document, arbre ou JSON : la meme quel que soit le texte (spec de l'arbre v2, section 12)."""
+    import amthe_compact
+    import amthe_guard
+    text = _read_in(args.file)
+    try:
+        data = amthe_compact.decode_tree_indented(text) if text.lstrip()[:1] == "@" else amthe_guard.strict_json_loads(text)
+        print(amthe_guard.args_sha256(data))
+    except (amthe_compact.CompactError, ValueError) as e:
+        raise CliError(f"pas d'empreinte : {e}") from None
+
+
 def cmd_tree_guide(args):
     import amthe_compact
     if args.v2:
@@ -956,6 +968,9 @@ def parser():
         else:
             p.add_argument("--schema", required=True, help="fichier JSON Schema")
         p.set_defaults(fn=fn)
+    p = tr.add_parser("hash", help="empreinte des donnees (SHA-256 du JSON canonique) : la meme pour un arbre et son JSON")
+    p.add_argument("file", nargs="?", default="-", help="arbre indente ou JSON, ou - pour l'entree standard")
+    p.set_defaults(fn=cmd_tree_hash)
     p = tr.add_parser("guide", help="le format avec une demo (pour un modele)")
     p.add_argument("--sample", help="fichier JSON exemple : en-tetes exacts de ce document (avec --v2 : un arbre v2, dont"
                                     " la consigne n'explique que ce qu'il emploie)")

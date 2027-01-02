@@ -28,7 +28,9 @@ project's working language; the ones a new user needs are in English.
 | [PLAFONDS_CUMULES_SPEC.md](PLAFONDS_CUMULES_SPEC.md) | FR | caps that add up: totals, windows, per payee, organization budget, counts |
 | [GRAND_LIVRE_SPEC.md](GRAND_LIVRE_SPEC.md) | FR | reconciliation with the payment provider's records |
 | [AMTHE_ARBRE_INDENTE_SPEC.md](AMTHE_ARBRE_INDENTE_SPEC.md) | FR | the indented tree form, for data given to models |
-| [AMTHE_ARBRE_V2_SPEC.md](AMTHE_ARBRE_V2_SPEC.md) | FR | the indented tree, version 2: fewer tokens, for data a program writes and a model reads |
+| [AMTHE_TREE_V2_SPEC_EN.md](AMTHE_TREE_V2_SPEC_EN.md) | EN | the indented tree, version 2: fewer tokens, for data a program writes and a model reads |
+| [AMTHE_ARBRE_V2_SPEC.md](AMTHE_ARBRE_V2_SPEC.md) | FR | the same, in French |
+| [../conformance/tree_v2/](../conformance/tree_v2/README.md) | EN | its vectors, a program that checks any implementation, and a reading test for large models |
 | [AMTHE_DELIBERATION_v6.md](AMTHE_DELIBERATION_v6.md) | FR | deliberation between models (draft) |
 | [AMTHE_SPEC_v5_0.md](AMTHE_SPEC_v5_0.md) | FR | the original language (modalities, uncertainty, provenance) |
 | [PRINCIPES.md](PRINCIPES.md) | FR | founding principles |

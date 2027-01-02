@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
 /**
  * The Amthe tree, version 2 (2027-01-02): a JSON document in far fewer tokens, without loss. Same
  * text, same reading, same refusals and same guide as the Python SDK ({@code amthe_tree2}), tested
- * against {@code sdk/typescript/test/tree_v2_vectors.json}. Rules: docs/AMTHE_ARBRE_V2_SPEC.md.
+ * against {@code conformance/tree_v2/vectors.json}. Rules: docs/AMTHE_TREE_V2_SPEC_EN.md.
  * Values are those of {@link Tree} (Map, List, whole numbers, Double, String, Boolean, null).
  * Errors are {@link TreeIndented.TreeIndentedException}.
  */

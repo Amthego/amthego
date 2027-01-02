@@ -6,14 +6,14 @@ import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  candidates, decodeAuto, decodeTreeIndented, decodeTreeV2, encodeAuto, encodeTreeIndented, encodeTreeV2, FORMS_DOCUMENT, isTreeV2,
+  argsSha256, candidates, decodeAuto, decodeTreeIndented, decodeTreeV2, encodeAuto, encodeTreeIndented, encodeTreeV2, FORMS_DOCUMENT, isTreeV2,
   TREE_V2_LEVELS, TreeIndentedError, treeV2Guide, type Json, type TreeV2Level,
 } from "../src/index.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const file = process.env.AMTHE_TREE_V2_VECTORS || join(here, "..", "..", "test", "tree_v2_vectors.json");
+const file = process.env.AMTHE_TREE_V2_VECTORS || join(here, "..", "..", "..", "..", "conformance", "tree_v2", "vectors.json");
 const vectors = JSON.parse(readFileSync(file, "utf8")) as {
-  encode: ({ data: Json } & Record<TreeV2Level, string>)[];
+  encode: ({ data: Json; sha256: string } & Record<TreeV2Level, string>)[];
   decode: { text: string; data?: Json; lenient?: Json; warnings?: number }[];
   guide: { text: string | null; guide: string }[];
 };
@@ -29,6 +29,7 @@ test("meme texte que le Python a chaque niveau, et relu a l'identique", () => {
       assert.deepEqual(decodeTreeV2(v[level]), v.data);
       assert.deepEqual(decodeTreeIndented(v[level]), v.data);
       assert.ok(isTreeV2(v[level]), v[level]);
+      assert.equal(argsSha256(decodeTreeV2(v[level])), v.sha256);           // une seule empreinte, quel que soit le texte
     }
   }
 });

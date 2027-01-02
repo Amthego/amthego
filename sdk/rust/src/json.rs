@@ -1,7 +1,7 @@
 //! JSON values, kept exactly: the order of the fields, `1` apart from `1.0`, integers of any length.
 
 use crate::text::{is_number, quote};
-use crate::Error;
+use crate::{Error, MAX_DEPTH};
 use std::collections::HashMap;
 use std::fmt;
 
@@ -49,6 +49,49 @@ impl Value {
         let mut out = String::new();
         self.write(&mut out);
         out
+    }
+
+    /// The canonical JSON of the value (RFC 8785): the same data gives the same bytes, in every SDK, whatever text it was
+    /// read from. Sign or hash these bytes, never the text of a tree. None beyond 2^53, or 100 levels of nesting.
+    pub fn canonical(&self) -> Result<String, Error> {
+        let mut out = String::new();
+        self.write_canonical(&mut out, 0)?;
+        Ok(out)
+    }
+
+    fn write_canonical(&self, out: &mut String, depth: usize) -> Result<(), Error> {
+        match self {
+            Value::Array(_) | Value::Object(_) if depth == MAX_DEPTH => {
+                return Err(Error::new("no canonical form beyond 100 levels of nesting"));
+            }
+            Value::Number(n) => out.push_str(&n.canonical()?),
+            Value::Array(x) => {
+                out.push('[');
+                for (i, v) in x.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    v.write_canonical(out, depth + 1)?;
+                }
+                out.push(']');
+            }
+            Value::Object(o) => {
+                let mut fields: Vec<_> = o.iter().collect();
+                fields.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+                out.push('{');
+                for (i, (k, v)) in fields.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    quote(k, out);
+                    out.push(':');
+                    v.write_canonical(out, depth + 1)?;
+                }
+                out.push('}');
+            }
+            _ => self.write(out),
+        }
+        Ok(())
     }
 
     fn write(&self, out: &mut String) {
@@ -143,30 +186,35 @@ impl Number {
 
     /// The shortest text that gives this number back, always with `.` or an exponent; None for an infinity or NaN.
     pub fn from_f64(f: f64) -> Option<Number> {
-        if !f.is_finite() {
-            return None;
-        }
-        let text = format!("{f:e}"); // -1.25e-7
-        let (mantissa, exp) = text.split_once('e')?;
-        let (sign, mantissa) = mantissa
-            .strip_prefix('-')
-            .map_or(("", mantissa), |m| ("-", m));
-        let (digits, exp) = (mantissa.replace('.', ""), exp.parse::<i32>().ok()?);
-        Some(Number(match usize::try_from(exp) {
-            Ok(e) if e < 16 && digits.len() <= e + 1 => {
-                format!("{sign}{digits:0<width$}.0", width = e + 1)
-            }
-            Ok(e) if e < 16 => format!("{sign}{}.{}", &digits[..=e], &digits[e + 1..]),
-            Err(_) if exp >= -4 => format!(
-                "{sign}0.{}{digits}",
-                "0".repeat(exp.unsigned_abs() as usize - 1)
-            ),
-            _ => format!(
-                "{sign}{mantissa}e{}{:02}",
-                if exp < 0 { '-' } else { '+' },
-                exp.unsigned_abs()
-            ),
+        let (sign, digits, exp) = shortest(f)?;
+        Some(Number(if (-4..16).contains(&exp) {
+            let text = plain(&digits, exp);
+            let end = if text.contains('.') { "" } else { ".0" };
+            format!("{sign}{text}{end}")
+        } else {
+            let (mark, exp) = (if exp < 0 { '-' } else { '+' }, exp.unsigned_abs());
+            format!("{sign}{}e{mark}{exp:02}", plain(&digits, 0))
         }))
+    }
+
+    /// The number as ECMAScript writes it: `80` for `80.0`, `1e-7` for `1e-07`.
+    fn canonical(&self) -> Result<String, Error> {
+        const EXACT: u64 = 1 << 53;
+        let f = self.as_f64();
+        let exact = match self.digits() {
+            0 => f.abs() <= EXACT as f64,
+            _ => self.as_i64().is_some_and(|n| n.unsigned_abs() <= EXACT),
+        };
+        let (sign, digits, exp) = shortest(f)
+            .filter(|_| exact)
+            .ok_or_else(|| Error::new(format!("no canonical form beyond 2^53: {}", self.0)))?;
+        Ok(if f == 0.0 {
+            "0".to_string()
+        } else if exp >= -6 {
+            format!("{sign}{}", plain(&digits, exp))
+        } else {
+            format!("{sign}{}e{exp}", plain(&digits, 0))
+        })
     }
 
     pub fn as_str(&self) -> &str {
@@ -189,6 +237,43 @@ impl Number {
         } else {
             self.0.trim_start_matches('-').len()
         }
+    }
+}
+
+/// The fewest digits that give `f` back: its sign, they, and the power of ten of the first one; None if `f` is not finite.
+fn shortest(f: f64) -> Option<(&'static str, String, i32)> {
+    if !f.is_finite() {
+        return None;
+    }
+    let (sign, f) = (if f.is_sign_negative() { "-" } else { "" }, f.abs());
+    let digits = |text: String| text.split('e').next().unwrap_or("").replace('.', "");
+    let text = format!("{f:e}"); // 1.25e-7
+    let exp: i32 = text.split_once('e')?.1.parse().ok()?;
+    let mut best = digits(text);
+    // Halfway between two texts of that length, Rust takes the upper one, and the other languages the even one:
+    // 1397524057064040.25 is ...040.2, not ...040.3.
+    let last = best.len() - 1;
+    if best.as_bytes()[last] % 2 == 1 {
+        let lower = format!("{}{}", &best[..last], char::from(best.as_bytes()[last] - 1));
+        let half = format!("{lower}5");
+        let exactly = |n: usize| digits(format!("{f:.n$e}")).trim_end_matches('0') == half;
+        // A double has at most 767 digits; the first look spares most numbers the long one.
+        if exactly(last + 1)
+            && exactly(800)
+            && format!("{lower}e{}", exp - last as i32).parse() == Ok(f)
+        {
+            best = lower;
+        }
+    }
+    Some((sign, best, exp))
+}
+
+/// These digits without an exponent, the first one being worth 10^`exp`.
+fn plain(digits: &str, exp: i32) -> String {
+    match usize::try_from(exp) {
+        Ok(e) if digits.len() <= e + 1 => format!("{digits:0<width$}", width = e + 1),
+        Ok(e) => format!("{}.{}", &digits[..=e], &digits[e + 1..]),
+        Err(_) => format!("0.{}{digits}", "0".repeat(exp.unsigned_abs() as usize - 1)),
     }
 }
 

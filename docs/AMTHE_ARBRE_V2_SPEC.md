@@ -1,14 +1,17 @@
-# Amthe arbre v2 — spécification (2027-01-02)
+# Amthe arbre v2 — spécification
 
 Un document JSON en beaucoup moins de tokens, **sans perte**, fait pour être **lu** par un modèle de langage.
 Un programme l'écrit, le modèle le lit.
 
-Référence : `encode_tree_v2` et `decode_tree_v2` (`sdk/python/amthe_tree2.py`). Les SDK TypeScript, Go et Java
-écrivent exactement les mêmes textes, et lisent et refusent exactement les mêmes (vecteurs communs :
-`sdk/typescript/test/tree_v2_vectors.json`). Si ce texte et le code se contredisent, c'est un bug de ce texte. Chaque
+Version 2.0, 2027-01-02. En anglais : [AMTHE_TREE_V2_SPEC_EN.md](AMTHE_TREE_V2_SPEC_EN.md). Mesures :
+[BENCHMARK_ARBRE_V2.md](BENCHMARK_ARBRE_V2.md). Pour écrire votre propre implémentation : section 13 et
+[vecteurs de conformité](../conformance/tree_v2/README.md).
+
+Les SDK Python, TypeScript, Go, Java et Rust écrivent exactement les mêmes textes, et lisent et refusent exactement les
+mêmes. Si cette page et les vecteurs se contredisent, les vecteurs ont raison et c'est un bug de cette page. Chaque
 exemple ci-dessous (un bloc Amthe, puis son JSON) est relu par `sdk/python/test_amthe_tree2.py`.
 
-Mesures : [BENCHMARK_ARBRE_V2.md](BENCHMARK_ARBRE_V2.md). Pour faire **écrire** un modèle, gardez le JSON ou
+Pour faire **écrire** un modèle, gardez le JSON ou
 l'[arbre v1](AMTHE_ARBRE_INDENTE_SPEC.md) : ils ont été mesurés pour ça, pas celui-ci.
 
 ## 1. En un coup d'œil
@@ -64,13 +67,14 @@ chemin   = nom { "." nom } ;
 nom      = nom_nu | chaine_json ;
 ```
 
-- Les mots d'une ligne sont séparés par des espaces, tabulations ou CR. Un LF finit la ligne. Une ligne vide ne
-  compte pas.
+- Un LF finit la ligne. Ses mots sont séparés par des espaces, tabulations ou CR. Une ligne vide ne compte pas.
+- Un mot va jusqu'au bout de ses guillemets, et du crochet qui s'ouvre à son début ou après `=` ou `?`.
 - `nombre` : exactement un nombre JSON. `1`, `1.0` et `true` sont trois valeurs différentes ; `0.0` et `-0.0` aussi
-  (sauf en JavaScript, qui n'écrit jamais le signe de zéro).
+  (sauf en JavaScript, qui n'écrit jamais le signe de zéro). `-0` est l'entier `0`.
 - `N` et `K` : au plus 15 chiffres, facultatifs (`[]`, `{}`), vérifiés s'ils sont là. Le crochet, lui, est obligatoire.
 - Le rédacteur met les règles devant les colonnes ; le lecteur les accepte dans n'importe quel ordre.
 - Le lecteur accepte aussi les valeurs en ligne de la v1 : `[a,b]`, `{nom:valeur}`.
+- Une ligne dont le premier caractère est `@` est un en-tête ou la racine. Toute autre ligne est une ligne de données.
 
 ## 3. Textes et guillemets
 
@@ -134,8 +138,9 @@ jeudi C3 4
             "jeudi": [{"art": "C3", "qte": 4}]}}
 ```
 
-**Objet en colonnes**, `envoi{ville code}` : la case de la ligne donne ses valeurs entre accolades. `-` : l'objet
-manque ; `null` ; `{}` : l'objet est là, vide.
+**Objet en colonnes**, `envoi{ville code}` : la case de la ligne donne ses valeurs entre accolades, dans cet ordre, puis
+d'autres champs en `nom=valeur`. `-` : l'objet manque ; `null` ; `{}` : l'objet est là, vide. Toute autre valeur est lue
+telle quelle.
 
 **Liste fille**, `@lignes[3]^commandes` : ses lignes viennent sous leur parent, une espace plus loin. N compte toutes
 les lignes, tous parents confondus. S'il y a plusieurs listes filles au même endroit, chaque ligne dit la sienne :
@@ -177,7 +182,7 @@ Aide
 ```
 
 **Racine.** `@ nom=valeur …` : les champs simples du document, toujours en premier. Une liste rangée dans un objet
-est nommée par son chemin (`@api.routes[2]`). Un document qui n'est ni une table ni un objet avec des champs est une valeur seule :
+est nommée par son chemin (`@api.routes[2]`), ici comme dans une liste fille. Un document qui n'est ni une table ni un objet avec des champs est une valeur seule :
 
 ```amthe2
 @= [a 1 null]
@@ -189,9 +194,14 @@ est nommée par son chemin (`@api.routes[2]`). Un document qui n'est ni une tabl
 
 Un élément de liste sans rien à écrire est `.`. Une liste vide est une valeur (`lignes=[]`), pas une table.
 
+**Quelle ligne va où.** Un en-tête sans `^`, ou avec `.` parmi ses parents, commence une section : les tables de la section
+d'avant sont fermées, et leurs nombres vérifiés. Le niveau d'une ligne est son nombre d'espaces devant. Niveau 0 : une ligne
+de la table qui commence la section. Niveau n : un enfant de la dernière ligne de niveau n − 1, dans la liste fille qui nomme
+la table de cette ligne après son `^`. Sous la liste racine sans nom, `@[N]`, une liste fille s'écrit `^@`.
+
 ## 5. L'inconnu
 
-Comme en v1, « inconnu » n'est ni `null` ni un champ absent.
+Comme en v1, « inconnu » n'est ni `null` ni un champ absent. En JSON : `{"$unknown": {…}}`.
 
 ```amthe2
 @patients[4] id pouls
@@ -239,17 +249,20 @@ castle
 2. **Un modèle ne cite que du visible** : un texte ou un nombre écrit sur la ligne, par une case ou un `nom=`. Citer
    un champ donné par une autre règle est une erreur. Un champ rangé dans un objet écrit en ligne ne compte pas. Si
    la valeur citée manque, ou est `true`, `null`, une liste ou un objet, la règle ne dit rien pour cette ligne.
-3. **Un nombre est cité comme il est écrit** : `1.0` donne `1.0`, pas `1`.
+3. **Un nombre est cité comme il est écrit** : `1.0` donne `1.0`, pas `1`. Une partie est citée entière, avec son début et
+   sa fin.
 4. **Seul et nu, `{id}` est la même valeur**, avec son type (`code={id}` : le nombre 7 reste un nombre). Entre
    guillemets, `"{id}"` est son texte. `{key}` seul est un entier si la clé en est un (au plus 15 chiffres, sans zéro
    devant), sinon le texte de la clé.
 5. `{{` et `}}` sont des accolades. Un modèle a au plus 8 renvois. `{}` est seul dans sa règle.
+6. Les valeurs communes passent en premier, puis les modèles, puis les lignes des listes filles : si une règle a donné une
+   valeur au champ d'une liste fille (`lignes=[]`), la première ligne fille la remplace.
 
 ## 7. Lecture stricte et lecture tolérante
 
 **Strict** (défaut) : tout écart est une erreur, avec son numéro de ligne. Par exemple : nombre annoncé faux, case
-manquante ou en trop, champ écrit deux fois, guillemets ou crochets non fermés, indentation sans parent, parent non
-déclaré, règle impossible.
+manquante ou en trop, champ écrit deux fois, guillemets ou crochets non fermés, indentation sans parent, règle
+impossible.
 
 **Tolérant** (`lenient=True`) n'assouplit que ceci, avec un avertissement (sauf pour l'indentation) :
 
@@ -263,7 +276,7 @@ déclaré, règle impossible.
 **Ce que la lecture stricte ne voit pas**, comme un JSON : un caractère changé à l'intérieur d'une valeur. Et un
 texte coupé au milieu de sa toute dernière case reste lisible. Mesuré sur 143 384 textes abîmés au hasard : 97 % des
 coupures, 97 % des lignes perdues, 100 % des lignes doublées et 99,9 % des indentations fausses sont refusées, mais
-seulement la moitié des caractères changés. Si le texte traverse un endroit peu sûr, signez-le.
+seulement la moitié des caractères changés. Si le texte traverse un endroit peu sûr, signez les données (section 12).
 
 ## 8. Bornes contre les textes piégés
 
@@ -271,10 +284,11 @@ seulement la moitié des caractères changés. Si le texte traverse un endroit p
 |---|---|
 | imbrication (valeurs, chemins, lignes) | 100 niveaux |
 | chiffres d'un entier | 4 300 (JavaScript : ce qui tient dans un `double`) |
+| nombre à virgule ou à exposant | ce qui tient dans un `double` : `1e999` est une erreur |
 | ce que les règles peuvent produire | 50 millions de caractères par texte (`max_expanded`) |
 | renvois dans un modèle | 8 |
 
-Sans la troisième borne, une règle d'un Mo et 100 000 lignes courtes produiraient 100 Go. Le compte ajoute 16 par nom
+Sans la quatrième borne, une règle d'un Mo et 100 000 lignes courtes produiraient 100 Go. Le compte ajoute 16 par nom
 du chemin pour chaque règle examinée, et la taille de la valeur pour chaque règle appliquée.
 
 ## 9. Ce que le rédacteur choisit
@@ -313,7 +327,11 @@ qui ne connaît que la v1 **refuse** un texte v2, il ne le lit jamais de travers
 `decode_tree_indented` lit les deux. `encode_auto` n'écrit la v2 que si on la demande (`forms=["arbre2"]`) : les
 lecteurs jusqu'à la version 0.2.19 ne la connaissent pas.
 
-L'ordre des champs d'un objet n'est pas garanti, comme en JSON.
+**Stabilité.** Ce que veut dire un texte de la v2 ne change plus. Une règle nouvelle demanderait une nouvelle version, avec
+une première ligne que celle-ci refuse. Ce que le rédacteur choisit peut changer d'une version du SDK à l'autre : comparez et
+signez les données, pas les textes.
+
+L'ordre des champs d'un objet n'est pas garanti, comme en JSON. Celui d'une liste l'est.
 
 ## 11. Dans chaque langage
 
@@ -325,3 +343,40 @@ L'ordre des champs d'un objet n'est pas garanti, comme en JSON.
 | Java | `TreeV2.encode(data, level)` | `TreeV2.decode(text, lenient, warnings)` | `TreeV2.guide(text)` |
 | Rust ([`sdk/rust`](../sdk/rust/README.md)) | `encode(&data, level)`, `encode_json(json, level)` | `decode(text)`, `decode_with(text, options)` | `guide(text)` |
 | Terminal | `amthe tree encode --v2 [--level …]` | `amthe tree decode` | `amthe tree guide --v2` |
+
+## 12. Forme canonique : signer, hacher, comparer
+
+Un même document a beaucoup de textes valides : trois niveaux, et tout autre rédacteur. On ne signe donc **jamais le texte
+d'un arbre**, et on ne compare pas deux textes : on signe les données.
+
+1. Lire le texte, en mode strict.
+2. Écrire le résultat en JSON canonique, [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) : clés triées par unités UTF-16,
+   aucune espace, nombres comme les écrit ECMAScript, UTF-8.
+3. Hacher ou signer ces octets.
+
+Un arbre, son JSON et le même arbre à un autre niveau ont alors la même empreinte, dans tous les langages.
+
+| | JSON canonique | SHA-256 |
+|---|---|---|
+| Python | `amthe_guard.canonical_args(data)` | `amthe_guard.args_sha256(data)` |
+| TypeScript | `canonicalArgs(data)` | `argsSha256(data)` |
+| Go | `CanonicalArgs(data)` | `ArgsSHA256(data)` |
+| Java | `Json.canonicalArgs(data)` | `Json.argsSha256(data)` |
+| Rust | `data.canonical()` | avec la bibliothèque de votre choix |
+| Terminal | | `amthe tree hash fichier` (un arbre ou du JSON) |
+
+Ce sont les fonctions qui signent déjà les arguments d'une action ([spécification du contrôle](AMTHE_CONTROLE_SPEC_v1.md),
+section 7.8). Deux limites viennent de la RFC 8785, où un nombre est un `double` :
+- `1` et `1.0` ont la même empreinte, `0.0` et `-0.0` aussi ;
+- un nombre au-delà de 2^53 n'a pas de forme canonique : une erreur, jamais une valeur arrondie. Un identifiant de cette
+  taille s'écrit comme un texte.
+
+## 13. Conformité
+
+[`conformance/tree_v2`](../conformance/tree_v2/README.md) contient les vecteurs, et un programme qui vérifie une
+implémentation dans n'importe quel langage, comme une boîte noire.
+
+- **Lecteur** : il lit chaque texte des vecteurs et trouve les mêmes données, et refuse ceux qui sont refusés.
+- **Rédacteur** : un lecteur strict retrouve exactement les mêmes données dans ses textes. Il n'a pas à écrire les textes des
+  vecteurs : ce sont les choix de la section 9.
+- Une implémentation qui écrit les mêmes textes que les SDK, aux trois niveaux, peut le dire : les vecteurs le vérifient aussi.

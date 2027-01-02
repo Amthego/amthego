@@ -74,7 +74,7 @@ Approvals, mandates, revocation and the emergency stop: `pendingApprovals`,
 The indented tree text: `TreeIndented.encode`, `decode` (lenient, with
 expected headers) and `headers`, the same text as Python. Its version 2
 (2027-01-02), shorter, for data a model reads
-([spec](../../docs/AMTHE_ARBRE_V2_SPEC.md)): `TreeV2.encode`, `decode`,
+([spec](../../docs/AMTHE_TREE_V2_SPEC_EN.md)): `TreeV2.encode`, `decode`,
 `isTreeV2`, `guide`; same texts, readings and refusals as Python.
 
 The polymorphic Amthe (2026-12-21): `Auto.encodeAuto(data[, task, forms])`

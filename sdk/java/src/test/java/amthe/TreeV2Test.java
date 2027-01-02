@@ -28,7 +28,7 @@ class TreeV2Test {
     @SuppressWarnings("unchecked")
     static void load() throws Exception {
         String file = System.getenv("AMTHE_TREE_V2_VECTORS");
-        Path path = file != null && !file.isEmpty() ? Path.of(file) : Path.of("..", "typescript", "test", "tree_v2_vectors.json");
+        Path path = file != null && !file.isEmpty() ? Path.of(file) : Path.of("..", "..", "conformance", "tree_v2", "vectors.json");
         vectors = (Map<String, Object>) Tree.parseJson(Files.readString(path));
     }
 
@@ -52,6 +52,7 @@ class TreeV2Test {
                 assertEquals(same(data), same(TreeV2.decode(text)), text);
                 assertTrue(TreeV2.isTreeV2(text), text);
                 assertEquals(same(data), same(TreeIndented.decode(text)), text);
+                assertEquals(c.get("sha256"), Json.argsSha256(TreeV2.decode(text)), text); // one fingerprint, whatever the text
             }
             assertEquals(c.get("columns"), TreeV2.encode(data));
         }

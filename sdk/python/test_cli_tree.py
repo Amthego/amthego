@@ -73,3 +73,18 @@ def test_the_v2_tree_goes_both_ways(tmp_path, capsys):
     assert code == 0 and "`{id}`" in out and "parent" not in out
     code, out, _ = run(capsys, "tree", "encode", "--v2", "--level", "names", str(tmp_path / "d.json"))
     assert code == 0 and out.startswith("@orders[4] url=https://x.io/{id} id country qty\no0 CA 0 size=10 mass=20\n")
+
+
+def test_a_tree_and_its_json_have_the_same_hash(tmp_path, capsys):
+    """`amthe tree hash` : l'empreinte des donnees, pas du texte (2027-01-02)."""
+    doc = {"orders": [{"id": f"o{i}", "url": f"https://x.io/o{i}", "country": "CA", "total": i + .5} for i in range(5)]}
+    (tmp_path / "d.json").write_text(json.dumps(doc, indent=2))
+    found = {run(capsys, "tree", "hash", str(tmp_path / "d.json"))[1]}
+    for how in ((), ("--v2",), ("--v2", "--level", "names"), ("--v2", "--level", "max")):
+        (tmp_path / "t.amthe").write_text(run(capsys, "tree", "encode", *how, str(tmp_path / "d.json"))[1])
+        found.add(run(capsys, "tree", "hash", str(tmp_path / "t.amthe"))[1])
+    assert len(found) == 1 and len(found.pop().strip()) == 64
+    for text, why in (('{"a": 9007199254740993}', "hors de la plage"), ('{"a": 1, "a": 2}', "repetee"), ("@a[2] x\n1", "rows announced")):
+        (tmp_path / "bad").write_text(text)
+        code, out, err = run(capsys, "tree", "hash", str(tmp_path / "bad"))
+        assert code and not out and why in err

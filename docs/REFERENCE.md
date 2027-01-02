@@ -342,8 +342,9 @@ children, so a model's counting mistake names the faulty line.
 **4b. The indented tree, version 2** (2027-01-02): the same data in fewer
 tokens, for what a program writes and a model reads. A value all the rows
 share, or a field made of other fields, is written once in front of the
-columns, and an object becomes columns. [Specification](AMTHE_ARBRE_V2_SPEC.md),
-[measures](BENCHMARK_ARBRE_V2.md).
+columns, and an object becomes columns. [Specification](AMTHE_TREE_V2_SPEC_EN.md),
+[measures](BENCHMARK_ARBRE_V2.md). `amthe tree hash` gives the same
+fingerprint for a tree and for its JSON.
 ```
 @orders[4] currency=CAD url=https://x.io/o/{id} id client ship{city zip}
 o1 "Anne Roy" {Laval H7A}
@@ -605,6 +606,8 @@ a free debate and 700 for a single agent.
 **Conformance**:
 - `conformance/run_server_conformance.py` was written from the spec alone;
   this server passes 23/23.
+- `conformance/tree_v2/` checks an implementation of the indented tree,
+  version 2, in any language ([guide](../conformance/tree_v2/README.md)).
 - Python, Rust, TypeScript, Go and Java produce identical signing bytes and
   token verdicts; Python, Rust and TypeScript also identical tree hashes and
   compact texts.

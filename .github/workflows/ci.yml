@@ -345,6 +345,11 @@ jobs:
       - name: Vecteurs communs, textes pieges et exemple de la documentation
         run: cargo test
 
+      - name: Conformite, comme une boite noire
+        run: |
+          cargo build --example adapter
+          python3 ../../conformance/tree_v2/check.py --write target/debug/examples/adapter
+
       - name: Compile aussi avec la plus ancienne version annoncee
         run: |
           v=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
