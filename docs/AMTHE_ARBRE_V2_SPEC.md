@@ -48,7 +48,7 @@ ordre. À la fin d'une ligne, un `nom=valeur` ne vaut que pour elle.
 ## 2. Grammaire
 
 ```ebnf
-document = "@= " valeur | [ racine NL ] { section } ;
+document = ( "@= " valeur | [ racine NL ] { section } ) [ fin ] ;
 racine   = "@" " " nom "=" valeur { " " nom "=" valeur } ;
 section  = en_tete NL { en_tete NL } { ligne NL } ;            (* la table, ses listes filles, puis les lignes *)
 en_tete  = "@" [ chemin ] taille [ "^" parent { "," parent } ] { " " regle } { " " colonne } ;
@@ -65,6 +65,7 @@ objet    = "{" [ nom "=" valeur { " " nom "=" valeur } ] "}" ;
 texte    = mot_nu | chaine_json ;
 chemin   = nom { "." nom } ;
 nom      = nom_nu | chaine_json ;
+fin      = "@end" { " " chemin "=" N } ;                       (* la derniere ligne, section 7 ; N : les lignes de la table *)
 ```
 
 - Un LF finit la ligne. Ses mots sont séparés par des espaces, tabulations ou CR. Une ligne vide ne compte pas.
@@ -74,7 +75,7 @@ nom      = nom_nu | chaine_json ;
 - `N` et `K` : au plus 15 chiffres, facultatifs (`[]`, `{}`), vérifiés s'ils sont là. Le crochet, lui, est obligatoire.
 - Le rédacteur met les règles devant les colonnes ; le lecteur les accepte dans n'importe quel ordre.
 - Le lecteur accepte aussi les valeurs en ligne de la v1 : `[a,b]`, `{nom:valeur}`.
-- Une ligne dont le premier caractère est `@` est un en-tête ou la racine. Toute autre ligne est une ligne de données.
+- Une ligne dont le premier caractère est `@` est un en-tête, la racine ou la fin. Toute autre ligne est une ligne de données.
 
 ## 3. Textes et guillemets
 
@@ -264,17 +265,23 @@ castle
 manquante ou en trop, champ écrit deux fois, guillemets ou crochets non fermés, indentation sans parent, règle
 impossible.
 
+**La ligne de fin.** Chaque table annonce ses lignes, mais rien n'annonce les tables : coupé juste entre deux tables, un
+texte est accepté, et il manque une table. Une dernière ligne `@end` le règle, pour un ou deux tokens :
+`encode_tree_v2(data) + "\n@end"`. Le lecteur l'accepte toujours ; avec l'option `end`, il l'exige, et un texte coupé
+n'importe où est alors refusé. Elle peut redire le nombre de lignes de ses tables, comme en v1 :
+`@end commandes=4 lignes=3`. Chaque nombre donné est vérifié ; une table qui n'existe pas en a zéro.
+
 **Tolérant** (`lenient=True`) n'assouplit que ceci, avec un avertissement (sauf pour l'indentation) :
 
 | Écart | Effet |
 |---|---|
-| nombre de lignes ou de clés faux | lu quand même |
+| nombre de lignes ou de clés faux, dans un en-tête ou après `@end` | lu quand même |
 | dernières cases absentes | ces champs manquent |
 | `nom=` sans rien après | texte vide |
 | largeur d'indentation | acceptée si elle est cohérente |
 
-**Ce que la lecture stricte ne voit pas**, comme un JSON : un caractère changé à l'intérieur d'une valeur. Et un
-texte coupé au milieu de sa toute dernière case reste lisible. Mesuré sur 143 384 textes abîmés au hasard : 97 % des
+**Ce que la lecture stricte ne voit pas**, comme un JSON : un caractère changé à l'intérieur d'une valeur. Et, sans
+l'option `end`, un texte coupé entre deux tables ou au milieu de sa toute dernière case. Mesuré sans elle sur 143 384 textes abîmés au hasard : 97 % des
 coupures, 97 % des lignes perdues, 100 % des lignes doublées et 99,9 % des indentations fausses sont refusées, mais
 seulement la moitié des caractères changés. Si le texte traverse un endroit peu sûr, signez les données (section 12).
 
@@ -293,12 +300,12 @@ du chemin pour chaque règle examinée, et la taille de la valeur pour chaque r�
 
 ## 9. Ce que le rédacteur choisit
 
-Le lecteur lit tout, sans réglage. Le rédacteur a trois niveaux, tous avec les modèles `{id}` dans l'en-tête.
+Le lecteur lit tout, sans réglage. Le rédacteur a trois niveaux, à choisir selon le modèle qui lira.
 
 | Niveau | Ce qu'il écrit | Pour |
 |---|---|---|
-| `names` | au plus trois cases par ligne (la clé compte), puis chaque champ nommé ; aucune valeur commune dans l'en-tête | les petits modèles : ils perdent le compte des colonnes dans une table large |
-| `columns` (défaut) | toutes les colonnes utiles ; les valeurs communes dans l'en-tête | les autres modèles |
+| `names` | au plus trois cases par ligne (la clé compte), puis chaque champ nommé ; aucune valeur commune dans l'en-tête ; pas de table fille : une liste reste sur la ligne de son parent | les petits modèles : ils perdent le compte des colonnes dans une table large, et le parent d'une ligne fille |
+| `columns` (défaut) | toutes les colonnes utiles ; les valeurs communes dans l'en-tête ; une table par liste fille | les autres modèles |
 | `max` | plus les parties `{}` | le moins de tokens ; un petit modèle répond parfois le morceau au lieu du texte entier |
 
 Pour chaque champ, le rédacteur compare le coût de chaque écriture (`nom=` sur chaque ligne, colonne, valeur
@@ -307,8 +314,11 @@ commune, modèle, partie) avec une estimation de tokens indépendante du modèle
   (36 questions à quatre petits modèles) : 100 justes quand elle est devant, 89 derrière, 120 si chaque ligne la répète. Le format
   permet des exceptions (`devise=USD` sur une ligne), mais le rédacteur n'en écrit pas : ces modèles répondent alors
   l'exception pour les autres lignes (51 bonnes réponses sur 144, contre 127 quand chaque ligne la porte).
-- Un modèle `{id}` doit être vrai sur au moins trois lignes sur quatre ; les autres portent leur valeur.
+- Un modèle `{id}` doit être vrai sur au moins trois lignes sur quatre ; les autres portent leur valeur. Au niveau `names`,
+  une table dont une ligne porte une liste d'objets n'en a pas : chaque ligne dit tout.
 - Un objet devient des colonnes s'il est là sur au moins la moitié des lignes, avec presque toujours les mêmes champs.
+- Une table dont le nom commence par `end` est écrite entre guillemets (`@"endpoints"[2]`) : coupé là, le texte ne passe
+  pas pour complet.
 - Un début ou une fin commune n'est jamais coupé dans un mot ; une unité collée à un nombre (`12px`, `00Z`) est un
   mot à part.
 
@@ -337,12 +347,12 @@ L'ordre des champs d'un objet n'est pas garanti, comme en JSON. Celui d'une list
 
 | | Écrire | Lire | Consigne |
 |---|---|---|---|
-| Python | `encode_tree_v2(data, level="columns")` | `decode_tree_v2(text, lenient=False, warnings=None)` | `tree_v2_guide(text)` |
-| TypeScript | `encodeTreeV2(data, level)` | `decodeTreeV2(text, { lenient, warnings })` | `treeV2Guide(text)` |
+| Python | `encode_tree_v2(data, level="columns")` | `decode_tree_v2(text, lenient=False, warnings=None, end=False)` | `tree_v2_guide(text)` |
+| TypeScript | `encodeTreeV2(data, level)` | `decodeTreeV2(text, { lenient, warnings, end })` | `treeV2Guide(text)` |
 | Go | `EncodeTreeV2(data, level)` | `DecodeTreeV2(text, TreeV2Options{...})` | `TreeV2Guide(text)` |
-| Java | `TreeV2.encode(data, level)` | `TreeV2.decode(text, lenient, warnings)` | `TreeV2.guide(text)` |
+| Java | `TreeV2.encode(data, level)` | `TreeV2.decode(text, lenient, warnings[, maxExpanded, end])` | `TreeV2.guide(text)` |
 | Rust ([`sdk/rust`](../sdk/rust/README.md)) | `encode(&data, level)`, `encode_json(json, level)` | `decode(text)`, `decode_with(text, options)` | `guide(text)` |
-| Terminal | `amthe tree encode --v2 [--level …]` | `amthe tree decode` | `amthe tree guide --v2` |
+| Terminal | `amthe tree encode --v2 [--level …]` | `amthe tree decode [--end]` | `amthe tree guide --v2` |
 
 ## 12. Forme canonique : signer, hacher, comparer
 

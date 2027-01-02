@@ -42,7 +42,7 @@ def read(text, lenient=False):
 # Morceaux de ligne ou d'en-tete, glisses a la place d'un mot : ils menent a des refus qu'un caractere abime n'atteint pas.
 ODD = """. - ? [] {} {x} [1 2 {1 2} {a=1 o={} o.y.z={} a={} a=b{}c a={} a={a} a={b}/{key} a={^a} a={^o.x}- a="{b}" a={{}} a={ a=} a=- a=null
 a="1" a="x y" key key={} key=1 key={key} x{y} x{y{z}} x{y=1} x{} x} b.c=1 b.c={a} b=1 "a b" "a" a> b>c "a>" @a @a[1] @a[] @a{} @a{1}[2] @a[1]^b
-@[1] @{1} @= @ @@ @@= a=1 b=2 1 1.0 -0 1e5 01 true null a:b {a:1} [a,b] ^ ^a ={ =[ a=[ a={b=1} a={b=1}x ?{a=1} ?{ a=?{}""".split()
+@[1] @{1} @= @ @@ @@= @end a=1 b=2 1 1.0 -0 1e5 01 true null a:b {a:1} [a,b] ^ ^a ={ =[ a=[ a={b=1} a={b=1}x ?{a=1} ?{ a=?{}""".split()
 
 
 def damage(r, text, other):
@@ -65,9 +65,11 @@ def plain_numbers(v):
 
 
 def main():
-    docs = TRAPS + [tests.ORDERS, t2.TREE_V2_DEMO] + [nb.gen(kind, 6, 3) for kind in nb.KINDS]
+    docs = TRAPS + [tests.ORDERS, t2.TREE_V2_DEMO, t2.decode_tree_v2(tests.written_in("docs/AMTHE_MASTER.md"))]
+    docs += [nb.gen(kind, 6, 3) for kind in nb.KINDS]
     docs += [json.loads(f.read_text()) for f in sorted((REPO / "scripts" / "real_data").glob("*.json"))]
     docs += [x for x, _ in ((d, t) for t, d in tests.FORMS)]
+    docs += [{n: [{"a": 1, "b": "x"}, {"a": 2, "b": "y"}] for n in ("end", "endpoints", "send")}, {"end": {"end": [{"a": 1}, {"a": 2}]}}]
     g = tests.Gen(SEED)
     docs = [d for d in docs if portable(d)]
     while len(docs) < DOCS:
@@ -77,6 +79,12 @@ def main():
     encode = [{"data": d, "sha256": args_sha256(d), **{level: t2.encode_tree_v2(d, level) for level in t2.LEVELS}} for d in docs]
 
     texts = [t for t, _ in tests.FORMS] + [t for t, _ in tests.REFUSED] + [t for t, _, _ in tests.LENIENT]
+    texts += ["@a[1] x\n1\n@end", "@ a=1\n@end \n\n", "@= 5\n@end", "@end", "@a[1] x\n1\n @end", "@a[1] x\n1\n@end\n@end", "@end\n@a[1] x\n1",
+              "@a[1] x\n1\n@end 1", "@a[2] x\n1\n@end", "@end[1] x\n1\n@end", '@"end"[1] x\n1\n@end end=1', "@= 5\n@end a=1"]
+    texts += ["@a[1] x\n@k[2]^a y\n1\n 1\n 2\n@m{1} key z\nu 1\n@b.c[1] x\n@k[1]^b.c y\n1\n 1\n@end" + foot for foot in (
+        " a=1 k=3 m=1 b.c=1", "\ta=1\t", " a=2", " k=2", " a=1 a=1", " z=0", " z=1", " a=01", " a=", " =1", ' "a"=1', " a=x", " b.c=2",
+        " a = 1", " a=1 m", " a=1.0", ' a="1"')]
+    texts += tests.BY_GEMINI
     last = "a"
     while len(texts) < 2 * DOCS:
         text = t2.encode_tree_v2(g.rows(2, 5) if g.r.random() < .7 else g.doc(), g.r.choice(t2.LEVELS))

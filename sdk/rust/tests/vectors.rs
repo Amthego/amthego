@@ -82,6 +82,29 @@ fn reads_and_refuses_like_python() {
     }
 }
 
+/// With the last line `@end`, a text cut anywhere is refused.
+#[test]
+fn end_turns_any_cut_into_an_error() {
+    let whole_only = Options {
+        end: true,
+        ..Options::default()
+    };
+    for c in list(&vectors(), "encode") {
+        let tree = text(c, "columns");
+        let whole = format!("{tree}\n@end");
+        let (got, _) = decode_with(&whole, whole_only).expect(&whole);
+        assert_eq!(Some(&got), c.get("data"), "{whole}");
+        assert_eq!(guide(&whole), guide(tree));
+        for (i, ch) in whole.char_indices() {
+            if i % 7 > 0 && i + 9 < whole.len() && ch != '\n' {
+                continue;
+            }
+            let cut = decode_with(&whole[..i], whole_only).expect_err(&whole[..i]);
+            assert!(cut.to_string().contains("may be cut"), "{cut}");
+        }
+    }
+}
+
 #[test]
 fn explains_what_python_explains() {
     for c in list(&vectors(), "guide") {

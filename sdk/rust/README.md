@@ -36,7 +36,7 @@ let same = decode_to_json(&tree)?;                       // the same document
 |---|---|
 | `encode(&Value, Level)`, `encode_json(&str, Level)` | write; `Names` for small models, `Columns` by default, `Max` for the fewest tokens |
 | `decode(&str)`, `decode_to_json(&str)` | read; any deviation from the rules is an error |
-| `decode_with(&str, Options)` | read a text a model wrote: `lenient` accepts wrong counts and missing last cells, with a warning for each |
+| `decode_with(&str, Options)` | read a text a model wrote: `lenient` accepts wrong counts and missing last cells, with a warning for each; `end` demands the last line `@end`, so that a text cut anywhere is refused |
 | `guide(&str)` | the sentence to put before a tree: only the rules this text needs |
 | `is_tree(&str)` | is it a tree of version 2? |
 | `value.canonical()` | canonical JSON (RFC 8785): the bytes to hash or sign, never the text of a tree |

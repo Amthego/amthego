@@ -21,3 +21,10 @@ Les questions portent sur ce qui peut dérouter : une valeur écrite une seule f
 
 Quarante questions sur un seul document ne font pas une mesure fine : un écart d'une ou deux réponses ne veut rien dire.
 Aucun résultat n'est publié ici tant qu'aucune réponse n'a été reçue.
+
+## Et dans l'autre sens ?
+
+`ecrit_par_gemini.txt` est un document que Gemini a écrit dans ce format, reçu le 2 janvier 2027. Huit tables, deux niveaux, des
+inconnus avec leur cause, des unités communes et des comptes à la fin : tout est juste, sauf deux cases qui contiennent une espace
+sans guillemets (`le(valeur, 85)`). Le lecteur le refuse, à la bonne ligne ; avec les guillemets, il le lit en entier. Les deux
+versions font partie des [vecteurs](../README.md). C'est un seul texte : un bon signe, pas une mesure.

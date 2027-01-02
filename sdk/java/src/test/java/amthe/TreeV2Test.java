@@ -58,6 +58,21 @@ class TreeV2Test {
         }
     }
 
+    /** With the last line @end, a text cut anywhere is refused. */
+    @Test
+    void endTurnsAnyCutIntoAnError() {
+        for (Map<String, Object> c : cases("encode")) {
+            String text = (String) c.get("columns"), whole = text + "\n@end";
+            assertEquals(same(c.get("data")), same(TreeV2.decode(whole, false, null, 50_000_000, true)), whole);
+            assertEquals(TreeV2.guide(text), TreeV2.guide(whole));
+            for (int i = 0; i < whole.length(); i++) {
+                if (i % 7 > 0 && i < whole.length() - 9 && whole.charAt(i) != '\n') continue;
+                String cut = whole.substring(0, i);
+                assertThrows(TreeIndented.TreeIndentedException.class, () -> TreeV2.decode(cut, false, null, 50_000_000, true), cut);
+            }
+        }
+    }
+
     @Test
     void readsAndRefusesAsPython() {
         assertTrue(cases("decode").size() >= 400);

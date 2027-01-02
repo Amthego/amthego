@@ -385,7 +385,7 @@ pub(crate) struct Rule<T> {
 pub(crate) struct Head {
     path: Vec<String>,
     id: Id,
-    kind: Kind,
+    pub(crate) kind: Kind,
     pub(crate) cols: Vec<Column>,
     /// Common values, and what each costs.
     pub(crate) common: Vec<Rule<(Value, usize)>>,
@@ -720,6 +720,8 @@ struct Reader {
     cited: HashSet<Id>,
     stack: Vec<Line>,
     widths: Vec<usize>,
+    /// Rows read in each table, for the line `@end`.
+    rows: HashMap<Vec<String>, u64>,
 }
 
 /// Counts what the rules cost: a text of one MB must not be able to produce thousands.
@@ -897,7 +899,10 @@ impl Reader {
         }
         for w in &words[at..] {
             let Some((p, text)) = read_named(w) else {
-                return fail(format!("line {n}: 'name=value' expected: {}", show(w)));
+                return fail(format!(
+                    "line {n}: 'name=value' expected: {} (a text with a space needs quotes)",
+                    show(w)
+                ));
             };
             let v = self.given(text, w, n)?;
             let id = self.paths.of(above, &p);
@@ -980,6 +985,7 @@ impl Reader {
     fn end_section(&mut self) -> Result<(), Error> {
         self.unwind(0);
         for h in std::mem::take(&mut self.heads) {
+            *self.rows.entry(h.path.to_vec()).or_default() += h.seen_rows.get();
             for (said, seen, what) in [
                 (h.rows, h.seen_rows.get(), "rows"),
                 (h.keys, h.seen_keys.get(), "keys"),
@@ -1162,6 +1168,30 @@ impl Reader {
     }
 }
 
+/// The number of a line, the line as it is, and without the spaces around it.
+type Line3<'a> = (usize, &'a str, &'a str);
+
+/// The lines of a text, but the empty ones, and the words of the line `@end` that ends it. `end`: this line has to be there.
+pub(crate) fn lines(text: &str, end: bool) -> Result<(Vec<Line3<'_>>, Vec<&str>), Error> {
+    let mut lines: Vec<_> = text
+        .split('\n')
+        .enumerate()
+        .map(|(n, line)| (n + 1, line, line.trim_matches(SPACES)))
+        .filter(|(_, _, s)| !s.is_empty())
+        .collect();
+    let last = |line: &str| {
+        line.starts_with("@end") && line.as_bytes().get(4).map_or(true, |c| is_space(*c))
+    };
+    match lines.last() {
+        Some(&(_, line, s)) if last(line) => {
+            lines.pop();
+            Ok((lines, split(s, false)?.split_off(1)))
+        }
+        _ if end => fail("no @end: this text may be cut".to_string()),
+        _ => Ok((lines, Vec::new())),
+    }
+}
+
 pub(crate) fn decode(text: &str, options: Options) -> Result<(Value, Vec<String>), Error> {
     let mut r = Reader {
         lenient: options.lenient,
@@ -1178,18 +1208,14 @@ pub(crate) fn decode(text: &str, options: Options) -> Result<(Value, Vec<String>
         cited: HashSet::new(),
         stack: Vec::new(),
         widths: vec![0],
+        rows: HashMap::new(),
     };
-    let lines = || {
-        text.split('\n')
-            .enumerate()
-            .map(|(n, line)| (n + 1, line, line.trim_matches(SPACES)))
-            .filter(|(_, _, s)| !s.is_empty())
-    };
-    for (n, line, s) in lines() {
+    let (lines, foot) = lines(text, options.end)?;
+    for &(n, line, s) in &lines {
         if let Some(value) = line.strip_prefix("@=") {
             let value = value.trim_matches(SPACES);
             let (v, end) = read_value(value, 0, 0)?;
-            if end != value.len() || lines().nth(1).is_some() {
+            if end != value.len() || lines.len() > 1 || !foot.is_empty() {
                 return fail(format!("line {n}: a root value stands alone"));
             }
             return Ok((v, r.warnings));
@@ -1216,6 +1242,19 @@ pub(crate) fn decode(text: &str, options: Options) -> Result<(Value, Vec<String>
         }
     }
     r.end_section()?;
+    for w in foot {
+        let Some((p, said)) = read_named(w) else {
+            return fail(format!("@end: 'name=rows' expected: {}", show(w)));
+        };
+        let seen = r.rows.get(&p).map_or(0, |n| *n);
+        if said != seen.to_string() {
+            r.warn(format!(
+                "@end: {}: {} rows announced, {seen} written",
+                path(&p),
+                show(said)
+            ))?;
+        }
+    }
     Ok((r.whole.unwrap_or(Value::Object(r.data)), r.warnings))
 }
 

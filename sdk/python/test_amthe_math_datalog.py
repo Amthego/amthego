@@ -4,6 +4,9 @@ tests differentiels contre amthe_math.py (2026-12-27).
 """
 import importlib.util
 import random
+import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -112,3 +115,40 @@ def test_a_text_amount_is_an_error_not_a_crash(base):
     r = m.verify(m.parse(s), m.parse(s2), **OK)
     assert r["statut"] == "ERROR", m.result_text(r)
     assert df.compare(s, s2, OK) == []
+
+
+def test_who_may_refund_delivery_418():
+    """docs/AMTHE_MASTER.md : la contradiction tranchee, et le remboursement par humain:anne. Les deux verificateurs."""
+    s = (ROOT / "livraison418.amthe").read_text(encoding="utf-8")
+    r = (ROOT / "livraison418.relu_fidele.amthe").read_text(encoding="utf-8")
+
+    def put(text, a, b):
+        assert text.count(a) == 1, a
+        return text.replace(a, b)
+
+    relu = lambda a, b: (s, put(r, a, b))  # noqa: E731
+    both = lambda a, b: (put(s, a, b), put(r, a, b))  # noqa: E731
+    anne = lambda ok: {"signatures": lambda row: ok if row.get("id") == "s2" else True}  # noqa: E731
+    for what, (a, b), kw, want in [
+        ("Anne rembourse 40.00CAD", (s, r), {}, "VERIFIED"),
+        ("plus que le plafond", relu("montant=40.00CAD", "montant=45.00CAD"), {}, "VIOLATED"),
+        ("le robot", relu("a1 f6", "a1 f7"), {}, "VIOLATED"),
+        ("deux fois", (s, r), {"executions": {"a1": 2}}, "VIOLATED"),
+        ("on ne sait pas si c'est deja fait", (s, r), {"executions": {"a1": None}}, "UNKNOWN"),
+        ("signature d'Anne non verifiable", (s, r), anne(None), "UNKNOWN"),
+        ("fausse signature d'Anne", (s, r), anne(False), "VIOLATED"),
+        ("arbitrage appuye sur l'estimation", both("p=INFERRED de=[f2]", "p=INFERRED de=[f3]"), {}, "VIOLATED"),
+        ("sec, d'apres l'estimation", both("mouille p=INFERRED de=[f2]", "sec p=INFERRED de=[f3]"), {}, "VIOLATED"),
+        ("le robot signe le contraire", both("depot sec p=DATA src=s4", "depot sec p=SIGNED src=s1"), {}, "VIOLATED"),
+        ("trop tard", relu("date=2027-01-02", "date=2027-02-03"), {}, "VIOLATED"),
+    ]:
+        kw = {"signatures": lambda row: True, "executions": {"a1": 1}, **kw}
+        assert m.verify(m.parse(a), m.parse(b), **kw)["statut"] == want, what
+        assert df.compare(a, b, kw) == [], what
+    page = (ROOT.parents[1] / "docs" / "AMTHE_MASTER.md").read_text(encoding="utf-8")
+    shown = re.search("```\n(@portees.*?)\n```", page, re.S)[1]
+    assert set(shown.split("\n")) <= set(s.split("\n"))            # la page montre des lignes du vrai message
+    # La commande : sans trousseau, les signatures sont inconnues ; elle le dit, et ne dit pas VERIFIED.
+    files = [str(ROOT / f"livraison418{x}.amthe") for x in ("", ".relu_fidele")]
+    cmd = subprocess.run([sys.executable, m.__file__, *files], capture_output=True, text=True, encoding="utf-8")
+    assert cmd.returncode == 1 and "UNKNOWN" in cmd.stdout, cmd.stderr

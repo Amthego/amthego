@@ -49,6 +49,17 @@ test("meme lecture et memes refus que le Python, en mode strict et tolerant", ()
   }
 });
 
+test("avec la ligne @end, un texte coupe n'importe ou est refuse", () => {
+  for (const v of vectors.encode) {
+    const whole = v.columns + "\n@end";
+    assert.deepEqual(decodeTreeV2(whole, { end: true }), v.data);
+    assert.equal(treeV2Guide(whole), treeV2Guide(v.columns));
+    for (let i = 0; i < whole.length; i += whole[i] === "\n" || i > whole.length - 9 ? 1 : 7) {
+      assert.throws(() => decodeTreeV2(whole.slice(0, i), { end: true }), /may be cut/, whole.slice(0, i));
+    }
+  }
+});
+
 test("meme consigne que le Python", () => {
   for (const v of vectors.guide) assert.equal(treeV2Guide(v.text ?? undefined), v.guide);
 });

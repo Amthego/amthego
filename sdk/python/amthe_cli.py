@@ -813,10 +813,11 @@ def cmd_tree_encode(args):
 def cmd_tree_decode(args):
     """Arbre indente -> JSON (mode tolerant et en-tetes attendus en option)."""
     import amthe_compact
-    warnings = []
+    warnings, text = [], _read_in(args.file)
+    if args.end and not (text.rstrip().rpartition("\n")[2] + " ").startswith(("@end ", "@end\t")):
+        raise CliError("il manque la derniere ligne @end : ce texte est peut-etre coupe")
     try:
-        data = amthe_compact.decode_tree_indented(_read_in(args.file), lenient=args.lenient, warnings=warnings,
-                                                 headers=_tree_headers(args))
+        data = amthe_compact.decode_tree_indented(text, lenient=args.lenient, warnings=warnings, headers=_tree_headers(args))
     except amthe_compact.CompactError as e:
         raise CliError(amthe_compact.tree_error_hint(e, _tree_headers(args))) from None
     for w in warnings:
@@ -965,6 +966,7 @@ def parser():
         p.add_argument("--headers-from", help="fichier JSON exemple dont on prend les en-tetes")
         if name == "decode":
             p.add_argument("--compact", action="store_true", help="JSON sur une ligne")
+            p.add_argument("--end", action="store_true", help="refuser un texte qui ne finit pas par une ligne @end")
         else:
             p.add_argument("--schema", required=True, help="fichier JSON Schema")
         p.set_defaults(fn=fn)

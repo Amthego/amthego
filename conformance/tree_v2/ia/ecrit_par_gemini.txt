@@ -1,0 +1,39 @@
+@ document=incident-fret-902 version=0.2 langue=fr-CA date=2027-01-02
+@sources[3] id genre emetteur
+s1 agent capteur-voie-14
+s2 agent conducteur-train-88
+s3 politique regulateur-central
+
+@télémétrie[4] unité=°C capteur=capteur-voie-14 heure valeur
+01:10 42.1
+01:12 58.4
+01:14 79.0
+01:16 ?{cause=info}
+
+@messages[3] id heure de texte intention émotion{nom statut force}
+msg1 01:13 conducteur-train-88 "Vibration anormale sur l'essieu arrière." alerter {inquiétude déclarée 0.8}
+msg2 01:15 regulateur-central "Ralentissez immédiatement à 30 km/h." ordonner null
+msg3 01:17 conducteur-train-88 "Bien reçu, freinage engagé." confirmer {calme inférée 0.6}
+
+@étapes[2] id état
+@contrôles[3]^étapes heure résultat
+freinage fait
+ 01:18 "vitesse réduite à 28 km/h"
+ 01:20 "température essieu stabilisée"
+inspection prévu
+ 02:30 ?{cause=evenement}
+
+@faits[3] id affirmation statut source
+f1 "surchauffe essieu détectée" signé s1
+f2 "freinage d'urgence appliqué" signé s2
+f3 "voie dégagée après arrêt" déduit [f1 f2]
+
+@droits[3] agent action permis
+conducteur-train-88 ralentir true
+conducteur-train-88 detourner_trafic false
+regulateur-central detourner_trafic true max_retard=45min
+
+@contraintes[2] id sorte regle
+c1 dure le(valeur, 85)
+c2 dure eq(freinage, fait)
+@end sources=3 télémétrie=4 messages=3 étapes=2 contrôles=3 faits=3 droits=3 contraintes=2

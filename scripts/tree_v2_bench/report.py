@@ -19,10 +19,19 @@ FAMILIES = {"W": "douze colonnes simples", "G": "objets imbriqués", "D": "valeu
             "T": "adresses faites d'autres champs"}
 V2, OURS = ("names", "columns", "max"), ("v1", "names", "columns", "max")
 BINARY = ("msgpack", "cbor")
+BIG = "gpt-oss-20b"                                        # reflechit avant de repondre : compte a part
 
 
 def fr(x, digits=1):
     return f"{x:.{digits}f}".replace(".", ",").replace("-", "−")
+
+
+def share(x, interval=False):
+    """« 72 % ± 5 » : part de bonnes reponses, avec l'intervalle a 95 % d'une proportion. x : [justes, posees, ...]."""
+    if not x or not x[1]:
+        return "—"
+    p = x[0] / x[1]
+    return f"{fr(100 * p, 0)} %" + (f" ± {fr(196 * (p * (1 - p) / x[1]) ** .5, 0)}" if interval else "")
 
 
 def table(head, rows):
@@ -56,6 +65,13 @@ def tokens_table(d, formats):
                  [[in_tokens(f), *(fr(part(d["sizes"], f, k)) for k in range(len(d["tokenizers"]))), exact(d, f)] for f in formats])
 
 
+def nested(f, model=None, kind=None):
+    """[justes, posees] sur les donnees imbriquees (relations.py). Sans modele : les petits, ensemble."""
+    got = [x for k, by in load("relations").items() if kind in (None, k) for m, x in by.get(f, {}).items()
+           if m == model or model is None and m != BIG]
+    return [sum(x) for x in zip(*got)]
+
+
 def page():
     held, design, read = load("sizes_held_out"), load("sizes_design"), load("reading")
     hs, ds, n, m = held["sizes"], design["sizes"], len(held["sizes"]), len(design["sizes"])
@@ -74,11 +90,7 @@ def page():
     read_formats = [f for f in NAMES if ("", f, "") in score]
 
     def rate(key, interval=False):
-        if key not in score:
-            return "—"
-        right, asked = score[key][:2]
-        p = right / asked
-        return f"{fr(100 * p, 0)} %" + (f" ± {fr(196 * (p * (1 - p) / asked) ** .5, 0)}" if interval else "")
+        return share(score.get(key), interval)
 
     def cost(f, family=None):
         x = [v for k, by in read["tokens"].items() if family in (None, k) for v in by[f]]

@@ -68,6 +68,11 @@ def _path(p):
     return ".".join(map(_name, p))
 
 
+def _title(p):
+    """Nom d'une table en tete de ligne. Entre guillemets s'il commence comme @end : un texte coupe la aurait l'air entier."""
+    return re.sub("^end[^.]*", r'"\g<0>"', _path(p))
+
+
 def _plain(v):
     """Texte d'un nombre, d'un booleen ou de null ; None pour le reste."""
     if v is None:
@@ -205,13 +210,14 @@ def _same(a, b):
 # --- tables ----------------------------------------------------------------
 class _Table:
     """rows : objets ; keys : leurs cles (None dans une liste) ; ups : numeros de leurs lignes parentes ;
-    parents : tables parentes (None : la racine) ; count : nombre de cles."""
-    __slots__ = ("path", "kind", "rows", "keys", "ups", "parents", "kids", "count", "cols", "solid")
+    parents : tables parentes (None : la racine) ; count : nombre de cles ; whole : chaque ligne dit tout, rien dans
+    l'en-tete."""
+    __slots__ = ("path", "kind", "rows", "keys", "ups", "parents", "kids", "count", "cols", "solid", "whole")
 
     def __init__(self, path, kind):
         self.path, self.kind, self.count = path, kind, 0
         self.rows, self.keys, self.ups, self.parents, self.kids = [], [], [], [], []
-        self.cols, self.solid = {}, []
+        self.cols, self.solid, self.whole = {}, [], False
 
 
 def _kids(o, path=()):
@@ -225,8 +231,10 @@ def _kids(o, path=()):
                 yield from _kids(v, path + (k,))
 
 
-def _gather(root, value, kind):
-    """Tables d'une section, et toutes ses lignes dans l'ordre : (profondeur, table, numero, table parente)."""
+def _gather(root, value, kind, level):
+    """Tables d'une section, et toutes ses lignes dans l'ordre : (profondeur, table, numero, table parente).
+    Au niveau « names », pas de table fille : un petit modele lit mieux une liste ecrite dans la ligne de son parent, et
+    cette ligne dit alors tout (docs/BENCHMARK_ARBRE_V2.md)."""
     tabs, order = {}, []
 
     def add(path, v, kind, up, at, depth):
@@ -248,7 +256,10 @@ def _gather(root, value, kind):
             t.ups.append(at)
             order.append((depth, t, i, up))
             for p, x, k in _kids(o):
-                add(p, x, k, t, i, depth + 1)
+                if level:
+                    add(p, x, k, t, i, depth + 1)
+                else:
+                    t.whole = True
 
     add(root, value, kind, None, 0, 0)
     return tabs, order
@@ -260,7 +271,7 @@ def _strip(v, path, tabs):
         return v
     kind = _kind(v)
     if kind:
-        return _KID if tabs[path].kind == kind else v
+        return _KID if tabs and tabs[path].kind == kind else v
     if not _obj(v):
         return v
     out = {}
@@ -458,7 +469,7 @@ def _columns(t, tabs, own, level):
         _choose(c, level and level + 1)
     some = flat if level else [c for c in flat if len(c.path) == 1]     # « names » : rien dans les objets
     own[t.path] = _own_refs(t, some)
-    if len(t.rows) > 1:
+    if len(t.rows) > 1 and not t.whole:
         refs = _refs(t, own)
         for c in reversed(some):
             f = None if c.cited else _template(c, refs)
@@ -543,15 +554,15 @@ def _row(cols, solid, o, i):
 
 def _section(root, value, kind, level, lines):
     """Une table racine et ses listes filles : les en-tetes, puis les lignes."""
-    tabs, order = _gather(root, value, kind)
+    tabs, order = _gather(root, value, kind, level)
     own = {}
     for t in tabs.values():
-        _columns(t, tabs, own, level)
+        _columns(t, tabs if level else {}, own, level)
         size = {"list": f"[{len(t.rows)}]", "map": f"{{{t.count}}}", "lists": f"{{{t.count}}}[{len(t.rows)}]"}[t.kind]
         up = "^" + ",".join("." if q is None else _path(q.path) or "@" for q in t.parents) if t.parents != [None] else ""
         names, rules = _head(t.solid)
         names = names if t.kind == "list" else ["key"] + names
-        lines.append(" ".join(["@" + _path(t.path) + size + up] + rules + names))   # mieux lu que les regles a la fin
+        lines.append(" ".join(["@" + _title(t.path) + size + up] + rules + names))  # mieux lu que les regles a la fin
     for depth, t, i, up in order:
         words = ([] if t.kind == "list" else [_word(t.keys[i])]) + _row(t.cols, t.solid, t.rows[i], i)
         tag = _path(t.path) + "> " if up is not None and len(up.kids) > 1 else ""
@@ -579,11 +590,13 @@ def encode_tree_v2(data, level="columns"):
     """Document JSON -> arbre v2. `decode_tree_v2` redonne exactement `data` (l'ordre des champs d'un objet n'est pas
     garanti, comme en JSON).
 
-    level="names"   : trois cases au plus, puis chaque champ nomme sur sa ligne (pour les petits modeles) ;
-    level="columns" : toutes les colonnes utiles, nommees une fois ;
+    level="names"   : trois cases au plus, puis chaque champ nomme sur sa ligne ; une liste reste sur la ligne de son
+                      parent (pour les petits modeles) ;
+    level="columns" : toutes les colonnes utiles, nommees une fois ; une table par liste fille ;
     level="max"     : plus les debuts et fins communs, date=2026-01-{}T00:00:00Z (le moins de tokens ; un petit modele
                       repond parfois le morceau au lieu du texte entier).
-    A tous les niveaux, l'en-tete porte les valeurs communes et les champs faits d'autres champs, url=https://x.io/{id}."""
+    L'en-tete porte aussi les valeurs communes (sauf au niveau « names ») et les champs faits d'autres champs,
+    url=https://x.io/{id}."""
     if level not in LEVELS:
         raise CompactError(f"unknown level: {level!r}, one of {LEVELS}")
     _check(data)
@@ -971,7 +984,7 @@ class _Line:
 class _Reader:
     def __init__(self, lenient, warnings, limit):
         self.lenient, self.warnings, self.room = lenient, warnings, limit
-        self.data, self.whole, self.root = {}, None, None
+        self.data, self.whole, self.root, self.rows = {}, None, None, {}     # rows : lignes lues par table, pour @end
         self.heads, self.kids, self.cited, self.stack, self.widths = {}, {}, set(), [], [0]
 
     def warn(self, msg):
@@ -1062,7 +1075,7 @@ class _Reader:
         for w in words[at:]:
             got = _read_named(w)
             if not got:
-                raise CompactError(f"line {n}: 'name=value' expected: {w[:60]!r}")
+                raise CompactError(f"line {n}: 'name=value' expected: {w[:60]!r} (a text with a space needs quotes)")
             p, v = got[0], self.given(got[1], w, n)
             if path + p in line.closed or _get(o, p) is not MISS:
                 raise CompactError(f"line {n}: field written twice: {_path(p)}")
@@ -1106,6 +1119,7 @@ class _Reader:
     def close(self):
         """Fin d'une section : les nombres annonces sont-ils les bons ?"""
         for h in self.heads.values():
+            self.rows[h.path] = self.rows.get(h.path, 0) + h.seen
             for said, seen, what in ((h.n, h.seen, "rows"), (h.keys, h.seen_keys, "keys")):
                 if said is not None and said != seen:
                     self.warn(f"{_path(h.path) or '@'}: {said} {what} announced, {seen} written")
@@ -1188,16 +1202,29 @@ def _put(o, path, v, n):
     o[path[-1]] = v
 
 
-def decode_tree_v2(text, lenient=False, warnings=None, max_expanded=MAX_EXPANDED):
+def _lines(text, end=False):
+    """([(numero, ligne, ligne sans ses espaces)] sans les lignes vides, mots de la ligne @end qui finit le texte). end :
+    cette ligne doit y etre."""
+    lines = [(n, line, line.strip(_SP)) for n, line in enumerate(text.split("\n"), 1) if line.strip(_SP)]
+    if lines and re.match("@end([" + _SP + "]|$)", lines[-1][1]):
+        return lines[:-1], _split(lines[-1][2])[1:]
+    if end:
+        raise CompactError("no @end: this text may be cut")
+    return lines, []
+
+
+def decode_tree_v2(text, lenient=False, warnings=None, max_expanded=MAX_EXPANDED, end=False):
     """Arbre v2 -> document JSON. Strict : tout ecart leve CompactError. lenient=True accepte un nombre de lignes
     faux, des cases manquantes en fin de ligne et n'importe quelle largeur d'indentation ; chaque ecart est ajoute a
-    `warnings`. max_expanded borne ce que les regles de l'en-tete peuvent produire."""
+    `warnings`. max_expanded borne ce que les regles de l'en-tete peuvent produire. end=True exige la derniere ligne
+    @end (`encode_tree_v2(data) + "\\n@end"`) : un texte coupe n'importe ou est alors refuse. Elle peut redire des
+    comptes, `@end orders=8 lines=21` : ils sont verifies."""
     r = _Reader(lenient, warnings, max_expanded)
-    lines = [(n, line, line.strip(_SP)) for n, line in enumerate(text.split("\n"), 1) if line.strip(_SP)]
+    lines, foot = _lines(text, end)
     for n, line, body in lines:
         if line.startswith("@="):
             v, j = _value(body, len(body) - len(body[2:].lstrip(_SP)))
-            if j != len(body) or len(lines) > 1:
+            if j != len(body) or len(lines) > 1 or foot:
                 raise CompactError(f"line {n}: a root value stands alone")
             return v
         if line[0] == "@" and line[1:2] in _SP:
@@ -1215,6 +1242,12 @@ def decode_tree_v2(text, lenient=False, warnings=None, max_expanded=MAX_EXPANDED
         else:
             r.row(line, body, n)
     r.close()
+    for w in foot:
+        p, said = _read_named(w) or ((), "")
+        if not p:
+            raise CompactError(f"@end: 'name=rows' expected: {w[:60]!r}")
+        if said != str(r.rows.get(p, 0)):
+            r.warn(f"@end: {_path(p)}: {said[:20]} rows announced, {r.rows.get(p, 0)} written")
     return r.whole if r.whole is not None else r.data
 
 
@@ -1257,10 +1290,10 @@ def _features(text):
     """Ecritures d'un arbre v2 qu'il faut expliquer. Les autres (colonnes, `nom=valeur`, listes...) se lisent mieux sans
     explication : mesure sur de petits modeles, docs/BENCHMARK_ARBRE_V2.md."""
     out, parents, given = {""}, set(), set()
-    for n, line in enumerate(text.split("\n"), 1):
+    for n, line, body in _lines(text)[0]:
         row = line[:1] != "@"
         if not row and line[1:2] not in _SP + "=":
-            h, ups = _read_head(line.strip(_SP), n)
+            h, ups = _read_head(body, n)
             ups = {q for q in ups if q != "."}
             out |= {"object"} if any(k for _, k in h.cols) else set()
             out |= ({"child"} if ups else set()) | ({"tag"} if parents & ups else set()) | ({"part"} if h.parts else set())

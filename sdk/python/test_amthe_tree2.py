@@ -162,6 +162,32 @@ def test_keys_and_cited_fields_in_odd_places():
             assert same(decode_tree_v2(encode_tree_v2(data, level)), data)
 
 
+def written_in(name):
+    """Le seul arbre v2 d'une page du depot."""
+    texts = [x for x in re.findall("```\n(@.*?)\n```", (REPO / name).read_text(encoding="utf-8"), re.S) if is_tree_v2(x)]
+    assert len(texts) == 1, name
+    return texts[0]
+
+
+# Ecrit par Gemini a partir d'un exemple (2027-01-02) : tel quel, puis avec ses deux regles entre guillemets.
+_GEMINI = (REPO / "conformance" / "tree_v2" / "ia" / "ecrit_par_gemini.txt").read_text(encoding="utf-8")
+BY_GEMINI = [_GEMINI, re.sub(r"(?m)^(c\d dure )(.*)$", r'\1"\2"', _GEMINI)]
+
+
+def test_a_text_written_by_gemini():
+    """Deux cases contiennent une espace sans guillemets : refuse, a la bonne ligne. Avec les guillemets, tout est juste, comptes
+    compris."""
+    for lenient in (False, True):
+        with pytest.raises(CompactError, match=r"line 37: 'name=value' expected: '85\)'"):
+            decode_tree_v2(BY_GEMINI[0], lenient=lenient)
+    data = decode_tree_v2(BY_GEMINI[1], end=True)
+    assert [k for k, v in data.items() if isinstance(v, list)] == [
+        "sources", "télémétrie", "messages", "étapes", "faits", "droits", "contraintes"]
+    assert data["contraintes"][0]["regle"] == "le(valeur, 85)" and data["étapes"][1]["contrôles"] == [
+        {"heure": "02:30", "résultat": {"$unknown": {"cause": "evenement"}}}]
+    assert decode_tree_v2(encode_tree_v2(data)) == data
+
+
 def test_every_example_of_the_specification_is_true():
     shape = []
     for name in ("AMTHE_ARBRE_V2_SPEC.md", "AMTHE_TREE_V2_SPEC_EN.md"):
@@ -172,9 +198,8 @@ def test_every_example_of_the_specification_is_true():
             assert same(decode_tree_v2(text), json.loads(data)), text
         shape.append(re.findall(r"^(?:## \d+|\||\d\.)", page, re.M))
     assert shape[0] == shape[1]                                          # memes sections, tableaux et regles dans les deux langues
-    for name in ("AGENTS.md", "docs/REFERENCE.md"):                    # la, exactement ce que l'encodeur ecrit
-        texts = [x for x in re.findall("```\n(@.*?)\n```", (REPO / name).read_text(encoding="utf-8"), re.S) if is_tree_v2(x)]
-        assert len(texts) == 1 and encode_tree_v2(decode_tree_v2(texts[0])) == texts[0], name
+    for name in ("AGENTS.md", "docs/REFERENCE.md", "docs/AMTHE_MASTER.md"):      # la, exactement ce que l'encodeur ecrit
+        assert encode_tree_v2(decode_tree_v2(written_in(name))) == re.sub("\n@end .*$", "", written_in(name)), name
 
 
 def test_the_published_vectors_are_what_this_code_writes():
@@ -471,6 +496,7 @@ def test_the_guide_explains_only_what_cannot_be_guessed():
     assert rules(ORDERS) == "missing object model"
     assert rules(ORDERS, "names") == "model"
     assert rules(t2.TREE_V2_DEMO) == "missing object child model"
+    assert rules(t2.TREE_V2_DEMO, "names") == ""
     assert rules({"m": {k: {"at": f"2026-11-{n}T00:00:00Z", "b": [1]} for k, n in zip("wxyz", (12, 15, 17, 28))}}, "max") == "part"
     page = [{"id": f"p{i}", "u r": {"l": f"https://x.io/p{i}"}, "n": i} for i in range(5)]
     assert rules(page) == "model"
@@ -512,6 +538,47 @@ def test_the_published_measures_are_the_raw_results():
     for kind in {(r["group"], r["style"]) for r in rows}:
         before, after = (sum(r[k] for r in rows if (r["group"], r["style"]) == kind) for k in ("before", "after_v2"))
         assert f" {before:,} |" in text and f"| {after:,} (−{100 - 100 * after / before:.0f} %" in text, kind
+
+
+def test_a_small_model_reads_a_list_on_the_line_of_its_parent():
+    """Niveau « names » : pas de table fille, et rien dans l'en-tete quand une ligne porte une liste. Un petit modele perd le
+    parent d'une ligne fille, et repond l'adresse qu'il voit au lieu de celle a composer (docs/BENCHMARK_ARBRE_V2.md)."""
+    def orders(**more):
+        return [{"id": f"o{i}", "url": f"https://x.io/o{i}", "n": i, "at": i, **more} for i in range(3)]
+    assert encode_tree_v2(orders(), "names").startswith("@[3] url=https://x.io/{id} id n at\no0 0 0\n")
+    assert encode_tree_v2(orders(l=[{"k": "a", "q": 1}, {"k": "b"}]), "names").startswith(
+        "@[3] id url n\no0 https://x.io/o0 0 at=0 l=[{k=a q=1} {k=b}]\n")
+    for x in ([{"id": 1, "a": [{"id": 2, "a": [{"id": 3}]}]}], [{"b": {"a": [{"id": 1}], "c": 2}}, {"b": {"a": [{"id": 2}]}}],
+              [{"m": {k: {"a": 1, "b": [{"c": 1}]} for k in "xyz"}}]):
+        for data in (x, {"a": x}, {"b": {"a": x}}):                     # une liste fille peut porter le nom de sa table
+            for level in LEVELS:
+                text = encode_tree_v2(data, level)
+                assert same(decode_tree_v2(text), data), text
+                assert ("^" in text) == (level != "names"), text
+
+
+def test_the_last_line_end_turns_any_cut_into_an_error():
+    """Chaque table annonce ses lignes, mais rien n'annonce les tables : coupe entre deux tables, un texte est accepte. La
+    ligne @end ferme ce trou, pour qui l'exige."""
+    table = [{"a": 1, "b": 2}, {"a": 3, "b": 4}]
+    master = decode_tree_v2(written_in("docs/AMTHE_MASTER.md"))
+    for data in (ORDERS, master, {"a": table, "end": table, "endpoints": table, "send": table}, {"end": {"x": table}, "b": 1}, {"a": 1}, 5, []):
+        for level in LEVELS:
+            text = encode_tree_v2(data, level)
+            whole = text + "\n@end"
+            assert same(decode_tree_v2(whole), data) and same(decode_tree_v2(whole + " \n\n", end=True), data)
+            assert tree_v2_guide(whole) == tree_v2_guide(text)
+            for i in range(len(whole)):
+                for lenient in (False, True):
+                    with pytest.raises(CompactError, match="may be cut"):
+                        decode_tree_v2(whole[:i], lenient=lenient, end=True)
+    parts = encode_tree_v2(master).split("\n@droits")
+    assert "droits" not in decode_tree_v2(parts[0])                     # sans @end : accepte, et il manque une table
+    counts = "\n@end messages=4 essais=3 droits=3"                        # les comptes, comme en v1 : verifies
+    assert decode_tree_v2("\n@droits".join(parts) + counts) == master
+    for text in (parts[0] + counts, "\n@droits".join(parts) + counts.replace("4", "5"), "\n@droits".join(parts) + "\n@end rien=1"):
+        with pytest.raises(CompactError, match="rows announced"):
+            decode_tree_v2(text)
 
 
 def test_a_header_value_is_true_for_every_row():

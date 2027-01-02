@@ -47,7 +47,7 @@ alone is a column, and each row gives its cells in that order. At the end of a r
 ## 2. Grammar
 
 ```ebnf
-document = "@= " value | [ root NL ] { section } ;
+document = ( "@= " value | [ root NL ] { section } ) [ end ] ;
 root     = "@" " " name "=" value { " " name "=" value } ;
 section  = header NL { header NL } { row NL } ;                (* the table, its child lists, then the rows *)
 header   = "@" [ path ] size [ "^" parent { "," parent } ] { " " rule } { " " column } ;
@@ -64,6 +64,7 @@ object   = "{" [ name "=" value { " " name "=" value } ] "}" ;
 text     = bare_word | json_string ;
 path     = name { "." name } ;
 name     = bare_name | json_string ;
+end      = "@end" { " " path "=" N } ;                         (* the last line, section 7; N: the rows of the table *)
 ```
 
 - Lines end with LF. The words of a line are separated by spaces, tabs or CR. A blank line does not count.
@@ -73,7 +74,7 @@ name     = bare_name | json_string ;
 - `N` and `K`: 15 digits at most, optional (`[]`, `{}`), checked when present. The brackets themselves are required.
 - A writer puts the rules before the columns; a reader accepts them in any order.
 - A reader also accepts the inline values of version 1: `[a,b]`, `{name:value}`.
-- A line whose first character is `@` is a header or the root. Every other line is a row.
+- A line whose first character is `@` is a header, the root or the end. Every other line is a row.
 
 ## 3. Texts and quotes
 
@@ -259,17 +260,23 @@ castle
 **Strict** (default): any deviation is an error, with its line number. For instance: wrong number of rows, cell missing or in
 excess, field written twice, quotes or brackets not closed, indentation without a parent, impossible rule.
 
+**The end line.** Each table announces its rows, but nothing announces the tables: cut just between two tables, a text is
+accepted, and a table is missing. A last line `@end` settles this, for one or two tokens: `encode_tree_v2(data) + "\n@end"`. A
+reader always accepts it; with the option `end`, it demands it, and a text cut anywhere is then refused. It may say again the
+number of rows of its tables, as in version 1: `@end orders=4 lines=3`. Each number given is checked; a table that does not
+exist has zero.
+
 **Lenient** only relaxes this, with a warning (none for indentation):
 
 | Deviation | Effect |
 |---|---|
-| wrong number of rows or keys | read anyway |
+| wrong number of rows or keys, in a header or after `@end` | read anyway |
 | last cells missing | these fields are missing |
 | `name=` with nothing after it | empty text |
 | width of indentation | accepted if it is consistent |
 
-**What strict reading does not see**, as with JSON: a character changed inside a value. And a text cut in the middle of its
-very last cell can still be read. Measured on 143,384 texts damaged at random: 97 % of cuts, 97 % of lost lines, 100 % of
+**What strict reading does not see**, as with JSON: a character changed inside a value. And, without the option `end`, a text
+cut between two tables or in the middle of its very last cell. Measured without it on 143,384 texts damaged at random: 97 % of cuts, 97 % of lost lines, 100 % of
 doubled lines and 99.9 % of wrong indentations are refused, but only half of changed characters. If the text goes through an
 unsafe place, sign the data (section 12).
 
@@ -288,12 +295,12 @@ for each rule looked at, and the size of the value for each rule applied.
 
 ## 9. What the writer chooses
 
-A reader reads everything, without any setting. The writer has three levels, all with models `{id}` in the header.
+A reader reads everything, without any setting. The writer has three levels, to choose by the model that will read.
 
 | Level | What it writes | For |
 |---|---|---|
-| `names` | at most three cells per row (the key counts), then each field with its name; no common value in the header | small models: they lose count of the columns of a wide table |
-| `columns` (default) | every useful column; common values in the header | other models |
+| `names` | at most three cells per row (the key counts), then each field with its name; no common value in the header; no child table: a list stays on the row of its parent | small models: they lose count of the columns of a wide table, and the parent of a child row |
+| `columns` (default) | every useful column; common values in the header; one table per child list | other models |
 | `max` | parts `{}` too | the fewest tokens; a small model sometimes answers the piece instead of the whole text |
 
 For each field, the writer compares the cost of each form (`name=` on each row, column, common value, model, part) with an
@@ -301,8 +308,10 @@ estimate of tokens that does not depend on the model, and keeps the cheapest.
 - **A common value is in front of the columns, and true for every row.** The format allows exceptions (`currency=USD` on one
   row), but the writer makes none: small models then answer the exception for the other rows (51 right answers of 144, against
   127 when each row carries its value).
-- A model `{id}` must be true for at least three rows out of four; the others carry their value.
+- A model `{id}` must be true for at least three rows out of four; the others carry their value. At the level `names`, a
+  table with a list of objects on one of its rows has none: each row says everything.
 - An object becomes columns if it is there on at least half of the rows, with nearly always the same fields.
+- A table whose name begins with `end` is written in quotes (`@"endpoints"[2]`): cut there, the text does not look complete.
 - A common beginning or end is never cut inside a word; a unit stuck to a number (`12px`, `00Z`) is a word of its own.
 
 Any other writer is free to choose: a text is valid as soon as strict reading accepts it.
@@ -325,12 +334,12 @@ The order of the fields of an object is not guaranteed, as in JSON. The order of
 
 | | Write | Read | Guide |
 |---|---|---|---|
-| Python | `encode_tree_v2(data, level="columns")` | `decode_tree_v2(text, lenient=False, warnings=None)` | `tree_v2_guide(text)` |
-| TypeScript | `encodeTreeV2(data, level)` | `decodeTreeV2(text, { lenient, warnings })` | `treeV2Guide(text)` |
+| Python | `encode_tree_v2(data, level="columns")` | `decode_tree_v2(text, lenient=False, warnings=None, end=False)` | `tree_v2_guide(text)` |
+| TypeScript | `encodeTreeV2(data, level)` | `decodeTreeV2(text, { lenient, warnings, end })` | `treeV2Guide(text)` |
 | Go | `EncodeTreeV2(data, level)` | `DecodeTreeV2(text, TreeV2Options{...})` | `TreeV2Guide(text)` |
-| Java | `TreeV2.encode(data, level)` | `TreeV2.decode(text, lenient, warnings)` | `TreeV2.guide(text)` |
+| Java | `TreeV2.encode(data, level)` | `TreeV2.decode(text, lenient, warnings[, maxExpanded, end])` | `TreeV2.guide(text)` |
 | Rust ([`sdk/rust`](../sdk/rust/README.md)) | `encode(&data, level)`, `encode_json(json, level)` | `decode(text)`, `decode_with(text, options)` | `guide(text)` |
-| Command line | `amthe tree encode --v2 [--level …]` | `amthe tree decode` | `amthe tree guide --v2` |
+| Command line | `amthe tree encode --v2 [--level …]` | `amthe tree decode [--end]` | `amthe tree guide --v2` |
 
 ## 12. Canonical form: sign, hash, compare
 

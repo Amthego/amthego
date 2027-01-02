@@ -1,0 +1,12 @@
+@@ profil=math v=0.8 id=livraison-418.relu de=agent:service vers=agent:boutique
+@faits: id sujet predicat objet
+f1 colis:418 livre true p=SIGNED src=s1
+f2 colis:418 depot neige p=SIGNED src=s2
+f3 colis:418 depot sec p=DATA src=s4
+f4 colis:418 etat_retenu mouille p=INFERRED de=[f2] regle=R1
+f5 colis:418 prix 40.00CAD p=SIGNED src=s3
+f6 humain:anne rembourser colis:418 mod=MAY plafond=40.00CAD p=SIGNED src=s3
+f7 robot-7 rembourser colis:418 mod=MUST_NOT p=SIGNED src=s3
+@actions: id fait
+a1 f6 montant=40.00CAD date=2027-01-02 origine=[f5]
+@end

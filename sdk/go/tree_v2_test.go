@@ -106,6 +106,30 @@ func TestTreeV2ReadsAndRefusesLikePython(t *testing.T) {
 	}
 }
 
+// With the last line @end, a text cut anywhere is refused.
+func TestTreeV2End(t *testing.T) {
+	for _, c := range loadTreeV2(t).Encode {
+		whole := c.Columns + "\n@end"
+		got, err := DecodeTreeV2(whole, TreeV2Options{End: true})
+		want, _ := DecodeTreeV2(c.Columns, TreeV2Options{})
+		if err != nil || pyJSON(got) != pyJSON(want) {
+			t.Fatalf("%v\n%s", err, whole)
+		}
+		said, err := TreeV2Guide(whole)
+		if same, _ := TreeV2Guide(c.Columns); err != nil || said != same {
+			t.Fatalf("guide: %v\n%s", err, whole)
+		}
+		for i := 0; i < len(whole); i++ {
+			if i%7 > 0 && i < len(whole)-9 && whole[i] != '\n' {
+				continue
+			}
+			if _, err := DecodeTreeV2(whole[:i], TreeV2Options{End: true}); err == nil || !strings.Contains(err.Error(), "may be cut") {
+				t.Fatalf("cut, and accepted: %v\n%s", err, whole[:i])
+			}
+		}
+	}
+}
+
 func TestTreeV2Guide(t *testing.T) {
 	for _, c := range loadTreeV2(t).Guide {
 		text := ""

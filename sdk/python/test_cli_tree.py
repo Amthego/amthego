@@ -88,3 +88,21 @@ def test_a_tree_and_its_json_have_the_same_hash(tmp_path, capsys):
         (tmp_path / "bad").write_text(text)
         code, out, err = run(capsys, "tree", "hash", str(tmp_path / "bad"))
         assert code and not out and why in err
+
+
+@pytest.mark.parametrize("version", [(), ("--v2",)])
+def test_a_cut_tree_is_refused_when_the_end_line_is_demanded(tmp_path, capsys, version):
+    """`--end` exige la derniere ligne @end. Sans elle, un arbre v2 coupe entre deux tables se lit, et il manque une table."""
+    doc = {"orders": DOC["orders"], "users": [{"id": "u1", "age": 3}, {"id": "u2", "age": 4}]}
+    (tmp_path / "d.json").write_text(json.dumps(doc))
+    tree = run(capsys, "tree", "encode", str(tmp_path / "d.json"), *version)[1].strip("\n")
+    tree = tree if tree.endswith("\n@end") else tree + "\n@end"
+    file = tmp_path / "t.txt"
+    for text in (tree, tree + " users=2 orders=1", tree + "\n\n"):
+        file.write_text(text)
+        code, out, _ = run(capsys, "tree", "decode", str(file), "--end")
+        assert code == 0 and json.loads(out) == doc
+    file.write_text(tree[:tree.index("\n@users")] if version else tree[:-5])
+    assert json.loads(run(capsys, "tree", "decode", str(file))[1]) == ({"orders": doc["orders"]} if version else doc)
+    code, out, err = run(capsys, "tree", "decode", str(file), "--end")
+    assert code == 1 and out == "" and "@end" in err

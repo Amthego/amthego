@@ -129,6 +129,8 @@ struct Table<'a> {
     top: Group<'a>,
     solid: Vec<usize>,
     refs: Vec<Ref<'a>>,
+    /// Each row says everything, nothing in the header.
+    whole: bool,
 }
 
 struct Placed {
@@ -138,9 +140,10 @@ struct Placed {
     up: Option<usize>,
 }
 
-/// The tables of a section, and all its rows in order.
-#[derive(Default)]
+/// The tables of a section, and all its rows in order. At the level `Names` there is no child table: a small model reads
+/// a list better on the line of its parent, and that line then says everything (docs/BENCHMARK_ARBRE_V2.md).
 struct Section<'a> {
+    level: Level,
     tables: Vec<Table<'a>>,
     at: HashMap<Path<'a>, usize>,
     order: Vec<Placed>,
@@ -192,6 +195,7 @@ impl<'a> Section<'a> {
                 top: Group::default(),
                 solid: Vec::new(),
                 refs: Vec::new(),
+                whole: false,
             });
         }
         if self.tables[t].kind != kind {
@@ -229,6 +233,10 @@ impl<'a> Section<'a> {
             });
             let mut found = Vec::new();
             kids(o, &mut Vec::new(), &mut found);
+            if self.level == Level::Names {
+                self.tables[t].whole |= !found.is_empty();
+                continue;
+            }
             for (p, x, k) in found {
                 self.add(p, x, k, Some(t), i, depth + 1);
             }
@@ -237,7 +245,8 @@ impl<'a> Section<'a> {
 
     fn strip(&self, v: &'a Value, path: &mut Path<'a>) -> Slot<'a> {
         if let Some(k) = kind(v) {
-            return if self.at.get(path).is_some_and(|&t| self.tables[t].kind == k) {
+            let t = (self.level != Level::Names).then(|| self.at.get(path));
+            return if t.flatten().is_some_and(|&t| self.tables[t].kind == k) {
                 Slot::Kid
             } else {
                 Slot::Is(Cow::Borrowed(v))
@@ -783,10 +792,10 @@ impl<'a> Section<'a> {
     }
 
     /// The columns of a table, and the cheapest way to write each of them.
-    fn columns(&mut self, t: usize, level: Level) {
+    fn columns(&mut self, t: usize) {
         let table = &self.tables[t];
-        let (list, names) = (table.kind == Kind::List, level == Level::Names);
-        let kinds = [0, 2, 3][level as usize];
+        let (list, names) = (table.kind == Kind::List, self.level == Level::Names);
+        let kinds = [0, 2, 3][self.level as usize];
         let (mut cols, mut flat) = (Vec::new(), Vec::new());
         let objs: Vec<(usize, &Object)> = table.rows.iter().copied().enumerate().collect();
         let top = self.fields(&objs, &Vec::new(), &mut cols, &mut flat);
@@ -826,7 +835,7 @@ impl<'a> Section<'a> {
                 vals: Rc::new(vals),
             });
         }
-        if table.rows.len() > 1 {
+        if table.rows.len() > 1 && !table.whole {
             let refs = self.refs(t, &own);
             for &c in some.iter().rev() {
                 let Some(m) = (if cols[c].cited {
@@ -972,19 +981,34 @@ fn row(cols: &[Col], group: &Group, solid: &[usize], o: &Object, i: usize) -> Ve
     cells
 }
 
+/// The name of a table at the start of a line, in quotes if it begins like `@end`: a text cut there would look whole.
+fn title(p: &[&str]) -> String {
+    let text = path(p);
+    if !text.starts_with("end") {
+        return text;
+    }
+    let (first, rest) = text.split_at(text.find('.').unwrap_or(text.len()));
+    format!("\"{first}\"{rest}")
+}
+
 /// A root table and its child lists: the headers, then the rows.
 fn section(root: Path, value: &Value, kind: Kind, level: Level, lines: &mut Vec<String>) {
-    let mut s = Section::default();
+    let mut s = Section {
+        level,
+        tables: Vec::new(),
+        at: HashMap::new(),
+        order: Vec::new(),
+    };
     s.add(root, value, kind, None, 0, 0);
     for t in 0..s.tables.len() {
-        s.columns(t, level);
+        s.columns(t);
         let table = &s.tables[t];
         let size = match table.kind {
             Kind::List => format!("[{}]", table.rows.len()),
             Kind::Map => format!("{{{}}}", table.count),
             Kind::Lists => format!("{{{}}}[{}]", table.count, table.rows.len()),
         };
-        let mut line = format!("@{}{size}", path(&table.path));
+        let mut line = format!("@{}{size}", title(&table.path));
         if table.parents != [None] {
             let above = table.parents.iter().map(|up| match up {
                 None => ".".to_string(),

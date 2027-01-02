@@ -16,9 +16,10 @@ import (
 	"unicode/utf8"
 )
 
-// TreeV2Levels are the levels of EncodeTreeV2: three cells at most, then every field named on its line (names, for small
-// models); every useful column (columns, the default); common beginnings and ends too, date=2026-01-{}T00:00:00Z (max, the
-// fewest tokens). Always in the header: common values, and fields made of other fields, url=https://x.io/{id}.
+// TreeV2Levels are the levels of EncodeTreeV2: three cells at most, then every field named on its line, and a list on the
+// line of its parent (names, for small models); every useful column, and one table per child list (columns, the default);
+// common beginnings and ends too, date=2026-01-{}T00:00:00Z (max, the fewest tokens). In the header: common values (not at
+// names), and fields made of other fields, url=https://x.io/{id}.
 var TreeV2Levels = []string{"names", "columns", "max"}
 
 const (
@@ -143,6 +144,13 @@ func v2Path(p []string) string {
 		names[i] = v2Name(k)
 	}
 	return strings.Join(names, ".")
+}
+
+var reV2End = regexp.MustCompile("^end[^.]*")
+
+// v2Title is the name of a table at the start of a line, in quotes if it begins like @end: a text cut there would look whole.
+func v2Title(p []string) string {
+	return reV2End.ReplaceAllString(v2Path(p), `"$0"`)
 }
 
 // v2Inline writes a value in brackets: [a b c], {name=value name2=value2}, ?{...}.
@@ -379,7 +387,7 @@ func v2Same(a, b any) bool {
 // --- tables ----------------------------------------------------------------
 
 // v2Table: rows are objects; keys, their keys (in a map); ups, the numbers of their parent rows; parents, the parent
-// tables (nil: the root); count, the number of keys.
+// tables (nil: the root); count, the number of keys; whole: each row says everything, nothing in the header.
 type v2Table struct {
 	path    []string
 	kind    string
@@ -392,6 +400,7 @@ type v2Table struct {
 	cols    *v2Cols
 	solid   []*v2Col
 	refs    []*v2Ref
+	whole   bool
 }
 
 type v2Tables struct {
@@ -419,8 +428,10 @@ func v2Kids(o Object, path []string, yield func(path []string, v any, kind strin
 	}
 }
 
-// v2Gather gives the tables of a section, and all its rows in order.
-func v2Gather(root []string, value any, kind string) (*v2Tables, []v2Placed) {
+// v2Gather gives the tables of a section, and all its rows in order. At the level "names" there is no child table: a
+// small model reads a list better on the line of its parent, and that line then says everything
+// (docs/BENCHMARK_ARBRE_V2.md).
+func v2Gather(root []string, value any, kind string, level int) (*v2Tables, []v2Placed) {
 	tabs, order := &v2Tables{at: map[string]*v2Table{}}, []v2Placed{}
 	var add func(path []string, v any, kind string, up *v2Table, at, depth int)
 	add = func(path []string, v any, kind string, up *v2Table, at, depth int) {
@@ -447,7 +458,13 @@ func v2Gather(root []string, value any, kind string) (*v2Tables, []v2Placed) {
 			i := len(t.rows)
 			t.rows, t.keys, t.ups = append(t.rows, o), append(t.keys, key), append(t.ups, at)
 			order = append(order, v2Placed{depth, i, t, up})
-			v2Kids(o, nil, func(p []string, x any, k string) { add(p, x, k, t, i, depth+1) })
+			v2Kids(o, nil, func(p []string, x any, k string) {
+				if level > 0 {
+					add(p, x, k, t, i, depth+1)
+				} else {
+					t.whole = true
+				}
+			})
 		}
 		if kind == "list" {
 			for _, o := range v.([]any) {
@@ -473,7 +490,7 @@ func v2Gather(root []string, value any, kind string) (*v2Tables, []v2Placed) {
 // v2Strip gives a value without its child lists; v2Miss for an object that held nothing else.
 func v2Strip(v any, path []string, tabs *v2Tables) any {
 	if kind := v2Kind(v); kind != "" {
-		if tabs.at[v2Path(path)].kind == kind {
+		if t := tabs.at[v2Path(path)]; t != nil && t.kind == kind {
 			return v2Kid
 		}
 		return v
@@ -974,7 +991,7 @@ func v2Columns(t *v2Table, tabs *v2Tables, level int) {
 		}
 	}
 	t.refs = v2OwnRefs(t, some)
-	if len(t.rows) > 1 {
+	if len(t.rows) > 1 && !t.whole {
 		refs := v2Refs(t)
 		for k := len(some) - 1; k >= 0; k-- {
 			c := some[k]
@@ -1131,10 +1148,14 @@ func v2RowOf(cols *v2Cols, solid []*v2Col, o Object, i int) []string {
 
 // v2Section writes a root table and its child lists: the headers, then the rows.
 func v2Section(root []string, value any, kind string, level int, lines *[]string) {
-	tabs, order := v2Gather(root, value, kind)
+	tabs, order := v2Gather(root, value, kind, level)
+	lists := tabs // where child lists go
+	if level == 0 {
+		lists = &v2Tables{}
+	}
 	for _, t := range tabs.list {
-		v2Columns(t, tabs, level)
-		head := "@" + v2Path(t.path)
+		v2Columns(t, lists, level)
+		head := "@" + v2Title(t.path)
 		if t.kind != "list" {
 			head += "{" + strconv.Itoa(t.count) + "}"
 		}
@@ -2006,6 +2027,7 @@ type v2Reader struct {
 	cited    map[string]bool
 	stack    []*v2Line
 	widths   []int
+	rows     map[string]int // rows read in each table, for the line @end
 }
 
 func (r *v2Reader) warn(format string, args ...any) {
@@ -2150,7 +2172,7 @@ func (r *v2Reader) cells(cols []*v2Column, words []string, path string, l *v2Lin
 	for _, w := range words {
 		p, text, ok := v2ReadNamed(w)
 		if !ok {
-			v2Fail("line %d: 'name=value' expected: %s", n, v2Show(w))
+			v2Fail("line %d: 'name=value' expected: %s (a text with a space needs quotes)", n, v2Show(w))
 		}
 		v, id := r.givenValue(text, w, n), v2Path(p)
 		if path != "" {
@@ -2251,6 +2273,7 @@ func v2Label(id string) string {
 // close ends a section: are the numbers announced the right ones?
 func (r *v2Reader) close() {
 	for _, h := range r.heads {
+		r.rows[h.id] += h.seen
 		if h.n >= 0 && h.n != h.seen {
 			r.warn("%s: %d rows announced, %d written", v2Label(h.id), h.n, h.seen)
 		}
@@ -2392,31 +2415,48 @@ type TreeV2Options struct {
 	Lenient     bool
 	Warnings    *[]string
 	MaxExpanded int
+	// End demands the last line @end, tree + "\n@end": a text cut anywhere is then refused. This line may say the counts
+	// again, "@end orders=8 lines=21": they are checked.
+	End bool
+}
+
+// v2Numbered is a line of a text: its number, as it is, and without the spaces around it.
+type v2Numbered struct {
+	n          int
+	line, body string
+}
+
+// v2Lines gives the lines of a text, but the empty ones, and the words of the line @end that ends it. end: this line has
+// to be there.
+func v2Lines(text string, end bool) (lines []v2Numbered, foot []string) {
+	for i, line := range strings.Split(text, "\n") {
+		if body := strings.Trim(line, v2Space); body != "" {
+			lines = append(lines, v2Numbered{i + 1, line, body})
+		}
+	}
+	if last := len(lines) - 1; last >= 0 && strings.HasPrefix(lines[last].line, "@end") && v2AtGap(lines[last].line, 4) {
+		return lines[:last], v2Split(lines[last].body, v2Space)[1:]
+	}
+	if end {
+		v2Fail("no @end: this text may be cut")
+	}
+	return lines, nil
 }
 
 // DecodeTreeV2 reads an Amthe tree, version 2, back into a JSON document, without ever guessing: anything unreadable is
 // a *TreeIndentedError.
 func DecodeTreeV2(text string, opts TreeV2Options) (data any, err error) {
 	defer v2Catch(&err)
-	r := &v2Reader{lenient: opts.Lenient, warnings: opts.Warnings, room: opts.MaxExpanded, data: &v2Dict{}}
+	r := &v2Reader{lenient: opts.Lenient, warnings: opts.Warnings, room: opts.MaxExpanded, data: &v2Dict{}, rows: map[string]int{}}
 	if r.room <= 0 {
 		r.room = v2MaxExpanded
 	}
-	type numbered struct {
-		n          int
-		line, body string
-	}
-	var lines []numbered
-	for i, line := range strings.Split(text, "\n") {
-		if body := strings.Trim(line, v2Space); body != "" {
-			lines = append(lines, numbered{i + 1, line, body})
-		}
-	}
+	lines, foot := v2Lines(text, opts.End)
 	for _, l := range lines {
 		switch {
 		case strings.HasPrefix(l.line, "@="):
 			v, j := v2Value(l.body, v2Skip(l.body, 2), 0)
-			if j != len(l.body) || len(lines) > 1 {
+			if j != len(l.body) || len(lines) > 1 || len(foot) > 0 {
 				v2Fail("line %d: a root value stands alone", l.n)
 			}
 			return v2Plain(v), nil
@@ -2444,6 +2484,15 @@ func DecodeTreeV2(text string, opts TreeV2Options) (data any, err error) {
 		}
 	}
 	r.close()
+	for _, w := range foot {
+		p, said, ok := v2ReadNamed(w)
+		if !ok {
+			v2Fail("@end: 'name=rows' expected: %s", v2Show(w))
+		}
+		if seen := r.rows[v2Path(p)]; said != strconv.Itoa(seen) {
+			r.warn("@end: %s: %s rows announced, %d written", v2Path(p), v2Show(said), seen)
+		}
+	}
 	if r.whole != nil {
 		return v2Plain(r.whole), nil
 	}
@@ -2495,10 +2544,11 @@ var v2Guide = []struct{ use, text string }{
 // better without one: measured on small models, docs/BENCHMARK_ARBRE_V2.md.
 func v2Features(text string) map[string]bool {
 	out, parents, given := map[string]bool{"": true}, map[string]bool{}, map[string]bool{}
-	for i, line := range strings.Split(text, "\n") {
-		row := !strings.HasPrefix(line, "@")
+	lines, _ := v2Lines(text, false)
+	for _, l := range lines {
+		line, row := l.line, l.line[0] != '@'
 		if !row && !v2AtGap(line, 1) && line[1] != '=' {
-			h, ups := v2ReadHead(strings.Trim(line, v2Space), i+1)
+			h, ups := v2ReadHead(l.body, l.n)
 			out["part"] = out["part"] || len(h.parts) > 0
 			for _, c := range h.cols {
 				out["object"] = out["object"] || c.object

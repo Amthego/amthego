@@ -25,9 +25,10 @@ public final class TreeV2 {
 
     /**
      * The levels of {@link #encode(Object, String)}: three cells at most, then every field named on
-     * its line (names, for small models); every useful column (columns, the default); common
-     * beginnings and ends too, date=2026-01-{}T00:00:00Z (max, the fewest tokens). Always in the
-     * header: common values, and fields made of other fields, url=https://x.io/{id}.
+     * its line, and a list on the line of its parent (names, for small models); every useful column,
+     * and one table per child list (columns, the default); common beginnings and ends too,
+     * date=2026-01-{}T00:00:00Z (max, the fewest tokens). In the header: common values (not at
+     * names), and fields made of other fields, url=https://x.io/{id}.
      */
     public static final List<String> LEVELS = List.of("names", "columns", "max");
 
@@ -296,7 +297,8 @@ public final class TreeV2 {
 
     /**
      * rows: objects; keys: their keys (in a map); ups: the numbers of their parent rows; parents: the
-     * parent tables (null: the root); count: the number of keys.
+     * parent tables (null: the root); count: the number of keys; whole: each row says everything, nothing in
+     * the header.
      */
     private static final class Table {
         final List<String> path;
@@ -309,6 +311,7 @@ public final class TreeV2 {
         Map<String, Col> cols;
         List<Col> solid;
         List<Ref> refs = List.of();
+        boolean whole;
 
         Table(List<String> path, String kind) {
             this.path = path;
@@ -331,10 +334,18 @@ public final class TreeV2 {
         }
     }
 
-    /** The tables of a section, and all its rows in order. */
+    /**
+     * The tables of a section, and all its rows in order. At the level "names" there is no child table: a small model
+     * reads a list better on the line of its parent, and that line then says everything (docs/BENCHMARK_ARBRE_V2.md).
+     */
     private static final class Section {
         final Map<String, Table> tables = new LinkedHashMap<>();
         final List<Placed> order = new ArrayList<>();
+        final int level;
+
+        Section(int level) {
+            this.level = level;
+        }
 
         void add(List<String> path, Object v, String kind, Table up, int at, int depth) {
             Table t = tables.computeIfAbsent(path(path), k -> new Table(path, kind));
@@ -360,14 +371,20 @@ public final class TreeV2 {
             t.keys.add(key);
             t.ups.add(at);
             order.add(new Placed(depth, i, t, up));
-            TreeV2.kids(o, List.of(), (p, x, k) -> add(p, x, k, t, i, depth + 1));
+            TreeV2.kids(o, List.of(), (p, x, k) -> {
+                if (level > 0) add(p, x, k, t, i, depth + 1);
+                else t.whole = true;
+            });
         }
     }
 
     /** A value without its child lists; MISS for an object that held nothing else. */
     private static Object strip(Object v, List<String> path, Map<String, Table> tables) {
         String kind = kind(v);
-        if (kind != null) return tables.get(path(path)).kind.equals(kind) ? KID : v;
+        if (kind != null) {
+            Table t = tables.get(path(path));
+            return t != null && t.kind.equals(kind) ? KID : v;
+        }
         Map<String, Object> o = filled(v);
         if (o == null) return v;
         Map<String, Object> out = new LinkedHashMap<>();
@@ -738,7 +755,7 @@ public final class TreeV2 {
         for (Col c : flat) choose(c, level > 0 ? level + 1 : 0);
         List<Col> some = level > 0 ? flat : flat.stream().filter(c -> c.path.size() == 1).toList(); // "names": nothing inside the objects
         t.refs = ownRefs(t, some);
-        if (rows.size() > 1) {
+        if (rows.size() > 1 && !t.whole) {
             List<Ref> refs = refs(t);
             for (int k = some.size() - 1; k >= 0; k--) {
                 Col c = some.get(k);
@@ -836,11 +853,12 @@ public final class TreeV2 {
 
     /** A root table and its child lists: the headers, then the rows. */
     private static void section(Root root, int level, List<String> lines) {
-        Section s = new Section();
+        Section s = new Section(level);
         s.add(root.path, root.value, root.kind, null, 0, 0);
         for (Table t : s.tables.values()) {
-            columns(t, s.tables, level);
-            StringBuilder head = new StringBuilder("@").append(path(t.path));
+            columns(t, level > 0 ? s.tables : Map.of(), level);
+            // in quotes if it begins like @end: a text cut there would look whole
+            StringBuilder head = new StringBuilder("@").append(path(t.path).replaceFirst("^end[^.]*", "\"$0\""));
             if (!t.kind.equals("list")) head.append('{').append(t.count).append('}');
             if (!t.kind.equals("map")) head.append('[').append(t.rows.size()).append(']');
             if (t.parents.size() > 1 || t.parents.get(0) != null) {
@@ -1433,6 +1451,7 @@ public final class TreeV2 {
         final Map<String, Object> data = new LinkedHashMap<>();
         Object whole; // the root list or object, without a name; null: none
         Head root;
+        final Map<String, Long> rows = new HashMap<>(); // rows read in each table, for the line @end
         Map<String, Head> heads = new LinkedHashMap<>();
         Map<String, Map<String, Head>> kids = new HashMap<>();
         Set<String> cited = new HashSet<>();
@@ -1542,7 +1561,7 @@ public final class TreeV2 {
             }
             for (String w : words.subList(at, words.size())) {
                 Named x = named(w);
-                if (x == null) throw err("line " + n + ": 'name=value' expected: " + show(w));
+                if (x == null) throw err("line " + n + ": 'name=value' expected: " + show(w) + " (a text with a space needs quotes)");
                 Object v = given(x, n);
                 String id = path.isEmpty() ? path(x.path) : path + "." + path(x.path);
                 if (l.closed.contains(id) || written(o, x.path)) throw err("line " + n + ": field written twice: " + path(x.path));
@@ -1594,6 +1613,7 @@ public final class TreeV2 {
         /** End of a section: are the numbers announced the right ones? */
         void close() {
             for (Head h : heads.values()) {
+                rows.merge(path(h.path), h.seen, Long::sum);
                 if (h.n >= 0 && h.n != h.seen) warn(h.label() + ": " + h.n + " rows announced, " + h.seen + " written");
                 if (h.keys >= 0 && h.keys != h.seenKeys) warn(h.label() + ": " + h.keys + " keys announced, " + h.seenKeys + " written");
             }
@@ -1680,6 +1700,31 @@ public final class TreeV2 {
         }
     }
 
+    /** A line of a text: its number, as it is, and without the spaces around it. */
+    private record Numbered(int n, String text, String body) {}
+
+    /**
+     * The lines of a text, but the empty ones; the words of the line "@end" that ends it go to foot. end:
+     * this line has to be there.
+     */
+    private static List<Numbered> lines(String text, boolean end, List<String> foot) {
+        List<Numbered> lines = new ArrayList<>();
+        int n = 0;
+        for (String line : text.split("\n", -1)) {
+            n++;
+            String body = trim(line);
+            if (!body.isEmpty()) lines.add(new Numbered(n, line, body));
+        }
+        int last = lines.size() - 1;
+        if (last >= 0 && lines.get(last).text.startsWith("@end") && gap(lines.get(last).text, 4)) {
+            List<String> words = split(lines.remove(last).body, SP);
+            foot.addAll(words.subList(1, words.size()));
+        } else if (end) {
+            throw err("no @end: this text may be cut");
+        }
+        return lines;
+    }
+
     /** An Amthe tree, version 2, back to a JSON document, without ever guessing. */
     public static Object decode(String text) {
         return decode(text, false, null);
@@ -1695,16 +1740,25 @@ public final class TreeV2 {
 
     /** The same; maxExpanded bounds, in characters, what the rules of the headers may produce. */
     public static Object decode(String text, boolean lenient, List<String> warnings, int maxExpanded) {
+        return decode(text, lenient, warnings, maxExpanded, false);
+    }
+
+    /**
+     * The same; end demands the last line "@end" (encode(data) + "\n@end"): a text cut anywhere is then
+     * refused. This line may say the counts again, "@end orders=8 lines=21": they are checked.
+     */
+    public static Object decode(String text, boolean lenient, List<String> warnings, int maxExpanded, boolean end) {
         Reader r = new Reader(lenient, warnings, maxExpanded);
-        String[] lines = text.split("\n", -1);
-        int written = 0;
-        for (String line : lines) if (skip(line, 0) < line.length()) written++;
-        for (int n = 1; n <= lines.length; n++) {
-            String line = lines[n - 1], body = trim(line);
-            if (body.isEmpty()) continue;
+        List<String> foot = new ArrayList<>();
+        List<Numbered> lines = lines(text, end, foot);
+        for (Numbered l : lines) {
+            int n = l.n;
+            String line = l.text, body = l.body;
             if (line.startsWith("@=")) {
                 Read<Object> v = value(body, skip(body, 2), 0);
-                if (v.next != body.length() || written > 1) throw err("line " + n + ": a root value stands alone");
+                if (v.next != body.length() || lines.size() > 1 || !foot.isEmpty()) {
+                    throw err("line " + n + ": a root value stands alone");
+                }
                 return v.value;
             }
             if (line.charAt(0) != '@') {
@@ -1723,6 +1777,14 @@ public final class TreeV2 {
             }
         }
         r.close();
+        for (String w : foot) {
+            Named x = named(w);
+            if (x == null) throw err("@end: 'name=rows' expected: " + show(w));
+            long seen = r.rows.getOrDefault(path(x.path), 0L);
+            if (!x.text.equals(String.valueOf(seen))) {
+                r.warn("@end: " + path(x.path) + ": " + show(x.text) + " rows announced, " + seen + " written");
+            }
+        }
         return r.whole != null ? r.whole : r.data;
     }
 
@@ -1774,12 +1836,11 @@ public final class TreeV2 {
      */
     private static Set<String> features(String text) {
         Set<String> out = new HashSet<>(List.of("")), parents = new HashSet<>(), given = new HashSet<>();
-        String[] lines = text.split("\n", -1);
-        for (int i = 0; i < lines.length; i++) {
-            String line = lines[i];
+        for (Numbered l : lines(text, false, new ArrayList<>())) {
+            String line = l.text;
             boolean row = !line.startsWith("@");
             if (!row && !gap(line, 1) && line.charAt(1) != '=') {
-                Head h = new Head(trim(line), i + 1);
+                Head h = new Head(l.body, l.n);
                 if (!h.parts.isEmpty()) out.add("part");
                 for (Column c : h.cols) if (c.kids != null) out.add("object");
                 for (String u : h.ups) {

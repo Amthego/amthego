@@ -239,6 +239,7 @@ fn damaged_texts_never_panic() {
                 Options {
                     lenient,
                     max_expanded: 100_000,
+                    ..Options::default()
                 },
             ) {
                 for level in [Level::Names, Level::Columns, Level::Max] {

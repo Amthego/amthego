@@ -2444,10 +2444,6 @@ def main(argv=None):
     return 0 if r["statut"] == "VERIFIED" else 1
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
-
-
 # ------------------------------------------------------------------ avertissements
 
 _UNTYPED_IGNORED = ("id", "fait", "date", "origine", "requete")
@@ -2547,3 +2543,7 @@ def executions_from_store(s: Message, s2: Message, db: Any, *,
         if own:
             conn.close()
     return out
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

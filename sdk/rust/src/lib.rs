@@ -38,9 +38,9 @@ pub const MAX_REFS: usize = 8;
 /// How much is put in the headers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Level {
-    /// Three cells at most, then every field named on its line: for small models.
+    /// Three cells at most, then every field named on its line, and a list on the line of its parent: for small models.
     Names,
-    /// Every useful column, named once.
+    /// Every useful column, named once, and one table per child list.
     #[default]
     Columns,
     /// Common beginnings and ends too, `date=2026-01-{}T00:00:00Z`: the fewest tokens, harder to read.
@@ -54,6 +54,9 @@ pub struct Options {
     pub lenient: bool,
     /// Characters the rules of the text may produce.
     pub max_expanded: usize,
+    /// Demands the last line `@end`, `format!("{tree}\n@end")`: a text cut anywhere is then refused. This line may say the
+    /// counts again, `@end orders=8 lines=21`: they are checked.
+    pub end: bool,
 }
 
 impl Default for Options {
@@ -61,6 +64,7 @@ impl Default for Options {
         Options {
             lenient: false,
             max_expanded: MAX_EXPANDED,
+            end: false,
         }
     }
 }

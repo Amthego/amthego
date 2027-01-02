@@ -1,8 +1,8 @@
 //! What to tell a model that reads a tree.
 
-use crate::decode::{is_root, read_head, Paths, Piece};
+use crate::decode::{is_root, lines, read_head, Paths, Piece};
 use crate::encode::encode;
-use crate::text::{inline, name, SPACES};
+use crate::text::{inline, name};
 use crate::{Error, Level, Value};
 use std::collections::HashSet;
 
@@ -102,11 +102,11 @@ fn last_names(line: &str) -> impl Iterator<Item = &str> {
 fn features(text: &str) -> Result<HashSet<&'static str>, Error> {
     let (mut out, mut parents, mut given) = (HashSet::from([""]), HashSet::new(), HashSet::new());
     let mut paths = Paths::default();
-    for (n, line) in text.split('\n').enumerate() {
+    for (n, line, body) in lines(text, false)?.0 {
         let row = !line.starts_with('@');
         let mut values = String::new();
         if !row && !is_root(line) && !line.starts_with("@=") {
-            let (head, ups) = read_head(line.trim_matches(SPACES), n + 1, &mut paths)?;
+            let (head, ups) = read_head(body, n, &mut paths)?;
             let ups: Vec<Vec<String>> = ups.into_iter().flatten().collect();
             let mut add = |name, yes: bool| out.extend(yes.then_some(name));
             add("object", head.cols.iter().any(|c| c.kids.is_some()));

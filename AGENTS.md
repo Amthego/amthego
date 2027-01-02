@@ -843,10 +843,14 @@ o4 client_2
   `decode_tree_v2(text)`, `tree_v2_guide(text)` (one sentence, and
   only the rules that cannot be guessed: put it before the data). Command line: `amthe tree encode --v2
   [--level names|columns|max]`, `amthe tree guide --v2 --sample out.amthe`.
-- Levels: `names` keeps at most three unnamed cells per row and no shared
-  value in the header (small models read both badly); `columns` is the
-  default; `max` also factors common beginnings and ends
-  (`date=2026-11-{}`), the fewest tokens.
+- Levels: `names` keeps at most three unnamed cells per row, no shared
+  value in the header and each list on the row of its parent (small models
+  read the rest badly); `columns` is the default; `max` also factors common
+  beginnings and ends (`date=2026-11-{}`), the fewest tokens.
+- Each table announces its rows, nothing announces the tables: add a last
+  line `@end` (`encode_tree_v2(data) + "\n@end"`) and read with `end=True`,
+  and a text cut anywhere is refused. It may repeat row counts, which are
+  checked: `@end orders=3 lines=3`.
 - Measured on 25 real documents kept aside: 28 % fewer tokens than compact
   JSON (31 % at `max`; version 1: 15 %), before the guide, which costs 9 to
   99 tokens. In bytes: 66 % of compact JSON (MessagePack 82 %, CBOR 83 %).

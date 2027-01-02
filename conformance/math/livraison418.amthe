@@ -1,0 +1,37 @@
+@@ profil=math v=0.8 id=livraison-418 de=agent:boutique vers=agent:service date=2027-01-02T09:06:00Z
+@imports: id module
+fid amthe.fidelite.v1 sha256=aca29b7f5bd89e8a1a6780920dd02b8450e5071bef5f059c58b5bf97cc2a23d4
+act amthe.actions.v2 sha256=960261d1a9d177395ddda1c24af58f973144598de054e912ef5eb7a64380ccfe
+@sources: id genre emetteur
+s1 agent robot-7 sig=ed25519:exemple-81
+s2 agent humain:anne sig=ed25519:exemple-82
+s3 politique auteur:boutique sig=ed25519:exemple-83
+s4 externe estimation:meteo
+@portees: id source action
+p1 s1 affirmer ressource=colis:*
+p2 s2 affirmer ressource=colis:*
+p3 s3 affirmer ressource=colis:*
+p4 s3 rembourser ressource=colis:* max=40.00CAD fenetre=[2027-01-02,2027-01-31] quand="resource.etat_retenu == 'mouille'" montant_de=[prix]
+@faits: id sujet predicat objet
+f1 colis:418 livre true p=SIGNED src=s1
+f2 colis:418 depot neige p=SIGNED src=s2                       # Anne signe le fait, pas la phrase de m3
+f3 colis:418 depot sec p=DATA src=s4                           # une estimation, d'apres la temperature
+f4 colis:418 etat_retenu mouille p=INFERRED de=[f2] regle=R1   # l'arbitrage de f4 : f2 compte, f3 non
+f5 colis:418 prix 40.00CAD p=SIGNED src=s3
+f6 humain:anne rembourser colis:418 mod=MAY plafond=40.00CAD p=SIGNED src=s3
+f7 robot-7 rembourser colis:418 mod=MUST_NOT p=SIGNED src=s3
+@deductions: id auteur
+R1 s3
+  si
+    <c> depot neige
+  alors
+    <c> etat_retenu mouille
+@contraintes: id sorte
+une_seule dure
+  le(card($S2.actions), 1)
+contradiction dure                                             # deux signatures opposees : personne ne rembourse
+  forall x in $S.faits
+    implies
+      and(eq(x.predicat, f2.predicat), ne(x.objet, f2.objet))
+      eq(genre(src(x)), externe)
+@end sources=4 portees=4 faits=7 deductions=1 contraintes=2 imports=2

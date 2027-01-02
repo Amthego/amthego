@@ -8,10 +8,13 @@ import { put } from "./own.js";
 import { isUnknown, TreeIndentedError, UNKNOWN } from "./tree_indented.js";
 
 export const TREE_V2_LEVELS = ["names", "columns", "max"] as const;
-/** names : trois cases au plus, puis chaque champ nomme sur sa ligne (petits modeles) ; columns : toutes les colonnes utiles (par defaut) ;
- *  max : plus les debuts et fins communs, le moins de tokens. Toujours : valeurs communes et champs faits d'autres champs dans l'en-tete. */
+/** names : trois cases au plus, puis chaque champ nomme sur sa ligne, et une liste sur la ligne de son parent (petits modeles) ;
+ *  columns : toutes les colonnes utiles, une table par liste fille (par defaut) ; max : plus les debuts et fins communs, le moins de tokens.
+ *  Dans l'en-tete : les valeurs communes (sauf names) et les champs faits d'autres champs, url=https://x.io/{id}. */
 export type TreeV2Level = (typeof TREE_V2_LEVELS)[number];
-export type TreeV2Options = { lenient?: boolean; warnings?: string[]; maxExpanded?: number };
+/** end : la derniere ligne @end (`encodeTreeV2(data) + "\n@end"`) est exigee ; un texte coupe n'importe ou est alors refuse.
+ *  Elle peut redire des comptes, `@end orders=8 lines=21` : ils sont verifies. */
+export type TreeV2Options = { lenient?: boolean; warnings?: string[]; maxExpanded?: number; end?: boolean };
 
 type Obj = { [k: string]: Json };
 const MISS = Symbol("-"); // champ absent
@@ -51,6 +54,8 @@ const q = (s: string): string => JSON.stringify(s);
 const nameOf = (k: string): string => (WORDS.has(k) || BAD_NAME.test(k) ? q(k) : k);
 /** « a.b » : le chemin ecrit, qui sert aussi de cle dans les dictionnaires. */
 const pathOf = (p: readonly string[]): string => p.map(nameOf).join(".");
+/** Nom d'une table en tete de ligne. Entre guillemets s'il commence comme @end : un texte coupe la aurait l'air entier. */
+const titleOf = (p: readonly string[]): string => pathOf(p).replace(/^end[^.]*/, '"$&"');
 
 /** Longueur en caracteres Unicode, comme en Python. */
 function size(s: string): number {
@@ -172,6 +177,7 @@ class Table {
   cols = new Map<string, Col>();
   solid: Col[] = [];
   refs: Ref[] = [];
+  whole = false; // chaque ligne dit tout, rien dans l'en-tete
   constructor(readonly path: string[], readonly kind: Kind) {}
 }
 type Tables = Map<string, Table>;
@@ -187,8 +193,9 @@ function* kidsOf(o: Obj, path: string[] = []): Generator<[string[], Json, Kind]>
   }
 }
 
-/** Tables d'une section, et toutes ses lignes dans l'ordre. */
-function gather(root: string[], value: Json, rootKind: Kind): [Tables, Placed[]] {
+/** Tables d'une section, et toutes ses lignes dans l'ordre. Au niveau « names », pas de table fille : un petit modele lit
+ *  mieux une liste ecrite dans la ligne de son parent, et cette ligne dit alors tout (docs/BENCHMARK_ARBRE_V2.md). */
+function gather(root: string[], value: Json, rootKind: Kind, level: number): [Tables, Placed[]] {
   const tabs: Tables = new Map();
   const order: Placed[] = [];
   const add = (path: string[], v: Json, kind: Kind, up: Table | null, at: number, depth: number): void => {
@@ -211,7 +218,10 @@ function gather(root: string[], value: Json, rootKind: Kind): [Tables, Placed[]]
       t.keys.push(key);
       t.ups.push(at);
       order.push([depth, t, i, up]);
-      for (const [p, x, k] of kidsOf(o)) add(p, x, k, t, i, depth + 1);
+      for (const [p, x, k] of kidsOf(o)) {
+        if (level) add(p, x, k, t, i, depth + 1);
+        else t.whole = true;
+      }
     }
   };
   add(root, value, rootKind, null, 0, 0);
@@ -507,7 +517,7 @@ function columns(t: Table, tabs: Tables, level: number): void {
   for (const c of flat) choose(c, level && level + 1);
   const some = level ? flat : flat.filter((c) => c.path.length === 1); // « names » : rien dans les objets
   t.refs = ownRefs(t, some);
-  if (t.rows.length > 1) {
+  if (t.rows.length > 1 && !t.whole) {
     const refs = allRefs(t);
     for (const c of [...some].reverse()) {
       const f = c.cited ? null : template(c, refs);
@@ -596,16 +606,16 @@ function rowOf(cols: Map<string, Col>, solid: readonly Col[], o: Obj, i: number)
 
 /** Une table racine et ses listes filles : les en-tetes, puis les lignes. */
 function section(root: string[], value: Json, kind: Kind, level: number, lines: string[]): void {
-  const [tabs, order] = gather(root, value, kind);
+  const [tabs, order] = gather(root, value, kind, level);
   for (const t of tabs.values()) {
-    columns(t, tabs, level);
+    columns(t, level ? tabs : new Map(), level);
     const n = t.rows.length;
     const size = t.kind === "list" ? `[${n}]` : t.kind === "map" ? `{${t.count}}` : `{${t.count}}[${n}]`;
     const up = t.parents.length === 1 && !t.parents[0] ? "" : "^" + t.parents.map((p) => (p ? pathOf(p.path) || "@" : ".")).join(",");
     const names = t.kind === "list" ? [] : ["key"];
     const rules: string[] = [];
     headOf(t.solid, names, rules);
-    lines.push(["@" + pathOf(t.path) + size + up, ...rules, ...names].join(" ")); // mieux lu que les regles a la fin
+    lines.push(["@" + titleOf(t.path) + size + up, ...rules, ...names].join(" ")); // mieux lu que les regles a la fin
   }
   for (const [depth, t, i, up] of order) {
     const words = [...(t.kind === "list" ? [] : [wordOf(t.keys[i]!)]), ...rowOf(t.cols, t.solid, t.rows[i], i)];
@@ -1080,6 +1090,8 @@ class Reader {
   data: Obj = {};
   whole: Json | undefined; // la liste ou l'objet racine, sans nom
   root: Head | null = null;
+  /** Lignes lues par table, pour la ligne @end. */
+  readonly rows = new Map<string, number>();
   private heads = new Map<string, Head>();
   private kids = new Map<string, Map<string, Head>>();
   private cited = new Set<string>();
@@ -1087,7 +1099,7 @@ class Reader {
   private widths = [0];
   constructor(private lenient: boolean, private warnings: string[] | undefined, private room: number) {}
 
-  private warn(msg: string): void {
+  warn(msg: string): void {
     if (!this.lenient) throw fail(msg);
     this.warnings?.push(msg);
   }
@@ -1178,7 +1190,7 @@ class Reader {
     }
     for (const w of words.slice(at)) {
       const got = readNamed(w);
-      if (!got) throw fail(`line ${n}: 'name=value' expected: ${show(w)}`);
+      if (!got) throw fail(`line ${n}: 'name=value' expected: ${show(w)} (a text with a space needs quotes)`);
       const [p, text] = got;
       const v = this.given(text, w, n);
       const id = (path ? path + "." : "") + pathOf(p);
@@ -1236,6 +1248,7 @@ class Reader {
   /** Fin d'une section : les nombres annonces sont-ils les bons ? */
   close(): void {
     for (const [id, h] of this.heads) {
+      this.rows.set(id, (this.rows.get(id) ?? 0) + h.seen);
       for (const [said, seen, what] of [[h.n, h.seen, "rows"], [h.keys, h.seenKeys, "keys"]] as const) {
         if (said !== null && said !== seen) this.warn(`${id || "@"}: ${said} ${what} announced, ${seen} written`);
       }
@@ -1318,22 +1331,32 @@ class Reader {
   }
 }
 
-/** Arbre v2 -> document JSON. Strict : tout ecart leve TreeIndentedError. lenient accepte un nombre de lignes faux, des
- *  cases manquantes en fin de ligne et n'importe quelle largeur d'indentation ; chaque ecart est ajoute a `warnings`.
- *  maxExpanded borne ce que les regles de l'en-tete peuvent produire. */
-export function decodeTreeV2(text: string, opts: TreeV2Options = {}): Json {
-  const r = new Reader(opts.lenient ?? false, opts.warnings, opts.maxExpanded ?? MAX_EXPANDED);
+/** Lignes [numero, ligne, ligne sans ses espaces] sans les vides, et mots de la ligne @end qui finit le texte. end : cette
+ *  ligne doit y etre. */
+function linesOf(text: string, end = false): [[number, string, string][], string[]] {
   const lines: [number, string, string][] = [];
   text.split("\n").forEach((line, i) => {
     const body = trim(line);
     if (body) lines.push([i + 1, line, body]);
   });
+  const last = lines[lines.length - 1];
+  if (last && last[1].startsWith("@end") && atGap(last[1], 4)) return [lines.slice(0, -1), splitWords(last[2]).slice(1)];
+  if (end) throw fail("no @end: this text may be cut");
+  return [lines, []];
+}
+
+/** Arbre v2 -> document JSON. Strict : tout ecart leve TreeIndentedError. lenient accepte un nombre de lignes faux, des
+ *  cases manquantes en fin de ligne et n'importe quelle largeur d'indentation ; chaque ecart est ajoute a `warnings`.
+ *  maxExpanded borne ce que les regles de l'en-tete peuvent produire. */
+export function decodeTreeV2(text: string, opts: TreeV2Options = {}): Json {
+  const r = new Reader(opts.lenient ?? false, opts.warnings, opts.maxExpanded ?? MAX_EXPANDED);
+  const [lines, foot] = linesOf(text, opts.end);
   for (const [n, line, body] of lines) {
     if (line.startsWith("@=")) {
       let i = 2;
       while (i < body.length && SP.includes(body[i])) i += 1;
       const [v, j] = readValue(body, i);
-      if (j !== body.length || lines.length > 1) throw fail(`line ${n}: a root value stands alone`);
+      if (j !== body.length || lines.length > 1 || foot.length) throw fail(`line ${n}: a root value stands alone`);
       return v;
     }
     if (line[0] !== "@") {
@@ -1352,6 +1375,13 @@ export function decodeTreeV2(text: string, opts: TreeV2Options = {}): Json {
     }
   }
   r.close();
+  for (const w of foot) {
+    const got = readNamed(w);
+    if (!got) throw fail(`@end: 'name=rows' expected: ${show(w)}`);
+    const id = pathOf(got[0]);
+    const seen = r.rows.get(id) ?? 0;
+    if (got[1] !== String(seen)) r.warn(`@end: ${id}: ${got[1].slice(0, 20)} rows announced, ${seen} written`);
+  }
   return r.whole !== undefined ? r.whole : r.data;
 }
 
@@ -1400,11 +1430,11 @@ function features(text: string): Set<string> {
   const out = new Set([""]);
   const parents = new Set<string>();
   const given = new Set<string>();
-  text.split("\n").forEach((raw, i) => {
+  for (const [n, raw, body] of linesOf(text)[0]) {
     const row = raw[0] !== "@";
     let line = raw;
     if (!row && !atGap(line, 1) && line[1] !== "=") {
-      const [h, all] = readHead(trim(line), i + 1);
+      const [h, all] = readHead(body, n);
       const ups = all.filter((u) => u !== ".");
       if (h.cols.some((c) => c.kids)) out.add("object");
       if (ups.length) out.add("child");
@@ -1419,7 +1449,7 @@ function features(text: string): Set<string> {
     if (row && /(^|[ ={])-($|[ }])/.test(rest)) out.add("missing");
     if (row && given.size) for (const m of rest.matchAll(/(?:^| )([^ {}=]+)=/g)) if (given.has(m[1]!.split(".").pop()!)) out.add("except");
     if (/(^|[ =[{])\?($|[\] }{])/.test(rest)) out.add("unknown");
-  });
+  }
   return out;
 }
 
